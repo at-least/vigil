@@ -82,12 +82,15 @@ public struct ComparedDeploy: Sendable {
   /// When the deploy before it was, where the time compared with holds it.
   public var previousWithin: Timestamp?
   public var verification: Verification
+  /// Where the days that the tools read begin: they refuse a time that ends before it.
+  public var keptFrom: Timestamp
   /// Nil where the counts of the time before it are no longer kept, or not all of them.
   public var comparison: Comparison?
 
   public init(
     id: DeployID, version: String, build: String, watched: WatchedDeploy,
-    previousWithin: Timestamp?, verification: Verification, comparison: Comparison?
+    previousWithin: Timestamp?, verification: Verification, keptFrom: Timestamp,
+    comparison: Comparison?
   ) {
     self.id = id
     self.version = version
@@ -95,6 +98,7 @@ public struct ComparedDeploy: Sendable {
     self.watched = watched
     self.previousWithin = previousWithin
     self.verification = verification
+    self.keptFrom = keptFrom
     self.comparison = comparison
   }
 }
@@ -384,17 +388,22 @@ private enum LeftOut: CaseIterable {
 
 /// How many of what a deploy found its verdict, or its last look, left with no finding, by what becomes of them: the daily
 /// pass finds a group and an operation that fails, and nothing after the verdict one that is slower or reached less. The
-/// command names the time that the look compared, both sides of the deploy, as a tool reads the last day without it.
+/// command names the time that the look compared, both sides of the deploy, as a tool reads the last day without it; of a
+/// time that is no longer kept there is none.
 private func leftOutWords(
   _ leftOut: [(rule: LookRule, count: Int)], by look: String, at lookedAt: Timestamp,
   of deploy: ComparedDeploy, project: String, service: String
 ) -> [String] {
   let compared = deploy.watched.windowMinutes(at: lookedAt)
-  func lists(_ tool: String) -> String {
-    func minute(_ minute: Int64) -> String { shown(Timestamp(rawValue: minute * 60_000_000)) }
+  func lists(_ tool: String, told: String = "") -> String {
+    func at(_ minute: Int64) -> Timestamp { Timestamp(rawValue: minute * 60_000_000) }
+    let (from, to) = (at(compared.before.lowerBound), at(compared.after.upperBound))
+    guard to >= deploy.keptFrom else {
+      return "the counts it compared are no longer kept, so no command lists these"
+    }
     return
-      "vigil \(tool) --project \(project) --service \(service) --from \(minute(compared.before.lowerBound)) "
-      + "--to \(minute(compared.after.upperBound)) lists these among them"
+      "vigil \(tool) --project \(project) --service \(service) --from \(shown(from)) --to \(shown(to)) lists these "
+      + "among them\(told)"
   }
   let daily =
     "the daily pass opens those that go on, and only while the project has fewer than \(untrackedPerProject) "
@@ -407,8 +416,12 @@ private func leftOutWords(
       case .group: "\(daily); \(lists("groups"))"
       case .failingOperation: "\(daily); \(lists("operations"))"
       case .slowerOrLessUsedOperation:
-        "nothing opens one later; \(lists("operations")), a slower one by this release's p95 over that of the releases "
-          + "before it, one used less by its fewer runs"
+        "nothing opens one later; "
+          + lists(
+            "operations",
+            told:
+              ", a slower one by this release's p95 over that of the releases before it, one used less by its fewer runs"
+          )
       }
     return
       "its \(look) left \(ruleCounts(ofIt.map { ($0.rule.rawValue, $0.count) })) with no finding: \(what)"

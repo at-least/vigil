@@ -91,12 +91,12 @@ func markdown(_ setup: SetupBrief, shown: Int) -> String {
   out += "\n## Next\n\n"
   out +=
     setup.gaps.isEmpty
-    ? "Nothing: no symbol file is missing, and no release is named that needs its registration. An app's release that "
-      + "\(liveInstalls) installs ran before the app's newest deploy is not named, though it was never registered: "
-      + "registered now, it would be the newest deploy.\n"
+    ? "Nothing: no symbol file is missing but those of binaries declared symbol-less, and no release is known to need its "
+      + "registration. An app's release that was never registered and that \(liveInstalls) installs ran before the app's "
+      + "newest deploy would not be named here: registered now, it would be the newest deploy.\n"
     : "Fill each gap that is of a release you made, in the release step. A gap leaves the list when the missing "
-      + "registration or symbol file arrives, and an app's release that is not registered also at the app's next deploy; "
-      + "no verb moves it.\n"
+      + "registration or symbol file arrives or the file's binary is declared symbol-less, and an app's missing "
+      + "registration also at the app's next deploy; no verb moves it.\n"
   return out
 }
 
@@ -744,8 +744,8 @@ func gapsText(_ gaps: [Gap], project: String, lacking: [Lacking], shown: Int) ->
   var out =
     isAnAppsRegistrationMissing
     ? "\(liveInstalls) production installs or more said that they run each app's release below that was never registered, "
-      + "and anyone who has the app can send a made-up version: register only a release you made. A made-up one needs nothing, "
-      + "and leaves the list at the app's next deploy.\n\n"
+      + "and anyone who has the app can send a made-up version: register only a release you made. A made-up one needs nothing: "
+      + "its registration leaves the list at the app's next deploy, and a symbol file it lacks stays there.\n\n"
     : ""
   for gap in gaps.prefix(shown) {
     switch gap {

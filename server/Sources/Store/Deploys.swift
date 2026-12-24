@@ -28,7 +28,8 @@ public struct GroupWindowCount: Equatable, Sendable {
 /// The groups with events in a look's window after, as far as the look has a use for them.
 public struct WindowGroups: Equatable, Sendable {
   public var read: [GroupWindowCount]
-  /// The new ones without a finding that are not in `read`, each with no more events than those of its kind there.
+  /// The new ones without a finding that are not in `read`, each with no more events than those of its kind there that
+  /// no finding names either.
   public var unread: NewErrorsLeftOut
 }
 
@@ -91,8 +92,8 @@ extension ReadTx {
     try db.rows(dueDeploysQuery(now: now, limit: limit)).map { try $0.raw("id") }
   }
 
-  /// The deploy as its look reads it, in the look's own transaction: the service's next deploy may have been made since
-  /// the due ones were read, and ends its window.
+  /// The deploy as its look reads it, beside the writer and again in its write: the service's next deploy may have been
+  /// made since, and ends its window.
   public func dueDeploy(_ id: DeployID) throws -> DueDeploy {
     guard
       let row = try db.row(dueDeployQuery(id))

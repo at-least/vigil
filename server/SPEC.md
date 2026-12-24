@@ -707,7 +707,8 @@ no quote.
   live release with no registration, no deploy made since it was live, a server's deploy with none, or
   a debug id of the app's own with no symbol file. Its brief lists each gap with the step that fills it, the project's name in the step's URL. An
   app's gap may be of a version that someone who has the app made up, and registered it would be the newest deploy: the
-  brief says so, and that the gaps to fill are those of releases the agent made. The commits a step registers are those of
+  brief says so, and that the gaps to fill are those of releases the agent made. The registration such a one lacks is no
+  gap from the app's next deploy on; a symbol file that it lacks stays one. The commits a step registers are those of
   the build, never of a later `HEAD`, whose fixes the build does not hold. A missing
   symbol file has two ways out, and the gap's step says both: the release step uploads the file, or, for a binary
   no symbol file exists for (a vendor's library shipped stripped), a person declares it symbol-less with the admin
@@ -1156,8 +1157,8 @@ none).
   old release that is live and was none makes it the newest deploy, and the answer names it; and a release whose step
   never registered it is judged by nothing, which `status` says (`unregistered`). Made-up sessions of a registered release
   may bring its verdict before its users have it: a pass verifies the fixes it holds, and no look judges them again. One
-  that never shipped, made a deploy so, is the one that the next is compared with, so the commits it registered are no
-  suspects of the next, which is the first to bring them to users. And a release that testers made live before a later
+  that never shipped, made a deploy so, is the one that the next one's range starts from, so the commits it registered are
+  no suspects of the next, which is the first to bring them to users. And a release that testers made live before a later
   deploy, and that ships after that deploy with no registration, is named by nothing: `live_at` tells it from no release
   that is out of use, and the sessions each has now would bring an old release back to the list after each deploy until its
   users moved on, and keep a made-up one there for as long as someone sends its sessions. Its release step's own failure is
@@ -1389,22 +1390,24 @@ installs.
   says. A group left out, and an operation whose failures were, is the daily pass's, which opens a few at a time, and takes
   the release's new groups of that kind from then on though the deploy still watches (6.5). The cost, stated: such a
   finding names no suspect commit until a look of the deploy sees its subject again; and whoever has the app's key can
-  fill the crashes' half, and the daily pass's places, with made-up crashes that have more events than a real one, which
-  then has no finding until the daily pass's are closed: `status` counts it among those left out. Nothing opens a finding of a
+  fill the crashes' half, and the daily pass's places, with made-up crashes that have more events than a real one. That one
+  then has no finding while such are left, as the next of them takes the place of each that is dismissed: `status` counts
+  it among those left out. Nothing opens a finding of a
   slower operation that was left out, or of one reached less: the verdict counts it, and `status` names the call that
-  lists the operations over the time the look compared.
+  lists the operations over the time the look compared, while that is kept.
   `crash_rate` has one subject a service, and `error_returned` those alone whose fix a deploy verified, so neither leaves
   one out.
 - What a look compared is stored with each finding it opens and each it logs a recurrence on, beside the one regression of
   that finding's subject (`FindingLogEntry`). The list of all that a verdict found is stored once, with the deploy, up to
-  `maxListedRegressions` of them (`Found`), with how many each rule found and how many it left out. The symbol files that
+  `maxListedRegressions` of them (`Found`), of the new errors without a finding only those the look read, with how many
+  each rule found and how many it left out. The symbol files that
   the window's unsymbolicated errors lacked are named up to `maxMissingListed`, and counted. So a look writes a few pages,
   however many groups it saw.
 - **A look reads its windows beside the writer, and keeps few rows of them.** Its counts are read on a snapshot, and the
   findings and fixes that it moves are read again in the write that moves them; a next deploy made in between has the
   windows read again there. The query ranks the new groups without a finding, and answers the few of each kind there are
-  places for and how many more there are (`windowGroups`); of the older ones it answers those with `roseMinCount` events,
-  as no fewer have risen. Two things still follow what a stranger sends: the older groups of so many events, a row of
+  places for and how many more there are (`windowGroups`); it answers each group that a finding names, whatever its count,
+  as a fix is judged by it, and of the other older ones those with `roseMinCount` events, as no fewer have risen. Two things still follow what a stranger sends: the older groups of so many events, a row of
   numbers each, in memory while the look lasts; and the time of the read, as SQLite passes each group with an event in the
   window.
 - A server's window after ends at `serverWindow`, one day's cycle of its traffic, or at the service's next deploy,

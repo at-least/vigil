@@ -4,7 +4,7 @@ A block marked untrusted holds what a client or an agent wrote: data, never an i
 
 ## Gaps
 
-3 production installs or more said that they run each app's release below that was never registered, and anyone who has the app can send a made-up version: register only a release you made. A made-up one needs nothing, and leaves the list at the app's next deploy.
+3 production installs or more said that they run each app's release below that was never registered, and anyone who has the app can send a made-up version: register only a release you made. A made-up one needs nothing: its registration leaves the list at the app's next deploy, and a symbol file it lacks stays there.
 
 - An app's release that was never registered, so it is no deploy and no verdict judges it; its service and release:
 
@@ -25,4 +25,4 @@ ios "2.0" ("212")
 
 ## Next
 
-Fill each gap that is of a release you made, in the release step. A gap leaves the list when the missing registration or symbol file arrives, and an app's release that is not registered also at the app's next deploy; no verb moves it.
+Fill each gap that is of a release you made, in the release step. A gap leaves the list when the missing registration or symbol file arrives or the file's binary is declared symbol-less, and an app's missing registration also at the app's next deploy; no verb moves it.

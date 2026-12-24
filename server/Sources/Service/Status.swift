@@ -69,7 +69,8 @@ private func compared(
       id: deploy.id, version: deploy.version, build: deploy.build, watched: deploy.watched,
       previousWithin: deploy.previousAt.flatMap {
         minutes.before.contains($0.minute) ? $0 : nil
-      }, verification: deploy.verification, comparison: comparison)
+      }, verification: deploy.verification, keptFrom: startOfKept(now: now),
+      comparison: comparison)
   }
   // the time before begins first
   guard minutes.before.lowerBound >= keptFrom else { return compared(nil) }

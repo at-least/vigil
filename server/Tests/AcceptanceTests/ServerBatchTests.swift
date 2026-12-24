@@ -102,7 +102,6 @@ private func settings(_ server: Server, key: String, process: API.ServerProcess)
   }
 }
 
-/// Any app binary holds an app key: one forged record with it would make a service, or a deploy of a release.
 /// A server's release is a deploy at its first call, registered or not: a registration that comes after it fills the range
 /// of its own deploy, and of the next one, which starts at its commit.
 @Test func aLateRegistrationFillsTheRange() async throws {
@@ -136,6 +135,7 @@ private func settings(_ server: Server, key: String, process: API.ServerProcess)
   }
 }
 
+/// Any app binary holds an app key: one forged record with it would make a service, or a deploy of a release.
 @Test func aServerBatchWithAnAppsKeyIsRefused() async throws {
   try await withServer { server in
     let appKey = try await createProject(server, "shop")

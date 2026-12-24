@@ -897,7 +897,7 @@ func risenFailures(_ operation: OperationWindow) -> Risen<Sampled>? {
   let logged = (1...Int64(maxNamedOfAGroupKind) + 3).map { new(100 + $0, 1_000 - Int($0)) }
   let slow = (1...maxNamedOfARule + 1).map { slower("\($0)", $0) }
   func known(_ regression: Regression, named: [Int64]) -> KnownSubject {
-    guard case .newError(let group, _, _) = regression else {
+    guard case .group(let group, _) = regression.subject else {
       return KnownSubject(kind: .operation, isNamed: false)
     }
     return KnownSubject(
@@ -924,6 +924,18 @@ func risenFailures(_ operation: OperationWindow) -> Risen<Sampled>? {
       RuleCount(rule: .duration, found: slow.count, leftOut: 1),
     ])
   #expect(settling.asFound.regressions == settling.named + settling.leftOut)
+  // a rule of groups that are not new parts its places the same
+  func risen(_ id: Int64, _ events: Int) -> Regression {
+    .errorRate(
+      group: GroupID(rawValue: id),
+      risen: Risen(
+        before: .zero, after: WholeCount(problems: events), expected: Expected(count: 1),
+        unsmoothed: Expected(count: 0), over: Estimated(weight: 1)))
+  }
+  let louder = (1...Int64(maxNamedOfAGroupKind) + 1).map { risen(100 + $0, 1_000 - Int($0)) }
+  let rates = Settling(louder + [risen(1, 5)], unread: .none) { known($0, named: []) }
+  #expect(rates.named == [risen(1, 5)] + louder.dropLast())
+  #expect(rates.leftOut == louder.suffix(1))
   // a rule whose every subject has a finding leaves none out, however many
   let all = Settling(crashes, unread: .none) { known($0, named: Array(1...24)) }
   #expect(

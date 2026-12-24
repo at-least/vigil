@@ -246,7 +246,8 @@ public let maxMissingListed = 20
 /// regression of its own subject.
 public struct Found: Equatable, Sendable, Codable {
   /// Those a finding names first, then the first of those left out, of each rule in turn, the most counted first, up to
-  /// `maxListedRegressions` of them.
+  /// `maxListedRegressions` of them. Of the new errors without a finding only those are listed that the look read, as many
+  /// of a kind as it has places for; `counts` has them all.
   public var regressions: [Regression]
   /// How many each rule found, of the rules that found any.
   public var counts: [RuleCount]

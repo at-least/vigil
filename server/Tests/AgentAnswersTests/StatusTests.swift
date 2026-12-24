@@ -21,12 +21,12 @@ private func deploy(
   kind: ServiceKind = .app, previousWithin: Timestamp? = nil,
   before: ComparedDeploy.Side = side(1_000, crashed: 5, errors: 10),
   after: ComparedDeploy.Side = side(400, crashed: 40, errors: 100),
-  moved: [MovedOperation] = [], areOperationsRead: Bool = true
+  moved: [MovedOperation] = [], areOperationsRead: Bool = true, keptFrom: Timestamp = hour(-48)
 ) -> ComparedDeploy {
   ComparedDeploy(
     id: DeployID(rawValue: 2), version: version, build: "212",
     watched: WatchedDeploy(at: now, kind: kind, isBaseline: false, replacedAt: nil),
-    previousWithin: previousWithin, verification: verification,
+    previousWithin: previousWithin, verification: verification, keptFrom: keptFrom,
     comparison: .init(
       before: before, after: after, moved: moved, areOperationsRead: areOperationsRead))
 }
@@ -238,6 +238,36 @@ private func evidence(
     after: Exposure(units: .whole(after), crashed: .whole(0)),
     unitsToDecide: Sampled(records: 100),
     unsymbolicated: unsymbolicated, pendingReports: pendingReports)
+}
+
+/// A service's newest deploy stands in status until its next one, past the time its counts are kept; the tools refuse a
+/// time that ends before the kept days.
+@Test func whatALookLeftOutIsListedByNoCommandOnceItsCountsAreNoLongerKept() {
+  func said(keptFrom: Timestamp) -> String {
+    let decided = Verification.decided(
+      verdict: .regressed, evidence: evidence(.none),
+      found: Found(
+        regressions: [],
+        counts: [
+          RuleCount(rule: .newError, found: 300, leftOut: 280),
+          RuleCount(rule: .duration, found: 23, leftOut: 3),
+        ]))
+    return text(
+      [],
+      [
+        ProjectStatus(
+          slug: "shop", services: [service(newest: deploy(decided, keptFrom: keptFrom))])
+      ])
+  }
+  // the look was three hours after the deploy, and `--to` is its minute
+  #expect(said(keptFrom: hour(3)).contains(" lists these among them"))
+  let past = said(keptFrom: hour(4))
+  #expect(!past.contains("--from"), "\(past)")
+  #expect(
+    past.contains(
+      "nothing opens one later; the counts it compared are no longer kept, so no command lists these"
+    ),
+    "\(past)")
 }
 
 /// Why a verdict is what it is, or when the deploy is looked at next, in the server's own words.

@@ -711,7 +711,8 @@ WHERE r.service_id = ? GROUP BY r.id;
 5. Every deploy of a project, as `vigil status` has each service's newest alone: why it got its verdict, or when its
    next look is, its commit range and the findings its looks opened (`verification` holds
    `decided.verdict`, `decided.evidence`, what it compared, and `decided.found`: how many each rule found, how many of them
-   no finding names, and the first `maxListedRegressions` themselves; or `watching`: what its last look compared
+   no finding names, and the first `maxListedRegressions` themselves, of the new errors without a finding only those the
+   look read; or `watching`: what its last look compared
    (`lastLook`), the fixes it waits for and the new errors it left with no finding); the
    journal's `verdict` line says the same:
 

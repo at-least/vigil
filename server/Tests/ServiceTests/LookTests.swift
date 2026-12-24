@@ -223,6 +223,70 @@ private let hour: Int64 = 3_600_000_000
   }
 }
 
+/// An agent may declare a fix while a look reads: the look's write judges it, as it reads the fixes itself.
+@Test func aFixDeclaredBetweenALooksReadAndItsWriteIsJudged() async throws {
+  try await withService { service, app, _ in
+    let commit = CommitSHA(rawValue: "c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9")
+    let lookedAt = now.adding(adoptionDeadline)
+    let (deploy, finding) = try await service.store.write { tx in
+      let releases = [
+        try tx.release(service: app, version: "1", build: "", debugIDs: []),
+        try tx.register(service: app, version: "2", build: "", commits: [commit], at: now),
+      ]
+      let baseline = try tx.makeDeploy(of: releases[0], at: now.adding(-24 * hour))
+      let crash = try tx.group(
+        service: app, fingerprint: "f", title: "t", outcome: .crash, release: releases[0])
+      let finding = try tx.openFinding(
+        project: shop,
+        regression: .newError(
+          group: crash, events: WholeCount(problems: 1), over: Estimated(weight: 1)),
+        deploy: baseline, look: nothingSeen, by: "vigil", at: now.adding(-hour))
+      let deploy = try tx.makeDeploy(of: releases[1], at: now)
+      _ = try tx.countErrors(
+        1, in: crash, release: releases[1], instance: "i", launch: nil, at: now)
+      return (deploy, finding)
+    }
+    let read = try await service.store.read { tx in try seen(of: deploy, now: lookedAt, tx: tx) }
+    try await service.store.write { tx in
+      try tx.move(
+        finding, to: .fixed(commit: commit, declaredAt: now, by: TokenName(rawValue: "a")), by: "a",
+        at: now)
+      _ = try concludeLook(read, now: lookedAt, tx: tx)
+    }
+    // the crash came in the release that holds its fix
+    let state = try await service.store.read { tx in try tx.finding(finding)?.state }
+    #expect(state == .open)
+  }
+}
+
+/// A service's first deploy is compared with nothing: however many groups are new in it, its verdict found none, and
+/// leaves none out.
+@Test func aBaselineFindsNoneOfItsNewErrors() async throws {
+  try await withService { service, app, _ in
+    try await service.store.write { tx in
+      let release = try tx.release(service: app, version: "1", build: "", debugIDs: [])
+      _ = try tx.makeDeploy(of: release, at: now)
+      for index in 0...maxNamedOfAGroupKind {
+        let group = try tx.group(
+          service: app, fingerprint: "f\(index)", title: "t", outcome: .crash, release: release)
+        _ = try tx.countErrors(
+          1, in: group, release: release, instance: "i", launch: nil, at: now)
+      }
+    }
+    var looks: [LookedAt] = []
+    try await service.verifyDue(now: now.adding(hour)) { outcome in
+      if case .looked(let one) = outcome { looks.append(one) }
+    }
+    #expect(looks.map(\.found) == [0])
+    #expect(looks.map(\.leftOut) == [0])
+    let deploy = try await service.store.read { tx in try tx.newestDeploy(of: app) }
+    guard case .decided(.inconclusive(.baseline), _, .nothing) = deploy?.verification else {
+      Issue.record("its verification is \(String(describing: deploy?.verification))")
+      return
+    }
+  }
+}
+
 /// An operation that a finding names meets it whatever its runs: left out, its recurrence would be lost, and a dismissal
 /// would hold at any time it came to.
 @Test func anOperationWithAFindingMeetsItThoughARuleFoundMoreThanItNames() async throws {
