@@ -33,8 +33,6 @@ first release: "1.9" ("200")
 "2.0" ("212"): 12
 ```
 
-An error that no finding named is forgotten 30 days after its last event, so an earlier release may have met this one before that.
-
 ## Earlier findings
 
 - Finding 2: newError of group 3, verified by deploy 3; its release:

@@ -1562,8 +1562,8 @@ installs.
     made. One that cannot be read is counted nowhere, as the worker counts none either, and its batch's line of the journal
     has the reason (`past_day_unread`). The cost: a verdict of a full day misses what a symbol file would have named. Such a crash opens no finding,
     and its deploy does not pass, nor does a look verify a fix by it, as of any unsymbolicated error. So `dayFull` says it,
-    each text that says an error lacked a file says that it may have come on such a day, and the brief of a group counts
-    those of its service that came since the newest such day was full, as any of them may be of the group.
+    each text that says an error lacked a file says that it may have come on such a day, and the brief of a group whose own
+    events came on no such day counts those of its service that came on the newest, as any of them may be of the group.
   - An app's reports are taken by the day as it was before their bodies were written, which is before the writer is held,
     and the batch that reaches a bound is stored whole: what a day stores past the number is that batch and the reports'
     bodies then under way, `appBytesHeldOfAProject` of them at the most.
@@ -1774,7 +1774,7 @@ installs.
     (6.3), any of which may be of this one. It is read from `unsymbolicated_minutes` when the brief is, so it goes with those
     minutes' sweep. A group that no finding names is forgotten `keptDays` days after its last event (6.3), so an error that comes
     back after that reads as new in the release that has it then, whose commits the brief names as suspects: Subject of
-    such a finding says that an earlier release may have met it.
+    such a finding says that an earlier release may have met it, unless an earlier finding names the group, which kept it.
   - `error_returned`: a group with a verified finding that has reports in this release, which holds the fix.
   - `error_rate`: a group's count `rose` over what its count in the window before predicts, `(before + 1) /
     exposure_before × exposure_after` (+1 smoothed, so a group absent before is not infinitely surprising).

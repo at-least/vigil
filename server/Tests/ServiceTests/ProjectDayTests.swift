@@ -549,6 +549,57 @@ extension Service {
   }
 }
 
+/// An install outside the sample sends with its crash the lines that led to it, which a day that stores problems alone
+/// stores: where there are none, none was sent.
+@Test func aCrashFromOutsideTheSampleWithNoLinesOnAFullDayHadNone() async throws {
+  try await withService { service, _, _ in
+    try await service.use(rows: shares[0].rows, bytes: 0)
+    let failed = operation("pay", .failed, trace: trace)
+    #expect(try await service.send([crash(1), failed], sampled: false).reports == 1)
+    _ = try await service.symbolicateNext(now: now)
+    try await service.openFinding(of: 1)
+    let ofTheCrash = try await service.brief("1", now: now)
+    #expect(ofTheCrash.contains("minutes before it arrived:\n\nNone.\n"), "\(ofTheCrash)")
+    try await service.store.write { tx in
+      let app = try tx.ensureService(project: shop, name: "android").id
+      _ = try tx.openUntracked(
+        project: shop,
+        Untracked(
+          subject: .operation(service: app, name: "pay"), events: 1, exposure: .whole(1),
+          from: now.adding(-untrackedWeek), to: now), by: "vigil", at: now)
+    }
+    let ofTheOperation = try await service.brief("2", now: now)
+    #expect(
+      ofTheOperation.contains("minutes before it ended:\n\nNone.\n"), "\(ofTheOperation)")
+  }
+}
+
+/// A later full day with errors that may be anything says less of a group than one that brought events of the group's own.
+@Test func aBriefTellsOfTheFullDayThatHeldTheGroupBeforeOneThatMayHave() async throws {
+  try await withService { service, _, _ in
+    _ = try await service.send([crash(1)])
+    _ = try await service.symbolicateNext(now: now)
+    try await service.openFinding(of: 1)
+    func fill(_ days: Int64, with record: API.BatchRecord) async throws {
+      let start = now.adding(days * day)
+      try await service.use(rows: rowsPerProjectDay, bytes: 0, at: start)
+      _ = try await service.send([record], at: start.adding(600_000_000))
+    }
+    let unread = crash(3, file: "r8-map-id-" + String(repeating: "7", count: 64))
+    let mayBeOfIt = "Errors of the service that came between"
+    try await fill(1, with: unread)
+    #expect(try await service.brief("1", now: now.adding(2 * day)).contains(mayBeOfIt))
+    try await fill(2, with: crash(2, at: at.addingTimeInterval(1)))
+    try await fill(3, with: unread)
+    let brief = try await service.brief("1", now: now.adding(4 * day))
+    #expect(
+      brief.contains(
+        "No sample is of the 1 events of the group that came between 2024-10-06T12:00:00Z and"),
+      "\(brief)")
+    #expect(!brief.contains(mayBeOfIt), "\(brief)")
+  }
+}
+
 /// A reader who finds no line of a day that was full long ago is told which day it was, and one of another day is told of
 /// none.
 @Test func aLineThatADayHadNoRoomForIsSoughtWithTheDayNamed() async throws {

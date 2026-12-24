@@ -41,6 +41,8 @@ public struct BriefReport: Equatable, Sendable {
   /// Nil of one made in no trace, as a platform's is.
   public var traceID: String?
   public var isBodyKept: Bool
+  /// Whether an app's launch in the sample sent it, whose lines come by themselves.
+  public var isSampled: Bool
   /// Of the iOS app that sent it, as its grouping read them; empty of any other.
   public var appBinaries: [String]
   public var resolved: Resolved
@@ -245,14 +247,15 @@ extension ReadTx {
         case .done(let resolved) = try row.json("symbolication") as Symbolication
       else { continue }
       seen.append(id)
+      let launch = try row["is_an_apps"] ? reportLaunch(row) : nil
       reports.append(
         BriefReport(
           id: id, receivedAt: try row.raw("received_at"), loggedAt: try row.rawIfAny("logged_at"),
           version: try row["version"],
           build: try row["build"],
           instance: try row["instance"], traceID: try row["trace_id"],
-          isBodyKept: try row["body_kept"],
-          appBinaries: try row["is_an_apps"] ? reportLaunch(row).appBinaries : [],
+          isBodyKept: try row["body_kept"], isSampled: launch?.sampledAt != nil,
+          appBinaries: launch?.appBinaries ?? [],
           resolved: resolved))
     }
     return reports

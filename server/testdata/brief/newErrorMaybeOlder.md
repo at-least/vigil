@@ -41,8 +41,6 @@ It may be older than its first release: errors of earlier releases were read wit
 "1.9" ("200"): 3, lacking an R8 mapping "7d1e0f4b"
 ```
 
-An error that no finding named is forgotten 30 days after its last event, so an earlier release may have met this one before that.
-
 ## Earlier findings
 
 - Finding 2: newError of group 3, verified by deploy 3; its release:

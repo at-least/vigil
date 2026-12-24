@@ -36,8 +36,6 @@ None.
 group 3, 12 events: "java.lang.IllegalStateException: cart is gone"
 ```
 
-A group that no finding names goes 30 days after its last event, so one that crashed this release may be missing here.
-
 ## Samples
 
 None.

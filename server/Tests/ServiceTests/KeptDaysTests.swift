@@ -35,7 +35,8 @@ private let shop = ProjectID(rawValue: 1)
   }
 }
 
-/// The groups of a crash rate's release go like any other that no finding names, and its brief says that they may be missing.
+/// The groups of a crash rate's release go like any other that no finding names, and its brief says that they may be missing
+/// once its deploy is older than the days kept.
 @Test func theBriefOfACrashRateSaysThatItsGroupsMayHaveGone() async throws {
   try await withService { service, app, _ in
     try await service.store.write { tx in
@@ -60,7 +61,7 @@ private let shop = ProjectID(rawValue: 1)
       "A group that no finding names goes \(keptDays) days after its last event, so one that crashed this release may be "
       + "missing here.\n"
     let before = try await service.brief("1", now: now)
-    #expect(before.contains("\"cart is gone\"\n```\n\n" + goes), "\(before)")
+    #expect(before.contains("\"cart is gone\"\n```\n\n## Samples\n"), "\(before)")
     let later = now.adding(Int64(keptDays + 1) * day)
     try await service.store.write { tx in
       let bound = later.adding(-Int64(keptDays) * day)
@@ -68,6 +69,6 @@ private let shop = ProjectID(rawValue: 1)
       }
     }
     let after = try await service.brief("1", now: later)
-    #expect(after.contains("\n## Crashes by group\n\nNone is kept. " + goes), "\(after)")
+    #expect(after.contains("\n## Crashes by group\n\nNone is kept.\n\n" + goes), "\(after)")
   }
 }

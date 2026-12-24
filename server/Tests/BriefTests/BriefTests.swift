@@ -111,7 +111,7 @@ func groupBrief(
 ) -> Brief {
   let group = GroupID(rawValue: 3)
   return Brief(
-    id: FindingID(rawValue: 7), project: "shop", service: "android", kind: .app,
+    id: FindingID(rawValue: 7), project: "shop", service: "android", kind: .app, readAt: time(70),
     subject: .group(id: group, rule: rule),
     state: state, openedAt: time(60), opening: opening, seenAgain: nil,
     group: GroupFacts(
@@ -214,7 +214,7 @@ func operationBrief(
   _ found: Regression = failureRate(over: Sampled(records: 480)), samples: [Sample]
 ) -> Brief {
   Brief(
-    id: FindingID(rawValue: 7), project: "shop", service: "android", kind: .app,
+    id: FindingID(rawValue: 7), project: "shop", service: "android", kind: .app, readAt: time(70),
     subject: found.subject,
     state: .open,
     openedAt: time(60),
@@ -627,7 +627,7 @@ private func holds(_ part: String, _ text: String) -> Bool {
     }, hasMore: true)
   let binary = String(repeating: "b", count: maxBinaryNameBytes)
   var huge = Brief(
-    id: FindingID(rawValue: 7), project: slug, service: slug, kind: .app,
+    id: FindingID(rawValue: 7), project: slug, service: slug, kind: .app, readAt: at,
     subject: .group(id: group, rule: .newError),
     state: .dismissed(reason: long, by: agent, at: at),
     openedAt: at, opening: .look(Look(deploy: wide, evidence: lacking, found: regression)),
@@ -1966,8 +1966,12 @@ func operationBrief(sampling sample: Sample) -> Brief {
     "\nAn error that no finding named is forgotten \(keptDays) days after its last event, so an earlier release may have "
     + "met this one before that.\n"
   let look = Opening.look(Look(deploy: deploy, evidence: evidence(), found: newError(12)))
-  #expect(render(groupBrief(.newError, opening: look)).contains(forgotten))
-  #expect(!render(groupBrief(.errorRate, opening: look)).contains(forgotten))
+  var first = groupBrief(.newError, opening: look)
+  #expect(!render(first).contains(forgotten), "an earlier finding named it, so it was not")
+  first.earlier = []
+  #expect(render(first).contains(forgotten))
+  first.subject = .group(id: GroupID(rawValue: 3), rule: .errorRate)
+  #expect(!render(first).contains(forgotten))
 }
 
 @Test func aSetupBriefSaysWhenAGapLeavesTheList() {

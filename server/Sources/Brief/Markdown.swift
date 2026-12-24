@@ -287,7 +287,8 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
         pastTheDaysGroups.suffix(trim.rows).map { "\(releaseText($0.release)): \($0.errors)" }
           .joined(separator: "\n"))
     }
-    if case .group(_, .newError) = brief.subject {
+    // one that a finding names is not forgotten
+    if case .group(_, .newError) = brief.subject, brief.earlier.count == 0 {
       out +=
         "\nAn error that no finding named is forgotten \(keptDays) days after its last event, so an earlier release may have "
         + "met this one before that.\n"
@@ -350,10 +351,14 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
     out += "\n## Crashes by group\n\n"
     out +=
       brief.crashesByGroup.rows.isEmpty
-      ? "None is kept. " : groupLines(brief.crashesByGroup.rows, trim) + "\n"
-    out +=
-      "A group that no finding names goes \(keptDays) days after its last event, so one that crashed this release may be "
-      + "missing here.\n"
+      ? "None is kept.\n" : groupLines(brief.crashesByGroup.rows, trim)
+    if let deploy = brief.opening.look?.deploy,
+      deploy.at < brief.readAt.adding(-Int64(keptDays) * 86_400_000_000)
+    {
+      out +=
+        "\nA group that no finding names goes \(keptDays) days after its last event, so one that crashed this release may be "
+        + "missing here.\n"
+    }
     if let (shown, count) = cutOf(brief.crashesByGroup, trim) {
       cuts.append(
         "crashes by group: the first \(shown) of \(count) shown; `\(windowCall("groups", brief))` lists every group "

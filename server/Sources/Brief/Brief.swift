@@ -10,6 +10,8 @@ public struct Brief: Equatable, Sendable {
   public var service: String
   /// Its kind, which says what its exposure counts.
   public var kind: ServiceKind
+  /// When it was read.
+  public var readAt: Timestamp
   public var subject: FindingSubject
   public var state: FindingState
   public var openedAt: Timestamp
@@ -43,8 +45,9 @@ public struct Brief: Equatable, Sendable {
   public var unsettledReleases: [DeployRelease]
 
   public init(
-    id: FindingID, project: String, service: String, kind: ServiceKind, subject: FindingSubject,
-    state: FindingState, openedAt: Timestamp, opening: Opening, seenAgain: SeenAgain?,
+    id: FindingID, project: String, service: String, kind: ServiceKind, readAt: Timestamp,
+    subject: FindingSubject, state: FindingState, openedAt: Timestamp, opening: Opening,
+    seenAgain: SeenAgain?,
     group: GroupFacts?,
     operation: OperationFacts?, earlier: Listed<EarlierFinding>,
     crashesByGroup: Listed<GroupLine>, ranOn: Listed<Share>, samples: [Sample],
@@ -55,6 +58,7 @@ public struct Brief: Equatable, Sendable {
     self.project = project
     self.service = service
     self.kind = kind
+    self.readAt = readAt
     self.subject = subject
     self.state = state
     self.openedAt = openedAt
@@ -371,7 +375,7 @@ public struct SampleTrace: Equatable, Sendable {
 public enum SampleLines: Equatable, Sendable {
   /// Its instance's last before it, oldest first, and one more than `sampleLines` where more stand before them: an app's
   /// install does one person's work, so they lead to it. `dayFullSince` is when the project's day stopped to store everything,
-  /// where the sample came after it.
+  /// where the sample came after it and its lines come by themselves, as those of the app's sample do.
   case ofItsInstance([SampleLine], dayFullSince: Timestamp?)
   /// Its trace's in every service, by time: a server's process works for many at once, and its last lines are mostly
   /// other requests'.
