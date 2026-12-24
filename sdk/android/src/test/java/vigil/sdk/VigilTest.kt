@@ -164,25 +164,69 @@ class VigilTest {
 
     @Test
     fun theInstallIdBeforeStartFails() {
-        val e = assertThrows(IllegalStateException::class.java) { Vigil.installId }
+        val e = assertThrows(IllegalStateException::class.java) { StartSlot().installId }
         assertEquals("Vigil.installId before Vigil.start", e.message)
     }
 
-    /** An app does not fail over its logging: a line before start is dropped, and said once. */
+    /**
+     * A second start throws before it opens anything: a second recorder on the queue would seal the
+     * first's lines and count a second session.
+     */
     @Test
-    fun aLogBeforeStartIsDroppedAndSaidOnce() {
+    fun aSecondStartThrowsBeforeItOpensTheQueue() {
+        val slot = StartSlot()
+        slot.begin { Started.OtherProcess("com.shop:remote", "the first's id") }
+        var opened = false
+        val e =
+            assertThrows(IllegalStateException::class.java) {
+                slot.begin {
+                    opened = true
+                    Started.OtherProcess("com.shop:remote", "the second's id")
+                }
+            }
+        assertEquals("Vigil.start was called twice", e.message)
+        assertFalse("it opened the queue", opened)
+        assertEquals("the first's id", slot.installId)
+    }
+
+    /** An app does not fail over its logging: a call before start is dropped, and said once. */
+    @Test
+    fun aCallBeforeStartIsDroppedAndSaidOnce() {
+        val slot = StartSlot()
+        val said = saidOnSystemErr {
+            assertNull(slot.recording("a line logged"))
+            assertNull(slot.recording("an operation begun"))
+        }
+        assertEquals("vigil dropped a line logged before Vigil.start\n", said)
+    }
+
+    /** Two processes on one queue would delete each other's files: the main one alone records. */
+    @Test
+    fun anotherProcessRecordsNothingAndSaysSoOnce() {
+        val slot = StartSlot()
+        slot.begin { Started.OtherProcess("com.shop:remote", "its id") }
+        val said = saidOnSystemErr {
+            assertNull(slot.recording("an operation begun"))
+            assertNull(slot.recording("a line logged"))
+        }
+        assertEquals(
+            "vigil dropped an operation begun in process com.shop:remote: lines and operations " +
+                "are recorded in the main process alone\n",
+            said,
+        )
+        assertEquals("its id", slot.installId)
+    }
+
+    private fun saidOnSystemErr(body: () -> Unit): String {
         val said = ByteArrayOutputStream()
         val err = System.err
         System.setErr(PrintStream(said, true))
-        // another class's test may have logged before start in this process
-        Vigil.droppedBeforeStart.set(false)
         try {
-            Vigil.log(Vigil.Severity.INFO, "op=app action=start")
-            Vigil.log(Vigil.Severity.INFO, "op=app action=start")
+            body()
         } finally {
             System.setErr(err)
         }
-        assertEquals("vigil dropped a line logged before Vigil.start\n", said.toString())
+        return said.toString()
     }
 
     /**

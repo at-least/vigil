@@ -91,14 +91,11 @@ public enum Vigil: Sendable {
       return
     }
     let osVersion = ProcessInfo.processInfo.operatingSystemVersion
-    guard let executableUUID = executable()?.uuid else {
-      fatalError(
-        "the app's executable has no LC_UUID, which its dSYM is found by: link it without -no_uuid")
-    }
+    let executableUUID = uuid(of: executable())
     let binaries = appBinaries(
       executable: Bundle.main.executableURL, frameworks: Bundle.main.privateFrameworksURL)
-    let version = info("CFBundleShortVersionString")
-    let build = info("CFBundleVersion")
+    let version = requiredRelease("CFBundleShortVersionString", in: Bundle.main.infoDictionary)
+    let build = requiredRelease("CFBundleVersion", in: Bundle.main.infoDictionary)
     begin(in: state) {
       let opened = open(
         dir: URL.applicationSupportDirectory.appendingPathComponent("vigil"),
@@ -325,8 +322,9 @@ public enum Vigil: Sendable {
     }
   }
 
-  private static func info(_ key: String) -> String {
-    guard let value = release(key, in: Bundle.main.infoDictionary) else {
+  /// `key`'s value in the Info.plist `info`, or the app's end where `release(_:in:)` takes none.
+  static func requiredRelease(_ key: String, in info: [String: Any]?) -> String {
+    guard let value = release(key, in: info) else {
       fatalError(
         "Info.plist has no \(key), or an empty one, or one of more than \(maxReleaseTextBytes) bytes, which vigil refuses"
       )
@@ -396,6 +394,15 @@ public enum Vigil: Sendable {
       return nil
     }
     return nil
+  }
+
+  /// The UUID of the executable `found`, or the app's end where it has none.
+  static func uuid(of found: (path: String, uuid: UUID)?) -> UUID {
+    guard let found else {
+      fatalError(
+        "the app's executable has no LC_UUID, which its dSYM is found by: link it without -no_uuid")
+    }
+    return found.uuid
   }
 
   /// The device's hw.machine, such as iPad16,10.

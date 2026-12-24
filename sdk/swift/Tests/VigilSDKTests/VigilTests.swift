@@ -85,6 +85,26 @@ import VigilWire
   #expect(Vigil.release("CFBundleVersion", in: ["CFBundleVersion": longest + "1"]) == nil)
 }
 
+/// `start` ends an app that vigil would refuse every batch of, and one whose crashes no dSYM would be found for: it says
+/// so on the developer's machine, where nothing else would before the app ships.
+@Test func aStartOfAnAppWithNoReleaseOrNoUUIDEndsIt() async {
+  await #expect(processExitsWith: .failure) {
+    _ = Vigil.requiredRelease("CFBundleShortVersionString", in: ["CFBundleVersion": "219"])
+  }
+  await #expect(processExitsWith: .failure) {
+    _ = Vigil.requiredRelease("CFBundleVersion", in: ["CFBundleShortVersionString": "2.2"])
+  }
+  await #expect(processExitsWith: .failure) {
+    _ = Vigil.uuid(of: nil)
+  }
+}
+
+@Test func theInstallIDBeforeStartEndsTheApp() async {
+  await #expect(processExitsWith: .failure) {
+    _ = Vigil.installID
+  }
+}
+
 /// A second `start` traps before it opens anything: a second recorder on the queue would seal the first's lines and
 /// count a second session.
 @Test func aSecondStartTrapsBeforeItOpensTheQueue() async {

@@ -41,22 +41,14 @@ public object Vigil {
         FATAL(LogSeverity.fatal),
     }
 
-    @Volatile private var recorder: Recorder? = null
-
-    /** This process is another of the app's than its main one: it records no lines. */
-    @Volatile private var otherProcess: String? = null
+    private val slot = StartSlot()
 
     /**
      * The id `vigil logs --instance` reads this install's lines by; a crash's event is of the same
      * install.
      */
     public val installId: String
-        get() =
-            recorder?.installId
-                ?: checkNotNull(otherInstallId) { "Vigil.installId before Vigil.start" }
-
-    /** The install's id in another process than the main one, which keeps no recorder. */
-    @Volatile private var otherInstallId: String? = null
+        get() = slot.installId
 
     /**
      * Starts recording this launch for the vigil server at [url] (`https://vigil.example.com`),
@@ -74,7 +66,11 @@ public object Vigil {
      * a launch.
      */
     public fun start(context: Context, url: String, key: String) {
-        check(recorder == null && otherProcess == null) { "Vigil.start was called twice" }
+        slot.begin { startIn(context, url, key) }
+    }
+
+    /** [start], once nothing is found to have begun: what it began in this process. */
+    private fun startIn(context: Context, url: String, key: String): Started {
         val pkg = context.packageManager.getPackageInfo(context.packageName, 0)
         val debuggable = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
         val release =
@@ -101,8 +97,7 @@ public object Vigil {
         val am = context.getSystemService(ActivityManager::class.java)
         val process = processName()
         if (process != null && !isMainProcess(process, context.applicationInfo.processName)) {
-            startOtherProcess(process, dir, exitRecords, am, release)
-            return
+            return startOtherProcess(process, dir, exitRecords, am, release)
         }
         val r =
             open(
@@ -117,7 +112,6 @@ public object Vigil {
                 Executors.newSingleThreadExecutor(daemon("vigil-send")),
                 Process.myPid().toLong(),
             )
-        recorder = r
         if (exitRecords) {
             // before anything else of the launch: a process that dies right after start is the
             // one whose release matters most
@@ -137,6 +131,7 @@ public object Vigil {
                 r.drain(CRASH_DRAIN_MS)
             },
         )
+        return Started.MainProcess(r)
     }
 
     /**
@@ -154,8 +149,8 @@ public object Vigil {
         exitRecords: Boolean,
         am: ActivityManager,
         release: PlantedRelease,
-    ) {
-        otherInstallId =
+    ): Started {
+        val installId =
             try {
                 otherProcessInstallId(dir)
                     ?: UUID.randomUUID().toString().also {
@@ -172,7 +167,6 @@ public object Vigil {
                     )
                 }
             }
-        otherProcess = process
         if (exitRecords) plantRelease(am, release)
         Thread.setDefaultUncaughtExceptionHandler(
             otherProcessHandler(
@@ -183,6 +177,7 @@ public object Vigil {
                 Thread.getDefaultUncaughtExceptionHandler(),
             ),
         )
+        return Started.OtherProcess(process, installId)
     }
 
     /**
@@ -235,7 +230,7 @@ public object Vigil {
         message: String?,
         attributes: Map<String, String?>? = emptyMap(),
     ) {
-        val r = recording("a line logged") ?: return
+        val r = slot.recording("a line logged") ?: return
         r.log(severity, message, null, siteOf(severity, r.threshold), attributes)
     }
 
@@ -257,30 +252,8 @@ public object Vigil {
         name: String?,
         attributes: Map<String, String?>? = emptyMap(),
     ): Operation {
-        val r = recording("an operation begun") ?: return Operation.unrecorded()
+        val r = slot.recording("an operation begun") ?: return Operation.unrecorded()
         return r.begin(name, attributes)
-    }
-
-    /** The recorder, or null after saying once on System.err that [what] was dropped. */
-    private fun recording(what: String): Recorder? {
-        val r = recorder
-        val other = otherProcess
-        if (other != null) {
-            if (!droppedBeforeStart.getAndSet(true)) {
-                System.err.println(
-                    "vigil dropped $what in process $other: lines and operations are recorded " +
-                        "in the main process alone",
-                )
-            }
-            return null
-        }
-        if (r == null) {
-            if (!droppedBeforeStart.getAndSet(true)) {
-                System.err.println("vigil dropped $what before Vigil.start")
-            }
-            return null
-        }
-        return r
     }
 
     /**
@@ -335,9 +308,6 @@ public object Vigil {
     /** Where a line at or above [threshold] was logged, read from here; none under it. */
     internal fun siteOf(severity: Severity, threshold: LogSeverity): JVMSite? =
         if (severity.wire.rank() >= threshold.rank()) callerSite(Throwable().stackTrace) else null
-
-    /** Whether a call before [start] was said to be dropped: a test sets it back. */
-    internal val droppedBeforeStart = AtomicBoolean(false)
 
     /**
      * Where the app logged an error: [stack], taken in [log], past this SDK's frames, innermost
@@ -539,6 +509,56 @@ public object Vigil {
         } catch (expected: IllegalArgumentException) {
             false
         }
+}
+
+/** What [Vigil.start] began in this process. */
+internal sealed interface Started {
+    val installId: String
+
+    class MainProcess(val recorder: Recorder) : Started {
+        override val installId: String
+            get() = recorder.installId
+    }
+
+    /** Another process of the app's than its main one: it records no lines. */
+    class OtherProcess(val process: String, override val installId: String) : Started
+}
+
+/**
+ * What [Vigil.start] began, once, and what a call of the app's finds of it. Any thread reads it and
+ * none waits: what began is one value, set once, and whether a dropped call was said an atomic.
+ */
+internal class StartSlot {
+    @Volatile private var started: Started? = null
+
+    private val dropSaid = AtomicBoolean(false)
+
+    val installId: String
+        get() = checkNotNull(started) { "Vigil.installId before Vigil.start" }.installId
+
+    /**
+     * Keeps what [make] begins, run only where nothing began: a second start throws before it opens
+     * the queue, on which a second recorder would seal the first's lines and count a second
+     * session.
+     */
+    fun begin(make: () -> Started) {
+        check(started == null) { "Vigil.start was called twice" }
+        started = make()
+    }
+
+    /** The recorder, or null after saying once on System.err that [what] was dropped. */
+    fun recording(what: String): Recorder? {
+        val why =
+            when (val found = started) {
+                is Started.MainProcess -> return found.recorder
+                is Started.OtherProcess ->
+                    "in process ${found.process}: lines and operations are recorded in the main " +
+                        "process alone"
+                null -> "before Vigil.start"
+            }
+        if (!dropSaid.getAndSet(true)) System.err.println("vigil dropped $what $why")
+        return null
+    }
 }
 
 /**
