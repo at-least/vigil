@@ -30,7 +30,9 @@ private let heedsNoSignal = """
 
       let journal = Journal(path: folder.appending(path: "journal").path)
       Thread.detachNewThread {
-        while !journal.text.hasSuffix("\n") { usleep(10_000) }
+        while FileManager.default.contents(atPath: journal.path)?.last != UInt8(ascii: "\n") {
+          usleep(10_000)
+        }
         kill(getpid(), SIGTERM)
       }
       let refused = #expect(throws: Refused.self) {
@@ -72,6 +74,7 @@ private let hangsLater = """
       unsafe setenv("PATH", "\(folder.path):\(path)", 1)
       let box = try Box(container: "/nonexistent/vigil", packages: [], secondsToAnswer: 1)
       let errors = folder.appending(path: "stderr").path
+      try Data().write(to: URL(fileURLWithPath: errors))
       let refused = #expect(throws: Refused.self) { try box.askTheServerToEnd(errors: errors) }
       print("refused: \(refused?.description ?? "")")
       box.killTheServer()
@@ -131,6 +134,34 @@ private func refusalOfTheStop(ofA script: String, pid: String = "$$", hasEnded: 
       The end of the server's errors:
       the last words
       """)
+}
+
+/// That the server wrote no errors is said of a file that was read: one that is not there is named, with why.
+@Test func errorsThatCannotBeReadAreNotSaidToBeNone() throws {
+  try withFolder { folder in
+    let missing = folder.appending(path: "stderr").path
+    let refused = #expect(throws: Refused.self) {
+      // no pid is there to send a signal to
+      try Box(here: "/nonexistent/vigil", data: folder.path).askTheServerToEnd(errors: missing)
+    }
+    let said = try #require(refused).description
+    #expect(said.contains("\nThe server's errors cannot be read from \(missing): "), "\(said)")
+    #expect(said.contains("No such file or directory"), "\(said)")
+    #expect(!said.contains("The server wrote no errors"), "\(said)")
+  }
+}
+
+/// The last look at it would find no error line, and the wait for a line would tell of a server that says nothing.
+@Test func aJournalThatCannotBeReadIsRefused() throws {
+  try withFolder { folder in
+    let journal = Journal(path: folder.appending(path: "journal").path)
+    for read in [{ _ = try journal.read() }, { _ = try journal.line(upTo: 20) { _ in true } }] {
+      let said = try #require(#expect(throws: Refused.self) { try read() }).description
+      #expect(
+        said.hasPrefix("the server's journal cannot be read from \(journal.path), "), "\(said)")
+      #expect(said.contains("No such file or directory"), "\(said)")
+    }
+  }
 }
 
 /// The command that sends SIGTERM ends otherwise than with 0, as in a container whose server is gone: no end of the

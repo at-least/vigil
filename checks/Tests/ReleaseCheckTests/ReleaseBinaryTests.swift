@@ -1,3 +1,4 @@
+import Foundation
 import ProcessRunner
 import ReleaseCheck
 import Testing
@@ -16,20 +17,66 @@ import Testing
 @Test func aLibraryThisMachineLacksIsRefused() throws {
   let text =
     "\tlinux-vdso.so.1 (0x1)\n\tlibz.so.1 => /lib/x86_64-linux-gnu/libz.so.1 (0x2)\n\t/lib64/ld.so (0x3)"
-  #expect(try libraries(inLdd: text) == ["/lib/x86_64-linux-gnu/libz.so.1"])
+  // the loader, and a library linked by its path, are named by that alone
+  #expect(
+    try libraries(inLdd: text + "\n\t/opt/lib/libf.so (0x4)")
+      == ["/lib/x86_64-linux-gnu/libz.so.1", "/lib64/ld.so", "/opt/lib/libf.so"])
   #expect(throws: Refused.self) { try libraries(inLdd: "\tlibcurl.so.4 => not found") }
 }
 
-@Test func aJournalsErrorLineIsRefused() throws {
-  try refuseErrors(
-    inJournal: #"{"level":"warning","msg":"x"}"# + "\n" + #"{"level":"info","msg":"sweep"}"# + "\n")
-  #expect(throws: Refused.self) {
-    try refuseErrors(inJournal: #"{"level":"error","msg":"worker: failed"}"# + "\n")
+/// A binary linked statically, and an `ldd` that says what it found in other words: neither says that every library is
+/// a package's.
+@Test func anLddThatNamesNoLibraryIsRefused() {
+  for text in ["\tstatically linked", "\tlibz.so.1 at /lib/x86_64-linux-gnu/libz.so.1", ""] {
+    let refused = #expect(throws: Refused.self) { try libraries(inLdd: text) }
+    #expect(refused?.description.hasPrefix("ldd names no library of the binary") == true)
+    #expect(refused?.description.hasSuffix("It said:\n\(text)") == true)
   }
-  #expect(throws: Refused.self) { try refuseErrors(inJournal: "Fatal error: x\n") }
+}
+
+private let sweep = #"{"level":"info","msg":"sweep"}"# + "\n"
+
+/// What the journal `text`, with `byte` in the place of each `?`, is refused with, or that it is not.
+private func refusal(ofJournal text: String, byte: UInt8 = UInt8(ascii: "?")) -> String {
+  let journal = Data(text.utf8.map { $0 == UInt8(ascii: "?") ? byte : $0 })
+  do {
+    try refuseErrors(inJournal: journal)
+    return "not refused"
+  } catch {
+    return "\(error)"
+  }
+}
+
+@Test func aJournalsErrorLineIsRefused() throws {
+  try refuseErrors(inJournal: Data((#"{"level":"warning","msg":"x"}"# + "\n" + sweep).utf8))
+  #expect(
+    refusal(ofJournal: #"{"level":"error","msg":"worker: failed"}"# + "\n")
+      .hasPrefix("the journal has an error line, [\"worker: failed\"]"))
+  #expect(
+    refusal(ofJournal: "Fatal error: x\n")
+      == "the journal holds a line that is no JSON line of the server's: Fatal error: x")
+}
+
+/// The refusal names that line alone, also where the byte stands in a field that no check reads.
+@Test func aJournalsLineWithAByteThatIsNoUTF8IsRefused() {
+  #expect(
+    refusal(ofJournal: sweep + #"{"level":"info","msg":"x","file":"?"}"# + "\n" + sweep, byte: 0xFF)
+      == "the journal holds a line with a byte that is no UTF-8, so it is no JSON line of the server's, which "
+      + "writes UTF-8 alone: look for what else writes to its standard output: "
+      + "{\"level\":\"info\",\"msg\":\"x\",\"file\":\"\u{FFFD}\"}")
+}
+
+/// Of a server that has ended nothing more comes: what holds no whole line, or a part of one, is not all read.
+@Test func anEndedServersJournalThatIsNotAllLinesIsRefused() {
+  for text in ["", sweep + #"{"level":"error","msg":"worker: fai"#] {
+    #expect(
+      refusal(ofJournal: text).hasPrefix(
+        "the journal of the server, which has ended, is empty or ends inside a line"))
+  }
 }
 
 @Test func aHalfWrittenLastLineIsNotReadYet() throws {
-  let text = #"{"level":"info","msg":"serve: listening","port":80}"# + "\n" + #"{"level":"in"#
-  #expect(try journalLines(text).map(\.port) == [80])
+  let text = #"{"level":"info","msg":"serve: listening","port":80}"# + "\n" + #"{"level":"é"#
+  // its last character half written too
+  #expect(try journalLines(Data(text.utf8.dropLast())).map(\.port) == [80])
 }

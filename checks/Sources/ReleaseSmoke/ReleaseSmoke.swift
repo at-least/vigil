@@ -217,14 +217,24 @@ struct Box {
 struct Journal {
   let path: String
 
-  var text: String { (try? String(contentsOfFile: path, encoding: .utf8)) ?? "" }
+  /// What the server wrote so far. A file that cannot be read is refused, as nothing is then known of what the server
+  /// logged: one that is not there too, as it is made before the server begins.
+  func read() throws -> Data {
+    do {
+      return try Data(contentsOf: URL(fileURLWithPath: path))
+    } catch {
+      throw Refused(
+        "the server's journal cannot be read from \(path), so it is not known what the server logged: \(error): look for "
+          + "what else on this machine clears its temporary folder, and run ReleaseSmoke again")
+    }
+  }
 
   /// The first line `isWanted` takes, waited for up to `seconds`, or nil. A container's output comes through docker,
   /// some time after the server wrote it.
   func line(upTo seconds: Double, where isWanted: (JournalLine) -> Bool) throws -> JournalLine? {
     let limit = ContinuousClock.now + .seconds(seconds)
     while true {
-      if let line = try journalLines(text).first(where: isWanted) { return line }
+      if let line = try journalLines(read()).first(where: isWanted) { return line }
       if ContinuousClock.now > limit { return nil }
       try refuseIfInterrupted()
       usleep(100_000)
@@ -256,7 +266,7 @@ func smoke(_ box: Box, version: String, journal: Journal, errors: String) throws
     throw error
   }
   try stop(server, in: box, errors: errors)
-  try refuseErrors(inJournal: journal.text)
+  try refuseErrors(inJournal: journal.read())
 }
 
 /// Asks the server to end by SIGTERM, and refuses one that does not end with 0 by it within 10 s. Where this refuses
@@ -282,14 +292,21 @@ func stop(_ server: consuming Running, in box: Box, errors: String) throws {
 
 /// The end of what the server wrote to its standard error, the file at `path`, as a refusal gives it.
 private func theErrors(at path: String) -> String {
-  let end = tail(path)
-  return end.isEmpty ? "The server wrote no errors" : "The end of the server's errors:\n\(end)"
+  theEnd(ofThe: "errors", at: path)
 }
 
-/// The last lines of the file at `path`.
-private func tail(_ path: String) -> String {
-  ((try? String(contentsOfFile: path, encoding: .utf8)) ?? "")
-    .split(separator: "\n").suffix(5).joined(separator: "\n")
+/// The last lines of `what` the server wrote, the file at `path`, as a refusal gives them: that it wrote none is said of
+/// a file that was read and is empty alone. A byte that is no UTF-8 is shown as U+FFFD, and hides no other line.
+private func theEnd(ofThe what: String, at path: String) -> String {
+  let written: Data
+  do {
+    written = try Data(contentsOf: URL(fileURLWithPath: path))
+  } catch {
+    return "The server's \(what) cannot be read from \(path): \(error)"
+  }
+  if written.isEmpty { return "The server wrote no \(what)" }
+  let lines = String(decoding: written, as: UTF8.self).split(separator: "\n").suffix(5)
+  return "The end of the server's \(what):\n\(lines.joined(separator: "\n"))"
 }
 
 private func askEverything(
@@ -298,7 +315,9 @@ private func askEverything(
   guard let listening = try journal.line(upTo: 20, where: { $0.msg == "serve: listening" }),
     let port = listening.port
   else {
-    throw Refused("serve did not listen within 20 s: \(tail(errors))\n\(tail(journal.path))")
+    throw Refused(
+      "serve did not listen within 20 s\n\(theErrors(at: errors))\n\(theEnd(ofThe: "journal", at: journal.path))"
+    )
   }
   guard listening.version == version else {
     throw Refused("serve: listening says version \(listening.version ?? "none"), not \(version)")
