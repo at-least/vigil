@@ -59,7 +59,9 @@ final class LogQueue {
   /// The lines and operations `seal` would take.
   private(set) var pendingRecords = 0
   private var pendingBytes = 0
-  private var sealedCount = 0
+  /// The number of the next batch, which its name begins with: past every one in the folder at `open`, and one more at
+  /// each.
+  private var nextNumber: Int64 = 0
 
   /// The queue in `dir`, which seals and refuses a batch by `limits.batch`, and which `trim`, the recorder's at every
   /// tick, holds to `limits.queue`: what is sealed between two ticks may pass that until the second.
@@ -80,6 +82,8 @@ final class LogQueue {
   /// operations it never ended recorded.
   func open(launch: API.Launch) throws -> (unreadable: Int, tooLarge: Int) {
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let queued = try (batches() + heldFiles()).compactMap(Self.number)
+    nextNumber = (queued.max() ?? 0) + 1
     for held in try heldFiles() {
       try release(held, count: 1)
     }
@@ -400,8 +404,8 @@ final class LogQueue {
 
   /// Writes a `.batch` file under a new id, unless it would pass a batch's limit: its records are `logs` as lines, then a
   /// sampled launch's `operations`, then `reports`, its records of a report's kind (a problem operation among them).
-  /// Its name holds the time it was sealed and its count in this launch (two sealed within one millisecond), so
-  /// `batches()` is oldest first, then the lines (an operation counted with them), payloads and starts it holds, which
+  /// Its name holds its number, which only grows, so `batches()` is oldest first, whatever the device's clock was set to
+  /// meanwhile, then the lines (an operation counted with them), payloads and starts it holds, which
   /// `trim` orders and counts by, and its id. A `held` batch is named so no send reads it until `release`. Answers the
   /// file written, or nil.
   ///
@@ -430,13 +434,13 @@ final class LogQueue {
     // left for it here, so the release never carries it past the limit
     let countRoom = held ? String(Int.max).count - 1 : 0
     guard body.count + countRoom <= limits.batch else { return nil }
-    sealedCount += 1
     let kinds = Dropped(
       lines: logs.count + operations.count, payloads: reports.count, starts: start ? 1 : 0)
     let name =
-      "\(zeroPadded(Int64(Date().timeIntervalSince1970 * 1000), to: 13))-\(zeroPadded(sealedCount, to: 4))-"
+      "\(zeroPadded(nextNumber, to: Self.numberDigits))-"
       + "\(kinds.lines)-\(kinds.payloads)-\(kinds.starts)-\(id.uuidString.lowercased()).batch"
       + (held ? ".held" : "")
+    nextNumber += 1
     let file = dir.appendingPathComponent(name)
     try body.write(to: file, options: .atomic)
     return file
@@ -445,10 +449,20 @@ final class LogQueue {
   /// What a batch's name says it holds; a name this queue did not write (an older SDK's) holds nothing it can count.
   private static func kinds(of batch: URL) -> Dropped {
     let parts = batch.deletingPathExtension().lastPathComponent.split(separator: "-")
-    guard parts.count == 10, let lines = Int(parts[2]), let payloads = Int(parts[3]),
-      let starts = Int(parts[4])
+    // the number, the three kinds' counts and the UUID's five parts
+    guard parts.count == 9, let lines = Int(parts[1]), let payloads = Int(parts[2]),
+      let starts = Int(parts[3])
     else { return Dropped() }
     return Dropped(lines: lines, payloads: payloads, starts: starts)
+  }
+
+  /// The digits of a batch's number in its name.
+  private static let numberDigits = 13
+
+  /// The number that a batch's name begins with, or nil for a name with none of `numberDigits`.
+  private static func number(of batch: URL) -> Int64? {
+    let digits = batch.lastPathComponent.prefix { $0 != "-" }
+    return digits.count == numberDigits ? Int64(digits) : nil
   }
 
   /// The lines in `file`, one JSON line each, and how many could not be read. A file that is absent holds none:

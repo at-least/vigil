@@ -764,7 +764,7 @@ extension String {
 @Test(.ownFolder) func aSealedFileThatHoldsNoBatchIsDeletedUnsentAndSaysSo() async throws {
   let dir = try temporaryDirectory()
   try Data(#"{"batchID":"0b6f3a5e-6c1d-4e5f-9a7b-2c3d4e5f6a7b"}"#.utf8).write(
-    to: dir.appending(path: "0000000000001-0001-1-0-0-0b6f3a5e-6c1d-4e5f-9a7b-2c3d4e5f6a7b.batch"))
+    to: dir.appending(path: "0000000000001-1-0-0-0b6f3a5e-6c1d-4e5f-9a7b-2c3d4e5f6a7b.batch"))
   let recording = Recording()
   let recorder = try recording.recorder(dir: dir)
   recorder.start()

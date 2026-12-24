@@ -96,7 +96,7 @@ class LaunchTest {
      */
     @Test
     fun anAppsQueueKeepsFourBatchesAtTheirLimit() {
-        val names = (1..5).map { "176540000000$it-0001-1-0-0-${UUID.randomUUID()}.batch" }
+        val names = (1..5).map { "176540000000$it-1-0-0-${UUID.randomUUID()}.batch" }
         for (name in names) {
             // a hole of the size, as a trim reads names and sizes alone
             RandomAccessFile(File(dir, name), "rw").use { it.setLength(BATCH_LIMIT_BYTES) }

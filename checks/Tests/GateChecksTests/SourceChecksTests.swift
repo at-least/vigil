@@ -497,6 +497,36 @@ func aJSONDecoderOfNoFunctionIsToBeMovedIntoOne(_ member: String) throws {
   #expect(await places(in: "server/Sources/Reports/Text.swift") == [])
 }
 
+@Test func aWallClockThatStartDidNotHandOverIsRefusedInTheAppsSDKs() async {
+  func lines(_ path: String, _ text: String) async -> [String] {
+    await check([RepositoryFile(path: path, text: text)])
+      .filter { $0.message.contains("reads the wall clock") }.map(\.place)
+  }
+  let swift = """
+    static func start() { open(now: { Date() }) }
+    func name() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
+    let at = Date(timeIntervalSince1970: 5)
+    let late = Date.now
+    """
+  let kotlin = """
+    open(System::currentTimeMillis)
+    // System.currentTimeMillis() in a comment reads none
+    val name = System.currentTimeMillis()
+    """
+  let swiftSDK = "sdk/swift/Sources/VigilSDK/"
+  let kotlinSDK = "sdk/android/src/main/java/vigil/sdk/"
+  #expect(
+    await lines(swiftSDK + "Vigil.swift", swift)
+      == ["\(swiftSDK)Vigil.swift:2", "\(swiftSDK)Vigil.swift:4"])
+  #expect(
+    await lines(swiftSDK + "LogQueue.swift", swift)
+      == [1, 2, 4].map { "\(swiftSDK)LogQueue.swift:\($0)" })
+  #expect(await lines(kotlinSDK + "Vigil.kt", kotlin) == ["\(kotlinSDK)Vigil.kt:3"])
+  #expect(
+    await lines(kotlinSDK + "LogQueue.kt", kotlin)
+      == ["\(kotlinSDK)LogQueue.kt:1", "\(kotlinSDK)LogQueue.kt:3"])
+}
+
 /// The check is one of those the gate runs over the repository's files.
 @Test func theGateReadsTheAppsSDKForBlockingWaits() async {
   let path = "sdk/swift/Sources/VigilSDK/Recorder.swift"

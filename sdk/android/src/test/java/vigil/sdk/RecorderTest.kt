@@ -491,7 +491,7 @@ class RecorderTest {
                 """"message":""""",
                 """"message":"""" + "$letter".repeat(bytes - body.length) + "\"",
             )
-        File(dir, "%013d-0001-%d-0-0-%s.batch".format(Locale.ROOT, atMs, lines, UUID.randomUUID()))
+        File(dir, "%013d-%d-0-0-%s.batch".format(Locale.ROOT, atMs, lines, UUID.randomUUID()))
             .writeText(padded)
     }
 
@@ -573,7 +573,7 @@ class RecorderTest {
      */
     @Test
     fun aBatchFileThatCannotBeReadIsDeletedAndSaysSo() {
-        File(dir, "%013d-0001-1-0-0-%s.batch".format(Locale.ROOT, 1, UUID.randomUUID()))
+        File(dir, "%013d-1-0-0-%s.batch".format(Locale.ROOT, 1, UUID.randomUUID()))
             .writeText("""{"batchID":"$INSTALL"}""")
         recorder.start()
         recorder.tickNow()
@@ -601,7 +601,7 @@ class RecorderTest {
         File(dir, "ring.lines").writeText("""{"at":1,"severity":"info"}""" + "\n{}\n")
         File(dir, "operations.running").writeText("""{"name":"pay","startMs":"12""" + "\n")
         val nested = "[".repeat(65) + "]".repeat(65)
-        File(dir, "%013d-0001-1-0-0-x.batch".format(Locale.ROOT, 1)).writeText("""{"x":$nested}""")
+        File(dir, "%013d-1-0-0-x.batch".format(Locale.ROOT, 1)).writeText("""{"x":$nested}""")
         recorder.start()
         recorder.settle()
         info("op=nav to=login")
@@ -615,7 +615,7 @@ class RecorderTest {
                 ring,
                 "vigil could not read 1 of the 1 lines of operations.running, the first: not JSON: " +
                     "it ends too early",
-                "vigil could not read the batch 0000000000001-0001-1-0-0-x.batch: nested deeper " +
+                "vigil could not read the batch 0000000000001-1-0-0-x.batch: nested deeper " +
                     "than 64",
                 // as the launch's line is sealed into it, which writes it anew
                 ring,

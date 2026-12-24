@@ -97,7 +97,11 @@ internal class LogQueue(private val dir: File, private val limits: Limits) {
     var pendingBytes = 0L
         private set
 
-    private var sealedCount = 0
+    /**
+     * The number of the next batch, which its name begins with: past every one in the folder at
+     * [open], and one more at each.
+     */
+    private var nextNumber = 0L
 
     /** The batches past a batch's limit, never sealed, since [takeTooLarge] last answered. */
     private var tooLarge = 0
@@ -117,6 +121,7 @@ internal class LogQueue(private val dir: File, private val limits: Limits) {
     fun open(launch: Launch, nowMs: Long, pid: Long): SealResult {
         makeFolder(dir)
         deleteCutWrites(nowMs)
+        nextNumber = 1 + (filesIn(dir).mapNotNull(::numberOf).maxOrNull() ?: 0)
         // a killed launch's held problems go as they were written, with the count they had then
         for (held in filesIn(dir).filter { it.name.endsWith(HELD) }) {
             release(held, count = 1)
@@ -418,12 +423,12 @@ internal class LogQueue(private val dir: File, private val limits: Limits) {
 
     /**
      * Writes a batch of [logs], a sampled launch's [operations], [reports] (records of a report's
-     * kind, a problem operation among them) and the launch's start under this launch, named for the
-     * time it was sealed, its count in this launch, the lines (its operations counted with them),
-     * reports and starts it holds, which [trim] orders and counts by, and its id; a batch past its
-     * limit is never written, as vigil would never take it, and is counted for [takeTooLarge] where
-     * [countTooLarge] says so. A [held] batch is named so no send reads it until [release]. Returns
-     * the file written, or null.
+     * kind, a problem operation among them) and the launch's start under this launch, named for its
+     * number, which only grows, so [batches] is oldest first, whatever the device's clock was set
+     * to meanwhile, the lines (its operations counted with them), reports and starts it holds,
+     * which [trim] orders and counts by, and its id; a batch past its limit is never written, as
+     * vigil would never take it, and is counted for [takeTooLarge] where [countTooLarge] says so. A
+     * [held] batch is named so no send reads it until [release]. Returns the file written, or null.
      *
      * What vigil refuses of a launch's sampling is refused here first, as a 400 deletes the batch
      * and a problem with it: a sampled launch sends no line as context, and one outside the sample
@@ -467,8 +472,6 @@ internal class LogQueue(private val dir: File, private val limits: Limits) {
             if (countTooLarge) tooLarge++
             return null
         }
-        // the count orders two batches sealed within one millisecond
-        sealedCount++
         // an operation is counted with the lines: what a trim drops of it is said as lines
         val kinds =
             Dropped(
@@ -479,11 +482,10 @@ internal class LogQueue(private val dir: File, private val limits: Limits) {
         val file =
             File(
                 dir,
-                "%013d-%04d-%d-%d-%d-%s.batch"
+                "%0${NUMBER_DIGITS}d-%d-%d-%d-%s.batch"
                     .format(
                         Locale.ROOT,
-                        System.currentTimeMillis(),
-                        sealedCount,
+                        nextNumber++,
                         kinds.lines,
                         kinds.payloads,
                         kinds.starts,
@@ -570,7 +572,7 @@ internal class LogQueue(private val dir: File, private val limits: Limits) {
             .toSet()
     }
 
-    /** Oldest first: a name starts with the time it was sealed, then its count in this launch. */
+    /** Oldest first, by the number that a name begins with. */
     fun batches(): List<File> = batchFiles().sortedBy { it.name }
 
     private fun batchFiles(): List<File> = filesIn(dir).filter { it.name.endsWith(".batch") }
@@ -633,15 +635,27 @@ internal class LogQueue(private val dir: File, private val limits: Limits) {
         val parts = batch.name.removeSuffix(".batch").split("-")
         if (parts.size != NAME_PARTS) return Dropped()
         return Dropped(
-            lines = parts[2].toIntOrNull() ?: 0,
-            payloads = parts[3].toIntOrNull() ?: 0,
-            starts = parts[4].toIntOrNull() ?: 0,
+            lines = parts[1].toIntOrNull() ?: 0,
+            payloads = parts[2].toIntOrNull() ?: 0,
+            starts = parts[3].toIntOrNull() ?: 0,
         )
     }
 
+    /**
+     * The number that the name of [file], a batch or a held one, begins with, or null for a name
+     * with none of [NUMBER_DIGITS].
+     */
+    private fun numberOf(file: File): Long? {
+        if (!file.name.removeSuffix(HELD).endsWith(".batch")) return null
+        return file.name.substringBefore("-").takeIf { it.length == NUMBER_DIGITS }?.toLongOrNull()
+    }
+
     private companion object {
-        /** The time, the count, the three kinds' counts and the UUID's five parts. */
-        const val NAME_PARTS = 10
+        /** The number, the three kinds' counts and the UUID's five parts. */
+        const val NAME_PARTS = 9
+
+        /** The digits of a batch's number in its name. */
+        const val NUMBER_DIGITS = 13
         const val CUT_WRITE_AGE_MS = 60_000L
 
         /** The lines a problem outside the sample is sent with: a guess, measured on no app. */

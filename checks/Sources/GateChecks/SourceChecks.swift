@@ -188,6 +188,71 @@ func cutsByCharacters(_ files: [RepositoryFile]) -> [Finding] {
   }
 }
 
+/// A read of the wall clock in the apps' SDKs but where their `start` hands it on: `Date()` and `Date.now` in Vigil.swift's
+/// `start`, `System::currentTimeMillis` in Vigil.kt. A class that reads one for itself has a time that no test can set, as
+/// a device's owner does.
+func wallClocksInTheSDKs(_ files: [RepositoryFile]) -> [Finding] {
+  let fix =
+    "reads the wall clock where no test can set it: take `now` as Recorder does, which start hands over; for a duration "
+    + "or a wait take elapsedMs, as a device's date may be set back meanwhile"
+  let swift = files.filter { $0.path.hasPrefix(swiftSDKFolder) && $0.fileExtension == ".swift" }
+    .flatMap { file in
+      let tree = Parser.parse(source: file.text)
+      let reads = WallClockReads(mayStandInStart: file.name == "Vigil.swift", tree: tree)
+      reads.walk(tree)
+      return reads.lines.map { finding(file.path, $0, fix) }
+    }
+  let read = #/\bcurrentTimeMillis\b|\bClock\.System\b|\bInstant\.now\b|\bDate\(\)/#
+    .wordBoundaryKind(.simple)
+  let kotlin = files.filter {
+    $0.path.hasPrefix(kotlinSDKFolder) && $0.fileExtension == ".kt"
+      && !$0.path.hasSuffix(".generated.kt")
+  }.flatMap { file in
+    numberedLines(kotlinCodeOf(file.text)).filter { line in
+      let isHandedOver =
+        file.name == "Vigil.kt" && line.text.contains("System::currentTimeMillis")
+      return line.text.contains(read) && !isHandedOver
+    }.map { finding(file.path, $0.number, fix) }
+  }
+  return swift + kotlin
+}
+
+private final class WallClockReads: SyntaxVisitor {
+  let mayStandInStart: Bool
+  let converter: SourceLocationConverter
+  var lines: [Int] = []
+
+  init(mayStandInStart: Bool, tree: SourceFileSyntax) {
+    self.mayStandInStart = mayStandInStart
+    converter = SourceLocationConverter(fileName: "", tree: tree)
+    super.init(viewMode: .all)
+  }
+
+  override func visit(_ node: FunctionCallExprSyntax) -> SyntaxVisitorContinueKind {
+    let called = node.calledExpression.trimmedDescription
+    if ["Date", "Date.init"].contains(called), node.arguments.isEmpty || isSinceNow(node) {
+      refuse(node)
+    } else if called == "CFAbsoluteTimeGetCurrent" {
+      refuse(node)
+    }
+    return .visitChildren
+  }
+
+  override func visit(_ node: MemberAccessExprSyntax) -> SyntaxVisitorContinueKind {
+    if node.trimmedDescription == "Date.now" { refuse(node) }
+    return .visitChildren
+  }
+
+  private func isSinceNow(_ node: FunctionCallExprSyntax) -> Bool {
+    node.arguments.first?.label?.text == "timeIntervalSinceNow"
+  }
+
+  private func refuse(_ node: some SyntaxProtocol) {
+    if mayStandInStart, functionAround(node) == "start" { return }
+    lines.append(node.startLocation(converter: converter).line)
+  }
+}
+
 private final class CharacterCuts: SyntaxVisitor {
   let path: String
   let converter: SourceLocationConverter

@@ -187,7 +187,7 @@ class LogQueueTest {
         }
     }
 
-    /** Batches sealed within one millisecond still come back in the order they were sealed. */
+    /** Batches come back in the order they were sealed, however fast. */
     @Test
     fun batchesComeBackInTheOrderTheyWereSealed() {
         val q = LogQueue(dir, noLimits)
@@ -203,6 +203,27 @@ class LogQueueTest {
         )
     }
 
+    /**
+     * The device's clock was years ahead as a batch was named by it, and is set right: what is
+     * sealed after it still goes after it, and a trim keeps the newer.
+     */
+    @Test
+    fun whatIsSealedLaterIsLaterWhateverAClockSaid() {
+        val outside = launch("219").copy(sampled = false)
+        val ahead = LogQueue(dir, noLimits)
+        ahead.open(launch("219"), nowMs = 10, pid = 1)
+        val named = ahead.batches().single()
+        renameOrThrow(named, File(dir, "9000000000000" + named.name.drop(13)))
+        val next = LogQueue(dir, noLimits)
+        next.open(outside, nowMs = 20, pid = 1)
+        next.release(checkNotNull(next.hold(BatchRecord.loggedError(loggedAt(5)))), count = 1)
+        assertEquals(listOf(true, false), next.batches().map { next.readBack(it).launchStart })
+        val newest = next.batches().last()
+        val keepingOne = LogQueue(dir, noLimits.copy(queue = newest.length()))
+        assertEquals(LogQueue.Dropped(starts = 1), keepingOne.trim(beingSent = null))
+        assertEquals(listOf(newest.name), keepingOne.batches().map { it.name })
+    }
+
     @Test
     fun trimDeletesTheOldestBatchesPastTheQueuesLimit() {
         val q = LogQueue(dir, noLimits)
@@ -210,7 +231,6 @@ class LogQueueTest {
         q.batches().single().delete()
         q.append(line("old"))
         q.seal()
-        Thread.sleep(2)
         q.append(line("new"))
         q.seal()
         val newest = q.batches().last()
@@ -247,11 +267,9 @@ class LogQueueTest {
     fun trimDeletesLinesBeforeStartsAndCrashesAndCountsEachKind() {
         val q = LogQueue(dir, noLimits)
         q.open(launch("219"), nowMs = 10, pid = 1)
-        Thread.sleep(2)
         q.appendExits(
             historyOf(exitOf(pid = 1, atMs = 20, reason = 4, traceBase64 = "A".repeat(4000))),
         )
-        Thread.sleep(2)
         q.append(line("x".repeat(4000)))
         q.seal()
         val exitBatch = q.batches().single { q.readBack(it).exits.isNotEmpty() }
@@ -287,7 +305,7 @@ class LogQueueTest {
     @Test
     fun aLaunchDeletesTheTemporaryFilesAKillLeftAndNoFreshOne() {
         val now = System.currentTimeMillis()
-        val cut = File(dir, "0000000000001-0001-1-0-0-x.batch.tmp")
+        val cut = File(dir, "0000000000001-1-0-0-x.batch.tmp")
         cut.writeText("{")
         cut.setLastModified(now - 120_000)
         val underWay = File(dir, "crash-7.tmp")
