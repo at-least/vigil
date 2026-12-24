@@ -319,10 +319,13 @@ private let programsThatSet = [
   ProgramThatSets(program: "env") { "\($0)=… <program>" },
   ProgramThatSets(program: "docker") { "\($0)=… docker run -e \($0) …" },
   ProgramThatSets(program: "sudo") { "\($0)=… sudo --preserve-env=\($0) <program>" },
-  ProgramThatSets(program: "systemd-run") { "\($0)=… systemd-run -E \($0) <program>" },
+  // what -E sets is a property of the unit, which every user can read
+  ProgramThatSets(program: "systemd-run") {
+    "systemd-run -p EnvironmentFile=<a file that root alone reads and that sets \($0)> <program>"
+  },
   // its own environment stays on this machine
   ProgramThatSets(program: "ssh") {
-    "ssh <host> 'IFS= read -r \($0) && export \($0) && <program>' <<<\"$\($0)\""
+    "in bash: ssh <host> 'IFS= read -r \($0) && export \($0) && <program>' <<<\"$\($0)\""
   },
 ]
 

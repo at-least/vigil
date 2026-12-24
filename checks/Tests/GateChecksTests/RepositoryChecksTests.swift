@@ -167,16 +167,20 @@ func aKeysRefusalNamesItsForm(_ text: String, _ said: String) {
   #expect(isSaid == [true], "\(found)")
 }
 
-/// sudo, systemd-run and ssh hand on no variable of their caller's, so each program has a fix of its own, and none is
+/// sudo, systemd-run and ssh hand on no variable of their caller's, and `systemd-run -E` shows it to every user, so each program has a fix of its own, and none is
 /// what the check refuses.
 @Test(arguments: [
   ("env \(tokenIs)$T v", "\(tokenIs)… <program>"),
   ("docker run -e \(tokenIs)$T v", "\(tokenIs)… docker run -e VIGIL_TOKEN …"),
   ("sudo \(tokenIs)$T v", "\(tokenIs)… sudo --preserve-env=VIGIL_TOKEN <program>"),
-  ("systemd-run -E \(tokenIs)$T v", "\(tokenIs)… systemd-run -E VIGIL_TOKEN <program>"),
+  (
+    "systemd-run -E \(tokenIs)$T v",
+    "systemd-run -p EnvironmentFile=<a file that root alone reads and that sets VIGIL_TOKEN> <program>"
+  ),
   (
     "ssh box \"\(tokenIs)$T v\"",
-    "ssh <host> 'IFS= read -r VIGIL_TOKEN && export VIGIL_TOKEN && <program>' <<<\"$VIGIL_TOKEN\""
+    "in bash: ssh <host> 'IFS= read -r VIGIL_TOKEN && export VIGIL_TOKEN && <program>' "
+      + "<<<\"$VIGIL_TOKEN\""
   ),
   ("zsh -c \"\(tokenIs)$T v\"", "\(tokenIs)… zsh -c '<program>'"),
 ])
