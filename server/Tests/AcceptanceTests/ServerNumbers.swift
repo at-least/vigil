@@ -10,11 +10,11 @@ let getServerSettingsPath = API.GetServerSettings.path
 
 /// A server's process asking for its service's settings.
 func serversSettingsCall() throws -> Data {
-  try OneRPCWire.encoder.encode(
-    API.GetServerSettings.Input(
+  try OneRPCWire.json(
+    of: API.GetServerSettings.Input(
       process: API.ServerProcess(
         service: "shop-api", version: c1, environment: .production,
-        instance: UUID().uuidString.lowercased(), host: "web-1")))
+        instance: UUID().uuidString.lowercased(), host: "web-1")), nameOfTheWhole: "the call")
 }
 
 /// A batch of each number a server's SDK sends, those of a type that stands in several records in one of each.
@@ -27,12 +27,12 @@ func serverSamples() -> [NumberSample] {
       at: at(runStartMilliseconds), severity: severity, message: "no stock", attributes: [])
   }
   func batch(_ record: API.ServerRecord) throws -> Data {
-    try OneRPCWire.encoder.encode(
-      API.SendServerRecords.Input(
+    try OneRPCWire.json(
+      of: API.SendServerRecords.Input(
         batchID: UUID().uuidString.lowercased(),
         process: API.ServerProcess(
           service: "shop-api", version: c1, environment: .production, instance: instance,
-          host: "web-1"), records: [record]))
+          host: "web-1"), records: [record]), nameOfTheWhole: "the call")
   }
   func span(_ index: Int) -> API.Span {
     let hex = String(index + 1, radix: 16)

@@ -113,8 +113,8 @@ private func escaped(_ text: String) -> String {
       durationMicroseconds: 1_500, outcome: .failed, reason: run, isPastBudget: false,
       attributes: [])
     func batch(service: String) throws -> Data {
-      try VigilServerWire.OneRPCWire.encoder.encode(
-        Wire.SendServerRecords.Input(
+      try VigilServerWire.OneRPCWire.json(
+        of: Wire.SendServerRecords.Input(
           batchID: UUID().uuidString.lowercased(),
           process: Wire.ServerProcess(
             service: service, version: run, environment: .production,
@@ -132,7 +132,7 @@ private func escaped(_ text: String) -> String {
               Wire.CountedProblems(
                 of: .operation(Wire.CountedOperation(name: run, origin: run)), count: 2)),
             .own(line(.warn)),
-          ]))
+          ]), nameOfTheWhole: "the batch")
     }
     let time = try await processorTime(server) {
       for (service, status) in [("shop-api", 200), (run, 400)] {

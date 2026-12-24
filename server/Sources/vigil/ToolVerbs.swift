@@ -39,9 +39,11 @@ func runTool(_ tool: Tool, _ arguments: [String], settings: Settings) async -> I
   var body: Data?
   if tool.method == .post {
     do {
-      body = try OneRPCWire.encoder.encode(given)
+      body = try OneRPCWire.json(
+        of: given, nameOfTheWhole: "the arguments of \(tool.name.rawValue)")
     } catch {
-      fatalError("the arguments of \(tool.name.rawValue) cannot be written as JSON: \(error)")
+      // each value is a text, and `parse` refused each name that is no key
+      fatalError("not written as JSON: \(error)")
     }
   } else {
     url?.queryItems = given.all.isEmpty ? nil : given.queryItems
@@ -109,6 +111,13 @@ func parse(_ arguments: [String], for tool: Tool) -> Result<Arguments, Mistake> 
       parsed.append(.init(name: name, value: value))
     } else {
       return .failure(Mistake(words: "\(shownBack(word)) takes a value"))
+    }
+  }
+  // a verb's names are the keys of its body, and `OneRPCWire.json` writes none that this refuses; before two are compared
+  for argument in parsed {
+    let name = shownBack("--" + argument.name)
+    if let why = OneRPCWire.whyCostly(text: argument.name, nameOfTheWhole: "the name \(name)") {
+      return .failure(Mistake(words: "\(why), which no parameter's has"))
     }
   }
   // a verb's body is a JSON object, which would hold one of the two in silence

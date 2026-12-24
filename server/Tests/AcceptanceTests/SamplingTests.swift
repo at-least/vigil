@@ -10,7 +10,7 @@ func getSettings(_ server: Server, key: String, _ call: API.GetSettings.Input) a
 {
   try await server.send(
     .post, "/" + API.GetSettings.path, headers: [(name: "Authorization", value: "Bearer \(key)")],
-    body: try OneRPCWire.encoder.encode(call))
+    body: try OneRPCWire.json(of: call, nameOfTheWhole: "the call"))
 }
 
 /// A settings call of an Android install of 1.4.0.

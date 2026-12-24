@@ -162,7 +162,7 @@ section 7, hazard 16.
 
 SQLite through OneSQLite, which carries its own SQLite. A row's columns are read by name into the type the place asks
 for, an id, a time or a plain enum by its raw value (`SQLiteRow.raw`, which refuses a value the type does not hold) and
-any other value of ours by its Codable JSON (`SQLiteRow.json`; written through `OneRPCWire.encoder`, declared
+any other value of ours by its Codable JSON (`SQLiteRow.json`; written by `OneRPCWire.json`, declared
 `JSONTEXT`, so hazard 7's test tells it from text). Times are `Timestamp`, Int64 microseconds, so a nanosecond `Date`
 never meets a microsecond column. The schema is version 1, its statements in Schema.swift run in one write with
 `PRAGMA user_version = 1`, by `init` alone; every other command refuses a file of another version, 0 being a file vigil
@@ -593,9 +593,9 @@ same refusal.
   call or MCP request, whose routes take none. Each is told in words of its own; MCP answers both, and a request
   past its bound on size, as JSON-RPC's parse error (-32700).
 - **OneRPC refuses a run too**, with a 400 for a method's body that holds one in a key, or in the value of a field whose
-  values the schema lists (`environment`, a severity, an outcome), by a count of its own (`OneRPCWire.whyCostly`); it
+  values the schema lists (`environment`, a severity, an outcome), by a count of its own (`OneRPCWire.read`); it
   takes one in any other text. The cut comes before it and leaves no run it refuses, which a test holds, so no crash is
-  refused for a run. By the same function it refuses a body that would end the process that decodes it (hazard 19), before
+  refused for a run. By the same call it refuses a body that would end the process that decodes it (hazard 19), before
   it is decoded: one nested deep, and one with a long number with an exponent. No SDK sends either: a batch's types nest a
   few levels, what an app or a platform wrote stands in it as text, and an encoder writes a number in a few digits.
 - **The answer** to a stored batch, now or before, is 200 with its `batchID` and the settings. An SDK takes nothing
@@ -2029,11 +2029,12 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
 
 1. **Map order.** Rows inserted, lines printed or keys encoded in a dictionary's order differ between runs; Swift's
    `Dictionary` order is seeded per process. An accumulator that is written, printed or encoded is an
-   `OrderedDictionary` (swift-collections) or an array sorted by a named key. Every `JSONEncoder` comes from one
-   factory that sets `.sortedKeys`, VigilWire's generated `OneRPCWire.encoder`. A `Set`'s order is seeded the same way. Held
+   `OrderedDictionary` (swift-collections) or an array sorted by a named key. Every value that vigil encodes is
+   written by `OneRPCWire.json`, whose encoder, in OneRPC's generated files, sets `.sortedKeys`. A `Set`'s order is
+   seeded the same way. Held
    by the gate (a swift-syntax check refuses a `Dictionary` type or an inferred dictionary literal under Sources/, and a
    `Set` type or a `Set(…)` not sorted where it is made (`Set(x).sorted()`, `Array(Set(x)).sorted()`), except a lookup
-   marked `// lookup: <reason>` on the line before its declaration, and `JSONEncoder()` outside the generated file) and by a test
+   marked `// lookup: <reason>` on the line before its declaration, and `JSONEncoder()` outside the generated files) and by a test
    that produces each golden output (brief, answers, row ids) in two processes and compares them.
 2. **A write outside a transaction.** Only the `Store` target and its tests import OneSQLite. Its write functions take a `WriteTx`, which
    only `Store.write { tx in … }` makes (one OneSQLite write transaction); reads get a `ReadTx` from `Store.read`. Held by
@@ -2272,10 +2273,10 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     a Double, a Decimal or an Int32 there is read or refused. And it takes stack for each level that a JSON nests and a type
     follows. A report is stored before it is read, so one such would end each start that reads it again, until it is given
     up (6.2). So whatever a stranger wrote is decoded in one of two ways:
-    - A request's body only once `OneRPCWire.whyCostly(json:)` found nothing in it: OneRPC asks it of a method's own, and
-      `CallersJSON` of a tool's call and of an MCP request, once, before the first decoding. The answer is a 400 with why,
-      which an SDK drops its batch on, and MCP's is JSON-RPC's parse error.
-    - What nests deeper than that function takes, a MetricKit payload, and what is read a line at a time within a budget, a
+    - A request's body by `OneRPCWire.read`, which refuses such a number and more than 64 levels before Foundation's
+      decoder has the bytes: OneRPC reads a method's own by it, and vigil a tool's call and an MCP request. The
+      answer is a 400 with why, which an SDK drops its batch on, and MCP's is JSON-RPC's parse error.
+    - What nests deeper than that call takes, a MetricKit payload, and what is read a line at a time within a budget, a
       header of an R8 mapping, by types whose whole numbers are each a `WholeNumber` (Domain), read as a Decimal, which holds
       each number of 64 bits as it was written; a fraction that begins past its 38 digits is not seen, and the number is read
       as whole. What is no whole number, or none its field has room for, loses the least
@@ -2283,8 +2284,15 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
       message, which is no part of its fingerprint, says `signal not read` or `exceptionType not read`, as the type is a part of
       it and such a crash may stand in a group of its own; a frame's offset of the thread that crashed leaves it `raw(notAMetricKitPayload)`; a header with a
       line that is no whole number of 0 to UInt64.max names nothing, and a line past Int.max up to there is left out alone.
-    What vigil wrote itself, by its encoder and from values it had read (an exit record and a logged error as stored, a
-    column of the database), is decoded as it is: no number in it is spelled as a caller spelled it. Held by the gate: a
+    What vigil wrote itself, by `OneRPCWire.json` and from values it had read (an exit record and a logged error as stored, a
+    column of the database), is decoded as it is: no number in it is spelled as a caller spelled it. That call refuses what
+    `read` would refuse, a value of more than 64 levels and a key of more than 30 combining marks in a row, and a refusal
+    would end the process where a report's body or an answer is written, and the pass or the request where a column is. No
+    caller brings one about: the types written are vigil's own, their keys the names of fields, and each text of a caller's,
+    an attribute's key and an operation's name too, is a value, which may hold any. Two lines are written of names that are
+    not vigil's: a verb's body by the CLI, which refuses such a parameter's name first, as a mistake (exit 2), and a line of
+    Hummingbird's or NIO's log, whose metadata has their keys, and which is told as `journal: line not encoded` where JSON
+    does not hold it. Held by the gate: a
     swift-syntax check refuses the name `JSONDecoder`, as a type or in an expression, under Sources/ but in the functions
     that `decodersMayStand` (checks/Sources/GateChecks/SourceChecks.swift) names, each with how often it stands there and
     why it may, and in what reads the tests' own server; and it refuses an entry of that list which no file meets. It does

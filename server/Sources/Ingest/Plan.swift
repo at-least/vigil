@@ -553,12 +553,13 @@ private func stored(_ logged: API.LoggedError, threshold: Severity, parameter: S
     site: site)
 }
 
-/// A body the server keeps: plain values, which always encode.
+/// The JSON of a report's body that the server keeps. Its types are vigil's own, whose keys and whose depth no caller
+/// chooses, and every text of a caller's in one is a value, so there is none that `OneRPCWire.json` refuses.
 func encoded(_ value: some Encodable) -> Data {
   do {
-    return try OneRPCWire.encoder.encode(value)
+    return try OneRPCWire.json(of: value, nameOfTheWhole: "the \(type(of: value))")
   } catch {
-    fatalError("a body to keep, a \(type(of: value)), cannot be written as JSON: \(error)")
+    fatalError("a body to keep is not written as JSON: \(error)")
   }
 }
 

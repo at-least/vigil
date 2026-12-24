@@ -87,8 +87,8 @@ private func batchAtTheLimit() throws -> Data {
 func serversBatch(textOf bytes: Int, isAnError: Bool = false) throws -> Data {
   typealias Wire = VigilServerWire.API
   let site = Wire.ServerSite(fileID: "Shop/Orders.swift", function: "place(_:)", line: 41)
-  return try VigilServerWire.OneRPCWire.encoder.encode(
-    Wire.SendServerRecords.Input(
+  return try VigilServerWire.OneRPCWire.json(
+    of: Wire.SendServerRecords.Input(
       batchID: UUID().uuidString.lowercased(),
       process: Wire.ServerProcess(
         service: "shop-api", version: "1", environment: .production,
@@ -100,7 +100,7 @@ func serversBatch(textOf bytes: Int, isAnError: Bool = false) throws -> Data {
               at: at(runStartMilliseconds), severity: isAnError ? .error : .info,
               message: String(repeating: "a", count: bytes), attributes: []),
             errorSite: isAnError ? site : nil, sampledAt: 1, before: []))
-      ]))
+      ]), nameOfTheWhole: "the batch")
 }
 
 /// A body holds the room of what it brought: more of them than would fill the apps' share by the length they declare leave

@@ -211,7 +211,9 @@ private func cuttingTexts(_ value: Any) -> Any {
 
 /// A line as stdout has it: a terminal that prints the journal acts on no character of it, whichever key a caller's text is in.
 func written(_ line: some Encodable) throws -> Data {
-  try shownJSON(withinALine(OneRPCWire.encoder.encode(line))) + [UInt8(ascii: "\n")]
+  try shownJSON(withinALine(OneRPCWire.json(of: line, nameOfTheWhole: "the line"))) + [
+    UInt8(ascii: "\n")
+  ]
 }
 
 /// A line that JSON does not hold, as a number that is none: the event is lost but for its `msg`, and the error names the

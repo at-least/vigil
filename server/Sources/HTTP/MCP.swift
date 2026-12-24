@@ -2,6 +2,7 @@ import Domain
 import Foundation
 import Hummingbird
 import Tools
+import VigilWire
 
 /// MCP's protocol versions, newest first: initialize answers the client's when it is one of these.
 let mcpVersions = ["2025-11-25", "2025-06-18"]
@@ -47,26 +48,6 @@ enum RPCMethod: String, CaseIterable {
   case toolsCall = "tools/call"
 }
 
-/// Where a request's JSON did not read, in the request's own keys (`"params.arguments.project"`), and what was wrong
-/// there: never the decoder's own words, which name the server's types.
-func placeNotRead(_ error: any Error) -> String {
-  func place(_ path: [any CodingKey]) -> String {
-    let keys = path.map { key in key.intValue.map { "[\($0)]" } ?? ".\(key.stringValue)" }.joined()
-    return keys.isEmpty ? "the request" : shownArgument(String(keys.drop { $0 == "." }))
-  }
-  switch error as? DecodingError {
-  case .keyNotFound(let key, let context):
-    return "\(place(context.codingPath + [key])) is missing"
-  case .typeMismatch(_, let context), .valueNotFound(_, let context),
-    .dataCorrupted(let context):
-    return "\(place(context.codingPath)) does not read"
-  case nil:
-    return "the request does not read"
-  @unknown default:
-    return "the request does not read"
-  }
-}
-
 /// JSON-RPC's code of a body that is not JSON, or that was not read as such.
 private let parseError = -32_700
 
@@ -94,6 +75,9 @@ struct AnyKey: CodingKey {
     nil
   }
 }
+
+/// Any JSON, of which it looks at no part: what does not read as this is none, or `OneRPCWire.read` gives it no decoder.
+private struct AnyJSON: Decodable {}
 
 /// What a refusal of a body that cannot be read shows for a request.
 private let oneRequest = #"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#
@@ -141,8 +125,7 @@ extension Routes {
         of: request, upTo: agentCallLimitBytes, owner: .keyed,
         pastLimit: "an MCP request is at most \(agentCallLimitBytes) bytes"
       ) {
-        try await answerRPC(
-          try CallersJSON($0, wanted: "one JSON-RPC request, as \(oneRequest)"), token: token)
+        try await answerRPC(try decodableJSON($0, .takesNoGzip), token: token)
       }
     } catch let refusal as RPCRefusal {
       return await refuse(request, refusal, token: token)
@@ -166,34 +149,40 @@ extension Routes {
       .ok, encoded(RPCReply<Empty>(id: refusal.id, result: .failure(refusal.error))))
   }
 
-  private func answerRPC(_ body: CallersJSON, token: APIToken) async throws -> Response {
+  private func answerRPC(_ body: Data, token: APIToken) async throws -> Response {
     let shape =
       #"a request is one JSON object of "jsonrpc": "2.0", an "id" that is a number or a string, and a "method", "#
       + "one of " + RPCMethod.allCases.map(\.rawValue).joined(separator: ", ")
-    let id: RPCID?
-    do {
-      id = try body.decoded(as: RPCRequestID.self).id
-    } catch DecodingError.dataCorrupted(let context) where context.codingPath.isEmpty {
+    func read<Part: Decodable>(_ part: Part.Type) throws(OneRPCMisfit) -> Part {
+      try OneRPCWire.read(part, from: body, nameOfTheWhole: "the body")
+    }
+    do throws(OneRPCMisfit) {
+      _ = try read(AnyJSON.self)
+    } catch {
       throw RPCRefusal(
         id: nil,
         error: RPCError(
           code: parseError,
           message:
-            "parse error: the body is not JSON: send one JSON-RPC request, \(oneRequest)"
+            "parse error: \(shown(error)), so it is not read: send one JSON-RPC request, as \(oneRequest), \(howJSONIsRead)"
         ))
+    }
+    let id: RPCID?
+    do throws(OneRPCMisfit) {
+      id = try read(RPCRequestID.self).id
     } catch {
       throw RPCRefusal(
         id: nil,
-        error: RPCError(code: -32_600, message: "invalid request: \(placeNotRead(error)): \(shape)")
+        error: RPCError(code: -32_600, message: "invalid request: \(shown(error)): \(shape)")
       )
     }
     let named: String?
-    do {
-      named = try body.decoded(as: RPCRequestMethod.self).method
+    do throws(OneRPCMisfit) {
+      named = try read(RPCRequestMethod.self).method
     } catch {
       throw RPCRefusal(
         id: id,
-        error: RPCError(code: -32_600, message: "invalid request: \(placeNotRead(error)): \(shape)")
+        error: RPCError(code: -32_600, message: "invalid request: \(shown(error)): \(shape)")
       )
     }
     guard let named else {
@@ -222,15 +211,15 @@ extension Routes {
         var params: Parameters?
       }
       let asked: String?
-      do {
-        asked = try body.decoded(as: Initialize.self).params?.protocolVersion
+      do throws(OneRPCMisfit) {
+        asked = try read(Initialize.self).params?.protocolVersion
       } catch {
         throw RPCRefusal(
           id: id,
           error: RPCError(
             code: -32_602,
             message:
-              #"initialize: \#(placeNotRead(error)): params is {"protocolVersion": the version the client speaks, a "#
+              #"initialize: \#(shown(error)): params is {"protocolVersion": the version the client speaks, a "#
               + #"string as "\#(mcpVersions[0])"}"#))
       }
       return rpc(
@@ -244,15 +233,15 @@ extension Routes {
       return rpc(id, result: ToolsList(tools: tools.map(ToolsList.Entry.init)))
     case .toolsCall:
       let call: ToolsCallParameters
-      do {
-        call = try body.decoded(as: ToolsCallParameters.self)
+      do throws(OneRPCMisfit) {
+        call = try read(ToolsCallParameters.self)
       } catch {
         throw RPCRefusal(
           id: id,
           error: RPCError(
             code: -32_602,
             message:
-              #"tools/call: \#(placeNotRead(error)): params is {"name": a tool tools/list names, "arguments": an "#
+              #"tools/call: \#(shown(error)): params is {"name": a tool tools/list names, "arguments": an "#
               + "object whose each value is a string, a number, true or false}"))
       }
       guard let tool = tool(named: call.params.name) else {

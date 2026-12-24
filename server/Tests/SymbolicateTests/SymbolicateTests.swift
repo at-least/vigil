@@ -27,11 +27,12 @@ func diagnostic() throws -> SentReport {
 }
 
 func exitBody(reason: Int32, trace: [UInt8]? = nil, javaStackTrace: String? = nil) throws -> Data {
-  try OneRPCWire.encoder.encode(
-    AndroidExit(
+  try OneRPCWire.json(
+    of: AndroidExit(
       releaseVersion: nil, releaseBuild: nil, reason: reason, status: 0, importance: 100,
       pssKB: 0, rssKB: 0, atMilliseconds: 0, description: nil, processName: "app", pid: 1,
-      trace: trace.map { Data($0) }, javaStackTrace: javaStackTrace))
+      trace: trace.map { Data($0) }, javaStackTrace: javaStackTrace),
+    nameOfTheWhole: "the exit record")
 }
 
 func nativeFrames(_ resolved: Resolved) -> [NativeFrame] {

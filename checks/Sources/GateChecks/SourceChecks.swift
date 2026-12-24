@@ -97,10 +97,11 @@ public func checkDecoders(
 }
 
 private let howToDecode =
-  "Foundation's ends the process at some numbers where an Int goes and at JSON nested deep. In HTTP, decode a caller's "
-  + "JSON by CallersJSON(_:wanted:).decoded(as:) and name no JSONDecoder: that needs no entry. Elsewhere, give each whole number of a stranger's JSON the type WholeNumber of "
-  + "Domain, and let no type hold itself; JSON that vigil's own encoder wrote, or of which texts alone are read, is "
-  + "decoded as it is"
+  "Foundation's ends the process at some numbers where an Int goes and at JSON nested deep. Write try "
+  + "OneRPCWire.read(T.self, from: json, nameOfTheWhole: \"the body\") and name no JSONDecoder: that needs no entry. Of "
+  + "a stranger's JSON that nests deeper than 64, or that is read within a budget, give each whole number the type "
+  + "WholeNumber of Domain, and let no type hold itself; JSON that vigil itself wrote, or of which texts alone are read, "
+  + "is decoded as it is"
 
 /// The name of the function that holds `node`, the innermost.
 private func functionAround(_ node: some SyntaxProtocol) -> String? {
@@ -232,24 +233,21 @@ private let bodiesFile = "Bodies.swift"
 
 /// Where a source of the server names JSONDecoder, as a type or in an expression, by its target and file and the function
 /// it stands in: how many times, and why Foundation's decoder does not end the process there (server/SPEC.md section 7,
-/// hazard 19). What is a caller's goes through the first, which asks OneRPCWire.whyCostly(json:).
+/// hazard 19). What a caller sent is read by OneRPCWire.read, and is none of these.
 // lookup: a place's by its name, sorted where all are read
 public let decodersMayStand: [String: (times: Int, why: String)] = [
-  "HTTP/Callers.swift decoded": (
-    1, "CallersJSON asked whyCostly(json:) of the bytes as it was made"
-  ),
   "Reports/MetricKit.swift decoded": (
     1,
-    "each number is a WholeNumber, and a loop goes down the frames, which nest deeper than whyCostly(json:) takes"
+    "each number is a WholeNumber, and a loop goes down the frames, which nest deeper than OneRPCWire.read takes"
   ),
   "Reports/Report.swift read": (
-    2, "ingest wrote the body by OneRPCWire.encoder, from values it had read"
+    2, "ingest wrote the body by OneRPCWire.json, from values it had read"
   ),
   "Retrace/Mapping.swift r8Header": (
     1, "each number of a header is a WholeNumber, and its types nest a few levels"
   ),
   "Store/Records.swift decoded": (
-    1, "Store wrote the column by OneRPCWire.encoder, from values it had read"
+    1, "Store wrote the column by OneRPCWire.json, from values it had read"
   ),
 ]
 
@@ -745,8 +743,8 @@ private final class Checker: SyntaxVisitor {
     if isSource, type == "JSONEncoder" {
       refuse(
         node,
-        "JSONEncoder() is made only by VigilWire's generated OneRPCWire.encoder, which sorts keys and writes / "
-          + "bare: use OneRPCWire.encoder")
+        "JSONEncoder() is made only by OneRPC's generated files: write try OneRPCWire.json(of: value, nameOfTheWhole: "
+          + "\"the catalog\"), whose keys are sorted and whose / is bare")
     }
     return .visitChildren
   }

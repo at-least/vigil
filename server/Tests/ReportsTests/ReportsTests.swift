@@ -32,7 +32,7 @@ func readReport(_ kind: ReportKind, body: Data) throws(Unresolved) -> SentReport
 }
 
 func body(_ exit: AndroidExit) throws -> Data {
-  try OneRPCWire.encoder.encode(exit)
+  try OneRPCWire.json(of: exit, nameOfTheWhole: "the exit record")
 }
 
 func java(_ className: String, _ method: String, _ file: String?, _ line: Int?) -> SentFrame {

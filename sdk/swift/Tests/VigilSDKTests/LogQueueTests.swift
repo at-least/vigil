@@ -44,7 +44,9 @@ import VigilWire
   let dir = try temporaryDirectory()
   try Data(#"{"install_id":"install-1","release":"1.2+34"}"#.utf8)
     .write(to: dir.appending(path: "current.launch"))
-  let left = try ["a", "b"].map { try OneRPCWire.encoder.encode(line($0)) + Data("\n".utf8) }
+  let left = try ["a", "b"].map {
+    try OneRPCWire.json(of: line($0), nameOfTheWhole: "the item") + Data("\n".utf8)
+  }
   try Data(left.joined()).write(to: dir.appending(path: "current.items"))
   let queue = LogQueue(dir: dir)
   #expect(try queue.open(launch: launch("2.2")).unreadable == 2)
@@ -65,7 +67,8 @@ import VigilWire
 /// A launch can end after it wrote `current.launch` and before `current.items` exists.
 @Test(.ownFolder) func aLaunchThatEndedBeforeItsItemsFileExistedIsOpenedOver() throws {
   let dir = try temporaryDirectory()
-  try OneRPCWire.encoder.encode(launch("2.1")).write(to: dir.appending(path: "current.launch"))
+  try OneRPCWire.json(of: launch("2.1"), nameOfTheWhole: "the item").write(
+    to: dir.appending(path: "current.launch"))
   let queue = LogQueue(dir: dir)
   #expect(try queue.open(launch: launch("2.2")).unreadable == 0)
   _ = try queue.append(line("a"))

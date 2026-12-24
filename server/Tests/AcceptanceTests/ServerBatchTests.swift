@@ -23,9 +23,10 @@ private func send(
   try await server.send(
     .post, "/" + API.SendServerRecords.path,
     headers: [(name: "Authorization", value: "Bearer \(key)")],
-    body: try OneRPCWire.encoder.encode(
-      API.SendServerRecords.Input(
-        batchID: batchID.uuidString.lowercased(), process: process, records: records)))
+    body: try OneRPCWire.json(
+      of: API.SendServerRecords.Input(
+        batchID: batchID.uuidString.lowercased(), process: process, records: records),
+      nameOfTheWhole: "the call"))
 }
 
 private func settings(_ server: Server, key: String, process: API.ServerProcess) async throws
@@ -34,7 +35,8 @@ private func settings(_ server: Server, key: String, process: API.ServerProcess)
   try await server.send(
     .post, "/" + API.GetServerSettings.path,
     headers: [(name: "Authorization", value: "Bearer \(key)")],
-    body: try OneRPCWire.encoder.encode(API.GetServerSettings.Input(process: process)))
+    body: try OneRPCWire.json(
+      of: API.GetServerSettings.Input(process: process), nameOfTheWhole: "the call"))
 }
 
 /// A deploy step registers the release by its version alone, before the process starts: the deploy its first record makes
