@@ -289,10 +289,10 @@ again while it prints anything else.
 
 A command below that does not print what is said of it has not done it: what it says is mended, a vigil-copy-, vigil-ready- or
 vigil-backup-<time> that it began is deleted, and it is given again. A vigil-aside-<time> is never deleted for this, as it is the
-database itself: where one is there and /var/lib/vigil is not, Restore's step 3 was done. `held by /proc/<number>/fd/<n>` says
-that this process has the database open: vigil, started again, is stopped again, and a `vigil-admin` or a `sqlite3` is waited for.
-After a loss of power systemd starts vigil by itself: whatever was under way begins again with these two commands, and a
-vigil-ready-<time> made before it is deleted and made anew.
+database itself: where the one that this step began is there and /var/lib/vigil is not, Restore's step 3 was done.
+`held by /proc/<number>/fd/<n>` says that this process has the database open: vigil, started again, is stopped again, and a
+`vigil-admin` or a `sqlite3` is waited for. After a loss of power systemd starts vigil by itself: whatever was under way begins
+again with these two commands, and a vigil-ready-<time> made before it is deleted and made anew.
 
 ## Upgrade
 
@@ -301,19 +301,20 @@ vigil-ready-<time> made before it is deleted and made anew.
 
    ```
    binary=/opt/vigil/bin/vigil.new; database=/var/lib/vigil/vigil.db; made=$(mktemp -d) &&
-     sql="PRAGMA user_version; SELECT sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY name" &&
+     sql="PRAGMA user_version; SELECT replace(sql, char(10), ' ') FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY name" &&
      DATABASE_PATH="$made/vigil.db" PUBLIC_URL=http://127.0.0.1 "$binary" init > "$made/said" &&
      its=$(sqlite3 -init /dev/null "$made/vigil.db" "$sql") &&
      there=$(runuser -u vigil -- sh -c 'test -s "$1" && exec sqlite3 -init /dev/null -readonly "$@"' sh "$database" "$sql") &&
-     rm -r "$made" && if test "$its" = "$there"; then echo 'same schema'; else
-       diff <(echo "$there") <(echo "$its") || true; echo 'another schema'; fi
+     rm -r "$made" && { diff -b <(echo "$there") <(echo "$its") && echo 'same schema' ||
+       { test $? = 1 && echo 'another schema'; }; }
    ```
 
-   It prints `same schema`, or what differs, `<` the database's and `>` the binary's, and `another schema`. White space alone, or an
-   index that somebody made by hand, is no other schema, and counts as `same schema` wherever this look is asked for. It compares
-   the tables and not the JSON in them: where a commit between the two says that former JSON is not read (in the checkout,
-   `git log --grep='former JSON is not read' <commit>...<commit>`, of those that `vigil version` prints), that is another schema
-   too. After another schema this upgrade starts on a new database, as nothing upgrades one before the switch (server/SPEC.md
+   It prints `same schema`, or what differs, `<` the database's and `>` the binary's, and `another schema`. An index on a `<` line
+   alone, which the database has and the binary does not, as one that somebody made by hand, is no other schema, and counts as
+   `same schema` wherever this look is asked for. One on a `>` line is vigil's own and missing, and queries name it: that is another
+   schema. It compares the tables and not the JSON in them: where a commit between the two says that former JSON is not read (in the
+   checkout, `git log --grep='former JSON is not read' <commit>...<commit>`, of those that `vigil version` prints), that is another
+   schema too. After another schema this upgrade starts on a new database, as nothing upgrades one before the switch (server/SPEC.md
    section 10, stage 27): Restore's step 3 comes after step 3 here, `vigil-admin init` between step 4's binary and its `restart`,
    and Install's step 6 last.
 2. A stop, its two commands.
@@ -370,9 +371,9 @@ aside. On a new box, Install's steps 1 to 4 and `systemctl enable vigil` come be
 
    A vigil-aside-<time> may have more than the copy: step 4's look tells, with its name for vigil-ready-<time>, and step 7 has its
    way back. A vigil.db-wal or -journal of more than 0 bytes, with no vigil.db or one of 0 bytes, has the last writes of a file that
-   was moved or lost: "A log without its database" comes first. On a box where vigil ran, no vigil.db and no vigil-aside-<time>
-   means that it was moved or deleted, or that its disk is not mounted (`findmnt --target /var/lib/vigil` names the disk of a folder
-   that is there): that is settled first, and after a deletion this goes on.
+   was moved or lost: "A log without its database" comes first. On a box where vigil ran, no vigil.db means, but where this upgrade or
+   restore put it aside, that it was moved or deleted, or that its disk is not mounted (`findmnt <mount point>` then prints
+   nothing): that is settled first, and after a deletion this goes on.
 2. A stop, its two commands.
 3. What is there is put aside:
 
@@ -435,6 +436,7 @@ aside. On a new box, Install's steps 1 to 4 and `systemctl enable vigil` come be
    by The way back's `ln` command, and the unit as is said there. A backup made elsewhere has none: the installed one stays. Then
    Upgrade's step 1's look, with `binary=/opt/vigil/bin/vigil` and `database=/var/lib/vigil-ready-<time>/vigil.db`, has to print
    `same schema`; after `another schema` the binary that ran on it goes in first, of a copy or a /opt/vigil/bin/vigil-replaced-<time>.
+   A backup from before an upgrade to another schema takes the binary of its own time, /root/vigil-backup-<time>/vigil.
    Then the name:
 
    ```
@@ -471,8 +473,10 @@ or lies beside a file that is to go back.
   step 4's look, on /var/lib/vigil/vigil.db, tells how much is there. Where the log alone was deleted or replaced, that is all as a
   rule, as SQLite writes the log into the file at its end.
 - Where no vigil runs, or once it was stopped so, a file that was moved within its disk, or while no vigil ran, goes back first,
-  beside its log: it is whole again, and nothing is given up. A vigil.db-journal at the path is never its own, nor is a vigil.db-wal
-  where the look showed vigil's log as `(deleted)`: that is renamed first, as below, as another file's overwrites the database.
+  together with its vigil.db-wal where that was moved too, as SQLite does not write the log into a file that was moved. With its own
+  log it is whole again, and nothing is given up; where the look showed that log as `(deleted)`, what it alone had went with the
+  stop. Any other vigil.db-wal at the path, and any vigil.db-journal, is renamed first, as below, as another file's overwrites the
+  database.
 - Once a log is given up, vigil's user renames it (`runuser -u vigil -- mv /var/lib/vigil/vigil.db-wal /var/lib/vigil/lost-wal`),
   and Restore puts it aside with the rest.
 

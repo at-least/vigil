@@ -518,7 +518,7 @@ private struct RunbookCommandsTests {
   }
 
   /// What was not compared is neither the same nor another, and what differs is printed: an index that somebody made by
-  /// hand is told by it from a schema that a binary cannot use.
+  /// hand is told by it from a schema that a binary cannot use. White space makes none.
   @Test(arguments: [
     ("sqlite3 var/lib/vigil/vigil.db 'PRAGMA user_version = 2'", ["< 2", "> 1"]),
     (
@@ -529,7 +529,18 @@ private struct RunbookCommandsTests {
       "sqlite3 var/lib/vigil/vigil.db 'CREATE INDEX by_hand ON lines(at)'",
       ["< CREATE INDEX by_hand ON lines(at)"]
     ),
+    (
+      "sqlite3 var/lib/vigil/vigil.db 'ALTER TABLE lines ADD COLUMN by_hand TEXT'",
+      ["< CREATE TABLE \"lines\"", "> CREATE TABLE \"lines\""]
+    ),
+    (
+      """
+      cd var/lib/vigil && one=$(sqlite3 vigil.db "SELECT sql FROM sqlite_schema WHERE name = 'findings_fixed'") &&
+        sqlite3 vigil.db "DROP INDEX findings_fixed; $(echo "$one" | sed 's/ ON /  ON\\n\\n /')"
+      """, []
+    ),
     ("rm opt/vigil/bin/vigil", nil),
+    ("printf '#!/bin/sh\nexit 2\n' > bin/diff; chmod +x bin/diff", nil),
     ("systemctl stop vigil; rm var/lib/vigil/vigil.db", nil),
   ])
   func aLookTellsAnotherSchemaFromAFailure(_ change: String, _ differing: [String]?) async throws {
@@ -539,7 +550,8 @@ private struct RunbookCommandsTests {
       let changed = try box.run(change)
       #expect(changed.end == .exited(0), "\(changed.text)")
       let said = try box.schemaLook(binary: "/opt/vigil/bin/vigil")
-      #expect(said?.last == (differing == nil ? nil : "another schema"))
+      let answer = differing.map { $0.isEmpty ? "same schema" : "another schema" }
+      #expect(said?.last.map(String.init) == answer)
       for line in differing ?? [] {
         let isPrinted = said?.contains { $0.hasPrefix(line) }
         #expect(isPrinted == true, "\(line) is not in \(said ?? [])")
@@ -834,9 +846,23 @@ private struct RunbookCommandsTests {
   }
 
   /// The look at a schema compares no JSON: the page finds a change of it by the words that server/SPEC.md has its commit say.
-  @Test(arguments: ["RUNBOOK.md", "server/SPEC.md"])
-  func aChangeOfStoredJSONIsFoundByItsCommitsWords(_ document: String) throws {
-    #expect(try words(of: document).contains("former JSON is not read"))
+  @Test(arguments: [
+    ("RUNBOOK.md", "`git log --grep='former JSON is not read' <commit>...<commit>`"),
+    // git's --grep reads a message line by line
+    ("server/SPEC.md", "its commit says, on one line, `former JSON is not read`"),
+  ])
+  func aChangeOfStoredJSONIsFoundByItsCommitsWords(_ document: String, _ said: String) throws {
+    #expect(try words(of: document).contains(said))
+  }
+
+  /// A folder that an earlier upgrade put aside is an ordinary thing to find, and tells nothing of a database that was moved
+  /// since: a restore that takes it for the reason goes on with fewer rows.
+  @Test(arguments: [
+    "On a box where vigil ran, no vigil.db means, but where this upgrade or restore put it aside, that it was moved",
+    "where the one that this step began is there and /var/lib/vigil is not, Restore's step 3 was done",
+  ])
+  func anOlderFolderPutAsideExplainsNoMissingDatabase(_ rule: String) throws {
+    #expect(try words(of: "RUNBOOK.md").contains(rule))
   }
 
   /// A backup of a file that took the lost one's place says that it was made, and lacks what vigil stored since.
@@ -864,8 +890,10 @@ private struct RunbookCommandsTests {
     let testDescription: String
     let line: String
     let printed: String
-    /// How the database is whole again once vigil is stopped, as "A log without its database" says; nil where it is not.
+    /// What puts the file back once vigil is stopped, as "A log without its database" says; nil where nothing does.
     var mending: String?
+    /// The batches that the database then has, of the 4 stored, which stand in the log until vigil stops.
+    var batches = 4
   }
 
   @Test(arguments: [
@@ -874,6 +902,16 @@ private struct RunbookCommandsTests {
     Loss(
       testDescription: "moved", line: "mv vigil.db ../lost.db", printed: "/lost.db",
       mending: "mv ../lost.db vigil.db"),
+    Loss(
+      testDescription: "moved with its log", line: "mv vigil.db* ..", printed: "/lib/vigil.db",
+      mending: "mv ../vigil.db* ."),
+    // no word of SQLite's says so: such a database is sound
+    Loss(
+      testDescription: "moved with its log, and put back alone", line: "mv vigil.db* ..",
+      printed: "/lib/vigil.db", mending: "mv ../vigil.db .", batches: 0),
+    Loss(
+      testDescription: "moved, and its log deleted", line: "mv vigil.db ../lost.db; rm vigil.db-*",
+      printed: "/lost.db", mending: "mv ../lost.db vigil.db", batches: 0),
     Loss(
       testDescription: "replaced", line: "cp vigil.db new.db; mv new.db vigil.db",
       printed: "vigil.db (deleted)"),
@@ -899,7 +937,9 @@ private struct RunbookCommandsTests {
       if let mending = loss.mending {
         try box.give("A stop", "systemctl stop")
         try box.run("cd var/lib/vigil && \(mending)")
-        #expect(try box.batches(in: box.state) == 4)
+        #expect(try box.batches(in: box.state) == loss.batches)
+        let looked = try box.give("Restore", "integrity_check", ["vigil-ready-<time>": "vigil"])
+        #expect(looked.hasPrefix("ok\n"), "\(looked)")
       }
     }
   }
@@ -957,8 +997,8 @@ private struct RunbookCommandsTests {
       }
       for redirect in ofRoot.matches(of: /(?:^|[^<>&])[<>]\s*"?([^\s"&);]+)/) {
         let target = redirect.output.1
-        // `<(` names no file: what it runs was looked at above
-        if target.hasPrefix("(") { continue }
+        // `<(` names no file: what it runs was looked at above. What `>(` runs was not
+        if redirect.output.0.hasSuffix("<" + target), target.hasPrefix("(") { continue }
         let ofRootsOwn = ["/root/", "$copy/", "$backup/", "$made/"]
         if target == "/dev/null" || ofRootsOwn.contains(where: { target.hasPrefix($0) }) {
           continue
