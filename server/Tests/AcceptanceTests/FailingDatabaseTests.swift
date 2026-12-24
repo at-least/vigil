@@ -14,8 +14,12 @@ private func lever(in folder: URL) -> (file: URL, setting: String) {
     try await withServer(in: folder, environment: [lever.setting]) { server in
       #expect(try await server.send(.get, "/health").status == 200)
       try Data("writes".utf8).write(to: lever.file)
+      // the answer stands for a second, and the clock stands still
+      #expect(try await server.send(.get, "/health").status == 200)
+      try server.clock.advance(seconds: 1)
       let failing = try await server.send(.get, "/health")
       #expect(failing.status == 503)
+      #expect(try await server.send(.get, "/health").body == failing.body)
       #expect(try errors(failing.body).map(\.code) == ["SERVICE_UNAVAILABLE"])
       // the reason is the journal's, never the answer's
       #expect(!String(decoding: failing.body, as: UTF8.self).contains(lever.file.path))
@@ -25,6 +29,7 @@ private func lever(in folder: URL) -> (file: URL, setting: String) {
       #expect(reasons.first?.contains(#""msg":"api: unexpected""#) == true, "\(reasons)")
       #expect(reasons.first?.contains("failingByLever") == true, "\(reasons)")
       try FileManager.default.removeItem(at: lever.file)
+      try server.clock.advance(seconds: 1)
       #expect(try await server.send(.get, "/health").status == 200)
     }
   }

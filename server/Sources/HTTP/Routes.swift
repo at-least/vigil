@@ -11,6 +11,7 @@ struct Routes: Sendable {
   let service: Service
   let limiter = IngestLimiter()
   let strangersCalls = StrangersCalls()
+  let healthAnswers = HealthAnswers()
   let version: String
   let reportsStored: @Sendable () -> Void
   /// The time now: main reads the clock and hands it here.
@@ -39,7 +40,7 @@ struct Routes: Sendable {
     do {
       switch (request.method, path) {
       case (.get, "/health"):
-        return try await health()
+        return await health()
       case (.post, sendRecordsPath), (.post, getSettingsPath):
         return try await ingest(request)
       case (.post, sendServerRecordsPath), (.post, getServerSettingsPath):
@@ -94,22 +95,6 @@ struct Routes: Sendable {
       detail:
         "nothing at \(method.rawValue) \(shownArgument(path)): `vigil help` lists the commands, as MCP's "
         + "tools/list does", isAStrangers: true)
-  }
-
-  func health() async throws -> Response {
-    let backlog: (waiting: Int, failed: Int)
-    do {
-      backlog = try await service.backlog()
-    } catch {
-      throw APIError(
-        status: .serviceUnavailable, code: .serviceUnavailable,
-        detail: "the database does not answer; the server's journal has the cause",
-        cause: String(describing: error))
-    }
-    let text =
-      "ok, \(backlog.waiting) report\(backlog.waiting == 1 ? "" : "s") waiting"
-      + (backlog.failed == 0 ? "" : ", \(backlog.failed) failed") + "\n"
-    return response(.ok, contentType: "text/plain; charset=utf-8", Data(text.utf8))
   }
 
   /// The token a request's `Authorization: Bearer` names, if it has `scope`.

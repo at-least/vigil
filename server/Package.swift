@@ -155,6 +155,14 @@ let package = Package(
         .product(name: "NIOCore", package: "swift-nio"),
       ],
       swiftSettings: strict),
+    // what one connection, one count and one answer do, which no request to a running server shows by itself
+    .testTarget(
+      name: "HTTPTests",
+      dependencies: [
+        "HTTP", "Domain",
+        .product(name: "HTTPTypes", package: "swift-http-types"),
+      ],
+      swiftSettings: strict),
     .executableTarget(
       name: "vigil",
       dependencies: [

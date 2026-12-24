@@ -1069,7 +1069,8 @@ line names), `PUBLIC_URL` (which `project create` prints the SDKs' and CI's call
 waits for). `/health` answers `ok` with the backlog (reports waiting, and failed reads), and 503 with the reason in the
 journal when the database does not answer: it reads the backlog in a write transaction that writes nothing, since a
 reader's snapshot answers beside a writer that fails, and ingest needs the writer; so it waits while a long write holds
-the writer. Each refusal and decision is one JSON journal line (`ingest: refused` with the `project` once its key named
+the writer. Anyone may call it, so the writer is asked once a second at most: its answer, or its failure, stands for the
+calls of the second from when it was asked, and a call that comes while it is asked waits for that answer. Each refusal and decision is one JSON journal line (`ingest: refused` with the `project` once its key named
 one, `ingest: old format refused`, `api: refused` with the `token`'s name once it was read and the `project` the request
 named, `verdict`, `untracked`, `sweep`; `serve: caught up` once the start's passes ran), so a run can be explained from
 the journal. What a caller with no key or token that vigil knows, or with a project's key of the other kind, is refused has
@@ -1632,7 +1633,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
    exception, a cost stated: an operation past the keep rule (6.3) has no row to conflict with, so one sent again under
    another batch's id is counted again; an SDK sends a batch again under its own id. Held by the schema and acceptance
    tests, and the exception by `aProblemPastTheKeepRuleSentAgainIsCountedAgain`.
-9. **State shared between tasks** (the rate limiter, the counts of strangers' refusals). Each is an `actor`
+9. **State shared between tasks** (the rate limiter, the counts of strangers' refusals, `/health`'s newest answer). Each is an `actor`
    owned by `serve`. Held by Swift 6's strict concurrency.
 10. **Deep recursion on input from outside.** A Swift stack overflow kills the process. Every recursive reader has a
     length and a depth bound that throws: the demanglers, DebugInfo (`maxResolveFunctionDepth`, its trees walked
@@ -2088,7 +2089,7 @@ What the server or an SDK needs is taken in this order:
    `tool-calls`, and the first tool, `logs`. Also `VigilHarness` and `AcceptanceTests`. Depends on 8.
    Tests: `aBatchSentAgainIsStoredOnce` (its lines, read with `logs`), `aLineOfAnUnknownSeverityIsLeftOut`,
    `aBurstPastTheRateLimitIsAnswered429`, `anOldSDKsBatchIsAnswered400SoItsBuildDropsIt`,
-   `aBatchPastTheBodyLimitIsRefused`, `strangersRefusalsAreALineASecond`, `cliMistakesAreAnsweredInTheirWords`, `aToolsCallThatIsRedirectedIsFollowedNowhere`,
+   `aBatchPastTheBodyLimitIsRefused`, `theWriterIsAskedOnceForAllTheCallsOfASecond`, `strangersRefusalsAreALineASecond`, `cliMistakesAreAnsweredInTheirWords`, `aToolsCallThatIsRedirectedIsFollowedNowhere`,
    `aSettingServeCannotStartOnIsRefusedNamingItAndItsFix`, `aPathWrittenWrongIsRefusedAndNeverMadeAnEmptyDatabase`,
    `initNamesWhatStandsWhereTheDatabaseIsWanted`, `projectCreateNeedsAPublicURLAppsCanReach`,
    `whatVigilCreatesOnlyItsUserAndGroupRead`, `serveDeletesWhatAKilledUploadLeftAtItsStart`,

@@ -521,7 +521,7 @@ with `…+<n> bytes`; one that is too long even so keeps `time`, `level` and `ms
   `not counted`, a tool call whose count could not be written, whatever it was answered: while the database's writer
   fails and its readers answer, a tool call answered 200 or refused (a read tool's, or a verb's refused before its
   write) writes this line alone, and a call answered 500 writes it second. With path `/health` it is the 503: the
-  database's writer does not answer.
+  database's writer does not answer; one line for all the calls that had that answer, which stands for a second.
 - `worker: failed` (`report`, `file`, `attempts`, `next_try_at_ms`, `error`): a report's body or symbol file could
   not be read; it is tried again by itself.
 - `worker: stopped` (`error`): the database failed under the worker; the report stays due.
