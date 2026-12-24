@@ -938,7 +938,8 @@ no quote.
   What the rows of a table share (a release, an instance, a trace) is a small table before them, named by its number, so
   no row repeats a commit's or a trace's whole id. Counts are by whole minutes (installs by whole hours), each estimate
   with those sampled beside it as `estimate/sampled`, the problems whole. Every answer's head line says `no data` for
-  empty (zeros read as a quiet hour), where a partial window starts, and what cut it; a window that ends before the kept
+  empty (zeros read as a quiet hour), `logs` and `trace` with the project's day of that time that was full, where there was
+  one, where a partial window starts, and what cut it; a window that ends before the kept
   days is a refusal, but of `logs`, whose times are not the server's. A window is `from`/`to`, the last
   `defaultWindowHours` when left out, echoed in the head line; that of the counts then ends with the last whole minute,
   as the one still filling would order a list anew between its pages, so a `from` in the filling minute is refused, and

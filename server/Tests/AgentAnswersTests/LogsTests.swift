@@ -23,7 +23,8 @@ private func logs(
       project: "shop", service: "ios", kind: .app,
       window: Window(from: start, to: start.adding(1_000_000), keptFrom: nil)),
     severity: .warn, instance: instance, attribute: Attribute(key: "cart", value: "7"),
-    holds: "stock", skipped: skipped, limit: limit, lines: lines, skippedAtItsFirst: skipped
+    holds: "stock", skipped: skipped, limit: limit, lines: lines, skippedAtItsFirst: skipped,
+    fullDays: []
   ).text
 }
 

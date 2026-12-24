@@ -128,19 +128,29 @@ public func shownLines(_ lines: [QueriedLine], limit: Int) -> [QueriedLine] {
   return (grave + others).sorted().map { lines[$0] }
 }
 
-/// Why a row is not stored that was sent, as each query that answers of single rows says it.
-let orWhenTheDayWasFull = "or it came when the project's day was full (vigil status)"
+/// Why a row that was sent may not be stored, as each query that answers of single rows says it: with the project's days of
+/// the time asked for that did not store everything, or where there was none the keep rule.
+func whyNotStored(_ fullDays: [ProjectDay]) -> String {
+  let since = fullDays.compactMap(\.problemsAloneSince).map(shown)
+  return since.isEmpty
+    ? "or it came with a problem past those that vigil keeps, which is counted and not stored"
+    : "or it came when the project's day was full: "
+      + since.map { "from \($0) until 24:00 UTC" }.joined(separator: ", ")
+}
 
 /// What `trace` answers: a trace's operations as a tree, its errors and its lines, across the services it reached.
 public struct TraceAnswer: Sendable {
   public var project: String
   public var id: String
   public var trace: QueriedTrace
+  /// Every kept day of the project that did not store everything.
+  public var fullDays: [ProjectDay]
 
-  public init(project: String, id: String, trace: QueriedTrace) {
+  public init(project: String, id: String, trace: QueriedTrace, fullDays: [ProjectDay]) {
     self.project = project
     self.id = id
     self.trace = trace
+    self.fullDays = fullDays
   }
 
   public var text: String {
@@ -166,7 +176,7 @@ public struct TraceAnswer: Sendable {
     guard let start = starts.min() else {
       answer.remark(
         "no data: no operation, line or error of the trace is stored in the project; one that arrived is kept "
-          + "\(keptDays) days, and of a trace outside the sample its problems alone are sent, \(orWhenTheDayWasFull)"
+          + "\(keptDays) days, and of a trace outside the sample its problems alone are sent, \(whyNotStored(fullDays))"
       )
       return answer
     }
@@ -187,7 +197,7 @@ public struct TraceAnswer: Sendable {
     if operations.contains(where: { $0.parent == .missing }) {
       answer.remark(
         "parent ? is an operation not stored: still to arrive, or outside the sample and no problem, "
-          + orWhenTheDayWasFull
+          + whyNotStored(fullDays.filter { (start.day...end.day).contains($0.day) })
       )
     }
     if operations.contains(where: { $0.parent == .ring }) {

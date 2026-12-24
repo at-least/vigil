@@ -549,6 +549,28 @@ extension Service {
   }
 }
 
+/// A reader who finds no line of a day that was full long ago is told which day it was, and one of another day is told of
+/// none.
+@Test func aLineThatADayHadNoRoomForIsSoughtWithTheDayNamed() async throws {
+  try await withService { service, _, _ in
+    try await service.use(rows: rowsPerProjectDay, bytes: 0)
+    #expect(try await service.send([line("late", trace: trace)]).lines == 0)
+    let full = "it came when the project's day was full: from 2024-10-04T12:00:00Z until 24:00 UTC"
+    func logs(daysAfter days: Int64) async throws -> String {
+      let from = now.adding(days * day)
+      return try await service.logs(
+        slug: "shop", service: "android",
+        window: Window(from: from, to: from.adding(day / 4), keptFrom: nil), severity: nil,
+        instance: nil, attribute: nil, holds: nil, skip: 0, limit: 50
+      ).text
+    }
+    #expect(try await logs(daysAfter: 0).contains(full))
+    #expect(try await !logs(daysAfter: 1).contains("full"))
+    #expect(try await !logs(daysAfter: -1).contains("full"))
+    #expect(try await service.trace(trace, slug: "shop").text.contains(full))
+  }
+}
+
 /// A project's deletion takes its days before its services: a batch that read its day full wrote no body, whatever the
 /// writer finds then.
 @Test func aBatchKeepsTheStricterOfTheDayItReadAndTheDayTheWriterFinds() async throws {

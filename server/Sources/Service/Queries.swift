@@ -213,8 +213,11 @@ extension Service {
   /// A trace of the project, across its services.
   public func trace(_ id: String, slug: String) async throws(QueryRefusal) -> TraceAnswer {
     try await query { tx in
-      let services = try tx.services(project: try existing(slug, tx)).map(\.id)
-      return TraceAnswer(project: slug, id: id, trace: try tx.trace(id, services: services))
+      let project = try existing(slug, tx)
+      return TraceAnswer(
+        project: slug, id: id,
+        trace: try tx.trace(id, services: try tx.services(project: project).map(\.id)),
+        fullDays: try tx.fullDays(of: project, from: 0))
     }
   }
 
@@ -235,7 +238,9 @@ extension Service {
         service: service.id, filter, window: window, skip: skip, limit: limit)
       return LogsAnswer(
         of: of, severity: severity, instance: instance, attribute: attribute, holds: holds,
-        skipped: skip, limit: limit, lines: page.lines, skippedAtItsFirst: page.skippedAtItsFirst)
+        skipped: skip, limit: limit, lines: page.lines, skippedAtItsFirst: page.skippedAtItsFirst,
+        fullDays: try tx.fullDays(of: try existing(slug, tx), from: window.from.day)
+          .filter { $0.day <= window.to.day })
     }
   }
 

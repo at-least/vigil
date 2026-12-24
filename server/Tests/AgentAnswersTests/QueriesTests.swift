@@ -104,15 +104,17 @@ private func rows(_ answer: String) -> [String] {
   let byArrival =
     "; a line is kept 30 days from its arrival, so one at a time before 2026-12-22T12:01:00Z is here only where its "
     + "instance's clock was behind"
+  func logs(_ fullDays: [ProjectDay]) -> String {
+    LogsAnswer(
+      of: of, severity: nil, instance: nil, attribute: nil, holds: nil, skipped: 0, limit: 50,
+      lines: [], skippedAtItsFirst: 0, fullDays: fullDays
+    ).text
+  }
   let answers = [
     GroupsAnswer(of: of, releases: [], groups: [], skipped: 0).text,
     OperationsAnswer(of: of, releases: [], operations: [], skipped: 0).text,
     OperationAnswer(of: of, name: "pay", releases: [], byRelease: [], byHour: [], reasons: []).text,
-    LogsAnswer(
-      of: of, severity: nil, instance: nil, attribute: nil, holds: nil, skipped: 0, limit: 50,
-      lines: [],
-      skippedAtItsFirst: 0
-    ).text,
+    logs([]),
   ]
   for (answer, partial) in zip(answers, [partial, partial, partial, byArrival]) {
     #expect(answer.contains(partial + "; no data: "), "\(answer)")
@@ -120,8 +122,15 @@ private func rows(_ answer: String) -> [String] {
   }
   #expect(
     answers[3].contains(
-      "clock: none was sent, or it came when the project's day was full (vigil status)"),
+      "clock: none was sent, or it came with a problem past those that vigil keeps, which is counted and not stored"
+    ),
     "\(answers[3])")
+  let full = ProjectDay(
+    day: noon.day, rows: 0, bytes: 0, problemsAloneSince: noon, countsAloneSince: nil)
+  #expect(
+    logs([full]).contains(
+      "clock: none was sent, or it came when the project's day was full: from 2026-12-22T12:00:00Z until 24:00 UTC"
+    ))
   for past in [
     GroupsAnswer(of: of, releases: [], groups: [], skipped: 9).text,
     OperationsAnswer(of: of, releases: [], operations: [], skipped: 9).text,
