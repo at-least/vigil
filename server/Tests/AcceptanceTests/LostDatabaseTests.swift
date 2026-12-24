@@ -14,7 +14,6 @@ private struct Line: Decodable {
   var error: String?
   var fix: String?
   var file: String?
-  var reports: Int?
   var doubt: String?
 }
 
@@ -78,6 +77,9 @@ private func told(of path: String) throws -> String {
   ])
 }
 
+/// Where vigil has no copy that is surely whole, its lines say this of it and nothing of what goes back.
+private let theMaintainerIsAsked = "do not stop vigil, and ask its maintainer"
+
 /// What `told(of:)` answers of a whole database that has the three crashes.
 private let theThree = "ok\n3\n3\n"
 
@@ -124,9 +126,9 @@ func aLostDatabaseIsSavedInOneCopyAndTakesNoReport(_ loss: Loss) async throws {
     #expect(words.contains(loss.found), "\(words)")
     #expect(
       words.contains(
-        "before the journal says `database: copied` or `database: not copied`, and RUNBOOK.md's"),
+        "do not stop it or restart its machine, move and open none of its files, and put nothing at the path. RUNBOOK.md's"
+      ),
       "\(words)")
-    #expect(words.contains("but a folder that was moved, which is moved back"), "\(words)")
     try server.clock.advance(seconds: 1)
     let health = try await server.send(.get, "/health")
     #expect(health.status == 503)
@@ -138,7 +140,6 @@ func aLostDatabaseIsSavedInOneCopyAndTakesNoReport(_ loss: Loss) async throws {
     #expect(lines.map(\.level) == ["error", "info", "warning"])
     #expect(lines.first?.found?.contains(loss.found) == true)
     #expect(lines.first?.fix?.contains("A log without its database") == true)
-    #expect(lines.last?.reports == 3)
     #expect(lines.last?.doubt == nil)
     let copy = try #require(lines.last?.file)
     #expect(try copies(in: server.folder) == [URL(filePath: copy).lastPathComponent])
@@ -202,7 +203,7 @@ func aLostDatabaseIsSavedInOneCopyAndTakesNoReport(_ loss: Loss) async throws {
   }
 }
 
-/// Of a file whose pages are gone vigil makes no copy that has less, and says what is tried instead.
+/// Of a file whose pages are gone vigil makes no copy that has less, and has its maintainer asked.
 @Test(arguments: [
   Loss(
     testDescription: "emptied", line: "truncate -s 0 vigil.db", found: "vigil.db was emptied"),
@@ -227,9 +228,9 @@ func aDatabaseWhosePagesAreGoneIsSaidToBeSoAndNoSmallerCopyIsMade(_ loss: Loss) 
     let lines = try databaseLines(server)
     #expect(lines.map(\.msg) == ["database: lost", "database: copying", "database: not copied"])
     #expect(lines.first?.found?.contains(loss.found) == true)
-    #expect(
-      lines.last?.fix?.contains("vigil.db as it lies after the stop or an earlier backup") == true)
-    #expect(lines.last?.fix?.contains("systemctl kill") == false)
+    let fix = try #require(lines.last?.fix)
+    #expect(fix.contains(theMaintainerIsAsked), "\(fix)")
+    #expect(!fix.contains("systemctl kill"), "\(fix)")
     #expect(try copies(in: server.folder) == [])
   }
 }
@@ -269,10 +270,11 @@ func aDatabaseWhosePagesAreGoneIsSaidToBeSoAndNoSmallerCopyIsMade(_ loss: Loss) 
       let lines = try databaseLines(server)
       #expect(lines.first?.found?.contains("whose file was written over or cut") == true)
       let copied = try #require(lines.last)
-      #expect(copied.doubt?.contains("may lack rows") == true, "\(copied)")
+      let doubt = try #require(copied.doubt, "\(copied)")
+      #expect(doubt.contains("may lack rows"), "\(doubt)")
+      #expect(doubt.contains("it does not go back: \(theMaintainerIsAsked)"), "\(doubt)")
       let copy = try #require(copied.file)
       #expect(try rows(copy, "SELECT count(*) FROM api_tokens NOT INDEXED") == "0")
-      #expect(copied.reports == 0, "the copy has none, whatever an index names")
     }
   }
 }
@@ -425,5 +427,31 @@ func aDatabaseWhosePagesAreGoneIsSaidToBeSoAndNoSmallerCopyIsMade(_ loss: Loss) 
         #expect(since == [])
       }
     }
+  }
+}
+
+/// A copy of a lost database would go unseen in a folder whose names vigil cannot read, so a start on one is refused by words,
+/// whether a database is there or not.
+@Test(arguments: [true, false])
+func aStartInAFolderWhoseNamesCannotBeReadIsRefusedByWords(_ hasADatabase: Bool) async throws {
+  try await withServer { server in
+    let folder = server.folder.appending(path: "unread")
+    let files = FileManager.default
+    try files.createDirectory(at: folder, withIntermediateDirectories: false)
+    let path = folder.appending(path: "vigil.db").path
+    let settings = ["DATABASE_PATH=\(path)", "BLOB_DIR="]
+    if hasADatabase {
+      let made = try await server.run(["init"], environment: settings)
+      #expect(made.end == .exited(0), "\(made.stderr)")
+    }
+    try run("chmod 0300 unread", in: server.folder)
+    let refused = try await server.run(["serve"], environment: settings)
+    try run("chmod 0700 unread", in: server.folder)
+    #expect(refused.end == .exited(2), "\(refused.stderr)")
+    #expect(
+      refused.stderr.contains(
+        "vigil: DATABASE_PATH is \(path), and the names in its directory cannot be read ("),
+      "\(refused.stderr)")
+    #expect(refused.stderr.contains("(chmod u+rwx)"), "\(refused.stderr)")
   }
 }

@@ -20,9 +20,10 @@ extension Settings {
     guard files.fileExists(atPath: path) else {
       throw Mistake(
         words:
-          "DATABASE_PATH is \(path), where no database is: `vigil-admin init` makes one, at install or to start a "
-          + "new database; no other command makes one, so a path written wrong is not taken for an empty database"
-          + ofASavedCopy(beside: path)
+          "DATABASE_PATH is \(path), where no database is"
+          + (try ofASavedCopy(beside: path)
+            ?? ": `vigil-admin init` makes one, at install or to start a new database; no other command makes one, so a path "
+            + "written wrong is not taken for an empty database")
       )
     }
     guard files.isWritableFile(atPath: path) else {
@@ -84,7 +85,7 @@ extension Settings {
     do {
       try await Store.make(at: path)
     } catch StoreError.logWithoutDatabase(let log) {
-      throw leftByADatabase(at: path, log: log)
+      throw try leftByADatabase(at: path, log: log)
     } catch {
       throw Mistake(
         words: "DATABASE_PATH is \(path), where SQLite could not make a database: \(error)")
@@ -136,7 +137,7 @@ extension Settings {
     var found = stat()
     guard unsafe lstat(path, &found) == 0 else {
       let left = [path + "-wal", path + "-journal"].filter(holdsSomething)
-      guard left.isEmpty else { throw leftByADatabase(at: path, file: path, left) }
+      guard left.isEmpty else { throw try leftByADatabase(at: path, file: path, left) }
       return
     }
     // a link that leads to no file: its database's log stands beside the link's target, where the package looks, and one
@@ -145,35 +146,44 @@ extension Settings {
     do {
       await (try await Store(path: path)).close()
     } catch StoreError.logWithoutDatabase(let log) {
-      throw leftByADatabase(at: path, log: log)
+      throw try leftByADatabase(at: path, log: log)
     } catch {}
   }
 
-  /// Words for the end of a refusal of a path where no database is: the copy that a vigil saved beside it of a lost one.
-  private func ofASavedCopy(beside path: String) -> String {
-    let copy: String?
-    do {
-      copy = try savedCopy(besideDatabase: path)
-    } catch {
-      return
-        ". Whether a vigil saved a copy of a lost database there could not be seen: \(error.localizedDescription)"
+  /// What a refusal of a path where no database is says, in place of what it says else, where a vigil saved a copy of a lost
+  /// one beside it: nil where none lies there.
+  private func ofASavedCopy(beside path: String) throws(Mistake) -> String? {
+    try copyOfALostDatabase(beside: path).map {
+      ". A vigil that lost its database saved \($0) there: \(whetherACopyGoesBack)"
     }
-    guard let copy else { return "" }
-    return
-      ". But \(copy) was saved there by a vigil that lost its database: it goes back by RUNBOOK.md's \"A log without its "
-      + "database\", before any new one is made"
   }
 
-  /// The same of `log`, beside which the package found the file missing or empty.
-  private func leftByADatabase(at path: String, log: String) -> Mistake {
+  /// `savedCopy`, by words where it cannot be told whether one lies there.
+  func copyOfALostDatabase(beside path: String) throws(Mistake) -> String? {
+    do {
+      return try savedCopy(besideDatabase: path)
+    } catch {
+      throw Mistake(
+        words:
+          "DATABASE_PATH is \(path), and the names in its directory cannot be read (\(error.localizedDescription)), where a "
+          + "vigil that lost its database may have saved a copy: name vigil's own file, or give the user vigil runs as every "
+          + "right to that directory (chmod u+rwx)")
+    }
+  }
+
+  /// `leftByADatabase(at:file:_:)` of `log`, beside which the package found the file missing or empty.
+  private func leftByADatabase(at path: String, log: String) throws(Mistake) -> Mistake {
     let file = String(log.dropLast("-wal".count))
-    return leftByADatabase(at: path, file: file, [log] + [file + "-journal"].filter(holdsSomething))
+    return try leftByADatabase(
+      at: path, file: file, [log] + [file + "-journal"].filter(holdsSomething))
   }
 
   /// What is said of a database whose file was moved away alone, emptied or deleted: `left` is its log, its journal or
   /// both, in this order, and `file` where its file belongs, which is a link's target where one is at `path`. RUNBOOK.md's
-  /// "A log without its database" has the same ways where no vigil runs.
-  private func leftByADatabase(at path: String, file: String, _ left: [String]) -> Mistake {
+  /// "A log without its database" has the way back of files that were only moved.
+  private func leftByADatabase(at path: String, file: String, _ left: [String]) throws(Mistake)
+    -> Mistake
+  {
     let isEmptied = FileManager.default.fileExists(atPath: file)
     var found = stat()
     let isALink = unsafe lstat(path, &found) == 0 && found.st_mode & S_IFMT == S_IFLNK
@@ -193,8 +203,8 @@ extension Settings {
     let movingBack =
       isOnlyMoved
       ? "Where none runs, and files were only moved, within their disk or while no vigil ran, put every one of them back "
-        + "where it was, all together, \(file) among them. Else the database"
-      : "Where none runs, the database"
+        + "where it was, all together, \(file) among them. Else ask vigil's maintainer, as it says"
+      : "Where none runs, ask vigil's maintainer, as it says"
     // `init` makes no database through a link
     let namingTheFile =
       isALink ? "have DATABASE_PATH name \(file) itself, which the link leads to, then " : ""
@@ -205,12 +215,11 @@ extension Settings {
         + "writes of the database that was there, so none is opened or made there. Look first whether a vigil still runs "
         + "on that database (`pgrep -af 'vigil serve'`): \(whatItsEndLoses), so neither it nor the machine is stopped or "
         + "restarted, no file is moved back and none is given to sqlite3, but RUNBOOK.md's \"A log without its database\" is "
-        + "read. \(movingBack) is RUNBOOK.md's Restore's, from a copy or a backup, which \(all) would damage: "
-        + "Restore puts nothing aside until \(all) \(left.count == 1 ? "is" : "are") renamed, as \"A log without its "
-        + "database\" says. For a new database, \(namingTheFile)"
-        + "move \(putAway.joined(separator: " and ")) to another folder, as the user vigil runs as and not as "
-        + "root, which would write through a path that this user could have made a link of, and then run `vigil-admin init`"
-        + ofASavedCopy(beside: path)
+        + "read"
+        + (try ofASavedCopy(beside: path)
+          ?? ". \(movingBack). For a new database, \(namingTheFile)"
+          + "move \(putAway.joined(separator: " and ")) to another folder, as the user vigil runs as and not as "
+          + "root, which would write through a path that this user could have made a link of, and then run `vigil-admin init`")
     )
   }
 
@@ -386,12 +395,13 @@ extension Settings {
     } catch let mistake as Mistake {
       throw mistake
     } catch StoreError.logWithoutDatabase(let log) {
-      throw leftByADatabase(at: path, log: log)
+      throw try leftByADatabase(at: path, log: log)
     } catch StoreError.notADatabase {
       throw Mistake(
         words:
-          "DATABASE_PATH is \(path), not a database vigil made: name vigil's own file, or, to start on an empty "
-          + "one, \(startingANewOne)" + ofASavedCopy(beside: path))
+          "DATABASE_PATH is \(path), not a database vigil made"
+          + (try ofASavedCopy(beside: path)
+            ?? ": name vigil's own file, or, to start on an empty one, \(startingANewOne)"))
     } catch StoreError.otherSchema(let version) {
       throw Mistake(
         words:
@@ -687,7 +697,7 @@ struct Serve: AsyncParsableCommand {
     if interrupted > 0 {
       journal(InterruptedUploadsDeleted(files: interrupted))
     }
-    if let copy = try savedCopy(besideDatabase: service.databasePath) {
+    if let copy = try settings.copyOfALostDatabase(beside: service.databasePath) {
       journal(CopyNotRestored(file: copy))
     }
     if !settings.testLevers.isEmpty {

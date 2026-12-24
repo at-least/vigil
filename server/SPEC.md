@@ -184,12 +184,16 @@ ends, whatever comes back to the path, as that lacks what was written since. Fro
 - The journal has `database: lost` once. The worker and the passes end in silence, and the tick feeds the watchdog alone (6.6).
 - serve saves the database in one copy by its own connection (`Service.copyDatabase`), once the writes under way have ended:
   `saved-<time>.db`, beside the database, as the unit lets vigil write nowhere else. It is written as `<that name>.unfinished`,
-  has its name once it is whole and flushed, and is never written over. The `reports` of its line are counted in the copy
-  itself. One that fails is made again at SIGUSR1 alone, to a new name. Of a file whose pages are gone the copy fails, and no
-  rows are read out of what is left. Of one that was written over by what is a database too it may succeed and lack rows, so
-  where a failed read or write found the loss the line of the copy says so (`doubt`).
+  has its name once it is whole and flushed, and is never written over. One that fails is made again at SIGUSR1 alone, to a
+  new name. Of a file whose pages are gone the copy fails, and no rows are read out of what is left. Of one that was written over
+  by what is a database too it may succeed and lack rows, so where a failed read or write found the loss the line of the copy says
+  so (`doubt`).
+- Such a copy goes back in one state alone, that no doubt is said of it and no serve listened since, as it then has all that was
+  answered 2xx. In any other, but where files were only moved or a failed copy can be made again, vigil's maintainer is asked,
+  as no file's date, check or newest batch tells which of several has the rows (RUNBOOK.md, "A log without its database").
 - Restore puts the folder aside, so a copy that lies beside the database is of a loss that none followed: each start says so
-  (`database: copy not restored`), and the refusal of a start where no database is names it.
+  (`database: copy not restored`), and the refusal of a start where no database is names it, in place of the ways to put files back
+  or make a new database. A start that cannot read the folder's names is refused, as such a copy would go unseen.
 - Every answer of a tool that read something begins with the words of that 503, in one line that `Routes.call` puts there for
   all of them: no report is taken any more, so an answer with no new error says nothing of a deploy. A refusal, which is JSON,
   has no such line.
