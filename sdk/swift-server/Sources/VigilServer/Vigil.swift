@@ -65,7 +65,9 @@ public struct Vigil: Sendable {
   /// What is recorded is sent every few seconds, and once more when `body` has returned or thrown, which may take
   /// `Vigil.stopTimeout`. It throws what `body` throws, and `SetUpRefusal` before it calls `body` where vigil would
   /// refuse what the process sends. Where nothing was recorded and `body` did not bootstrap logging or tracing with
-  /// what it is given, a line on standard error says so, a minute after the start and when `body` has returned. What the
+  /// what it is given, a line on standard error says so, a minute after the start and when `body` has returned. To learn
+  /// whether logging was bootstrapped, `run` may make a Logger then, by the factory the server gave
+  /// `LoggingSystem.bootstrap`, which is so called with the label `vigil`: nothing is logged to that Logger. What the
   /// SDK cannot do while it runs fails nothing of the server's: it is a line on standard error, or a `warn` line of its own
   /// in vigil.
   ///

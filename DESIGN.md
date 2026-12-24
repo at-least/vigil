@@ -92,7 +92,7 @@ server/Sources/TracedServer/Main.swift is a whole one, with Hummingbird, which v
   `Tracing`'s, so the server's target takes those too, `.product(name: "Logging", package: "swift-log")` and
   `.product(name: "Tracing", package: "swift-distributed-tracing")`, and its Package.swift names both packages, each at
   the version the root Package.swift gives or a later one of the same major version. Each of the two bootstraps is done
-  once in a process, so a server that has another tracer gives it up. What makes the spans is the framework's own
+  once in a process, so a server that has the first call already changes it and adds none, and one that has another tracer gives it up. What makes the spans is the framework's own
   middleware, `TracingMiddleware` of Hummingbird, added first; a piece of work inside a request that is worth its own
   count and time is a `withSpan`. A server that forgot a bootstrap builds and serves, and `vigil status` says of it
   that no batch ever arrived, as of one with no traffic: where nothing was recorded, a line on its standard error names

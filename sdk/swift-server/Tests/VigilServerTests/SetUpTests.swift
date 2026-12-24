@@ -167,6 +167,45 @@ private func said(_ result: ExitTest.Result?) -> String {
   }
 }
 
+/// swift-log and swift-distributed-tracing let a process make each call once: a server that logs already and added the
+/// one it was given would end at its next start.
+@Test func theLineOfAForgottenBootstrapSaysThatACallThereAlreadyIsChanged() async {
+  let result = await #expect(
+    processExitsWith: .success, observing: [\.standardErrorContent]
+  ) {
+    LoggingSystem.bootstrap { StreamLogHandler.standardError(label: $0) }
+    try await Vigil.run(configuration()) { vigil in
+      InstrumentationSystem.bootstrap(vigil.tracer)
+    }
+  }
+  let said = said(result)
+  #expect(said.contains(Bootstrap.logging.call), "\(said)")
+  #expect(!said.contains(Bootstrap.tracing.call), "\(said)")
+  #expect(said.contains("a second one ends it"), "\(said)")
+  #expect(said.contains("change that one to the one given here, and add none"), "\(said)")
+}
+
+/// A server that makes handlers of its own for each label meets this one, and none of its lines.
+@Test func theLoggerThatLooksForABootstrapIsLabelledVigilAndLogsNothing() async {
+  let result = await #expect(
+    processExitsWith: .success, observing: [\.standardErrorContent]
+  ) {
+    try await Vigil.run(configuration()) { vigil in
+      LoggingSystem.bootstrap { label in
+        say("made for \(label)")
+        return MultiplexLogHandler([StreamLogHandler.standardError(label: label), vigil.logHandler])
+      }
+      InstrumentationSystem.bootstrap(vigil.tracer)
+    }
+  }
+  #expect(said(result) == "made for vigil\n")
+}
+
+/// Writes a line on the standard error of an exit test's process.
+private func say(_ line: String) {
+  FileHandle.standardError.write(Data("\(line)\n".utf8))
+}
+
 /// It made no Logger, at which alone `LoggingSystem` asks for the handler it was given.
 @Test func aQuietServerThatIsSetUpIsToldOfNoBootstrap() async {
   let result = await #expect(

@@ -89,8 +89,11 @@ actor Sender<Transport: OneRPCSignedInTransport> where Transport.Failure: Custom
     say(
       "no log line and no span was recorded since the start: "
         + missing.map(\.fact).joined(separator: " and ")
-        + ". A server has one such call in all, first in the body of try await Vigil.run(configuration) { vigil in ... }, "
-        + "before anything logs or makes a span: " + missing.map(\.call).joined(separator: " and "))
+        + ". Written first in the body of try await Vigil.run(configuration) { vigil in ... }, before anything logs or "
+        + "makes a span: " + missing.map(\.call).joined(separator: " and ")
+        + ". A process may make each of LoggingSystem.bootstrap and InstrumentationSystem.bootstrap once, and a second "
+        + "one ends it: where the server has the call already, change that one to the one given here, and add none"
+    )
   }
 
   /// A stop's sends: everything recorded, tried once each, all of it within `limit`. What cannot go is lost, and said, and
