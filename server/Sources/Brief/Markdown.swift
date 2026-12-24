@@ -133,12 +133,15 @@ private func fullReleasesText(_ full: [FullRelease]) -> String {
 }
 
 /// What a window's unsymbolicated errors hide, and the symbol files that would have named them.
-func unsymbolicatedText(_ unsymbolicated: Unsymbolicated, rows: Int) -> String {
+func unsymbolicatedText(_ unsymbolicated: Unsymbolicated, project: String, rows: Int) -> String {
   guard unsymbolicated.errors > 0 else { return "" }
   let errors = "\(unsymbolicated.errors) errors of the release in that window made no group"
   let hides = "so this window shows neither that the release is clean nor that a fix worked."
   guard unsymbolicated.missing.count > 0 else {
     return "\(errors), \(asTheDayHadMadeItsGroups), \(hides)\n\n"
+  }
+  guard !unsymbolicated.missing.rows.isEmpty else {
+    return "\(errors), \(hides) They \(lackedFilesOfNoName(project: project)).\n\n"
   }
   let shown = unsymbolicated.missing.rows.prefix(rows)
   let ids = shown.map { "\($0.kind.rawValue) \(name($0.id))" }.joined(
@@ -148,13 +151,10 @@ func unsymbolicatedText(_ unsymbolicated: Unsymbolicated, rows: Int) -> String {
     ? "\(shown.count) of \(unsymbolicated.missing.isAtLeast ? "at least " : "")\(unsymbolicated.missing.count) files "
       + "shown.\n\n"
     : ""
-  let files =
-    shown.isEmpty
-    ? "Vigil has no name of the files they lacked.\n\n"
-    : "The files they lacked:\n\n\(fenced(ids))\n\(more)"
+  let unnamed = unsymbolicated.missing.isAtLeast ? ", \(andSomeLackedFilesOfNoName)" : ""
   return
     "\(errors): each was read while a symbol file of the app's own was missing or could not be read, \(orOnAFullDay), \(hides) "
-    + files
+    + "The files they lacked\(unnamed):\n\n\(fenced(ids))\n\(more)"
 }
 
 /// Says how many reports the look's counts leave out as still to be read, or nothing when none was.
@@ -189,7 +189,8 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
       + "\(exposureText(evidence.after, of: evidence.service.kind)) after it, against "
       + "\(exposureText(evidence.before, of: evidence.service.kind)) of the other "
       + "releases in as many minutes before; \(toDecideText(evidence)).\n\n"
-    out += unsymbolicatedText(evidence.unsymbolicated, rows: trim.rows)
+    out += unsymbolicatedText(
+      evidence.unsymbolicated, project: brief.project, rows: trim.rows)
     out += pendingReportsText(evidence.pendingReports)
     out += "\(foundText(look.found))\n\n"
     if let operation = brief.operation {

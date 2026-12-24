@@ -525,7 +525,7 @@ func unsettledFindings(_ server: Server, _ credentials: Credentials) async throw
         "Deploys 3 and 4 held the commit, but their windows held unsymbolicated errors (a symbol file was "
         + "missing or could not be read, or the error came when the project's day stored counts alone, when no symbol file "
         + "is read, or had made its 1000 new groups), any of which may be the error it fixed: vigil brief --id setup-shop "
-        + "names the missing symbol files."
+        + "lists what the release steps left out."
       for (surface, text) in [("the status tool", line), ("the brief", brief)] {
         #expect(text.contains(held), "\(surface): \(text)")
         #expect(!text.contains("Was it merged and released?"), "\(surface): \(text)")

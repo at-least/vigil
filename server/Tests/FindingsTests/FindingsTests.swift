@@ -727,7 +727,7 @@ func decidedDeploy(
     unsettledFixWords(unsettled, project: "shop", naming: maxListedNumbers)
       == "Deploys 3 and 9 held the commit, but their windows held unsymbolicated errors (a symbol file was missing or could "
       + "not be read, \(orOnAFullDay)), any of which may be the error it "
-      + "fixed: vigil brief --id setup-shop names the missing symbol files. Deploy 10 held the "
+      + "fixed: vigil brief --id setup-shop lists what the release steps left out. Deploy 10 held the "
       + "commit, but its window held errors that are in no group, as the project's day had made its 1000 new groups, any of "
       + "which may be the error it fixed. Deploy 8 held the commit, but decided "
       + "with reports still to be read (3), any of which may be of the error it fixed: one read since is an event of "

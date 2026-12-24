@@ -128,7 +128,7 @@ import VigilWire
       ["status", "--project", "shop"], environment: ["VIGIL_TOKEN=\(token)"])
     let told = status.stdout.split(separator: "\n").filter { $0.contains("dayFull") }
     #expect(told.count == 1, "\(told)")
-    #expect(told.first?.contains("android sent the most rows and bytes") == true, "\(told)")
+    #expect(told.first?.contains("android sent the most rows, ") == true, "\(told)")
   }
 }
 

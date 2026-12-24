@@ -134,6 +134,19 @@ public let orOnAFullDay =
 public let asTheDayHadMadeItsGroups =
   "as the project's day had made its \(maxNewGroupsPerDay) new groups"
 
+/// What errors lacked of which no row names a file, as the day had `maxMissingListsPerDay` rows that do, with the call that
+/// lists what may be missing.
+public func lackedFilesOfNoName(project: String) -> String {
+  "lacked symbol files that vigil has no name of, as the project's day had named its \(maxMissingListsPerDay) lists of them: "
+    + "vigil brief --id \(setupPrefix)\(project) \(listsWhatTheStepsLeftOut)"
+}
+
+/// Beside the files that are named, where a row names none of its files or fewer than it lacked.
+public let andSomeLackedFilesOfNoName = "and some lacked files that vigil has no name of"
+
+/// What a setup item does for errors that lacked a symbol file, whose files it does not always name.
+private let listsWhatTheStepsLeftOut = "lists what the release steps left out"
+
 /// The deploys `unsettledFixWords` names: the first `naming` of each kind.
 public func deploysNamed(_ unsettled: [UnsettledFix], naming: Int) -> [DeployID] {
   var named: [DeployID] = []
@@ -167,7 +180,7 @@ public func unsettledFixWords(
     sentences.append(
       "\(deploys(unread.map(\.deploy))) held the commit, but \(unread.count == 1 ? "its window" : "their windows") "
         + "held unsymbolicated errors (a symbol file was missing or could not be read, \(orOnAFullDay)), any of which may be "
-        + "the error it fixed: vigil brief --id \(setupPrefix)\(project) names the missing symbol files."
+        + "the error it fixed: vigil brief --id \(setupPrefix)\(project) \(listsWhatTheStepsLeftOut)."
     )
   }
   let ungrouped = unsettled.filter {

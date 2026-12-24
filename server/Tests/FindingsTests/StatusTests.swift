@@ -95,9 +95,9 @@ private func full(
   let ofApi = DayUse(
     rows: Portion(all: 650_009, sampled: 650_000), bytes: Portion(all: 650_009, sampled: 650_000))
   #expect(
-    found.most == [
-      FullDaySender(service: "api", use: ofApi, origin: .init(service: "ios", rate: quarter))
-    ])
+    found.ofRows
+      == FullDaySender(service: "api", use: ofApi, origin: .init(service: "ios", rate: quarter)))
+  #expect(found.ofBytes == nil)
   #expect(!found.isOfDroppedBodies)
 }
 
@@ -105,14 +105,25 @@ private func full(
 @Test func aFullDayOfWhichNothingWasSampledHasNoOrigin() throws {
   let found = try #require(
     fullDay(full([stored("api", 0, others: 750_000), stored("api", by: "ios", 0, others: 9)])))
-  #expect(found.most.map(\.origin) == [nil])
+  #expect(try #require(found.ofRows).origin == nil)
 }
 
-/// Many short rows of one service and few long ones of another each fill a day.
-@Test func aFullDayNamesTheServiceOfTheMostBytesBesideTheOneOfTheMostRows() throws {
-  let found = try #require(
-    fullDay(full([stored("api", 700_000), stored("ios", 50_000, bytesEach: 1_000)])))
-  #expect(found.most.map(\.service) == ["api", "ios"])
+/// The most of the rows or of the bytes is named where those reached the bound: a service that sent the most of what left
+/// the day room did not fill it. Bodies that the worker dropped since were bytes.
+@Test func aFullDayNamesTheServiceOfTheMostOfWhatReachedTheBound() throws {
+  func named(_ services: [ServiceDay], countsAlone: Int64? = nil) throws -> [String?] {
+    let found = try #require(fullDay(full(services, countsAlone: countsAlone)))
+    return [found.ofRows?.service, found.ofBytes?.service]
+  }
+  let crashing = stored("ios", 50, others: 1, bytesEach: bytesPerProjectDay / 50)
+  #expect(try named([stored("api", 750_000), crashing]) == ["api", "ios"])
+  #expect(try named([stored("api", 749_000), crashing]) == [nil, "ios"])
+  #expect(
+    try named([stored("api", 750_000), stored("ios", 9, bytesEach: 1_000_000)]) == ["api", nil])
+  // of a day that stored nothing past its whole number, three quarters of the rows did not fill it
+  #expect(try named([stored("api", 750_000), crashing], countsAlone: 12) == [nil, "ios"])
+  let dropped = [stored("api", 40_000), stored("ios", 50, bytesEach: 1_000_000)]
+  #expect(try named(dropped) == [nil, "ios"])
 }
 
 /// A bound that was reached stays so, though the bodies that reached it are dropped.

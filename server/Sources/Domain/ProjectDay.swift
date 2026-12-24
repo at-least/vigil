@@ -85,8 +85,14 @@ public struct ProjectDay: Equatable, Sendable {
 
   /// How much of the bound that it is fuller of the day holds, of 1.
   public var used: Double {
-    max(Double(rows) / Double(rowsPerProjectDay), Double(bytes) / Double(bytesPerProjectDay))
+    max(usedRows, usedBytes)
   }
+
+  /// How much of its rows the day holds, of 1.
+  public var usedRows: Double { Double(rows) / Double(rowsPerProjectDay) }
+
+  /// How much of its bytes the day holds, of 1.
+  public var usedBytes: Double { Double(bytes) / Double(bytesPerProjectDay) }
 
   public var room: DayRoom {
     if countsAloneSince != nil { return .countsAlone }

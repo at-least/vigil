@@ -128,14 +128,19 @@ public func shownLines(_ lines: [QueriedLine], limit: Int) -> [QueriedLine] {
   return (grave + others).sorted().map { lines[$0] }
 }
 
-/// Why a row that was sent may not be stored, as each query that answers of single rows says it: with the project's days of
-/// the time asked for that did not store everything, or where there was none the keep rule.
+/// The full days that `whyNotStored` names; the later ones it counts.
+private let maxNamedFullDays = 3
+
+/// Why a row that was sent may not be stored, as each query that answers of single rows says it: the keep rule, and the
+/// project's days, those it may have arrived on, that did not store everything.
 func whyNotStored(_ fullDays: [ProjectDay]) -> String {
-  let since = fullDays.compactMap(\.problemsAloneSince).map(shown)
-  return since.isEmpty
-    ? "or it came with a problem past those that vigil keeps, which is counted and not stored"
-    : "or it came when the project's day was full: "
-      + since.map { "from \($0) until 24:00 UTC" }.joined(separator: ", ")
+  let since = fullDays.compactMap(\.problemsAloneSince).sorted()
+  let named = since.prefix(maxNamedFullDays).map { "from \(shown($0)) until 24:00 UTC" }
+  return "or it came with a problem past those that vigil keeps, which is counted and not stored"
+    + (named.isEmpty
+      ? "" : ", or it arrived when the project's day was full: \(named.joined(separator: ", "))")
+    + (since.count > named.count
+      ? " and on \(counted(since.count - named.count, "later day"))" : "")
 }
 
 /// What `trace` answers: a trace's operations as a tree, its errors and its lines, across the services it reached.
@@ -197,7 +202,7 @@ public struct TraceAnswer: Sendable {
     if operations.contains(where: { $0.parent == .missing }) {
       answer.remark(
         "parent ? is an operation not stored: still to arrive, or outside the sample and no problem, "
-          + whyNotStored(fullDays.filter { (start.day...end.day).contains($0.day) })
+          + whyNotStored(fullDays.filter { $0.day >= start.day })
       )
     }
     if operations.contains(where: { $0.parent == .ring }) {

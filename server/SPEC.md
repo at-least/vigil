@@ -771,7 +771,8 @@ no quote.
   gaps the release steps left, at least so many where a release lacks more than are read of it, by the setup item's id), `tooManyOperationNames` (a service past `maxOperationNames`, with its newest
   names counted as `(other)`) and `dayFull` (a project's day that did
   not store all that came, 6.3: since when it stored problems alone, and nothing; what is counted all the same; the
-  service that sent the most rows and the one that sent the most bytes; how much of that a lower rate lowers, and the
+  service that sent the most rows where the rows reached the bound, and the one that sent the most bytes where the bytes
+  did, those of dropped bodies too; how much of that a lower rate lowers, and the
   origin whose rate sampled the most of it, none where nothing of it was sampled, as a server's rows from an app's traces are
   lowered by the app's rate, not its own; and what to do where a service should send less). It works out no rate that would hold such a day: that hangs on
   how the day would have gone on, which nothing measures. The newer of today and yesterday is told, whatever was mended

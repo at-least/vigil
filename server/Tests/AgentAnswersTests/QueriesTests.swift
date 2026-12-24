@@ -129,7 +129,8 @@ private func rows(_ answer: String) -> [String] {
     day: noon.day, rows: 0, bytes: 0, problemsAloneSince: noon, countsAloneSince: nil)
   #expect(
     logs([full]).contains(
-      "clock: none was sent, or it came when the project's day was full: from 2026-12-22T12:00:00Z until 24:00 UTC"
+      "clock: none was sent, or it came with a problem past those that vigil keeps, which is counted and not stored, or it "
+        + "arrived when the project's day was full: from 2026-12-22T12:00:00Z until 24:00 UTC"
     ))
   for past in [
     GroupsAnswer(of: of, releases: [], groups: [], skipped: 9).text,

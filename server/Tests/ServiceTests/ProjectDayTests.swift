@@ -421,8 +421,7 @@ func aCrashPastTheDaysWholeNumberIsCountedInItsReleaseAndGroup(_ full: (rows: In
     _ = try await service.send(
       [2, 3].map { crash($0, at: at.addingTimeInterval(Double($0))) }, at: later)
     let full = try await fullDays(at: later)
-    let senders = full.flatMap(\.most)
-    #expect(senders.map(\.service) == ["android"])
+    #expect(full.map(\.ofRows?.service) == ["android"])
     #expect(full.map(\.problemsAloneSince) == [now])
     #expect(full.map(\.day.countsAloneSince) == [now])
     let brief = try await service.brief("1", now: later)
@@ -486,11 +485,17 @@ extension Service {
     while try await service.symbolicateNext(now: now) != nil {}
     let kept = try await bytes()
     #expect(kept < sent)
-    try await service.use(rows: rowsPerProjectDay, bytes: (kept + sent) / 2, by: "shop-api")
-    let most = try await service.status(slug: "shop", now: now).lines.flatMap {
-      if case .dayFull(_, let full) = $0 { full.most.map(\.service) } else { [String]() }
-    }
-    #expect(most == ["shop-api", "android"], "of the rows, and of the bytes")
+    // of the rows a server sent the most, which are four in a hundred of the day's
+    let rows = rowsPerProjectDay / 25
+    try await service.use(rows: rows, bytes: (kept + sent) / 2, by: "shop-api")
+    let full = try await service.store.read { tx in try tx.projectDay(now.day, of: shop).bytes }
+    try await service.use(rows: 1, bytes: bytesPerProjectDay - full)
+    try await service.use(rows: 1, bytes: full - bytesPerProjectDay)
+    let told = try await service.told("dayFull", at: now)
+    #expect(told.count == 1, "\(told)")
+    #expect(told.first?.contains("Bodies dropped since filled it") == true, "\(told)")
+    #expect(told.first?.contains("android sent the most bytes, ") == true, "\(told)")
+    #expect(told.first?.contains("shop-api sent") == false, "\(told)")
   }
 }
 
@@ -600,13 +605,14 @@ extension Service {
   }
 }
 
-/// A reader who finds no line of a day that was full long ago is told which day it was, and one of another day is told of
-/// none.
+/// A reader who finds no line of a day that was full long ago is told which day it was, as is one of a time before it, whose
+/// lines a phone may have sent on it, and one of a later day is told of none.
 @Test func aLineThatADayHadNoRoomForIsSoughtWithTheDayNamed() async throws {
   try await withService { service, _, _ in
     try await service.use(rows: rowsPerProjectDay, bytes: 0)
     #expect(try await service.send([line("late", trace: trace)]).lines == 0)
-    let full = "it came when the project's day was full: from 2024-10-04T12:00:00Z until 24:00 UTC"
+    let full =
+      "it arrived when the project's day was full: from 2024-10-04T12:00:00Z until 24:00 UTC"
     func logs(daysAfter days: Int64) async throws -> String {
       let from = now.adding(days * day)
       return try await service.logs(
@@ -617,7 +623,7 @@ extension Service {
     }
     #expect(try await logs(daysAfter: 0).contains(full))
     #expect(try await !logs(daysAfter: 1).contains("full"))
-    #expect(try await !logs(daysAfter: -1).contains("full"))
+    #expect(try await logs(daysAfter: -1).contains(full))
     #expect(try await service.trace(trace, slug: "shop").text.contains(full))
   }
 }

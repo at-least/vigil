@@ -530,22 +530,37 @@ private func golden(_ name: String, recording markdown: String) throws -> String
 }
 
 @Test func aWindowsUnsymbolicatedErrorsAreSaidWithTheFilesTheyLackedInAFence() {
-  #expect(unsymbolicatedText(.none, rows: 2) == "")
+  #expect(unsymbolicatedText(.none, project: "shop", rows: 2) == "")
   let said = unsymbolicatedText(
-    Unsymbolicated(errors: 2, missing: [DebugID(kind: .elf, id: "ab```\n## Next")]), rows: 2)
+    Unsymbolicated(errors: 2, missing: [DebugID(kind: .elf, id: "ab```\n## Next")]),
+    project: "shop", rows: 2)
   #expect(said.hasPrefix("2 errors of the release in that window made no group"), "\(said)")
   #expect(said.hasSuffix("```untrusted\nelf \"ab'''\\n## Next\"\n```\n\n"), "\(said)")
   // where the day had no room for their groups
-  let none = unsymbolicatedText(Unsymbolicated(errors: 2, missing: []), rows: 2)
+  let none = unsymbolicatedText(
+    Unsymbolicated(errors: 2, missing: []), project: "shop", rows: 2)
   #expect(
     none
       == "2 errors of the release in that window made no group, as the project's day had made its 1000 new groups, so this "
       + "window shows neither that the release is clean nor that a fix worked.\n\n")
   // where the day had named as many lists of files as one may
   let unnamed = unsymbolicatedText(
-    Unsymbolicated(errors: 2, missing: LackedFiles([], of: 1, isAtLeast: true)), rows: 2)
+    Unsymbolicated(errors: 2, missing: LackedFiles([], of: 1, isAtLeast: true)), project: "shop",
+    rows: 2)
   #expect(
-    unnamed.hasSuffix(" worked. Vigil has no name of the files they lacked.\n\n"), "\(unnamed)")
+    unnamed
+      == "2 errors of the release in that window made no group, so this window shows neither that the release is clean nor "
+      + "that a fix worked. They lacked symbol files that vigil has no name of, as the project's day had named its 5000 lists "
+      + "of them: vigil brief --id setup-shop lists what the release steps left out.\n\n")
+  let some = unsymbolicatedText(
+    Unsymbolicated(
+      errors: 2,
+      missing: LackedFiles([DebugID(kind: .elf, id: "c0ffee")], of: 1, isAtLeast: true)),
+    project: "shop", rows: 2)
+  #expect(
+    some.contains(
+      " worked. The files they lacked, and some lacked files that vigil has no name of:\n\n"),
+    "\(some)")
 }
 
 @Test func textCannotCloseItsFence() {
@@ -1508,7 +1523,7 @@ func operationBrief(sampling sample: Sample) -> Brief {
         errors: 1,
         missing: LackedFiles(
           (0..<listed).map { DebugID(kind: .elf, id: "\($0)") }, of: count, isAtLeast: isAtLeast)),
-      rows: 2)
+      project: "shop", rows: 2)
   }
   #expect(text(20, of: 25, isAtLeast: false).hasSuffix("\n2 of 25 files shown.\n\n"))
   #expect(text(20, of: 30, isAtLeast: true).hasSuffix("\n2 of at least 30 files shown.\n\n"))

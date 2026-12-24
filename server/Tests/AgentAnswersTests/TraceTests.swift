@@ -180,7 +180,7 @@ private func full(daysBefore: Int64 = 0) -> ProjectDay {
   )
 }
 
-/// The day is named where one of the trace's was full, and no other is.
+/// The full days from the trace's first on are named, as a phone sends an operation days after it ran, and none before it.
 @Test func aParentThatIsNotStoredMayHaveComeOnAFullDay() {
   func said(_ fullDays: [ProjectDay]) -> String {
     TraceAnswer(
@@ -192,13 +192,18 @@ private func full(daysBefore: Int64 = 0) -> ProjectDay {
   }
   let missing =
     "parent ? is an operation not stored: still to arrive, or outside the sample and no problem, or it came "
-  let kept = "with a problem past those that vigil keeps, which is counted and not stored"
-  #expect(said([]).contains(missing + kept))
-  #expect(said([full(daysBefore: 1)]).contains(missing + kept))
+    + "with a problem past those that vigil keeps, which is counted and not stored"
+  #expect(said([]).contains(missing + "\n"))
+  #expect(said([full(daysBefore: 1)]).contains(missing + "\n"))
+  let onItsDay =
+    ", or it arrived when the project's day was full: from 2026-12-22T09:00:00Z until 24:00 UTC"
+  #expect(said([full(), full(daysBefore: 1)]).contains(missing + onItsDay + "\n"))
+  let later = said([-4, -3, -2, 0].map { full(daysBefore: $0) })
   #expect(
-    said([full(), full(daysBefore: 1)]).contains(
-      missing + "when the project's day was full: from 2026-12-22T09:00:00Z until 24:00 UTC\n"),
-    "\(said([full()]))")
+    later.contains(
+      missing + onItsDay
+        + ", from 2026-12-24T09:00:00Z until 24:00 UTC, from 2026-12-25T09:00:00Z until 24:00 UTC and on 1 "
+        + "later day\n"), "\(later)")
 }
 
 @Test func aTraceWithNothingStoredSaysNoData() {
@@ -210,8 +215,9 @@ private func full(daysBefore: Int64 = 0) -> ProjectDay {
   #expect(answer.hasPrefix("trace project=shop id=0a; no data: "), "\(answer)")
   #expect(
     answer.contains(
-      "its problems alone are sent, or it came when the project's day was full: from 2026-12-22T09:00:00Z until 24:00 UTC, "
-        + "from 2026-12-13T09:00:00Z until 24:00 UTC"),
+      "its problems alone are sent, or it came with a problem past those that vigil keeps, which is counted and not stored, "
+        + "or it arrived when the project's day was full: from 2026-12-13T09:00:00Z until 24:00 UTC, from "
+        + "2026-12-22T09:00:00Z until 24:00 UTC"),
     "\(answer)")
   #expect(!answer.contains("\n"))
 }

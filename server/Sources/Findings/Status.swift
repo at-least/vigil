@@ -175,16 +175,20 @@ public struct FullDay: Equatable, Sendable {
   public var problemsAloneSince: Timestamp
   /// It holds less than the bound that it reached: bodies filled it that the worker has dropped since.
   public var isOfDroppedBodies: Bool
-  /// The service that sent the most rows, and the one that sent the most bytes where that is another.
-  public var most: [FullDaySender]
+  /// The service that sent the most rows, where the rows reached the bound; nil where the bytes alone did.
+  public var ofRows: FullDaySender?
+  /// The service that sent the most bytes, where the bytes reached the bound, those of dropped bodies too.
+  public var ofBytes: FullDaySender?
 
   public init(
-    day: ProjectDay, problemsAloneSince: Timestamp, isOfDroppedBodies: Bool, most: [FullDaySender]
+    day: ProjectDay, problemsAloneSince: Timestamp, isOfDroppedBodies: Bool,
+    ofRows: FullDaySender?, ofBytes: FullDaySender?
   ) {
     self.day = day
     self.problemsAloneSince = problemsAloneSince
     self.isOfDroppedBodies = isOfDroppedBodies
-    self.most = most
+    self.ofRows = ofRows
+    self.ofBytes = ofBytes
   }
 }
 
@@ -361,9 +365,10 @@ func fullDay(_ facts: FullDayFacts) -> FullDay? {
       ($0.use[keyPath: portion].all, $1.service) < ($1.use[keyPath: portion].all, $0.service)
     }
   }
-  let (ofRows, ofBytes) = (most(\.rows), most(\.bytes))
+  let bound = day.countsAloneSince == nil ? shareForEverything : 1
+  let isOfDroppedBodies = day.used < bound
   return FullDay(
-    day: day, problemsAloneSince: since,
-    isOfDroppedBodies: day.used < (day.countsAloneSince == nil ? shareForEverything : 1),
-    most: [ofRows, ofBytes?.service == ofRows?.service ? nil : ofBytes].compactMap(\.self))
+    day: day, problemsAloneSince: since, isOfDroppedBodies: isOfDroppedBodies,
+    ofRows: day.usedRows >= bound ? most(\.rows) : nil,
+    ofBytes: day.usedBytes >= bound || isOfDroppedBodies ? most(\.bytes) : nil)
 }

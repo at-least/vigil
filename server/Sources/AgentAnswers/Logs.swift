@@ -20,7 +20,7 @@ public struct LogsAnswer: Sendable {
   public var lines: [QueriedLine]
   /// How many of the lines left out before these are at the first one's time.
   public var skippedAtItsFirst: Int
-  /// The project's days of the window that did not store everything.
+  /// The project's days from the window's first on that did not store everything: a phone sends a line days after its time.
   public var fullDays: [ProjectDay]
 
   public init(
@@ -63,6 +63,9 @@ public struct LogsAnswer: Sendable {
       answer.remark(
         "no data: no such line is stored at a time of the window by its instance's clock: none was sent, "
           + whyNotStored(fullDays))
+    } else if let since = fullDays.compactMap(\.problemsAloneSince).min(), since < of.window.to {
+      answer.remark(
+        "from \(shown(since)) the project's day was full, so later lines may be missing")
     }
     // the one line asked for is shown whole, as far as an answer holds it
     let isLone = limit == 1

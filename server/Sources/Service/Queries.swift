@@ -239,8 +239,7 @@ extension Service {
       return LogsAnswer(
         of: of, severity: severity, instance: instance, attribute: attribute, holds: holds,
         skipped: skip, limit: limit, lines: page.lines, skippedAtItsFirst: page.skippedAtItsFirst,
-        fullDays: try tx.fullDays(of: try existing(slug, tx), from: window.from.day)
-          .filter { $0.day <= window.to.day })
+        fullDays: try tx.fullDays(of: try existing(slug, tx), from: window.from.day))
     }
   }
 

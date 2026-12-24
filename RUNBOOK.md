@@ -687,8 +687,8 @@ in the next line of that kind, however much later that comes, and by none where 
 
 - `ingest: day full` (`project`, `service`, `batch`, `stores`, `detail`): the first batch that brought its project's day
   (UTC) to a bound of what it stores: `stores` is `problemsAlone` from the next batch on, and at the day's whole number
-  `countsAlone` (server/SPEC.md 6.3). One line for each bound a day. All but lines and reports that cannot be read is counted all the
-  same. `status` has the
+  `countsAlone` (server/SPEC.md 6.3). One line for each bound a day. Lines are not counted, nor is a report that
+  cannot be read; all else is, all the same. `status` has the
   line `dayFull`, which says which service sent the most, as `service` here is only the one that brought the last of it,
   and what lowers it.
 - `ingest: refused` (`method`, `path`, `status`, `code`, `detail`, `project`?, `token`?, `calls`?): a batch or a settings

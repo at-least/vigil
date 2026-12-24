@@ -165,27 +165,30 @@ func aClientsTextInTheStatusEndsNoFieldAndBeginsNoLine(crafted: String) throws {
   let week = UnsymbolicatedWeek(
     errors: 2, missing: [library], awaited: 1, lastMinute: now.minute - 1, newestUnreadable: nil)
   let quarter = try #require(SamplingRate(rawValue: 0.25))
-  /// A day of `rows` with `mebibytes`, of which `most` sent the most, a quarter of each by its origin's rate, if it has one.
+  typealias Sender = (service: String, origin: String?, rows: Int, mebibytes: Int)
+  /// A day of `rows` with `mebibytes`, of which `ofRows` sent the most rows and `ofBytes` the most bytes, a quarter of each
+  /// by its origin's rate, if it has one.
   func full(
     _ rows: Int, mebibytes: Int, countsAlone: Bool = false, isOfDroppedBodies: Bool = false,
-    _ most: (service: String, origin: String?, rows: Int, mebibytes: Int)...
+    ofRows: Sender? = nil, ofBytes: Sender? = nil
   ) -> StatusLine {
-    .dayFull(
+    func sender(_ sent: Sender) -> FullDaySender {
+      FullDaySender(
+        service: sent.service,
+        use: DayUse(
+          rows: Portion(all: sent.rows, sampled: sent.origin == nil ? 0 : sent.rows / 4),
+          bytes: Portion(
+            all: sent.mebibytes << 20, sampled: sent.origin == nil ? 0 : sent.mebibytes << 18)),
+        origin: sent.origin.map { FullDaySender.Origin(service: $0, rate: quarter) })
+    }
+    return .dayFull(
       StatusPlace(project: "shop", service: nil),
       FullDay(
         day: ProjectDay(
           day: now.day, rows: rows, bytes: mebibytes << 20,
           problemsAloneSince: now.adding(-7_200_000_000), countsAloneSince: countsAlone ? now : nil),
         problemsAloneSince: now.adding(-7_200_000_000), isOfDroppedBodies: isOfDroppedBodies,
-        most: most.map {
-          FullDaySender(
-            service: $0.service,
-            use: DayUse(
-              rows: Portion(all: $0.rows, sampled: $0.origin == nil ? 0 : $0.rows / 4),
-              bytes: Portion(
-                all: $0.mebibytes << 20, sampled: $0.origin == nil ? 0 : $0.mebibytes << 18)),
-            origin: $0.origin.map { FullDaySender.Origin(service: $0, rate: quarter) })
-        }))
+        ofRows: ofRows.map(sender), ofBytes: ofBytes.map(sender)))
   }
   func unregistered(_ versions: [String], of count: Int) -> StatusLine {
     .unregistered(
@@ -238,36 +241,55 @@ func aClientsTextInTheStatusEndsNoFieldAndBeginsNoLine(crafted: String) throws {
     ),
     (.tooManyOperationNames(place, newest: ["GET /a/1", "b"]), #"api "GET /a/1","b" past 200 "#),
     (
-      full(800_000, mebibytes: 12, ("api", "ios", 400_000, 8)),
+      full(
+        800_000, mebibytes: 800, ofRows: ("api", "ios", 400_000, 8),
+        ofBytes: ("api", "ios", 400_000, 8)),
       "dayFull shop - - 2026-12-10 until 24:00 UTC: since 2026-12-10T19:59:00Z only problems are stored, with the lines "
-        + "that come with them (a sampled install's crash comes without the lines before it), at 800000 rows and 12 MiB of "
-        + "the \(rowsPerProjectDay) rows and 1024 MiB of a project's day. All but lines and reports that cannot be read is "
-        + "counted. api sent the most rows and bytes, 400000 rows and 8 MiB, 100000 rows and 2 MiB of it sampled "
-        + "(vigil-admin service set shop ios --rate <rate>, 0.25 now). A lower rate lowers the sampled lines and operations "
-        + "alone. Where a service sent too much, it logs in a loop or somebody else has its key: replace a server's (vigil-admin key create shop --kind server, then key revoke)"
+        + "that come with them (a sampled install's crash comes without the lines before it), at 800000 rows and 800 MiB of "
+        + "the \(rowsPerProjectDay) rows and 1024 MiB of a project's day. Lines are not counted, nor is a report that "
+        + "cannot be read; all else is. api sent the most rows and bytes, 400000 rows and 8 MiB, 100000 rows and 2 MiB of it sampled "
+        + "(vigil-admin service set shop ios --rate <rate>, 0.25 now). Where a service sent too much, it logs or crashes in a loop (vigil groups lists its crashes), or somebody else "
+        + "has its key: replace a server's: vigil-admin key create shop --kind server, give the new key to every server that "
+        + "has the old one, then vigil-admin key revoke"
     ),
     // an app's key is in every copy of the app
     (
-      full(800_000, mebibytes: 12, ("ios", nil, 400_000, 8)),
-      "is counted. ios sent the most rows and bytes, 400000 rows and 8 MiB, all of it reports with what comes whatever the "
-        + "rate, which no rate lowers. Where a service sent too much, it logs in a loop or somebody else has its key: never "
+      full(800_000, mebibytes: 12, ofRows: ("ios", nil, 400_000, 8)),
+      "all else is. ios sent the most rows, 400000 rows and 8 MiB, none of it sampled, so no rate lowers it. Where a "
+        + "service sent too much, it logs or crashes in a loop (vigil groups lists its crashes), or somebody else has its key: never "
         + "revoke an app's, which every copy of the app holds"
     ),
     (
       full(
-        900_000, mebibytes: 512, countsAlone: true, isOfDroppedBodies: true,
-        ("api", "api", 400_000, 8), ("ios", "ios", 40, 400)),
+        1_000_000, mebibytes: 1_024, countsAlone: true, ofRows: ("api", "api", 400_000, 8),
+        ofBytes: ("ios", "ios", 40, 400)),
       "2026-12-10 until 24:00 UTC: nothing that came since 2026-12-10T21:59:00Z is stored, and from 2026-12-10T19:59:00Z "
         + "till then only problems, with the lines that come with them (a sampled install's crash comes without the lines "
-        + "before it), at 900000 rows and 512 MiB of the \(rowsPerProjectDay) rows and 1024 MiB of a project's day. Bodies "
-        + "dropped since filled it, so it holds less. All but lines and reports that cannot be read is counted (a crash whose "
+        + "before it), at 1000000 rows and 1024 MiB of the \(rowsPerProjectDay) rows and 1024 MiB of a project's day. Lines "
+        + "are not counted, nor is a report that cannot be read; all else is (a crash whose "
         + "frames need a symbol file in no group, so it opens no finding). api sent the most rows, 400000 rows and 8 MiB, "
         + "100000 rows and 2 MiB of it sampled (vigil-admin service set shop api --rate <rate>, 0.25 now). ios "
         + "sent the most bytes, 40 rows and 400 MiB, 10 rows and 100 MiB of it sampled (vigil-admin service set shop ios "
-        + "--rate <rate>, 0.25 now). A lower rate lowers the sampled lines and operations alone. "
-        + "Where a service sent too much, it logs in a loop or somebody else has its key: replace a server's "
-        + "(vigil-admin key create shop --kind server, then key revoke), never revoke an app's, which every copy of "
-        + "the app holds"
+        + "--rate <rate>, 0.25 now). "
+        + "Where a service sent too much, it logs or crashes in a loop (vigil groups lists its crashes), or somebody else "
+        + "has its key: replace a server's: vigil-admin key create shop --kind server, give the new key to every server that "
+        + "has the old one, then vigil-admin key revoke; never revoke an app's, which every copy of the app holds"
+    ),
+    (
+      full(
+        40_000, mebibytes: 512, isOfDroppedBodies: true, ofBytes: ("ios", "ios", 40, 400)),
+      "of a project's day. Bodies dropped since filled it, so it holds less. Lines are not counted, nor is a report that "
+        + "cannot be read; all else is. ios sent the most bytes, 40 rows and 400 MiB, 10 rows and 100 MiB of it sampled "
+    ),
+    (
+      .unsymbolicated(
+        place,
+        UnsymbolicatedWeek(
+          errors: 2, missing: LackedFiles([], of: 1, isAtLeast: true), awaited: 0,
+          lastMinute: now.minute - 1, newestUnreadable: nil)),
+      "unsymbolicated shop api - in no group and no finding: 2 errors of 7 days, which lacked symbol files that vigil has no "
+        + "name of, as the project's day had named its 5000 lists of them: vigil brief --id setup-shop lists what the release "
+        + "steps left out. These errors stay unread, and this line goes at 2026-12-17T21:59:00Z"
     ),
     (
       .tooManyDebugIDs(place, Listed([ReleaseName(version: "3.0", build: "9")], of: 2)),
@@ -303,16 +325,18 @@ func aClientsTextInTheStatusEndsNoFieldAndBeginsNoLine(crafted: String) throws {
   let place = StatusPlace(project: "shop", service: nil)
   let rate = try #require(SamplingRate(rawValue: 0.25))
   func most(_ service: String) -> FullDaySender {
-    let use = Portion(all: 900_000, sampled: 800_000)
+    let rows = Portion(all: 900_000, sampled: 800_000)
+    let bytes = Portion(all: 900 << 20, sampled: 800 << 20)
     return FullDaySender(
-      service: service, use: DayUse(rows: use, bytes: use),
+      service: service, use: DayUse(rows: rows, bytes: bytes),
       origin: .init(service: service, rate: rate))
   }
   let full = FullDay(
     day: ProjectDay(
       day: now.day, rows: rowsPerProjectDay, bytes: bytesPerProjectDay, problemsAloneSince: now,
       countsAloneSince: now),
-    problemsAloneSince: now, isOfDroppedBodies: true, most: [most("shop-api"), most("android")])
+    problemsAloneSince: now, isOfDroppedBodies: false, ofRows: most("shop-api"),
+    ofBytes: most("android"))
   let answer = text(
     [.dayFull(place, full), .setupGap(place, gaps: 2, isAtLeast: false)],
     [ProjectStatus(slug: "shop", services: [service("android"), service("shop-api")])])
@@ -579,14 +603,15 @@ private func evidence(
   let some = line(30, isAtLeast: true, awaited: 20)
   #expect(
     some.contains(
-      "which lacked at least 30 symbol files (\(orOnAFullDay)), the first of them named, those still missing first, at least 20 still "
-        + "missing: vigil brief --id setup-shop lists those"), "\(some)")
+      "which lacked at least 30 symbol files (\(orOnAFullDay)), the first of them named, those still missing first, and some lacked "
+        + "files that vigil has no name of, at least 20 still missing: vigil brief --id setup-shop lists those"
+    ), "\(some)")
   let none = line(30, isAtLeast: true, awaited: 0)
   #expect(
     none.contains(
-      "which lacked at least 30 symbol files (\(orOnAFullDay)), the first of them named: none that vigil has the name of is missing now, as "
-        + "each was uploaded, before these errors or since, or its binary declared symbol-less. An error lacked more files "
-        + "than vigil keeps the names of, and whether those are missing is not known. These errors stay unread"
+      "which lacked at least 30 symbol files (\(orOnAFullDay)), the first of them named, and some lacked files that vigil has no "
+        + "name of: none that vigil has the name of is missing now, as each was uploaded, before these errors or since, or its "
+        + "binary declared symbol-less. These errors stay unread"
     ),
     "\(none)")
   for awaited in [0, 25] {
@@ -595,7 +620,7 @@ private func evidence(
       exact.contains("which lacked 25 symbol files (\(orOnAFullDay)), the first of them named"),
       "\(exact)")
     #expect(!exact.contains("at least"), "\(exact)")
-    #expect(!exact.contains("not known"), "\(exact)")
+    #expect(!exact.contains("no name of"), "\(exact)")
   }
 }
 

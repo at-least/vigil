@@ -517,30 +517,32 @@ private struct StandingLine {
       let missing = unread.missing
       let atLeast = missing.isAtLeast ? "at least " : ""
       names = missing.rows.prefix(maxNamedFiles).map { "\($0.kind.rawValue) \($0.id)" }
+      let errors =
+        "in no group and no finding: \(counted(unread.errors, "error")) of \(untrackedWeek / 86_400_000_000) days"
       guard missing.count > 0 else {
-        words =
-          "in no group and no finding: \(counted(unread.errors, "error")) of \(untrackedWeek / 86_400_000_000) days, "
-          + "\(asTheDayHadMadeItsGroups). This line goes at \(shown(unread.endsAt))"
+        words = "\(errors), \(asTheDayHadMadeItsGroups). This line goes at \(shown(unread.endsAt))"
         return
       }
       words =
-        "in no group and no finding: \(counted(unread.errors, "error")) of \(untrackedWeek / 86_400_000_000) days, which "
-        + "lacked \(atLeast)\(counted(missing.count, "symbol file")) (\(orOnAFullDay))"
-        + (missing.count > maxNamedFiles ? ", the first of them named" : "")
-        + (unread.awaited > 0 && unread.awaited < missing.count
-          ? ", those still missing first" : "")
-        + (unread.awaited == 0
-          ? ": none \(missing.isAtLeast ? "that vigil has the name of " : "")is missing now, as each was uploaded, "
-            + "before these errors or since, or its binary declared symbol-less"
-            + (missing.isAtLeast
-              ? ". An error lacked more files than vigil keeps the names of, and whether those are missing is not known"
-              : "")
-          : ", \(atLeast)\(unread.awaited) still missing: vigil brief --id \(setupPrefix)\(place.project) lists "
-            + "those among the first \(maxDebugIDsPerRelease) debug ids of their release, each with its step, as many as a "
-            + "brief holds"
-            + (areReleasesUnread
-              ? ", but for a release that was not read for gaps, whose files no call lists with their steps"
-              : ""))
+        errors + ", which "
+        + (missing.rows.isEmpty
+          ? lackedFilesOfNoName(project: place.project)
+          : "lacked \(atLeast)\(counted(missing.count, "symbol file")) (\(orOnAFullDay))"
+            + (missing.count > maxNamedFiles ? ", the first of them named" : "")
+            + (unread.awaited > 0 && unread.awaited < missing.count
+              ? ", those still missing first" : "")
+            + (missing.isAtLeast ? ", \(andSomeLackedFilesOfNoName)" : ""))
+        + (missing.rows.isEmpty
+          ? ""
+          : unread.awaited == 0
+            ? ": none \(missing.isAtLeast ? "that vigil has the name of " : "")is missing now, as each was uploaded, "
+              + "before these errors or since, or its binary declared symbol-less"
+            : ", \(atLeast)\(unread.awaited) still missing: vigil brief --id \(setupPrefix)\(place.project) lists "
+              + "those among the first \(maxDebugIDsPerRelease) debug ids of their release, each with its step, as many as a "
+              + "brief holds"
+              + (areReleasesUnread
+                ? ", but for a release that was not read for gaps, whose files no call lists with their steps"
+                : ""))
         + (unread.newestUnreadable.map {
           ". A file that was there could not be read, and until that is mended it may leave its release's later crashes "
             + "unread too: vigil report --id \($0.rawValue), the newest error it left unread, says why (does_not_parse, "
@@ -612,7 +614,14 @@ private func fullDayWords(_ full: FullDay, project: String) -> String {
     full.day.countsAloneSince.map {
       "nothing that came since \(shown($0)) is stored, and from \(shown(full.problemsAloneSince)) till then only problems"
     } ?? "since \(shown(full.problemsAloneSince)) only problems are stored"
-  let kinds = full.most.map { ServiceKind(named: $0.service) }
+  let isOneOfBoth = full.ofRows?.service == full.ofBytes?.service
+  let senders =
+    if let both = full.ofRows, isOneOfBoth {
+      [(both, "rows and bytes")]
+    } else {
+      [full.ofRows.map { ($0, "rows") }, full.ofBytes.map { ($0, "bytes") }].compactMap(\.self)
+    }
+  let kinds = senders.map { ServiceKind(named: $0.0.service) }
   let unread =
     full.day.countsAloneSince == nil
     ? "" : " (a crash whose frames need a symbol file in no group, so it opens no finding)"
@@ -621,28 +630,28 @@ private func fullDayWords(_ full: FullDay, project: String) -> String {
     + "before it), at \(amount(full.day.rows, full.day.bytes)) of the \(amount(rowsPerProjectDay, bytesPerProjectDay)) of a "
     + "project's day. "
     + (full.isOfDroppedBodies ? "Bodies dropped since filled it, so it holds less. " : "")
-    + "All but lines and reports that cannot be read is counted\(unread). "
-    + full.most.map { senderWords($0, of: full, project: project) + ". " }.joined()
-    + (full.most.contains { $0.origin != nil }
-      ? "A lower rate lowers the sampled lines and operations alone. " : "")
-    + "Where a service sent too much, it logs in a loop or somebody else has its key: "
+    + "Lines are not counted, nor is a report that cannot be read; all else is\(unread). "
+    + senders.map { senderWords($0, ofTheMost: $1, project: project) + ". " }.joined()
+    + "Where a service sent too much, it logs or crashes in a loop (vigil groups lists its crashes), or somebody else has "
+    + "its key: "
     + [
       kinds.contains(.server)
-        ? "replace a server's (vigil-admin key create \(project) --kind server, then key revoke)"
+        ? "replace a server's: vigil-admin key create \(project) --kind server, give the new key to every server that has "
+          + "the old one, then vigil-admin key revoke"
         : nil,
       kinds.contains(.app)
         ? "never revoke an app's, which every copy of the app holds" : nil,
-    ].compactMap(\.self).joined(separator: ", ")
+    ].compactMap(\.self).joined(separator: "; ")
 }
 
 /// What the service sent of the day, and of it what the rate sampled that a lower one would lower the most by.
-private func senderWords(_ sender: FullDaySender, of full: FullDay, project: String) -> String {
+private func senderWords(_ sender: FullDaySender, ofTheMost what: String, project: String)
+  -> String
+{
   let (rows, bytes) = (sender.use.rows, sender.use.bytes)
-  let isAlone = full.most.count == 1
-  let what = isAlone ? "rows and bytes" : sender == full.most.first ? "rows" : "bytes"
   let sent = "\(sender.service) sent the most \(what), \(amount(rows.all, bytes.all))"
   guard let origin = sender.origin else {
-    return "\(sent), all of it reports with what comes whatever the rate, which no rate lowers"
+    return "\(sent), none of it sampled, so no rate lowers it"
   }
   return
     "\(sent), \(amount(rows.sampled, bytes.sampled)) of it sampled (vigil-admin service set "
