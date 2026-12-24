@@ -35,10 +35,13 @@ func aTestUnderAnotherConditionThanLinuxsIsRefusedWhereMacOSRunsNone(_ condition
   let line = condition.split(separator: "\n").count + 1
   #expect(refused(text) == ["\(line)"])
   #expect(refused(text, at: "checks/Tests/GateChecksTests/A.swift") == ["\(line)"])
-  // a suite's too, by whichever of its attributes
+  // a suite's too, beside another attribute
   let suite =
     "\(condition)\n@Suite struct S {\n@Test(.serialized)\n@MainActor func a() {}\n}\n#endif"
-  #expect(refused(suite) == ["\(line + 2)"])
+  #expect(refused(suite) == ["\(line + 1)"])
+  // its attribute alone, without which its function is no test
+  let attribute = "\(condition)\n@Test\n#endif\nfunc a() {}"
+  #expect(refused(attribute) == ["\(line)"])
   #expect(refused(text, at: "server/Tests/MacTests/A.swift") == [])
   #expect(refused(text, at: "sdk/swift/Tests/VigilSDKTests/A.swift") == [])
 }
@@ -48,12 +51,24 @@ func aTestUnderAnotherConditionThanLinuxsIsRefusedWhereMacOSRunsNone(_ condition
   for text in [
     test, "#if os(Linux)\n\(test)\n#endif", "#if os(Linux)\n\(test)\n#else\nfunc b() {}\n#endif",
     "#if os(Linux)\n#if os(Linux)\n\(test)\n#endif\n#endif",
+    "#if os(Linux)\n@Test\n#endif\nfunc a() {}",
+    "#if os(macOS)\n@MainActor\n#endif\n@Test func a() {}",
+    "#if os(macOS)\n@MainActor\n#endif\nfunc a() {}",
   ] {
     #expect(refused(text) == [], "\(text)")
   }
   let within = "#if os(Linux)\n#if DEBUG\n\(test)\n#endif\n#endif"
   #expect(refused(within) == ["3"])
   #expect(refused("#if os(macOS)\nfunc helper() {}\n#endif\n@Test func a() {}") == [])
+}
+
+@Test func aTestsRefusalNamesItWhereverItsConditionStands() {
+  for text in ["#if DEBUG\n@Test func a() {}\n#endif", "#if DEBUG\n@Test\n#endif\nfunc a() {}"] {
+    let found = testsThatRunNowhere([
+      gate(), RepositoryFile(path: "server/Tests/StoreTests/A.swift", text: text),
+    ])
+    #expect(found.map { $0.message.hasPrefix("a stands under") } == [true], "\(found)")
+  }
 }
 
 @Test func aGateWithNoTargetsOfTheMacIsRefusedAndNotTakenForNone() {

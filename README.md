@@ -98,7 +98,9 @@ one-gate.json has the checks and the steps in their order; `one-gate test <part>
 part, and `one-gate test --step <part>/<step>` one step. The rules no compiler holds
 (server/SPEC.md sections 7 and 8) are the package checks/. The gate stops at the first
 format, build or rule check that fails; a failing test lets the other tests run, and
-the last line names every step that failed.
+the last line names every step that failed. The test that runs the Android app on an
+emulator is a step of its own, `android-end-to-end`, which begins once the server's
+other tests have ended, as it leaves them too little of a small machine.
 
 A pass is recorded for the tree of the files and the machine's system: `one-gate test --all`
 on a tree that already passed says so and runs nothing. `one-gate test`, before each

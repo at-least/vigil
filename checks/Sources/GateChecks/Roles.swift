@@ -51,7 +51,9 @@ public enum Role {
   public static let acceptanceTests = "AcceptanceTests"
   /// The acceptance tests that need VigilSDK or a simulator, which macOS alone builds and lists.
   static let macAcceptanceTests = "MacAcceptanceTests"
-  /// What the acceptance tests of both targets send, ask and wait for: tests' files, though no test stands in them.
+  /// The acceptance test on an Android emulator, which a step of the gate's runs alone.
+  static let androidEndToEndTests = "AndroidEndToEndTests"
+  /// What the acceptance tests of each target send, ask and wait for: tests' files, though no test stands in them.
   public static let acceptanceFixtures = "AcceptanceFixtures"
   /// The one target that runs a program: the built vigil binary and a test's commands, by posix_spawn.
   public static let harness = "VigilHarness"
@@ -74,6 +76,7 @@ public enum Role {
     acceptanceTests: [
       acceptanceFixtures, "Tracing", harness, "VigilServer", "VigilServerWire", "VigilWire",
     ],
+    androidEndToEndTests: [acceptanceFixtures, harness],
     macAcceptanceTests: [acceptanceFixtures, harness, "VigilSDK", "VigilWire"],
     acceptanceFixtures: [harness, "VigilWire"],
   ]

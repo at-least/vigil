@@ -477,9 +477,9 @@ aside. On a new box, Install's steps 1 to 4 and `systemctl enable vigil` come be
 
 The look before a stop printed something else than the three files at their paths; or no vigil runs, and a filled vigil.db-wal or
 -journal is left without its vigil.db. What is done follows from what the look printed: once vigil is stopped, nobody can ask it
-which files it had open. That is in the last /root/vigil-look-<time> that is not empty since the vigil that was stopped here was
-started (`systemctl show --property=ExecMainStartTimestamp --timestamp=utc vigil` prints when, in UTC as those names are); where no
-vigil ran there is none, and an older one says nothing. The look that counts is kept until vigil runs on a whole database again.
+which files it had open. That is in the /root/vigil-look-<time> made for this stop. One of an earlier backup or upgrade says
+nothing, whatever it shows, and where no vigil ran there is none. The look that counts is kept until vigil runs on a whole database
+again. The time in each name is in UTC.
 
 Until the stop nothing is moved or opened, and the box is not restarted. Where the third of the ways below follows, the copy or the
 backup that is to take the database's place is looked for first: what vigil stored since is given up, and each file that the look

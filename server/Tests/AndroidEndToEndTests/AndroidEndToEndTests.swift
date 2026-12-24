@@ -1,41 +1,40 @@
+import Foundation
+import Testing
+import VigilHarness
+
+@testable import AcceptanceFixtures
+
+private let package = "app.vigil.e2e"
+
+/// The lines of `dump`, what `dumpsys activity processes` wrote of the e2e app's package, that each name a process of it
+/// the activity manager holds; nil where the dump is not whole, as one that ran past dumpsys's own time, and so says
+/// nothing of a process it does not name.
+private func processesHeld(in dump: String) -> [Substring]? {
+  guard dump.contains("ACTIVITY MANAGER RUNNING PROCESSES"), !dump.contains("DUMP TIMEOUT") else {
+    return nil
+  }
+  return dump.split(separator: "\n").filter {
+    $0.contains("ProcessRecord{") && $0.contains(":\(package)/")
+  }
+}
+
+@Test func ofADumpThatIsNotWholeNoProcessIsKnownToBeHeldOrNot() {
+  let heading = "ACTIVITY MANAGER RUNNING PROCESSES (dumpsys activity processes)\n"
+  let app = "  *APP* UID 10190 ProcessRecord{3f1a2b 4711:\(package)/u0a190}"
+  #expect(processesHeld(in: heading) == [])
+  #expect(processesHeld(in: heading + app) == [Substring(app)])
+  #expect(processesHeld(in: heading + "  *APP* UID 1000 ProcessRecord{1 9:system/1000}") == [])
+  for dump in [
+    "", "Can't find service: activity\n",
+    heading + "*** SERVICE 'activity' DUMP TIMEOUT (10000ms) EXPIRED ***\n",
+  ] {
+    #expect(processesHeld(in: dump) == nil, "\(dump)")
+  }
+}
+
 #if os(Linux)
-  import VigilHarness
-  import VigilWire
-  import Foundation
-  import Testing
-
-  @testable import AcceptanceFixtures
-
   /// The Android SDK: the test runs where the environment names it, as `one-gate test` and the Kotlin gate need.
   private let androidHome = ProcessInfo.processInfo.environment["ANDROID_HOME"]
-
-  private let package = "app.vigil.e2e"
-
-  /// The lines of `dump`, what `dumpsys activity processes` wrote of the e2e app's package, that each name a process of it
-  /// the activity manager holds; nil where the dump is not whole, as one that ran past dumpsys's own time, and so says
-  /// nothing of a process it does not name.
-  private func processesHeld(in dump: String) -> [Substring]? {
-    guard dump.contains("ACTIVITY MANAGER RUNNING PROCESSES"), !dump.contains("DUMP TIMEOUT") else {
-      return nil
-    }
-    return dump.split(separator: "\n").filter {
-      $0.contains("ProcessRecord{") && $0.contains(":\(package)/")
-    }
-  }
-
-  @Test func ofADumpThatIsNotWholeNoProcessIsKnownToBeHeldOrNot() {
-    let heading = "ACTIVITY MANAGER RUNNING PROCESSES (dumpsys activity processes)\n"
-    let app = "  *APP* UID 10190 ProcessRecord{3f1a2b 4711:\(package)/u0a190}"
-    #expect(processesHeld(in: heading) == [])
-    #expect(processesHeld(in: heading + app) == [Substring(app)])
-    #expect(processesHeld(in: heading + "  *APP* UID 1000 ProcessRecord{1 9:system/1000}") == [])
-    for dump in [
-      "", "Can't find service: activity\n",
-      heading + "*** SERVICE 'activity' DUMP TIMEOUT (10000ms) EXPIRED ***\n",
-    ] {
-      #expect(processesHeld(in: dump) == nil, "\(dump)")
-    }
-  }
 
   /// Waits until Android's exit records of the e2e app name `crashes` crashes and its activity manager holds no process
   /// of the app, for 60 askings half a second apart: 30 s and what the askings take, of which a dump that runs past
