@@ -979,16 +979,16 @@ public struct OneRPCResponse: Hashable, Sendable {
 /// OneRPCWire.json(of:nameOfTheWhole:) throw, and what OneRPCWire.whyCostly gives. No part quotes a value of it, which may
 /// be a secret.
 public struct OneRPCMisfit: Error, Hashable, Sendable {
-  /// The field, by the JSON's keys: note.tags[1]; a known value with too many combining marks has its own too. Nil when
-  /// it is the whole itself, and when no field is known: the whole is not JSON, a key has too many combining marks, a
-  /// number is a fraction or past what its field holds, the error is none of a coder's, or the JSON was refused before it
-  /// was decoded. Nil too of a text that OneRPCWire.whyCostly was asked, and where a type's own init(from:) or
-  /// encode(to:) threw a misfit, as of a JSON that it holds in a string: at which field the type stands, as rows[1], its
-  /// coder does not tell.
+  /// The field, by the JSON's keys: note.tags[1]; a known value with too many combining marks has its own too, and so has
+  /// what a type's own init(from:) threw of OneRPCWire.decodingError(at:problemQuotingNoValue:). Nil when it is the whole
+  /// itself, and when no field is known: the whole is not JSON, a key has too many combining marks, a number is a fraction
+  /// or past what its field holds, the error is none of a coder's, or the JSON was refused before it was decoded. Nil too
+  /// of a text that OneRPCWire.whyCostly was asked, and where a type's own init(from:) or encode(to:) threw a misfit, as
+  /// of a JSON that it holds in a string: at which field the type stands, as rows[1], its coder does not tell.
   public let place: String?
   /// What is wrong there, with no place of this whole in it: expected a string, found a number. The misfit that a type's
-  /// own init(from:) or encode(to:) threw is told in it by the name of its own whole, with the place in that where it has
-  /// one: a[0] of the row's settings: expected a string, found a number, or the row's settings: nested deeper than 64.
+  /// own init(from:) or encode(to:) threw is in it as it is printed, with the name of its own whole and its place in that:
+  /// the row's settings: a[0]: expected a string, found a number.
   public let problem: String
   /// What the whole is that place is a field of: the body, where a method's is read or written, and else what the caller of
   /// OneRPCWire calls it, as the header alg. It is there with a place and without one.
@@ -1002,9 +1002,11 @@ public struct OneRPCMisfit: Error, Hashable, Sendable {
 }
 
 extension OneRPCMisfit: CustomStringConvertible {
-  /// note.tags[1]: expected a string, found a number, or with no place, the name of the whole: the body: expected an object,
-  /// found an array.
-  public var description: String { "\(place ?? nameOfTheWhole): \(problem)" }
+  /// The name of the whole, the place where one is known, and the problem: the body: note.tags[1]: expected a string, found
+  /// a number, or the body: expected an object, found an array. A line of a log needs no other word of what was read.
+  public var description: String {
+    [nameOfTheWhole, place, problem].compactMap(\.self).joined(separator: ": ")
+  }
 }
 
 /// Everything a method's client function throws.
@@ -1116,7 +1118,7 @@ public enum OneRPCWire: Sendable {
   @available(
     *, unavailable,
     message:
-      "write try OneRPCWire.json(of: value, nameOfTheWhole: \"the catalog\"), which throws a OneRPCMisfit that quotes nothing of the value"
+      "write try OneRPCWire.json(of: value, nameOfTheWhole: \"the catalog\"), which throws a OneRPCMisfit that quotes no value of it"
   )
   public static func json(of value: some Encodable) throws -> Data { fatalError("unavailable") }
 
@@ -1175,12 +1177,11 @@ public enum OneRPCWire: Sendable {
   /// client writes it. Refused is a value that JSON cannot hold, and one whose JSON read refuses before it decodes it, as
   /// who it is for would: a value nested too deep, or of a type of the project's own a key with too many combining marks.
   ///
-  /// nameOfTheWhole is what the caller calls the whole value, "the catalog", which is printed where the fault is of no
-  /// field: the catalog: nested deeper than 64. An EncodingError that a type's own encode(to:) throws is told by its
-  /// place and none of its words, which may quote the value. A OneRPCMisfit that it throws, as of a JSON that it writes
-  /// into a string, is told as one of that JSON, and where the type stands in this one is not told: the table: b of the
-  /// row's settings: expected a number JSON can hold, found NaN or an infinity. Any other error is told by its type
-  /// alone.
+  /// nameOfTheWhole is what the caller calls the whole value, "the catalog", with which the misfit is printed: the catalog:
+  /// nested deeper than 64. An EncodingError that a type's own encode(to:) throws is told by its place and none of its
+  /// words, which may quote the value. A OneRPCMisfit that it throws, as of a JSON that it writes into a string, is told
+  /// as it is printed, and where the type stands in this one is not told: the table: the row's settings: b: expected a
+  /// number JSON can hold, found NaN or an infinity. Any other error is told by its type alone.
   ///
   /// The encoder recurses too, and has written the value before its JSON is counted: one nested several times as deep as
   /// is read overflows the stack. Bound a tree that others make deeper, as answers to answers, where it grows.
@@ -1193,8 +1194,11 @@ public enum OneRPCWire: Sendable {
     do { json = try encoder.encode(value) } catch {
       throw whyNotWritten(error, nameOfTheWhole: nameOfTheWhole)
     }
-    if let problem = problemOfCostly(json: json) {
-      throw OneRPCMisfit(place: nil, problem: problem, nameOfTheWhole: nameOfTheWhole)
+    if let problem = problemBeforeDecoding(json) {
+      // the one thing that the encoder writes and that is no JSON is the NaN of a Decimal
+      throw OneRPCMisfit(
+        place: nil, problem: problem == notJSONProblem ? noNumberProblem : problem,
+        nameOfTheWhole: nameOfTheWhole)
     }
     return json
   }
@@ -1208,29 +1212,50 @@ public enum OneRPCWire: Sendable {
   /// - a number with an exponent and more than longestWithExponent characters, which may end the process where an Int goes;
   /// - a key that whyCostly(text:) would refuse as a text, written with escapes or without: the decoder puts the keys of
   ///   each object into a Dictionary;
-  /// - as no JSON, what this look and the decoder could read apart, where a key would stand that this look does not see: a
-  ///   zero byte, which JSON in UTF-8 never holds and in UTF-16 or UTF-32, which the decoder would read, always; and a \u
-  ///   in a string with no four hex digits after it, as the decoder steps over any four bytes there but a quote, and
-  ///   finds the fault only in a string that is asked for.
+  /// - as not JSON, what the decoder refuses only in a string or a number that is asked for, a key too: an escape that JSON
+  ///   does not have, a control character with no escape, bytes that are no UTF-8, and a number that JSON spells otherwise,
+  ///   as 01 or 1. with no digit after the point;
+  /// - in the words a string with half of a character, an escape as \uD83D with no other half beside it, which the decoder
+  ///   refuses there too;
+  /// - as not JSON, a zero byte, which JSON in UTF-8 never holds, and in UTF-16 or UTF-32, which the decoder would read,
+  ///   always: this look sees no key there.
+  ///
+  /// A JSON that ends with an object, an array or a string still open, as a file whose writing was broken off, is told so:
+  /// the field settings: not JSON: it ends too early.
+  ///
+  /// So an empty struct as the type, which asks for nothing, is given of each JSON that this takes and of nothing else. Of
+  /// what is no JSON it takes two things, as the decoder does for every type: a byte order mark before the JSON, and a
+  /// comma after the last field or item.
   ///
   /// Of a string that is a value no marks are counted: ask whyCostly(text:) of one before it is compared. The look takes a
   /// time that grows with the size of the JSON.
   ///
   /// What is thrown quotes no value of the JSON. nameOfTheWhole is what the caller calls the JSON, "the field settings",
-  /// which is printed where no place in it is known: the field settings: nested deeper than 64. A DecodingError that a
-  /// type's own init(from:) throws is told by its place and none of its words, which may quote a value. A OneRPCMisfit
-  /// that it throws, as of a JSON that it holds in a string, is told as one of that JSON, and where the type stands in
-  /// this one is not told: the table: a[0] of the row's settings: expected a string, found a number. Any other error is
-  /// told by its type alone.
+  /// with which the misfit is printed: the field settings: limit: missing, or the field settings: nested deeper than 64.
+  /// What a type's own init(from:) throws is told by what it is:
+  /// - what decodingError(at:problemQuotingNoValue:) gives, by its place and its words: the library: stories[3]: has no
+  ///   text in en;
+  /// - any other DecodingError, by its place and none of its words, which may quote a value;
+  /// - a OneRPCMisfit, as of a JSON that it holds in a string, as it is printed, and where the type stands in this one is
+  ///   not told: the table: the row's settings: a[0]: expected a string, found a number. The type may give it to
+  ///   decodingError(at: decoder.codingPath, problemQuotingNoValue: "\(misfit)"), and then that is told too: the table:
+  ///   rows[1]: the row's settings: a[0]: expected a string, found a number;
+  /// - any other error, by its type alone.
+  ///
+  /// A number that its field cannot hold, a fraction at an Int or one out of range, has no place, as the decoder gives
+  /// none: the field settings: a number its field cannot hold.
+  ///
+  /// A type whose init(from:) reads a JSON that it holds, as in a string, calls this for it and no JSONDecoder. The error
+  /// of one has its place in the inner JSON, which would be told as a place in this one, with the kind of what stands there
+  /// in this one; and of an inner text that is no JSON it is the same as of a number that its field cannot hold.
   ///
   /// A type that reads a JSON held in a string stands on the stack of this call, so the levels of both add up: mostNested
   /// says what that comes to.
   ///
   /// What this does not give, a decoder with settings of your own or an error of a type's own init(from:) to catch by its
-  /// type, has one way: call this with an empty struct as the type, which refuses what is said above and reads any other
-  /// JSON, then decode the same bytes by a JSONDecoder of your own, whose error is logged by its type alone. Settings are
-  /// for a type of another module: one of your own says by its CodingKeys and its init(from:) what a key or date strategy
-  /// would.
+  /// type, has one way: call this with an empty struct as the type, which refuses what is said above and what is no JSON,
+  /// then decode the same bytes by a JSONDecoder of your own, whose error is logged by its type alone. Settings are for a
+  /// type of another module: one of your own says by its CodingKeys and its init(from:) what a key or date strategy would.
   ///
   /// Two are not for this, in either way:
   /// - A JSON nested deeper than mostNested, as a crash report's stack is. Decode it by a JSONDecoder of your own, and
@@ -1250,12 +1275,33 @@ public enum OneRPCWire: Sendable {
   public static func read<Value: Decodable>(
     _ type: Value.Type, from json: Data, nameOfTheWhole: String
   ) throws(OneRPCMisfit) -> Value {
-    if let problem = problemOfCostly(json: json) {
+    if let problem = problemBeforeDecoding(json) {
       throw OneRPCMisfit(place: nil, problem: problem, nameOfTheWhole: nameOfTheWhole)
     }
     do { return try JSONDecoder().decode(type, from: json) } catch {
       throw whyNotRead(error, of: json, nameOfTheWhole: nameOfTheWhole)
     }
+  }
+
+  /// What the init(from:) of a type of the project's own throws where a value is of the right kind and still does not fit,
+  /// so that read, a client's function and oneRPCAnswer tell it with its place and its words, as they do any other field:
+  /// the library: collections[0].stories[3]: has no text in en.
+  ///
+  ///     throw OneRPCWire.decodingError(
+  ///       at: decoder.codingPath, problemQuotingNoValue: "has no text in en")
+  ///
+  /// path is the codingPath of the decoder, where the whole value is at fault, or that of a container and the key of one
+  /// field: fields.codingPath + [CodingKeys.name].
+  ///
+  /// problemQuotingNoValue is what is wrong there and how it is mended, as OneRPCMisfit.problem has it. It is printed and
+  /// logged as it is given: the type vouches that it quotes nothing of what was read, which may be a secret.
+  ///
+  /// To any other decoder it is a DecodingError.dataCorrupted, whose debugDescription is the words. So it is to the read of
+  /// another generated file, as of another version of the API, which tells its place alone.
+  public static func decodingError(
+    at path: [any CodingKey], problemQuotingNoValue problem: String
+  ) -> DecodingError {
+    ValueNotRead(problem: problem).thrown(at: path)
   }
 
   /// What the body of a method with no field is read as: any JSON object. The init(from:) Swift writes for an
@@ -1283,8 +1329,10 @@ public enum OneRPCWire: Sendable {
   /// is not 0, and one whose decomposition holds marks alone, as each mark it becomes (U+0344 and U+0F73 as two). Any
   /// other scalar ends a run; the marks that a letter such as U+00E9 decomposes to, three at most, are not counted.
   ///
-  /// nameOfTheWhole is what the caller calls the text, "the header alg", as no place is known here: it is printed for one,
-  /// the header alg: more than 30 combining marks in a row.
+  /// nameOfTheWhole is what the caller calls the text, "the header alg", with which the misfit is printed: the header alg:
+  /// more than 30 combining marks in a row. A type's own init(from:) that asks it of a field throws
+  /// decodingError(at: fields.codingPath + [CodingKeys.name], problemQuotingNoValue: why.problem), and the field is told as
+  /// the place.
   public static func whyCostly(text: String, nameOfTheWhole: String) -> OneRPCMisfit? {
     hasTooManyMarks(text)
       ? OneRPCMisfit(place: nil, problem: tooManyMarks, nameOfTheWhole: nameOfTheWhole) : nil
@@ -1297,65 +1345,161 @@ public enum OneRPCWire: Sendable {
   )
   public static func whyCostly(text: String) -> OneRPCMisfit? { fatalError("unavailable") }
 
-  /// Why read refuses a JSON before it decodes it, as it says there, or nil. Nil does not say that it is JSON, which the
-  /// decoder says, and is an answer only for one whose allowsJSON5 is false: another reads keys that this does not see.
-  private static func problemOfCostly(json: Data) -> String? {
-    // of the string being read: its first quote, and whether it holds an escape or what is not ASCII, as a mark does
+  /// Why read refuses a JSON before it decodes it, as it says there, or nil. Nil does not say that it is JSON: how its
+  /// values stand in one another the decoder says, whatever it is asked for. It is an answer only for a decoder whose
+  /// allowsJSON5 is false: another reads keys that this does not see.
+  private static func problemBeforeDecoding(_ json: Data) -> String? {
+    // of the string being read: its first quote, and what it holds so far
     var start: Data.Index?
-    var mayHoldMarks = false
     var isEscaped = false
-    var hexDigitsToCome = 0
+    var hasEscape = false
+    var isStringASCII = true
+    // of the whole
+    var isASCII = true
+    var holdsHalfOfACharacter = false
     // the last string read, which is a key where a colon follows, if it may hold too many marks
     var last: Range<Data.Index>?
     var keys: [Range<Data.Index>] = []
-    // a closing bracket too many takes it below 0, and no decoder reads past that
-    var nested = 0
-    // of the number being read
-    var numberLength = 0
-    var hasExponent = false
+    // what closes each object and array that is open, the innermost last
+    var closing: [UInt8] = []
+    // the first character of the number being read
+    var number: Data.Index?
     for (index, byte) in zip(json.indices, json) {
       if byte == 0 { return notJSONProblem }
       if let first = start {
-        if hexDigitsToCome > 0 {
-          guard isHexDigit(byte) else { return notJSONProblem }
-          hexDigitsToCome -= 1
-        } else if isEscaped {
+        // a control character, after a backslash too
+        if byte < 0x20 { return notJSONProblem }
+        if isEscaped {
           isEscaped = false
-          if byte == UInt8(ascii: "u") { hexDigitsToCome = 4 }
         } else if byte == UInt8(ascii: "\\") {
           isEscaped = true
-          mayHoldMarks = true
+          hasEscape = true
         } else if byte == UInt8(ascii: "\"") {
+          if hasEscape {
+            guard let holdsHalf = hasHalfOfACharacter(json[first..<index]) else {
+              return notJSONProblem
+            }
+            holdsHalfOfACharacter = holdsHalfOfACharacter || holdsHalf
+          }
           // a mark takes a byte or more
-          last = mayHoldMarks && index - first > mostMarks ? first..<index + 1 : nil
+          let mayHoldMarks = (hasEscape || !isStringASCII) && index - first > mostMarks
+          last = mayHoldMarks ? first..<index + 1 : nil
           start = nil
-        } else if byte >= 0x80 {
-          mayHoldMarks = true
         }
-      } else if byte == UInt8(ascii: "\"") {
+        if byte >= 0x80 {
+          isStringASCII = false
+          isASCII = false
+        }
+        continue
+      }
+      if let first = number, !isOfANumber(byte) {
+        if let problem = problemOfNumber(json[first..<index]) { return problem }
+        number = nil
+      }
+      switch byte {
+      case UInt8(ascii: "\""):
         start = index
-        mayHoldMarks = false
-      } else if byte == UInt8(ascii: "{") || byte == UInt8(ascii: "[") {
-        nested += 1
-        if nested > mostNested {
+        hasEscape = false
+        isStringASCII = true
+      case UInt8(ascii: "{"), UInt8(ascii: "["):
+        closing.append(UInt8(ascii: byte == UInt8(ascii: "{") ? "}" : "]"))
+        if closing.count > mostNested {
           return "nested deeper than \(mostNested)"
         }
-      } else if byte == UInt8(ascii: "}") || byte == UInt8(ascii: "]") {
-        nested -= 1
-      } else if byte == UInt8(ascii: ":"), let key = last {
+      case UInt8(ascii: "}"), UInt8(ascii: "]"):
+        // one too many, or another than the one to come: no text that ends too early, whatever is open at its end
+        if closing.popLast() != byte { return notJSONProblem }
+      case UInt8(ascii: ":"):
         // taken once, however many colons follow in what is no JSON
+        if let key = last { keys.append(key) }
         last = nil
-        keys.append(key)
-      }
-      let isInNumber = start == nil && (numberLength > 0 ? isOfANumber(byte) : beginsANumber(byte))
-      numberLength = isInNumber ? numberLength + 1 : 0
-      hasExponent = isInNumber && (hasExponent || byte | 0x20 == UInt8(ascii: "e"))
-      if hasExponent && numberLength > longestWithExponent {
-        return "a number with an exponent and more than \(longestWithExponent) characters"
+      case UInt8(ascii: "N"):
+        // no JSON has it here, and Foundation's encoder writes NaN for a Decimal that is no number
+        return notJSONProblem
+      default:
+        if number == nil, beginsANumber(byte) { number = index }
       }
     }
-    guard !keys.isEmpty else { return nil }
-    return hasTooManyMarks(keys: keys, of: json) ? "a key with \(tooManyMarks)" : nil
+    // before what else is wrong at the end, as a number, an escape or a character that was cut in two. Of a string that
+    // never ends the decoder is not asked: it may end it at an escaped quote, as it steps over any four bytes after \u
+    if start != nil || !closing.isEmpty { return "not JSON: it ends too early" }
+    if let first = number, let problem = problemOfNumber(json[first...]) { return problem }
+    if !isASCII, String(data: json, encoding: .utf8) == nil { return notJSONProblem }
+    // such a string is JSON's, so of what is none for something else that is said
+    if holdsHalfOfACharacter {
+      return isJSON(json) ? "a string with half of a character" : notJSONProblem
+    }
+    return keys.isEmpty ? nil : problemOfMarks(inKeys: keys, of: json)
+  }
+
+  /// Whether a string, given from its first quote to before its last, has an escape of one half of a character with no
+  /// other half beside it, or nil where one of its escapes is none of JSON's. The decoder refuses both only in a string
+  /// that is asked for.
+  private static func hasHalfOfACharacter(_ string: Data) -> Bool? {
+    var hasHalf = false
+    var isEscaped = false
+    // of a \u: its digits still to come, and the number of those read
+    var digitsToCome = 0
+    var unit = 0
+    // whether the first half of a character has just been read, and the escape of the other half has to follow
+    var isAfterFirstHalf = false
+    for byte in string {
+      if digitsToCome > 0 {
+        guard let digit = Character(Unicode.Scalar(byte)).hexDigitValue else { return nil }
+        unit = unit * 16 + digit
+        digitsToCome -= 1
+        if digitsToCome > 0 { continue }
+        if isAfterFirstHalf != (0xDC00...0xDFFF).contains(unit) { hasHalf = true }
+        isAfterFirstHalf = (0xD800...0xDBFF).contains(unit)
+      } else if isEscaped {
+        isEscaped = false
+        switch byte {
+        case UInt8(ascii: "u"):
+          digitsToCome = 4
+          unit = 0
+        case UInt8(ascii: "\""), UInt8(ascii: "\\"), UInt8(ascii: "/"), UInt8(ascii: "b"),
+          UInt8(ascii: "f"), UInt8(ascii: "n"), UInt8(ascii: "r"), UInt8(ascii: "t"):
+          if isAfterFirstHalf { hasHalf = true }
+          isAfterFirstHalf = false
+        default:
+          return nil
+        }
+      } else if byte == UInt8(ascii: "\\") {
+        isEscaped = true
+      } else if isAfterFirstHalf {
+        hasHalf = true
+        isAfterFirstHalf = false
+      }
+    }
+    return digitsToCome > 0 ? nil : hasHalf || isAfterFirstHalf
+  }
+
+  /// What is wrong with the characters of a number, or nil. That they spell none the decoder says only of a number that is
+  /// asked for.
+  private static func problemOfNumber(_ number: Data) -> String? {
+    var rest = number
+    func takeDigits() -> Int {
+      let digits = rest.prefix { (0x30...0x39).contains($0) }
+      rest = rest.dropFirst(digits.count)
+      return digits.count
+    }
+    if rest.first == UInt8(ascii: "-") { rest = rest.dropFirst() }
+    let beginsWithZero = rest.first == UInt8(ascii: "0")
+    let whole = takeDigits()
+    guard whole == 1 || whole > 1 && !beginsWithZero else { return notJSONProblem }
+    if rest.first == UInt8(ascii: ".") {
+      rest = rest.dropFirst()
+      guard takeDigits() > 0 else { return notJSONProblem }
+    }
+    guard let exponent = rest.first else { return nil }
+    guard exponent | 0x20 == UInt8(ascii: "e") else { return notJSONProblem }
+    rest = rest.dropFirst()
+    if rest.first == UInt8(ascii: "+") || rest.first == UInt8(ascii: "-") {
+      rest = rest.dropFirst()
+    }
+    guard takeDigits() > 0, rest.isEmpty else { return notJSONProblem }
+    return number.count > longestWithExponent
+      ? "a number with an exponent and more than \(longestWithExponent) characters" : nil
   }
 
   /// The most characters of a number with an exponent. Where an Int goes, the decoder reads a number whose Double is from
@@ -1387,17 +1531,9 @@ public enum OneRPCWire: Sendable {
     }
   }
 
-  private static func isHexDigit(_ byte: UInt8) -> Bool {
-    switch byte {
-    // 0 to 9, A to F and a to f
-    case 0x30...0x39, 0x41...0x46, 0x61...0x66: true
-    default: false
-    }
-  }
-
-  /// Whether one of these strings of a JSON has too many marks. Each is read as a value, which costs nothing.
-  private static func hasTooManyMarks(keys: [Range<Data.Index>], of json: Data) -> Bool {
-    let decoder = JSONDecoder()
+  /// What is said where one of these strings of a JSON has too many marks, or nil. Each is read as a value, which costs
+  /// nothing.
+  private static func problemOfMarks(inKeys keys: [Range<Data.Index>], of json: Data) -> String? {
     // all in one string, as a decoding for each takes longer than the body's own; the space between two ends a run
     var together = Data("\"".utf8)
     for key in keys {
@@ -1405,11 +1541,11 @@ public enum OneRPCWire: Sendable {
       together.append(UInt8(ascii: " "))
     }
     together.append(UInt8(ascii: "\""))
-    if let text = try? decoder.decode(String.self, from: together) { return hasTooManyMarks(text) }
-    // the decoder does not read one of them, which gets into no Dictionary either; the others may
-    return keys.contains { key in
-      (try? decoder.decode(String.self, from: json[key])).map(hasTooManyMarks) == true
+    // the look has found no fault in any of them, and what the decoder does not read all the same is none of JSON's
+    guard let text = try? JSONDecoder().decode(String.self, from: together) else {
+      return notJSONProblem
     }
+    return hasTooManyMarks(text) ? "a key with \(tooManyMarks)" : nil
   }
 
   private static func hasTooManyMarks(_ text: String) -> Bool {
@@ -1440,7 +1576,7 @@ public enum OneRPCWire: Sendable {
   fileprivate static func knownValue(from decoder: any Decoder) throws -> String {
     let value = try decoder.singleValueContainer().decode(String.self)
     if hasTooManyMarks(value) {
-      throw ValueNotRead(problem: tooManyMarks).thrown(at: decoder.codingPath)
+      throw decodingError(at: decoder.codingPath, problemQuotingNoValue: tooManyMarks)
     }
     return value
   }
@@ -1459,8 +1595,8 @@ public enum OneRPCWire: Sendable {
   private static let kindOfTime =
     "a time as the milliseconds since 1970, in the years -9999 to 9999"
 
-  /// What a DecodingError of this file's own carries: whyNotRead takes its words, and none of another error's, which may
-  /// quote the body.
+  /// What a DecodingError of this file's own carries, and one of decodingError(at:problemQuotingNoValue:): whyNotRead takes
+  /// its words, and none of another error's, which may quote the body.
   fileprivate struct ValueNotRead: Error {
     let problem: String
 
@@ -1482,7 +1618,7 @@ public enum OneRPCWire: Sendable {
     }
   }
 
-  /// A second read of a body, for the kind of its value at a path. A JSONDecoder reads it, as it did the first time, so
+  /// A second read of a body, for what stands along a path and the kind of its value there. A JSONDecoder reads it, as it did the first time, so
   /// of a key written twice it takes the same value. JSONSerialization's true and 1 are both an NSNumber, which each
   /// system tells apart in its own way.
   private struct ValueFound: Decodable {
@@ -1491,29 +1627,42 @@ public enum OneRPCWire: Sendable {
     /// Where the decoder carries the path to init(from:), which takes nothing else.
     private static let pathKey = CodingUserInfoKey(rawValue: "path")
 
-    private let kind: String
-
     /// A string, a number, true or false, null, an array or an object; nil where the body has no value at the path.
-    static func kind(at path: [any CodingKey], in body: Data) -> String? {
+    let kind: String?
+    /// Of each key of the path, as far as the body has it, whether it stands in an array, and is an item's.
+    let areItems: [Bool]
+
+    /// Nil for a body that is no JSON.
+    static func at(_ path: [any CodingKey], in body: Data) -> ValueFound? {
       let decoder = JSONDecoder()
       if let pathKey { decoder.userInfo[pathKey] = path }
-      // it throws for a body that is no JSON, and where the path leads to nothing
-      return (try? decoder.decode(ValueFound.self, from: body))?.kind
+      return try? decoder.decode(ValueFound.self, from: body)
     }
 
     init(from decoder: any Decoder) throws {
       guard let pathKey = Self.pathKey, let path = decoder.userInfo[pathKey] as? [any CodingKey]
       else { throw NoValueAtPath() }
-      let holder = try path.reduce(decoder) { try Self.step(to: $1, in: $0) }
+      var holder = decoder
+      var areItems: [Bool] = []
+      for key in path {
+        areItems.append((try? holder.unkeyedContainer()) != nil)
+        guard let next = try? Self.step(to: key, in: holder) else {
+          self.areItems = areItems
+          kind = nil
+          return
+        }
+        holder = next
+      }
+      self.areItems = areItems
       let value = try holder.singleValueContainer()
       kind =
         if value.decodeNil() {
           "null"
         } else if (try? value.decode(Bool.self)) != nil {
           "true or false"
-        } else if Self.isKind(of: String.self, in: value) {
+        } else if (try? value.decode(String.self)) != nil {
           "a string"
-        } else if Self.isKind(of: Nothing.self, in: value) {
+        } else if (try? value.decode(Nothing.self)) != nil {
           "an object"
         } else if (try? holder.unkeyedContainer()) != nil {
           "an array"
@@ -1521,16 +1670,6 @@ public enum OneRPCWire: Sendable {
           // not asked for: a Double refuses one past what it holds
           "a number"
         }
-    }
-
-    /// Whether a value is of the kind Kind is read from, a string or an object. One that is, and has a wrong escape in
-    /// it, is refused too, but with no typeMismatch: the decoder looks inside a string, or at an object's keys, only
-    /// once it reads one. A Bool has no inside, so it is one only where the decoder reads it.
-    private static func isKind<Kind: Decodable>(
-      of kind: Kind.Type, in value: any SingleValueDecodingContainer
-    ) -> Bool {
-      do { _ = try value.decode(kind) } catch DecodingError.typeMismatch { return false } catch {}
-      return true
     }
 
     /// The decoder of the value one key further. A key with an intValue is an item's, or a field's named by a number.
@@ -1556,11 +1695,13 @@ public enum OneRPCWire: Sendable {
   /// that of a type's encode(to:).
   private static func whyNotWritten(_ error: any Error, nameOfTheWhole: String) -> OneRPCMisfit {
     func misfit(_ path: [any CodingKey], _ problem: String) -> OneRPCMisfit {
-      OneRPCMisfit(place: place(path), problem: problem, nameOfTheWhole: nameOfTheWhole)
+      OneRPCMisfit(
+        place: place(path, areItems: []), problem: problem, nameOfTheWhole: nameOfTheWhole)
     }
-    if let inner = error as? OneRPCMisfit { return misfit([], problem(of: inner)) }
+    // of another whole: with its name, as a place in it would read as one of this
+    if let inner = error as? OneRPCMisfit { return misfit([], "\(inner)") }
     guard case .invalidValue(let value, let context) = error as? EncodingError else {
-      return misfit([], "not written, by \(unprinted(error, quoting: nameOfTheWhole))")
+      return misfit([], "not written, by \(unprinted(error))")
     }
     let problem =
       // a schema's time is always a field's, so an error with no path is of none: PropertyListEncoder, which a type's own
@@ -1570,14 +1711,41 @@ public enum OneRPCWire: Sendable {
       {
         timeOutside
       } else if let number = value as? Double, !number.isFinite {
-        "expected a number JSON can hold, found NaN or an infinity"
+        noNumberProblem
       } else {
-        "a value the field cannot hold"
+        valueNotHeldProblem
       }
     return misfit(context.codingPath, problem)
   }
 
-  private static let notJSONProblem = "not JSON, or a number its field cannot hold"
+  private static let notJSONProblem = "not JSON"
+  private static let noNumberProblem = "expected a number JSON can hold, found NaN or an infinity"
+  private static let valueNotHeldProblem = "a value the field cannot hold"
+
+  /// Reads any JSON and asks for no part of it.
+  private struct AnyJSON: Decodable {}
+
+  /// Whether the values of a text stand in one another as JSON's do, by the decoder, which looks at no more than that where
+  /// nothing is asked for.
+  private static func isJSON(_ json: Data) -> Bool {
+    (try? JSONDecoder().decode(AnyJSON.self, from: json)) != nil
+  }
+
+  /// The words of the decoder's error for a number that its field cannot hold, as this system has them, in which it quotes
+  /// no number.
+  private static let wordsOfANumberNotHeld: String? = {
+    do { _ = try JSONDecoder().decode(Int.self, from: Data("0.5".utf8)) } catch {
+      if case DecodingError.dataCorrupted(let context) = error { return context.debugDescription }
+    }
+    return nil
+  }()
+
+  /// What is said of a dataCorrupted with no path. The decoder throws one, in the same words, of what is no JSON and of a
+  /// number that its field cannot hold, and a type's own init(from:) may throw one for the whole.
+  private static func problemOfCorrupted(_ json: Data, inTheWords words: String) -> String {
+    if !isJSON(json) { return notJSONProblem }
+    return words == wordsOfANumberNotHeld ? "a number its field cannot hold" : valueNotHeldProblem
+  }
 
   /// Why a JSON is not read, by the error of the decoder of read, which tells one of no bytes as any that is no JSON. The
   /// kind of what was found is read from the JSON at the error's path, as each system words the error in its own way. It is
@@ -1586,7 +1754,12 @@ public enum OneRPCWire: Sendable {
     -> OneRPCMisfit
   {
     func misfit(_ path: [any CodingKey], _ problem: String) -> OneRPCMisfit {
-      OneRPCMisfit(place: place(path), problem: problem, nameOfTheWhole: nameOfTheWhole)
+      // most paths tell it by themselves, and the body is not read again
+      let areItems =
+        path.allSatisfy { $0.intValue == nil || isFoundationsOfAnItem($0) }
+        ? [] : ValueFound.at(path, in: body)?.areItems ?? []
+      return OneRPCMisfit(
+        place: place(path, areItems: areItems), problem: problem, nameOfTheWhole: nameOfTheWhole)
     }
     guard !body.isEmpty else { return misfit([], "empty, where a JSON object goes") }
     func kind(_ type: Any.Type) -> String {
@@ -1602,24 +1775,24 @@ public enum OneRPCWire: Sendable {
       default: "an object"
       }
     }
-    let unknown = misfit([], "not read, by \(unprinted(error, quoting: nameOfTheWhole))")
-    if let inner = error as? OneRPCMisfit { return misfit([], problem(of: inner)) }
+    let unknown = misfit([], "not read, by \(unprinted(error))")
+    // of another whole: with its name, as a place in it would read as one of this
+    if let inner = error as? OneRPCMisfit { return misfit([], "\(inner)") }
     guard let error = error as? DecodingError else { return unknown }
     switch error {
     case .valueNotFound(let type, let context):
       return misfit(context.codingPath, "expected \(kind(type)), found null")
     case .typeMismatch(let type, let context):
-      let found = ValueFound.kind(at: context.codingPath, in: body).map { ", found \($0)" }
+      let found = ValueFound.at(context.codingPath, in: body)?.kind.map { ", found \($0)" }
       return misfit(context.codingPath, "expected \(kind(type))\(found ?? "")")
     case .dataCorrupted(let context):
       let problem =
         if let ours = context.underlyingError as? ValueNotRead {
           ours.problem
         } else if context.codingPath.isEmpty {
-          // a decoder may give a number of the wrong size or a fraction this error, with no path
-          notJSONProblem
+          problemOfCorrupted(body, inTheWords: context.debugDescription)
         } else {
-          "a value the field cannot hold"
+          valueNotHeldProblem
         }
       return misfit(context.codingPath, problem)
     case .keyNotFound(let key, let context):
@@ -1629,24 +1802,25 @@ public enum OneRPCWire: Sendable {
     }
   }
 
-  /// What is said of a whole in which a type's own init(from:) or encode(to:) threw the misfit of another: that misfit, by
-  /// the name of its own whole also where it has a place, which would read as a place of this one.
-  private static func problem(of inner: OneRPCMisfit) -> String {
-    let place = inner.place.map { "\($0) of " } ?? ""
-    return "\(place)\(inner.nameOfTheWhole): \(inner.problem)"
-  }
-
   /// An error of no kind a coder is known to throw, by its type alone.
-  private static func unprinted(_ error: any Error, quoting whole: String) -> String {
-    "an error of type \(type(of: error)), not printed as it may quote \(whole)"
+  private static func unprinted(_ error: any Error) -> String {
+    "an error of type \(type(of: error)), not printed as it may quote a value"
   }
 
-  /// Where in a JSON its coder stopped, by its keys: note.tags[1], or nil for the whole itself.
-  private static func place(_ path: [any CodingKey]) -> String? {
+  /// Whether a key is one that Foundation's coders make for an item. Others with an intValue are a dictionary's key that is
+  /// a number, a case of CodingKeys that are Int, and what a type made for an item itself.
+  private static func isFoundationsOfAnItem(_ key: any CodingKey) -> Bool {
+    key.intValue.map { key.stringValue == "Index \($0)" } ?? false
+  }
+
+  /// Where in a JSON its coder stopped, by its keys: note.tags[1], or nil for the whole itself. areItems says of each key,
+  /// as far as it is known, whether the JSON has an array there; of a JSON that is not written yet nothing is.
+  private static func place(_ path: [any CodingKey], areItems: [Bool]) -> String? {
     guard !path.isEmpty else { return nil }
     var place = ""
-    for key in path {
-      if let index = key.intValue {
+    for (step, key) in path.enumerated() {
+      let isItem = isFoundationsOfAnItem(key) || step < areItems.count && areItems[step]
+      if isItem, let index = key.intValue {
         place += "[\(index)]"
       } else {
         place += (place.isEmpty ? "" : ".") + key.stringValue

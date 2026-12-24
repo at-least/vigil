@@ -216,7 +216,7 @@ private final class StubProtocol: URLProtocol {
     unwritable.records = [.line(line("nav login", at: Date(timeIntervalSince1970: .infinity)))]
     #expect(
       try await sender().send(unwritable)
-        == .refused("records[0].line.at: a time outside the years -9999 to 9999"))
+        == .refused("the body: records[0].line.at: a time outside the years -9999 to 9999"))
   }
 
   @Test func aProxysErrorPageIsLaterAndSaidAsItIs() async throws {

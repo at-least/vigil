@@ -384,8 +384,7 @@ class SamplingTest {
 
     /**
      * Kept settings that do not read are none, said on System.err with what is wrong in them, and
-     * end no app at its start: ones nested past what is read, and ones that end inside a number in
-     * quotes, at which the library throws a StringIndexOutOfBoundsException.
+     * end no app at its start: ones nested past what is read, and ones that a kill cut.
      */
     @Test
     fun keptSettingsThatDoNotReadAreNoneAndSayWhy() {
@@ -395,7 +394,7 @@ class SamplingTest {
         val unread =
             listOf(
                 file.readText().dropLast(1) + ""","later":$nested}""" to "nested deeper than 64",
-                """{"answeredAtMs":"12""" to "not JSON of what goes there",
+                """{"answeredAtMs":"12""" to "not JSON: it ends too early",
             )
         val systemErr = System.err
         for ((text, why) in unread) {
@@ -409,10 +408,7 @@ class SamplingTest {
                     System.setErr(systemErr)
                 }
             assertNull(kept)
-            assertEquals(
-                "vigil could not read the settings it kept: $why\n",
-                said.toString().replace("answeredAtMs: ", ""),
-            )
+            assertEquals("vigil could not read the settings it kept: $why\n", said.toString())
         }
     }
 

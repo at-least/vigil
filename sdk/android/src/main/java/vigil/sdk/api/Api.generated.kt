@@ -292,10 +292,15 @@ internal fun interface OneRPCSignedInTransport {
 internal data class OneRPCMisfit(
     /**
      * The field, by the JSON's keys: note.tags[1]. Null when it is the whole itself, or none is
-     * known. In a text that is not JSON it is the field reached, where there is one.
+     * known. In a text that is not JSON it is the field reached, where there is one, but none of a
+     * text that ends too early.
      */
     public val place: String?,
-    /** What is wrong there, with no place in it: expected a string, found a number. */
+    /**
+     * What is wrong there, with no place of this whole in it: expected a string, found a number.
+     * What a serializer of the app's own threw of another JSON is in it as it is printed, with the
+     * name of that whole and the place in it: the settings: limit: missing.
+     */
     public val problem: String,
     /**
      * What the whole is that [place] is a field of: the body, where a method's is read or written,
@@ -305,10 +310,12 @@ internal data class OneRPCMisfit(
     public val nameOfTheWhole: String,
 ) {
     /**
-     * note.origin.app: missing, or with no place, the name of the whole: the body: not JSON of what
-     * goes there.
+     * The name of the whole, the place where one is known, and the problem: the body:
+     * note.origin.app: missing, or the body: not JSON of what goes there. A line of a log needs no
+     * other word of what was read.
      */
-    override fun toString(): String = "${place ?: nameOfTheWhole}: $problem"
+    override fun toString(): String =
+        listOfNotNull(nameOfTheWhole, place, problem).joinToString(": ")
 }
 
 /** What a method's client function throws, besides what send threw. */
@@ -369,9 +376,17 @@ private const val ONERPC_NESTED_TOO_DEEP = "nested deeper than $ONERPC_MOST_NEST
 /** What the calls below name the whole of a [OneRPCMisfit]. */
 private const val ONERPC_THE_BODY = "the body"
 
-/** Whether [json] is nested past [ONERPC_MOST_NESTED]. A bracket in a string opens nothing. */
-private fun isNestedTooDeep(json: String): Boolean {
-    var nested = 0
+private const val ONERPC_ENDS_TOO_EARLY = "not JSON: it ends too early"
+
+/**
+ * What is wrong with [json] as far as its brackets and quotes tell, or null: it is nested past
+ * [ONERPC_MOST_NESTED], or it ends with an object, a list or a string still open. The decoder tells
+ * of one that closes another than is open. A bracket in a string opens nothing.
+ */
+private fun problemOfItsBracketsAndQuotes(json: String): String? {
+    // what closes each object and list that is open, the innermost last
+    val closing = kotlin.text.StringBuilder()
+    var closesAnother = false
     var isInString = false
     var isEscaped = false
     for (character in json) {
@@ -382,12 +397,17 @@ private fun isNestedTooDeep(json: String): Boolean {
                 isInString = character != '"'
             }
             character == '"' -> isInString = true
-            character == '{' || character == '[' -> nested += 1
-            character == '}' || character == ']' -> nested -= 1
+            character == '{' -> closing.append('}')
+            character == '[' -> closing.append(']')
+            character == '}' || character == ']' -> {
+                closesAnother = closesAnother || closing.lastOrNull() != character
+                closing.setLength(maxOf(0, closing.length - 1))
+            }
         }
-        if (nested > ONERPC_MOST_NESTED) return true
+        if (closing.length > ONERPC_MOST_NESTED) return ONERPC_NESTED_TOO_DEEP
     }
-    return false
+    val isOpen = isInString || closing.isNotEmpty()
+    return if (isOpen && !closesAnother) ONERPC_ENDS_TOO_EARLY else null
 }
 
 private fun <T> read(response: OneRPCResponse, method: String, serializer: KSerializer<T>): T =
@@ -400,7 +420,8 @@ private fun <T> read(response: OneRPCResponse, method: String, serializer: KSeri
 /**
  * What [oneRPCRead] throws of a text that is not read; [why] says where. The message is [why] as it
  * is printed and there is no cause, as the library's message quotes the text: so a log may take
- * this whole, its stack trace too.
+ * this whole, its stack trace too, and an exception of the app's own may have it as its cause. What
+ * of the text can still stand in the place, for a class that the app wrote, [oneRPCRead] says.
  */
 internal class OneRPCUnreadableJson(public val why: OneRPCMisfit) :
     kotlinx.serialization.SerializationException("$why")
@@ -410,13 +431,16 @@ internal class OneRPCUnreadableJson(public val why: OneRPCMisfit) :
  * it, which the client functions make of a method's body too. [serializer] is that of a type of the
  * schema, of a class that the app wrote itself, or JsonElement.serializer().
  *
- * What is not read is thrown as a [OneRPCUnreadableJson]. Refused before it is decoded is a text
- * with more objects and arrays open at once than [ONERPC_MOST_NESTED], under a key that no type
- * names too: OneRPCJson.decodeFromString alone ends in a StackOverflowError at one nested past the
- * stack, which is no Exception.
+ * What is not read is thrown as a [OneRPCUnreadableJson]. Refused before it is decoded are:
+ * - a text with more objects and arrays open at once than [ONERPC_MOST_NESTED], under a key that no
+ *   type names too: OneRPCJson.decodeFromString alone ends in a StackOverflowError at one nested
+ *   past the stack, which is no Exception;
+ * - a text that ends with an object, a list or a string still open, as a file whose writing was
+ *   broken off: the catalog: not JSON: it ends too early. At one that ends inside a number in
+ *   quotes decodeFromString may throw a StringIndexOutOfBoundsException.
  *
- * [nameOfTheWhole] is what the caller calls the text, "the catalog". It is printed where no place
- * in the text is known: the catalog: not JSON of what goes there.
+ * [nameOfTheWhole] is what the caller calls the text, "the catalog", with which the misfit is
+ * printed: the catalog: albums[0].title: missing, or the catalog: not JSON of what goes there.
  *
  * Where [serializer] is of the schema's types, nothing of the text is quoted.
  *
@@ -428,16 +452,23 @@ internal class OneRPCUnreadableJson(public val why: OneRPCMisfit) :
  *
  * Of an IllegalArgumentException that a serializer of the app's own throws, no word but such a path
  * is told: where no more is known the problem is a value the field cannot hold, or not JSON of what
- * goes there where the text is none. An error of another kind is thrown as it is, but a
- * StringIndexOutOfBoundsException where the text is no JSON: that is what the library throws at
- * some of those, so it is told as not JSON of what goes there.
+ * goes there where the text is none. A [OneRPCUnreadableJson] that it throws, of a JSON that it
+ * holds in a string, is told as it is printed, and where that string stands is not told: the table:
+ * the settings: limit: missing.
+ *
+ * Any other Exception, of such a serializer or of the library, which throws some at a text in a
+ * string of a sealed class whose type is not its first key, is told by its type and no word of it:
+ * the table: not read, by an error of type DateTimeException, not printed as it may quote a value,
+ * or not JSON of what goes there where the text is none; a word with no quotes the library reads as
+ * a value. An IllegalArgumentException is told so too where the descriptor of its serializer throws
+ * when it is asked for the place. An Error, as an OutOfMemoryError, is thrown as it is.
  *
  * What this does not give is had in two steps: call this with JsonElement.serializer(), which reads
  * any JSON that is not nested deeper, and then decodeFromString with the same text, that of
- * OneRPCJson to catch an IllegalArgumentException of such a serializer by its type, and that of a
- * Json of the app's own for a class that it alone reads, as one with a @Contextual field whose
- * class has no serializer of its own: at a value for such a field, this tells no more than a value
- * the field cannot hold.
+ * OneRPCJson to catch an error of such a serializer by its type, and that of a Json of the app's
+ * own for a class that it alone reads, as one with a @Contextual field whose class has no
+ * serializer of its own: at a value for such a field, this tells no more than a value the field
+ * cannot hold.
  *
  * A JSON nested deeper is read by decodeFromString alone, on a thread whose stack holds the depth
  * that the app lets in. A log takes the type of an error of decodeFromString and never its message,
@@ -448,18 +479,23 @@ internal fun <T> oneRPCRead(
     serializer: kotlinx.serialization.DeserializationStrategy<T>,
     nameOfTheWhole: String,
 ): T {
-    if (isNestedTooDeep(text)) {
-        throw OneRPCUnreadableJson(OneRPCMisfit(null, ONERPC_NESTED_TOO_DEEP, nameOfTheWhole))
+    problemOfItsBracketsAndQuotes(text)?.let {
+        throw OneRPCUnreadableJson(OneRPCMisfit(null, it, nameOfTheWhole))
     }
     return try {
         OneRPCJson.decodeFromString(serializer, text)
-    } catch (e: IllegalArgumentException) {
-        throw OneRPCUnreadableJson(whyUnread(e, text, serializer.descriptor, nameOfTheWhole))
-    } catch (e: java.lang.StringIndexOutOfBoundsException) {
-        // the library looks past the end of a text that ends inside a number in quotes, at a number
-        // of a class that the app wrote itself; of a text that is JSON it is a serializer's own
-        if (parsed(text) != null) throw e
-        throw OneRPCUnreadableJson(OneRPCMisfit(null, ONERPC_NOT_JSON, nameOfTheWhole))
+    } catch (expected: Exception) {
+        // every one: the library throws others than its own at some texts, and says nowhere which
+        val why =
+            try {
+                (expected as? IllegalArgumentException)?.let {
+                    whyUnread(it, text, serializer.descriptor, nameOfTheWhole)
+                }
+            } catch (expectedToo: Exception) {
+                // a descriptor of the app's own may throw, asked for what goes at the place
+                null
+            }
+        throw OneRPCUnreadableJson(why ?: toldByItsType(expected, text, nameOfTheWhole))
     }
 }
 
@@ -479,13 +515,21 @@ internal fun oneRPCWhyUnread(
 
 private const val ONERPC_NOT_JSON = "not JSON of what goes there"
 
-/** The JSON of [text], null where it is none. */
+/** The JSON of [text], null where it is none, whatever the library throws of it. */
 private fun parsed(text: String): JsonElement? =
     try {
         OneRPCJson.parseToJsonElement(text)
-    } catch (expected: IllegalArgumentException) {
+    } catch (expected: Exception) {
         null
     }
+
+/** Of an [error] that says nothing of a place, in words that may quote [text]: its type alone. */
+private fun toldByItsType(error: Exception, text: String, nameOfTheWhole: String): OneRPCMisfit {
+    val name = error.javaClass.simpleName.ifEmpty { error.javaClass.name }
+    val unprinted = "not read, by an error of type $name, not printed as it may quote a value"
+    val problem = if (parsed(text) == null) ONERPC_NOT_JSON else unprinted
+    return OneRPCMisfit(null, problem, nameOfTheWhole)
+}
 
 /**
  * Why [body] was not read as what [type] describes, of the [error] that OneRPCJson.decodeFromString
@@ -501,6 +545,11 @@ private fun whyUnread(
 ): OneRPCMisfit {
     if (body.isEmpty()) {
         return OneRPCMisfit(null, "empty, where a JSON object goes", nameOfTheWhole)
+    }
+    // of another JSON, which a serializer of the app's own read: with its name, as a place in it
+    // would read as one of this
+    if (error is OneRPCUnreadableJson) {
+        return OneRPCMisfit(null, "${error.why}", nameOfTheWhole)
     }
     // only the schema's own names and the indices are taken of the path in the message: a value can
     // hold a text that looks like a path
@@ -756,9 +805,8 @@ private fun <I> body(input: I, method: String, serializer: KSerializer<I>): Stri
             val why = OneRPCMisfit(place, refused.problem, ONERPC_THE_BODY)
             throw OneRPCUnwritableInput(method, why)
         }
-    if (isNestedTooDeep(json)) {
-        val why = OneRPCMisfit(null, ONERPC_NESTED_TOO_DEEP, ONERPC_THE_BODY)
-        throw OneRPCUnwritableInput(method, why)
+    problemOfItsBracketsAndQuotes(json)?.let {
+        throw OneRPCUnwritableInput(method, OneRPCMisfit(null, it, ONERPC_THE_BODY))
     }
     return json
 }
