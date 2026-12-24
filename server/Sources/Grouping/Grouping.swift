@@ -33,7 +33,8 @@ public enum Grouped: Equatable, Sendable {
 /// logged error is grouped by its site alone, its severity and its frames past the Kotlin SDK's own, which a retrace
 /// names when R8 inlined the SDK's `log` into its caller: its message carries ids, addresses and the device's
 /// language, which would make one bug many groups.
-public func grouped(_ resolved: Resolved, appBinaries: [String], symbolless: [String]) -> Grouped {
+public func grouped(_ resolved: Resolved, appBinaries: AppBinaries, symbolless: [String]) -> Grouped
+{
   guard resolved.outcome.isError, let first = resolved.exceptions.first else {
     return .noError
   }
@@ -83,7 +84,8 @@ let kotlinSDKPackage = "vigil.sdk."
 /// The symbol file of the app's own a native frame was read without: one missing, or one that could not be read,
 /// which depends on the other files its report named. A platform's binary never lacks one: no upload answers it, and
 /// its frame is told by its binary and offset, or the unwinder's name.
-private func lackedFile(of frame: Frame, appBinaries: [String], symbolless: [String]) -> DebugID? {
+private func lackedFile(of frame: Frame, appBinaries: AppBinaries, symbolless: [String]) -> DebugID?
+{
   guard case .native(let native) = frame, isAppOwn(frame, appBinaries: appBinaries),
     !symbolless.contains(binaryName(native.binary))
   else {
@@ -107,7 +109,7 @@ extension Naming {
 }
 
 /// A Java frame is never told apart: R8 moves an app's classes out of its package. A Swift site is the app's.
-func isAppOwn(_ frame: Frame, appBinaries: [String]) -> Bool {
+func isAppOwn(_ frame: Frame, appBinaries: AppBinaries) -> Bool {
   switch frame {
   case .java: false
   case .native(let native): isAppOwn(binary: native.binary, appBinaries: appBinaries)
@@ -116,7 +118,7 @@ func isAppOwn(_ frame: Frame, appBinaries: [String]) -> Bool {
 }
 
 /// A binary the app ships: one its launch listed (iOS), or one inside its APK (Android).
-public func isAppOwn(binary: String, appBinaries: [String]) -> Bool {
+public func isAppOwn(binary: String, appBinaries: AppBinaries) -> Bool {
   appBinaries.contains(binary) || binary.hasPrefix("/data/app/")
 }
 
@@ -133,7 +135,7 @@ private func signature(_ frame: Frame) -> String {
 /// The debug ids of the app's own its frames named, sorted: an R8 mapping's, and a native frame's binary when the app
 /// ships it, with that binary's file name. A system library's never: no upload can answer it; nor a declared
 /// symbol-less binary's, which waits for none.
-public func appDebugIDs(of resolved: Resolved, appBinaries: [String], symbolless: [String])
+public func appDebugIDs(of resolved: Resolved, appBinaries: AppBinaries, symbolless: [String])
   -> [NamedDebugID]
 {
   Set(

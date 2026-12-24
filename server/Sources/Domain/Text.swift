@@ -18,6 +18,19 @@ public func withoutActingCharacters(_ text: String) -> String {
     String.UnicodeScalarView(text.unicodeScalars.map { isActingCharacter($0) ? "?" : $0 }))
 }
 
+/// The first `bytes` UTF-8 bytes at most of `text`, whole scalars.
+public func beginning(of text: String, atMost bytes: Int) -> String {
+  guard text.utf8.count > bytes else { return text }
+  var kept = String.UnicodeScalarView()
+  var count = 0
+  for scalar in text.unicodeScalars {
+    count += scalar.utf8.count
+    guard count <= bytes else { break }
+    kept.append(scalar)
+  }
+  return String(kept)
+}
+
 /// The most characters of a project's, a token's or a server's service's name.
 public let maxNameLength = 64
 

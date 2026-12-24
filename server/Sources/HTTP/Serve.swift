@@ -8,11 +8,12 @@ public import Service
 
 /// Serves the API on `host`:`port` (0 for any free port) until SIGTERM or SIGINT, saying the bound port in the
 /// journal once it listens, and calling `listening` then; `reportsStored` is called after a batch stores a report, and
-/// `clock` says the time. An address it cannot listen on throws `ListenFailure`.
+/// `clock` says the time. `stopping` is called at the signal: the requests under way are then answered, however long their
+/// senders take, before this returns. An address it cannot listen on throws `ListenFailure`.
 public func serve(
   _ service: Service, host: String, port: Int, version: String,
   clock: @escaping @Sendable () -> Timestamp, reportsStored: @escaping @Sendable () -> Void,
-  listening: @escaping @Sendable () -> Void
+  listening: @escaping @Sendable () -> Void, stopping: @escaping @Sendable () -> Void
 ) async throws {
   let api = Routes(
     service: service, version: version, reportsStored: reportsStored, clock: clock)
@@ -23,6 +24,7 @@ public func serve(
     configuration: ApplicationConfiguration(address: .hostname(host, port: port)),
     onServerRunning: { channel in
       journal(Listening(host: host, port: channel.localAddress?.port, version: version))
+      callAtTheSignal(stopping)
       listening()
     }, logger: Logger(label: "hummingbird"))
   do {
@@ -37,6 +39,20 @@ public func serve(
     throw ListenFailure.noSuchAddress("\(error)")
   } catch let error as IOError {
     throw ListenFailure.other("\(error)")
+  }
+}
+
+/// Calls `stopping` at the first SIGTERM or SIGINT, which `runService` hears too and tells nobody of. It is begun once
+/// `runService` hears them: a signal heard here alone would stop no server.
+private func callAtTheSignal(_ stopping: @escaping @Sendable () -> Void) {
+  for signal in [SIGTERM, SIGINT] {
+    let source = DispatchSource.makeSignalSource(signal: signal)
+    // the handler holds the source, which hears nothing once nobody does
+    source.setEventHandler {
+      stopping()
+      source.cancel()
+    }
+    source.resume()
   }
 }
 

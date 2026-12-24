@@ -102,13 +102,15 @@ extension ReadTx {
 }
 
 extension WriteTx {
-  /// Deletes reports, operations, lines and batches that arrived before `eventsBefore`; the counts of the minutes before
+  /// Deletes reports, their launches, operations, lines and batches that arrived before `eventsBefore`; the counts of the minutes before
   /// `aggregatesBefore` (installs by its hour) and the tool calls and the services' rows of the days before its day. A body's file is left for
   /// its day's directory to take.
   public func sweep(eventsBefore: Timestamp, aggregatesBefore: Timestamp) throws -> Swept {
     // lines first: a context line goes with its report or operation by cascade, which `execute` does not count
     let lines = try db.execute("DELETE FROM lines WHERE received_at < \(eventsBefore.rawValue)")
     let reports = try db.execute("DELETE FROM reports WHERE received_at < \(eventsBefore.rawValue)")
+    // a launch arrived with its reports, so none of them is left
+    try db.execute(launchesSwept(before: eventsBefore))
     let operations = try db.execute(
       "DELETE FROM operations WHERE received_at < \(eventsBefore.rawValue)")
     let batches = try db.execute("DELETE FROM batches WHERE received_at < \(eventsBefore.rawValue)")
@@ -130,4 +132,9 @@ extension WriteTx {
     return Swept(
       reports: reports, operations: operations, lines: lines, batches: batches, minutes: minutes)
   }
+}
+
+/// The write of `WriteTx.sweep` that deletes the launches: SQLite looks for a report of each, by its foreign key.
+func launchesSwept(before time: Timestamp) -> SQL {
+  "DELETE FROM batch_launches WHERE received_at < \(time.rawValue)"
 }

@@ -153,7 +153,7 @@ struct Routes: Sendable {
 
   func refused(_ request: Request, _ error: APIError) {
     let path = request.uri.path
-    let project = error.project ?? request.uri.queryParameters["project"].map(String.init)
+    let project = error.project ?? request.parameter("project")
     if let cause = error.cause {
       journal(
         Unexpected(
@@ -177,14 +177,6 @@ struct Routes: Sendable {
 private let ingestPaths = [
   sendRecordsPath, getSettingsPath, sendServerRecordsPath, getServerSettingsPath,
 ]
-
-func bearer(_ request: Request) -> String? {
-  guard let header = request.headers[.authorization], header.hasPrefix("Bearer ") else {
-    return nil
-  }
-  let secret = header.dropFirst("Bearer ".count).trimmingCharacters(in: .whitespaces)
-  return secret.isEmpty ? nil : secret
-}
 
 struct Refused: JournalEvent {
   /// Whose call it was: an app's or a server's, or an agent's or CI's.

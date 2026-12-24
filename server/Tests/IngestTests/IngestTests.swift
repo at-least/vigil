@@ -80,6 +80,40 @@ extension API.SendRecords.Input {
   }
 }
 
+/// A batch's id is asked before its records are read: each logged error's key would hold one, however long it is.
+@Test func aBatchIDThatIsNoneIsRefusedBeforeItsRecords() throws {
+  var batch = iosBatch()
+  batch.batchID = "x"
+  batch.records = [
+    .loggedError(
+      API.LoggedError(
+        at: Date(timeIntervalSince1970: 1_765_400_000), severity: .error, message: "m", count: 0,
+        site: .swift(API.SwiftSite(fileID: "f", function: "g", line: 1))))
+  ]
+  // the record is refused too, for its count of 0, when it is read
+  #expect(throws: IngestRefusal.notAUUID(parameter: "batchID", value: "x")) { try plan(batch) }
+}
+
+/// Each past its bound is left out and counted, and the batch is planned as any: no name of a file is cut, as another
+/// binary's might begin so.
+@Test func aLaunchsListAndTextsAreKeptToTheirBounds() throws {
+  var batch = iosBatch()
+  let longest = String(repeating: "b", count: maxBinaryNameBytes)
+  let names = [longest + "b", longest] + (0..<maxAppBinaries).map { "Kit\($0)" }
+  batch.launch.platform = .ios(
+    API.IOSBuild(executableUUID: UUID().uuidString, appBinaries: names))
+  // a scalar of three bytes stands across the bound of the second
+  batch.launch.osVersion = String(repeating: "1", count: maxDeviceTextBytes)
+  batch.launch.deviceModel = String(repeating: "購", count: 100)
+  let planned = try plan(batch)
+  #expect(planned.launch.appBinaries == Array(names[1...maxAppBinaries]))
+  #expect(planned.appBinariesLeftOut == 2)
+  #expect(planned.launch.osVersion == batch.launch.osVersion)
+  #expect(planned.launch.deviceModel == String(repeating: "購", count: 85))
+  #expect(planned.deviceTextsCut == 1)
+  #expect(planned.reports.count == 1)
+}
+
 @Test func anIOSBatchPlansItsSessionLineAndDiagnosticWithItsIdsLowercase() throws {
   let planned = try plan(iosBatch())
   #expect(planned.batchID == "0b6f3a5e-6c1d-4e5f-9a7b-2c3d4e5f6a7b")
@@ -133,7 +167,7 @@ extension API.SendRecords.Input {
 }
 
 /// A native crash's tombstone is stored without the process's logcat tail, which debuggerd writes into it and vigil
-/// does not keep; an ANR's text dump is stored as it came.
+/// does not keep; an ANR's text dump is stored whole.
 @Test func aNativeCrashsTombstoneIsStoredWithoutTheProcesssLogs() throws {
   var batch = androidBatch()
   // a tombstone of a tid and a logcat tail (log_buffers, 18: a buffer's name, 1, and a message, 2, whose text is 7)
@@ -166,6 +200,17 @@ extension API.SendRecords.Input {
   #expect(report.release == ReleaseName(version: "1.3.9", build: "200"))
   #expect(report.body == Data(payload.utf8))
   #expect(report.dedupeKey.count == "diagnostic:".count + 64)
+}
+
+/// A diagnostic's JSON stands in the batch's as a text, where a mark written as an escape is none.
+@Test func aDiagnosticsRunOfEscapedCombiningMarksIsCut() throws {
+  func payload(_ marks: Int) -> String {
+    #"{"crashDiagnostics":[],"x\#(String(repeating: #"\u0301"#, count: marks))":1}"#
+  }
+  var batch = iosBatch()
+  batch.records = [.metricKitDiagnostic(API.MetricKitDiagnostic(payloadJSON: payload(31)))]
+  let report = try #require(try plan(batch).reports.first)
+  #expect(report.body == Data(payload(30).utf8))
 }
 
 @Test func onlyAProductionLaunchsFirstBatchCountsItsSession() throws {

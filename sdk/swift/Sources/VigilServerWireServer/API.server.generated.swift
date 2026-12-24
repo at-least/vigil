@@ -66,7 +66,8 @@ public func oneRPCAnswer<SignedOut: OneRPCSignedOutHandler, SignedIn: OneRPCSign
 }
 /// A request oneRPCAnswer answers itself, with neither a handler's output nor what one threw, and why.
 public enum OneRPCUnanswered: Hashable, Sendable {
-  /// The API has no method at this path.
+  /// The API has no method at this path, which is as it was sent: a server that compares it, or counts by it in a
+  /// Dictionary, first asks OneRPCWire.whyCostly(text:) of it.
   case noSuchMethod(path: String)
   /// The method is sent with another verb than allowed, the one it has.
   case wrongVerb(method: String, allowed: OneRPCVerb)
@@ -243,13 +244,17 @@ private enum OneRPCAnswerError<Failure: OneRPCFailure>: Error {
   private static func allow(_ allowed: OneRPCVerb, sent verb: String, to method: String)
     throws(Self)
   {
-    if verb != allowed.rawValue {
+    // by bytes, as a String of combining marks costs the square of its length to compare
+    if !verb.utf8.elementsEqual(allowed.rawValue.utf8) {
       throw .unanswered(.wrongVerb(method: method, allowed: allowed))
     }
   }
 
   private static func input<Input: Decodable>(_ body: Data, of method: String) throws(Self) -> Input
   {
+    if let why = OneRPCWire.whyCostly(json: body) {
+      throw .unanswered(.unreadableInput(method: method, why: why))
+    }
     do {
       return try JSONDecoder().decode(Input.self, from: body)
     } catch {

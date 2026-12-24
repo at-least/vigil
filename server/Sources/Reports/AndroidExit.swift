@@ -1,6 +1,7 @@
 public import Budget
 public import Domain
 public import Foundation
+import MarkRuns
 import Tombstone
 
 /// An `ApplicationExitInfo` record as the server keeps it: ingest writes this JSON as the report's body, from the
@@ -80,10 +81,14 @@ let sigkill: Int32 = 9
 /// `exit` as the server keeps it, which ingest writes as the body: a native crash's tombstone with only what
 /// `keptTombstone` keeps (not the process's logcat tail, open files, command line or memory), and a native crash's
 /// trace that is no tombstone (bytes whose fields are no protobuf, which `read` refuses too) not at all, but the reason,
-/// in `traceLeftOut`. Any other trace (an ANR's text dump) is kept as it came.
+/// in `traceLeftOut`. Any other trace, an ANR's text dump, is kept but for its long runs of combining marks.
 public func kept(_ exit: AndroidExit, budget: inout WorkBudget) -> AndroidExit {
-  guard exit.reason == ExitReason.crashNative, let trace = exit.trace else { return exit }
+  guard let trace = exit.trace else { return exit }
   var kept = exit
+  guard exit.reason == ExitReason.crashNative else {
+    kept.trace = withoutLongMarkRuns(inText: trace)
+    return kept
+  }
   if let tombstone = keptTombstone(Array(trace), budget: &budget) {
     kept.trace = Data(tombstone)
   } else {

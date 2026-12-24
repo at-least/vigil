@@ -44,6 +44,13 @@ struct Main {
             .utf8))
       exit(2)
     }
+    if let path = settings.readingHeldWhile, !path.hasPrefix("/") {
+      FileHandle.standardError.write(
+        Data(
+          "vigil: READING_HELD_WHILE is \(path), not an absolute path: the tests' lever, a file whose presence holds each report's reading once it began\n"
+            .utf8))
+      exit(2)
+    }
     // notice keeps a library's request-by-request records out
     let givenLevel = settings.logLevel ?? Logger.Level.notice.rawValue
     guard let level = Logger.Level(rawValue: givenLevel) else {
@@ -105,12 +112,16 @@ struct Settings: Sendable {
   var workerOff: String?
   /// A path: while a file is there, every read and write of the database fails, as a test asks of a running server.
   var databaseFailsWhile: String?
+  /// A path: while a file is there, the worker's reading of a report waits once it is stored that it began, so a test ends
+  /// or stops serve in the middle of one.
+  var readingHeldWhile: String?
 
   /// The tests' levers that are set, by their names: none on the box.
   var testLevers: [String] {
     [
       clockFile != nil ? "CLOCK_FILE" : nil, workerOff != nil ? "WORKER_OFF" : nil,
       databaseFailsWhile != nil ? "DATABASE_FAILS_WHILE" : nil,
+      readingHeldWhile != nil ? "READING_HELD_WHILE" : nil,
     ].compactMap { $0 }
   }
 
@@ -129,6 +140,7 @@ struct Settings: Sendable {
     logLevel = value("LOG_LEVEL")
     clockFile = value("CLOCK_FILE")
     databaseFailsWhile = value("DATABASE_FAILS_WHILE")
+    readingHeldWhile = value("READING_HELD_WHILE")
     workerOff = value("WORKER_OFF")
   }
 }

@@ -45,7 +45,8 @@ extension Settings {
       )
     }
     let blobs = try writableBlobs(place)
-    return Service(store: try await openStore(at: path), blobs: blobs)
+    return Service(
+      store: try await openStore(at: path), blobs: blobs, readingHeldWhileFileAt: readingHeldWhile)
   }
 
   /// What `init` makes: the blob directory, seen to take a file, and then the database, so a refusal leaves no
@@ -631,31 +632,33 @@ struct Serve: AsyncParsableCommand {
     }
     let notifier = settings.notifySocket.map(SystemdNotifier.init)
     let (wakes, wake) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    // ends at the signal to stop, or once either task below has ended without one
+    let (stops, stop) = AsyncStream<Never>.makeStream()
     try await withThrowingTaskGroup { group in
       group.addTask {
+        defer { stop.finish() }
         try await HTTP.serve(
           service, host: host, port: port, version: version, clock: now,
           reportsStored: { wake.yield() },
           listening: {
             notify("READY=1", by: notifier)
-          })
-      }
-      if settings.workerOff == nil {
-        group.addTask {
-          for await _ in wakes {
-            await drain(service)
-          }
-        }
+          },
+          stopping: { stop.finish() })
       }
       group.addTask {
+        defer { stop.finish() }
         try await runPasses(service, notifier: notifier, wake: wake)
       }
+      if settings.workerOff == nil {
+        await work(service, wakes: wakes, until: stops)
+      }
+      let ended = await group.nextResult()
+      group.cancelAll()
       do {
-        try await group.next()
+        try ended?.get()
       } catch let failure as ListenFailure {
         throw words(failure, listenAddress: settings.listenAddress)
       }
-      group.cancelAll()
     }
   }
 }
@@ -678,7 +681,9 @@ func words(_ failure: ListenFailure, listenAddress: String) -> Mistake {
 }
 
 /// Each second, in this order: the daily pass at start and every 24 hours, the verifications due, and the worker woken for a failed read come due; then the watchdog is fed. What is due is read from the domain rows,
-/// so a start's pass is the ordinary one and nothing is recovered separately.
+/// so a start's pass is the ordinary one. What a start alone does is done outside these passes: `serve` deletes the
+/// uploads that were cut off before it listens, and the worker, before its first pass, counts the reading that the vigil
+/// before this one did not end (`countUnendedReading`).
 func runPasses(
   _ service: Service, notifier: SystemdNotifier?,
   wake: AsyncStream<Void>.Continuation

@@ -191,15 +191,16 @@ them all again.
   no install that asked before both. A replaced rate stays in the row past that time, as a deploy's volume is judged by
   those held when its window began (`leastRate`), however late its look; every reader goes by the time. Nothing drops
   one, so the list grows by one entry at each change of the rate, and the journal's `service: set` line prints it whole.
-- `releases(id, service_id, version, build, registered_at NULL, commits JSON NULL, debug_ids JSON, app_binaries JSON
-  NULL)`, `UNIQUE(service_id, version, build)`; a server's release has no build, kept as `''`. `debug_ids` holds every
-  debug id of the app's own the release named, with its kind and, when a report's frame said it, its binary's file name
-  (`binaryName`, which a declaration of a symbol-less binary takes): the launch's (the iOS executable's UUID, the R8 map
-  id) and those its reports' frames named in the app's own binaries (an embedded framework listed in
-  `platform.ios.appBinaries`, an NDK library inside the APK, under `/data/app/`). System libraries are never the app's:
-  a report names a dozen beside its own, and no upload can answer them. `app_binaries JSON NULL` is the binaries a
-  production launch of the release listed (`platform.ios.appBinaries`), recorded once: a diagnostic of the release is
-  grouped by them whichever build's launch sends it.
+- `releases(id, service_id, version, build, registered_at NULL, commits JSON NULL, app_binaries JSON NULL)`,
+  `UNIQUE(service_id, version, build)`; a server's release has no build, kept as `''`. `app_binaries` is the binaries a
+  production launch of the release listed (`platform.ios.appBinaries`, kept as `batch_launches` keeps them), recorded once: a
+  diagnostic of the release is grouped by them whichever build's launch sends it.
+- `release_debug_ids(release_id, kind, debug_id, binary NULL)`, primary key (release_id, kind, debug_id): every debug id
+  of the app's own a release named: the launch's (the iOS executable's UUID, the R8 map id) and those its reports' frames
+  named in the app's own binaries (an embedded framework listed in `platform.ios.appBinaries`, an NDK library inside the
+  APK, under `/data/app/`), with the binary's file name (`binaryName`, which a declaration of a symbol-less binary takes)
+  when a report's frame said it. System libraries are never the app's: a report names a dozen beside its own, and no
+  upload can answer them. Each has a row, as each report may name more, and a list would be written anew for every one.
 - `release_installs(release_id, install)`: an app release's first `liveInstalls` production installs, the rule's whole
   need, so it holds no more rows a release and is never swept (it has no time to sweep by, and the last of those installs
   added again after a sweep would deploy a release twice). `install` is the first 8 bytes of the SHA-256 of the
@@ -210,27 +211,35 @@ them all again.
   Evidence)`.
 - `batches(project_id, batch_id, received_at)`, primary key (project_id, batch_id): a batch, an app's or a server's, is
   stored once.
+- `batch_launches(id, service_id, release_id, received_at, launch JSON)`: what the launch of an app's batch that sent reports
+  said of where it ran, stored once for the batch, however many reports it holds: its OS version and device model, its app's
+  own binaries on iOS and the rate its install was sampled at (none outside the sample, which a crash's session count
+  reads). A caller writes them as long as a batch is, so what is kept of them is bounded (`maxAppBinaries` names, the
+  first listed, none longer than `maxBinaryNameBytes`; each text cut to `maxDeviceTextBytes`), and the batch is stored
+  all the same: a frame in a binary left out is read as the platform's are, and the journal's `ingest: stored` counts
+  what was left out. It is swept with its reports.
 - `reports(id, service_id, release_id, instance, received_at, kind, dedupe_key, logged_at NULL, trace_id NULL,
-  blob_key NULL, symbolication JSON, next_try_at NULL, group_id NULL, counts, launch JSON NULL, UNIQUE(service_id, dedupe_key))`. `logged_at` is a
+  blob_key NULL, symbolication JSON, next_try_at NULL, is_being_read, unended_readings, group_id NULL, counts, launch_id NULL, UNIQUE(service_id, dedupe_key))`. `logged_at` is a
   logged error's own time, the instance's, which a brief's sample reads its instance's lines back from (5.3); a
   platform's report has none. `counts` is whether its sender was in production, an app's launch or a server's process:
-  no other report counts toward sessions, groups and rules (6.1). `launch` is what the app's launch that sent it said of
-  where it ran (its OS version and device model, the app's binaries on iOS: those the report's own release recorded,
-  else the sending launch's `platform.ios.appBinaries`, and the rate its install was sampled at, none outside the
-  sample, which a crash's session count reads), which grouping and the counts read beside the body; a server's report
-  has none. It is indexed by id where it waits and, in an index of its own, where `next_try_at` is set, the two that the
-  queue is read by; by (group_id, received_at), where a trace made it by (trace_id, service_id), and by service
-  where the worker read it, it joined no group and its body is kept, which a setup item's brief alone reads (5.3), and
-  once more by service where, of those, a frame's symbol file was there and could not be read, which `status` alone
-  reads (5.3). `kind` is
+  no other report counts toward sessions, groups and rules (6.1). `launch_id` is the launch that sent it, which
+  grouping and the counts read beside the body; where the report is of another release than that launch, the binaries its
+  own release recorded stand for the launch's, if it recorded any (`reportLaunch`). A server's report has none. It is
+  indexed by id where it waits and, in an index of its own, where `next_try_at` is set, the two that the queue is read by;
+  by id where it is being read (`reports_being_read`), one report at the most, by which a reading that begins takes back
+  the one before, a stop takes back its own and a start finds the one that did not end; by (group_id, received_at), where a trace made it by (trace_id, service_id), and by service
+  where the worker read it, it joined no group and its body is kept, which a setup item's brief alone reads (5.3); those
+  same reports by (release_id, received_at), which the keep rule counts (6.3), and once more by service where a frame's
+  symbol file was there and could not be read, which `status` alone reads (5.3); and by its launch, for the sweep. `kind` is
   `androidExit`, `metricKitDiagnostic` or `loggedError`. `dedupe_key` is (install, pid, timestamp)
   for an exit record, the payload's hash for a diagnostic, (instance, batch, its place in the batch) for a
   logged error, an app's or a server's: unique in the report's service, as an install's id and a payload are the
   sender's own words, which two projects' apps may repeat. `symbolication` is `waiting`, `done(Resolved)` (the worker read the report: its outcome, and
   its error's exceptions with their frames, each frame saying what its symbol file named), `raw(Unresolved)` (the body
-  is no report the server reads, or its file is gone) or `failed(FailedRead)` (a file it needs could not be read: which,
+  is no report the server reads, its file is gone, or its readings ended vigil, 6.2) or `failed(FailedRead)` (a file it needs could not be read: which,
   the attempts, and when it is read again, which `next_try_at` repeats, written with it, so the queue's query reads a
-  plain index and parses no JSON); the table is the symbolication queue. A server's logged error never waits in it: its
+  plain index and parses no JSON); the table is the symbolication queue. `is_being_read` stands while the worker reads the
+  report, and `unended_readings` counts the readings that vigil ended before they did (6.2). A server's logged error never waits in it: its
   site needs no symbol file, so ingest reads, groups and counts it in the transaction that stores it. One it could not
   read or group is a fault of vigil's (`ServerErrorNotGrouped`), which no record a server may send meets: the batch is
   answered 500, the journal names the site, and the batch is stored whole once vigil is mended, where its process still
@@ -455,6 +464,29 @@ same refusal.
   400 too, OneRPC's, which names the field; a body that is wrong as a whole, or that holds a fraction or a number past
   Int64 in an integer field, whose place Foundation's decoder does not give, has no field to name, and its answer no
   `source`.
+- **A run of combining marks is cut, not refused.** Swift compares and hashes a String that is not ASCII by its
+  canonical order, which costs the square of the longest run of marks in it, so MarkRuns takes what is past
+  `maxMarksInARow` out of each run before a caller's text is a String that anything compares: a crash whose message
+  holds such a run is kept. What is text whole is cut as it comes in, before it is stored: the JSON of every route's
+  body once inflated, a server's batch, a tool's call and MCP's among them (`decodableJSON(_:_:)` in HTTP, whether a mark
+  stands as itself or as an escape); in a batch, the MetricKit payload, whose JSON stands in the batch's as a text, and
+  an ANR's text, which stands as base64; a query's value once percent-decoded; an uploaded R8 mapping and a
+  registration's lines. A tombstone and a native symbol file are stored with what they hold, and each of their strings
+  is cut every time it is read (Tombstone's `WireField.string`, DebugInfo's `string(decoding:budget:)`), as are a
+  mapping's JSON headers, the names SwiftDemangle makes of punycode and the names CxxDemangle prints, whose arrays of
+  characters are numbers in the mangled name and marks in the demangled one. A URL holds none, as NIO's parser refuses
+  one that is not ASCII. Of a request's headers vigil reads three, each by its bytes: `Authorization`, before any key is
+  known, and once the caller's is, a batch's `Content-Encoding` and a symbol file's `Content-Length`. **One header's run
+  is not cut**: after each request Hummingbird compares `Connection` with `close` as a String, at whatever length a header
+  may have. vigil relies on the proxy in front of it to drop a client's `Connection`, which is for one hop alone, as Caddy
+  does. JSON in UTF-16 or UTF-32, which Foundation's decoder takes and the cut does not read, is refused, and so is a
+  gzip stream where JSON is read: a batch's that no `Content-Encoding` names or that was compressed twice, and any tool's
+  call or MCP request, whose routes take none. Each is told in words of its own; MCP answers both, and a request
+  past its bound on size, as JSON-RPC's parse error (-32700).
+- **OneRPC refuses a run too**, with a 400 for a method's body that holds one in a key, or in the value of a field whose
+  values the schema lists (`environment`, a severity, an outcome), by a count of its own (`OneRPCWire.whyCostly`); it
+  takes one in any other text. The cut comes before it and leaves nothing it refuses, which a test holds, so no crash is
+  refused for a run.
 - **The answer** to a stored batch, now or before, is 200 with its `batchID` and the settings. An SDK takes nothing
   else for stored: a 200 without the `batchID` is the answer of something in front of vigil (Caddy gives an empty
   one where no route matches), which stored nothing, and the batch waits as after a 5xx. Deleting it would lose every
@@ -489,7 +521,8 @@ same refusal.
 - A time is OneRPC's, `Date` in Swift and `Instant` in Kotlin, the milliseconds since the epoch on the wire (`at`).
   A time outside the years OneRPC takes is its 400, which names the field in `source` too, so the SDK drops the batch.
   `Timestamp` (Int64 microseconds) holds every time inside them.
-- `payloadJSON` keeps MetricKit's bytes exactly as Apple wrote them; the server decodes only the fields it reads. A
+- `payloadJSON` keeps MetricKit's bytes exactly as Apple wrote them; the server stores them so but for a long run of
+  combining marks, and decodes only the fields it reads. A
   payload names its own app version and build, which are its release, whichever launch sent it.
 - `traceBase64` is the exit record's trace stream as Android wrote it; only the server decodes a tombstone, so
   neither SDK carries a protobuf library. A native crash's tombstone carries more than its crash: debuggerd writes in
@@ -500,7 +533,7 @@ same refusal.
   and the abort message. A field a later Android writes is left out until it is read and named there, and a signal,
   thread or threads entry that is no message is left out whole, so a tombstone the worker reads is never kept with any
   of them. A native crash's trace that is no tombstone is not stored at all, the record saying why
-  (`trace_left_out`), since it may hold the same. An ANR's text dump, every thread's stack, is kept as it came.
+  (`trace_left_out`), since it may hold the same. An ANR's text dump, every thread's stack, is kept but for its long runs of combining marks.
 - Once the API is frozen (stage 27), a released method takes no field more, a `T?` neither, and none is renamed or
   retyped (`generate` refuses each): a new kind of record is a case of its enum, and any other change a method of
   another name, as a release sends what it was built with for years.
@@ -1027,7 +1060,9 @@ whatever the machine's speed; never set on the box), `DATABASE_FAILS_WHILE` (an 
 every write of a process's database fails, and every read too unless the file's text is `writes`; with the text `late`
 nothing fails, and a read with a time limit is answered as one that ran past it; with `crowded` the same, as one no
 reader was free for; with `held <n>` nothing fails, and each write after the process's first n waits until its pass is
-stopped; so a test sees a running server's database fail, time out, wait and answer again; never set on the box),
+stopped, but for what the stop itself stores (6.2); so a test sees a running server's database fail, time out, wait and answer again; never set on the box),
+`READING_HELD_WHILE` (an absolute path: while a file is there each reading of a report waits once it is stored that it
+began, so a test ends or stops serve in the middle of one; never set on the box),
 `LISTEN_ADDR` (its default is `defaultListenAddress`; port 0 takes a free one, which the journal's `serve: listening`
 line names), `PUBLIC_URL` (which `project create` prints the SDKs' and CI's calls with, and `key list` the SDKs') and
 `NOTIFY_SOCKET` (systemd's: `READY=1` once serve listens, `WATCHDOG=1` after each tick's passes, which `WatchdogSec`
@@ -1094,12 +1129,24 @@ none).
 
 - A server's logged error is grouped as it is stored, by the worker's own function, as its site needs no symbol file.
   Every other report waits: one worker task drains `reports` whose symbolication is `waiting`, in id order, and is woken
-  by ingest. A restart's first pass is its ordinary pass, so nothing is recovered separately and ingest never answers
-  503 for a full queue. A report whose body or symbol file cannot be read is `failed` (`worker: failed`), its body kept,
+  by ingest. A start first counts the reading that the vigil before it did not end (below); its first pass is then the
+  ordinary one, which finds what waits in the rows, and ingest never answers 503 for a full queue. A report whose body or symbol file cannot be read is `failed` (`worker: failed`), its body kept,
   and the pass goes on, so one such report holds no other; it is due again a minute later, the wait doubling with each
   attempt up to a day, and the tick wakes the worker each second, so a due one is read without a batch. A body whose
   file is gone is `raw`, and so is one whose reading costs more than its budget (`tooMuchWork`, hazard 10). A failure of
   the database ends the pass (`worker: stopped`), and the report stays due.
+- **A report whose reading ends vigil is not read for ever.** A reading that takes more memory than the machine has, or
+  meets a fault that stops the process, stores nothing, so the next start would read the same report first again, for
+  good. So that a reading begins is stored before it does (`is_being_read`), and is cleared by what the reading stores.
+  A start that finds it standing counts one more of `unended_readings` before its worker reads any
+  (`worker: reading did not end`; where the database takes no write, at the next tick that it does), and a report
+  that has `maxUnendedReadings` of them is not read again: it is `raw(neverEnded)`, its body dropped as every raw
+  report's is, and the queue goes on. One end alone gives up no report, as it may be another's doing; the count is never reset. A stop
+  in order (SIGTERM: `systemctl stop`, an upgrade) is none: serve takes the reading back at the signal, before the requests
+  under way and the worker have ended, since a request takes as long as its sender does, the worker reads on to the
+  report's end, and systemd kills a stop past `TimeoutStopSec`. A reading that never ends while
+  vigil runs would hold the queue all the same, with no time limit to end it; none is known, as every reader's work has
+  a bound (hazard 10).
 - A MetricKit payload's first crash diagnostic is read: no payload holding two, or a hang diagnostic, has been seen.
 - A logged error is read as one exception: its type is its severity, its message the instance's, its frames its site,
   a Swift site (an app's or a server's) one frame that needs no symbol file and a JVM site's frames retraced as a
@@ -1113,7 +1160,13 @@ none).
   another wire type than `tombstone.proto` gives it; a string it reads that is no UTF-8 and a group (proto3 has none,
   and debuggerd writes none) are no tombstone. `keptTombstone` copies what it keeps as it came. Innermost frame first everywhere. A Java stack or an ANR
   dump is read up to `maxFramesPerException` frames an exception (the JVM's MaxJavaStackTraceDepth) and `maxCauses` causes, and only a cause's
-  first `... N more` copies frames, so what a report allocates grows with its bytes and no faster.
+  first `... N more` copies frames, those of one trace `copiedBytesPerByte` times the bytes of its frame lines read so
+  far at the most, so what a report allocates grows with its bytes and no faster. `... N more` stands for the outermost
+  frames of the exception before it, so a cause copies only from one whose frames are all here; one that a bound cut, or
+  whose own `... N more` could not be followed, lacks its outermost, and so does the cause after it that would copy them
+  from it, which is shown and grouped with its own lines alone. The messages count for nothing in it,
+  as a crash's frames, and so its group, would then turn on the length of what its message says. A build that gives the
+  frames names of another length may still move where the copies stop, in a trace past the bound.
 - The worker reads the symbol files of the app's own binaries alone (a Java frame's mapping; a native frame's
   binary the app ships, as grouping tells it): a file uploaded under the id of a platform's binary names no frame, so
   a platform's frame is its binary and offset, or the unwinder's name, in every report.
@@ -1229,7 +1282,7 @@ installs.
   resolved: `group_releases` is never swept, or a swept count would read as new and open a false new_error.
 - Distinct installs are an exact set of up to `installsPerHour` per group, release and hour, said as at least that many
   past it (section 4): no rule needs more than a small exact count, so no HyperLogLog.
-- Reports, bodies, lines, operations, batches and their counts (the count minutes, the installs' hours, `service_days`,
+- Reports, their launches, bodies, lines, operations, batches and their counts (the count minutes, the installs' hours, `service_days`,
   `tool_days`) are kept `keptDays`; rows from the start of that day, by their arrival, so the sweep deletes their rows,
   then each older day's directory of bodies (`<kind>/<project>/YYYY/MM/DD`, walked as the directories that exist), and a
   month's or a year's directory it emptied. The sweep never deletes a minute an undecided verification still reads
@@ -1539,7 +1592,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
    compiler, and by swift-format's NeverForceUnwrap in the gate.
 5. **A decision woven into I/O.** The decision targets (`Ingest`, `Verify`, `Findings`, `Keep`, `Setup`, `Grouping`,
    `Brief`, `AgentAnswers`, `Domain`, `VigilWire`, `VigilServerWire`, and the readers: `Budget`, `Retrace`, `DebugInfo`,
-   `SwiftDemangle`, `CxxDemangle`, `Tombstone`, `Reports`, `Symbolicate`) depend on no OneSQLite, Hummingbird,
+   `SwiftDemangle`, `CxxDemangle`, `Tombstone`, `Reports`, `Symbolicate`, `MarkRuns`) depend on no OneSQLite, Hummingbird,
    AsyncHTTPClient, Store, Blobs, Outbound or networking; no target but `HTTP`, and `TracedServer`, which stands for a
    user's server (section 8), imports Hummingbird, none but `Outbound` AsyncHTTPClient, none but `HTTP` and `Outbound`
    NIO, but for the NIOCore of `TracedServer`, and none but `TracedServer` and `AcceptanceTests` VigilServer and
@@ -1581,7 +1634,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     without recursion), a tombstone's reader, which descends only into the messages it reads, so its depth is tombstone.proto's. A tree's release is not one `deinit` frame
     per level: CxxDemangle stores its tree in an arena (one array addressed by index), and SwiftDemangle's value nodes
     hand their children to a loop as they go. The readers run on the cooperative pool (8 MiB a thread on Linux, the
-    stack limit's default); SwiftDemangle and CxxDemangle are built optimized in every configuration, since an
+    stack limit's default); SwiftDemangle and CxxDemangle are built optimized in every configuration (as MarkRuns is, for its time), since an
     unoptimized printer's frame is tens of kilobytes: the stack a test measures is the server's. A MetricKit payload's
     frames nest as JSON, which Foundation's JSONDecoder refuses past 512 levels: a crashed thread deeper than 253
     frames leaves its payload `raw(notAMetricKitPayload)`, and no coder of JSON is written here. A tombstone's
@@ -2197,7 +2250,7 @@ What the server or an SDK needs is taken in this order:
     server batches, whose key's kind the path tells before the body is read: services of kind `server`, their instances'
     hosts, a release a deploy at its first production record or settings call, the registration's `service=`, root
     operations as exposure, `serverWindow`, the keep rule for a problem operation's body, counted over its name's
-    problems (6.3), a server's logged errors, whose reports have no launch (`reports.launch` takes null) and which
+    problems (6.3), a server's logged errors, whose reports have no launch (`reports.launch_id` takes null) and which
     ingest groups as it stores them; the words of a server's exposure, root operations and not sessions, wherever a
     verdict is shown (the brief, the `verdict` journal line), and, where its window held
     no whole day its release served, that no volume was judged; in a brief the origins a rate or a volume was judged by,

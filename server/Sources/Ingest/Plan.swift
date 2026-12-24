@@ -2,6 +2,7 @@ import Budget
 import Crypto
 public import Domain
 public import Foundation
+import MarkRuns
 import Reports
 public import VigilWire
 
@@ -47,9 +48,23 @@ public struct IngestPlan: Equatable, Sendable {
   public var reports: [PlannedReport]
   /// The lines of a severity this build does not know, skipped and counted in the batch's journal line.
   public var unreadable: Int
-  /// What each report's launch said of where it ran.
+  /// What the launch said of where it ran, which its reports are read beside.
   public var launch: ReportLaunch
+  /// The names of `appBinaries` past `maxAppBinaries` or longer than `maxBinaryNameBytes`.
+  public var appBinariesLeftOut: Int
+  /// How many of the launch's OS version and device model were cut to `maxDeviceTextBytes`.
+  public var deviceTextsCut: Int
 }
+
+/// The most binaries of its own an iOS app's launch is kept with, the first it lists: the SDK lists the executable, then
+/// each embedded framework's, of which an app has some tens. A frame in one left out is read as the platform's are, so its
+/// report is kept and its group told by its other frames. The list is stored once for a batch and once for a release, and
+/// read for each report: one of this length, of the longest names, in 0.2 ms on an Intel Core Ultra 7 270K Plus.
+public let maxAppBinaries = 500
+
+/// The most UTF-8 bytes kept of a launch's OS version and of its device model, by which each group counts its errors: a
+/// phone says some ten.
+public let maxDeviceTextBytes = 256
 
 /// The problem a line or an operation was sent as the context of: its place in the plan's `reports` or
 /// `operations`.
@@ -116,7 +131,8 @@ public struct PlannedReport: Equatable, Sendable {
   public var release: ReleaseName
   /// Unique in its service: an exit record is (install, pid, time); a diagnostic is its payload's SHA-256.
   public var dedupeKey: String
-  /// The body to store: the exit record as the server keeps it, the diagnostic's payload as Apple wrote it.
+  /// The body to store: the exit record as the server keeps it, the diagnostic's payload as Apple wrote it, but
+  /// for its long runs of combining marks.
   public var body: Data
   /// A logged error's own time, the client's: its install's lines are read back from it. Nil for a platform's report,
   /// which a later launch sends and whose lines are read back from its arrival.
@@ -178,6 +194,8 @@ let spanIDDigits = 16
 
 public func plan(_ batch: API.SendRecords.Input) throws(IngestRefusal) -> IngestPlan {
   let launch = batch.launch
+  // before the records, as each logged error's dedupe key holds it
+  let batchID = try lowercaseUUID(batch.batchID, parameter: "batchID")
   for (parameter, value) in [("launch.version", launch.version), ("launch.build", launch.build)]
   where value.isEmpty {
     throw .empty(parameter: parameter)
@@ -275,7 +293,7 @@ public func plan(_ batch: API.SendRecords.Input) throws(IngestRefusal) -> Ingest
       reports.append(
         PlannedReport(
           kind: .loggedError, release: release,
-          dedupeKey: "logged:\(instance):\(batch.batchID.lowercased()):\(place)",
+          dedupeKey: "logged:\(instance):\(batchID):\(place)",
           body: encoded(kept), loggedAt: Timestamp(clampingMilliseconds: kept.atMilliseconds)))
     }
   }
@@ -283,15 +301,21 @@ public func plan(_ batch: API.SendRecords.Input) throws(IngestRefusal) -> Ingest
     ($0.element.line.at, $0.offset) < ($1.element.line.at, $1.offset)
   }
   .map(\.element)
+  let kept = Array(
+    appBinaries.lazy.filter { $0.utf8.count <= maxBinaryNameBytes }.prefix(maxAppBinaries))
+  let device = [launch.osVersion, launch.deviceModel]
   return IngestPlan(
-    batchID: try lowercaseUUID(batch.batchID, parameter: "batchID"), instance: instance,
+    batchID: batchID, instance: instance,
     service: service, release: release, counts: counts,
     startsSession: counts && batch.launchStart, sampled: launch.sampled, rate: rate,
     debugIDs: debugIDs, lines: ordered, operations: operations, reports: reports,
     unreadable: unreadable,
     launch: ReportLaunch(
-      osVersion: launch.osVersion, deviceModel: launch.deviceModel,
-      appBinaries: appBinaries, sampledAt: launch.sampled ? rate : nil))
+      osVersion: beginning(of: launch.osVersion, atMost: maxDeviceTextBytes),
+      deviceModel: beginning(of: launch.deviceModel, atMost: maxDeviceTextBytes),
+      appBinaries: kept, sampledAt: launch.sampled ? rate : nil),
+    appBinariesLeftOut: appBinaries.count - kept.count,
+    deviceTextsCut: device.count { $0.utf8.count > maxDeviceTextBytes })
 }
 
 /// What a settings call writes: the install it names among its release's, when production.
@@ -531,9 +555,12 @@ private struct DiagnosticPayload: Decodable {
 }
 
 private func planDiagnostic(_ payloadJSON: String, launchRelease: ReleaseName) -> PlannedReport {
-  let body = Data(payloadJSON.utf8)
+  // JSON written in the batch's: a mark it wrote as an escape is none in the batch
+  let body = withoutLongMarkRuns(inJSON: Data(payloadJSON.utf8))
   // a payload whose fields cannot be read is still stored: the worker reports what it cannot read
-  let named = (try? JSONDecoder().decode(DiagnosticPayload.self, from: body))?.release
+  let named =
+    isUTF8(json: body)
+    ? (try? JSONDecoder().decode(DiagnosticPayload.self, from: body))?.release : nil
   let digest = lowercaseHex(SHA256.hash(data: body))
   return PlannedReport(
     kind: .metricKitDiagnostic, release: named ?? launchRelease, dedupeKey: "diagnostic:\(digest)",

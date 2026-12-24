@@ -1,6 +1,7 @@
 import Budget
 import Domain
 import Foundation
+import MarkRuns
 
 /// The fields of an MXDiagnosticPayload's jsonRepresentation this server reads, named as an iPhone wrote them
 /// (server/testdata/ios/crash-diagnostic.json).
@@ -33,6 +34,7 @@ private struct Payload: Decodable {
 
 /// No budget is drawn: JSONDecoder bounds the payload's nesting, and the one loop walks a path of it.
 func readDiagnostic(_ body: Data) throws(Unresolved) -> SentReport {
+  guard isUTF8(json: body) else { throw .notAMetricKitPayload }
   let payload: Payload
   do {
     payload = try JSONDecoder().decode(Payload.self, from: body)

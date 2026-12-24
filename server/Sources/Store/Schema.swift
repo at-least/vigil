@@ -67,10 +67,19 @@ let schema: [SQL] = [
     "build" TEXT NOT NULL,
     "registered_at" INTEGER,
     "commits" JSONTEXT,
-    "debug_ids" JSONTEXT NOT NULL,
     "app_binaries" JSONTEXT,
     UNIQUE ("service_id", "version", "build")
   )
+  """,
+  // the debug ids of the app's own a release named: a row each, as every report of a release may name one more
+  """
+  CREATE TABLE "release_debug_ids" (
+    "release_id" INTEGER NOT NULL REFERENCES "releases"("id") ON DELETE CASCADE,
+    "kind" TEXT NOT NULL,
+    "debug_id" TEXT NOT NULL,
+    "binary" TEXT,
+    PRIMARY KEY ("release_id", "kind", "debug_id")
+  ) WITHOUT ROWID
   """,
   """
   CREATE TABLE "release_installs" (
@@ -108,6 +117,17 @@ let schema: [SQL] = [
     PRIMARY KEY ("project_id", "batch_id")
   )
   """,
+  // what the launch of an app's batch said of where it ran, once for all the reports of the batch, however many: a row a
+  // batch that sent reports, and not one a launch
+  """
+  CREATE TABLE "batch_launches" (
+    "id" INTEGER PRIMARY KEY AUTOINCREMENT,
+    "service_id" INTEGER NOT NULL REFERENCES "services"("id") ON DELETE CASCADE,
+    "release_id" INTEGER NOT NULL REFERENCES "releases"("id") ON DELETE CASCADE,
+    "received_at" INTEGER NOT NULL,
+    "launch" JSONTEXT NOT NULL
+  )
+  """,
   """
   CREATE TABLE "groups" (
     "id" INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -133,8 +153,10 @@ let schema: [SQL] = [
     "blob_key" TEXT,
     "symbolication" JSONTEXT NOT NULL,
     "next_try_at" INTEGER,
+    "is_being_read" INTEGER NOT NULL DEFAULT 0,
+    "unended_readings" INTEGER NOT NULL DEFAULT 0,
     "counts" INTEGER NOT NULL,
-    "launch" JSONTEXT,
+    "launch_id" INTEGER REFERENCES "batch_launches"("id"),
     "group_id" INTEGER REFERENCES "groups"("id") ON DELETE SET NULL,
     UNIQUE ("service_id", "dedupe_key")
   )
@@ -148,6 +170,10 @@ let schema: [SQL] = [
   """
   CREATE INDEX "reports_failed" ON "reports"("id") WHERE "next_try_at" IS NOT NULL
   """,
+  // a start asks for the reading that the vigil before it did not end, beside every report kept
+  """
+  CREATE INDEX "reports_being_read" ON "reports"("id") WHERE "is_being_read"
+  """,
   // the worker counts a group's kept bodies an hour for each report it settles
   """
   CREATE INDEX "reports_by_group" ON "reports"("group_id", "received_at")
@@ -157,6 +183,11 @@ let schema: [SQL] = [
   """
   CREATE INDEX "reports_ungrouped" ON "reports"("service_id") WHERE \(sql: isKeptUngrouped)
   """,
+  // the worker counts the bodies that a release's unsymbolicated errors keep in an hour, for each such error it settles
+  """
+  CREATE INDEX "reports_ungrouped_by_release" ON "reports"("release_id", "received_at")
+  WHERE \(sql: isKeptUngrouped)
+  """,
   // the status asks for a service's newest whose symbol file could not be read, of which there mostly is none, so the
   // index holds those alone and no other report's JSON is read to find that out
   """
@@ -164,6 +195,10 @@ let schema: [SQL] = [
   """,
   """
   CREATE INDEX "reports_by_trace" ON "reports"("trace_id", "service_id") WHERE "trace_id" IS NOT NULL
+  """,
+  // the sweep deletes a launch once its reports are gone, which SQLite looks for by this
+  """
+  CREATE INDEX "reports_by_launch" ON "reports"("launch_id") WHERE "launch_id" IS NOT NULL
   """,
   """
   CREATE TABLE "exposure_minutes" (

@@ -759,6 +759,9 @@ class RecorderTest {
     @Test
     fun aJavaStackJoinsTheExitRecordOfItsPid() {
         recorder.start()
+        // its start has ended before the next launch opens the folder: an app has one launch at a
+        // time
+        recorder.tickNow()
         recorder.keepCrash(4711, IllegalStateException("cart was null"))
         recorder.keepCrash(4999, IllegalStateException("its record never came"))
         val killedWhileItsCrashDialogShowed = exitOf(4711, nowMs + 15_000, 9)

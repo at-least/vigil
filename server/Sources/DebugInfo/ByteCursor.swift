@@ -1,6 +1,7 @@
 // Copyright 2009 The Go Authors. All rights reserved. BSD-3-Clause (THIRD_PARTY_NOTICES.md).
 
 import Budget
+import MarkRuns
 
 enum ParseError: Error {
   case malformed(String)
@@ -245,7 +246,8 @@ func inString(_ count: Int) -> Int {
   count > 15 ? bytesPerObject + count : count
 }
 
-/// The string of a file's `bytes`, drawn for what it holds. Bytes that are no UTF-8 are repaired: the string may hold
+/// The string of a file's `bytes`, each run of combining marks cut, as every string is made here before a table or a set
+/// hashes it; drawn for what it holds. Bytes that are no UTF-8 are repaired: the string may hold
 /// U+FFFD, three bytes, for each of them, and is written a character at a time, which is drawn in steps too.
 func string(decoding bytes: ArraySlice<UInt8>, budget: inout WorkBudget) throws(ParseError)
   -> String
@@ -256,7 +258,7 @@ func string(decoding bytes: ArraySlice<UInt8>, budget: inout WorkBudget) throws(
     try budget.draw(steps: 3 * bytes.count)
     try budget.draw(bytes: inString(3 * bytes.count))
   }
-  return String(decoding: bytes, as: UTF8.self)
+  return withoutLongMarkRuns(String(decoding: bytes, as: UTF8.self))
 }
 
 /// The string of a name of a fixed width, whose bytes end at its first NUL.

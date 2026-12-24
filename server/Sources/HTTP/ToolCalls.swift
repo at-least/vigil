@@ -41,25 +41,24 @@ extension Routes {
   /// A query's arguments are the URL's query; a verb's are its body, one JSON object as MCP's tools/call takes, so
   /// a text is bounded by the tool table and never by what a URL carries.
   func arguments(of tool: Tool, in request: Request) async throws -> Arguments {
-    let query = request.uri.queryParameters.map {
-      Arguments.Argument(name: String($0.key), value: String($0.value))
-    }
+    let query = request.parameters.map { Arguments.Argument(name: $0.name, value: $0.value) }
     guard tool.method == .post else { return Arguments(query) }
     guard query.isEmpty else {
       throw APIError.parameter(
         .illegal, shownArgument(query[0].name),
         "POST \(tool.path) takes its parameters as the body's JSON object, not in the URL")
     }
-    let body: Data
+    let sent: Data
     do {
-      body = Data(try await request.body.collect(upTo: verbBodyLimitBytes).readableBytesView)
+      sent = Data(try await request.body.collect(upTo: verbBodyLimitBytes).readableBytesView)
     } catch is NIOTooManyBytesError {
       throw APIError(
         status: .badRequest, code: .invalid,
         detail:
           "the body is past \(verbBodyLimitBytes) bytes, more than any \(tool.name.rawValue) holds")
     }
-    guard !body.isEmpty else { return Arguments([]) }
+    guard !sent.isEmpty else { return Arguments([]) }
+    let body = try decodableJSON(sent, .takesNoGzip)
     do {
       return try JSONDecoder().decode(CallArguments.self, from: body).arguments
     } catch {
