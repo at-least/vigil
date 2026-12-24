@@ -27,13 +27,13 @@ private let shares: [(rows: Int, bytes: Int)] = [
 ]
 
 extension Service {
-  /// Counts rows and bytes on the day of the project's app, as batches before the test's.
+  /// Counts rows and bytes on the day of a service of the project, its app unless given, as batches before the test's.
   fileprivate func use(
-    rows: Int, bytes: Int, isSampled: Bool = true, of project: ProjectID = shop,
-    at time: Timestamp = now
+    rows: Int, bytes: Int, isSampled: Bool = true, by service: String = "android",
+    of project: ProjectID = shop, at time: Timestamp = now
   ) async throws {
     try await store.write { tx in
-      let app = try tx.ensureService(project: project, name: "android").id
+      let app = try tx.ensureService(project: project, name: service).id
       var use = DayUse.none
       use.add(rows: rows, bytes: bytes, isSampled: isSampled)
       _ = try tx.addToDay(
@@ -101,12 +101,15 @@ private func operation(_ name: String, _ outcome: API.OperationOutcome, trace: S
 }
 
 /// A crash of a build that R8 did not process, whose group needs no file.
-private func crash(_ pid: Int, file: String = "Cart.kt", at time: Date = at) -> API.BatchRecord {
+private func crash(
+  _ pid: Int, file: String = "Cart.kt", followedBy rest: String = "", at time: Date = at
+) -> API.BatchRecord {
   .androidExit(
     API.AndroidExit(
       reason: 4, status: 0, importance: 100, pssKB: 0, rssKB: 0, at: time, processName: "p",
       pid: pid,
-      javaStackTrace: "java.lang.IllegalStateException: gone\n\tat app.shop.Cart.save(\(file):8)\n")
+      javaStackTrace:
+        "java.lang.IllegalStateException: gone\n\tat app.shop.Cart.save(\(file):8)\n\(rest)")
   )
 }
 
@@ -363,7 +366,7 @@ func aCrashPastTheDaysWholeNumberIsCountedInItsReleaseAndGroup(_ full: (rows: In
 }
 
 /// A body is of the day that its report arrived on while it is kept: the worker, which drops one past the keep rule, gives
-/// its bytes back, and adds those of what it read.
+/// its bytes back, and adds those of what it read. Its service sent them all.
 @Test func aDayHoldsTheBytesOfTheBodiesThatAreKept() async throws {
   try await withService { service, _, _ in
     let sent = 60
@@ -387,11 +390,11 @@ func aCrashPastTheDaysWholeNumberIsCountedInItsReleaseAndGroup(_ full: (rows: In
     #expect(day.bytes == (kept + launches + bodies).reduce(0, +))
     #expect(day.bytes != waiting)
     let services = try await service.store.read { tx in try tx.serviceDays(now.day, of: shop) }
-    #expect(services.map(\.use.bytes.all) == [day.bytes])
+    #expect(services.map(\.use.bytes.all) == [waiting + kept.reduce(0, +)])
   }
 }
 
-/// A full day is told by `status`, with the service that stored most, and by the brief of a group whose newest events have no
+/// A full day is told by `status`, with the service that sent most, and by the brief of a group whose newest events have no
 /// sample.
 @Test func aFullDayIsToldByTheStatusAndByTheBriefOfAGroupItLeftNoSampleOf() async throws {
   try await withService { service, _, _ in
@@ -460,9 +463,34 @@ extension Service {
       let told = try await service.told("dayFull", at: later)
       #expect(told.count == 1)
       #expect(
-        told.first?.contains(" Bodies filled it that are dropped since, ") == true, "\(told)")
+        told.first?.contains(" Bodies dropped since filled it, ") == true, "\(told)")
     }
     #expect(try await service.told("dayFull", at: now.adding(2 * day)) == [])
+  }
+}
+
+/// The worker drops most bodies of a crash that comes again and again, and what sent them is still what filled the day.
+@Test func aFullDayNamesTheServiceWhoseBodiesFilledItThoughTheyAreDropped() async throws {
+  try await withService { service, _, _ in
+    // of these lines, which are no frames, what is read of a report holds nothing and its body all
+    let rest = String(repeating: "no frame\n", count: 1_000)
+    for pid in 0..<60 {
+      _ = try await service.send([
+        crash(pid, followedBy: rest, at: at.addingTimeInterval(Double(pid)))
+      ])
+    }
+    func bytes() async throws -> Int {
+      try await service.store.read { tx in try tx.projectDay(now.day, of: shop).bytes }
+    }
+    let sent = try await bytes()
+    while try await service.symbolicateNext(now: now) != nil {}
+    let kept = try await bytes()
+    #expect(kept < sent)
+    try await service.use(rows: rowsPerProjectDay, bytes: (kept + sent) / 2, by: "shop-api")
+    let most = try await service.status(slug: "shop", now: now).lines.flatMap {
+      if case .dayFull(_, let full) = $0 { full.most.map(\.service) } else { [String]() }
+    }
+    #expect(most == ["shop-api", "android"], "of the rows, and of the bytes")
   }
 }
 
@@ -480,7 +508,7 @@ extension Service {
     let full = try await service.told("dayFull", at: later)
     #expect(
       full.first?.contains(
-        "(but a crash whose frames need a symbol file is counted for its release, in no group, so it opens no finding)"
+        "(a crash whose frames need a symbol file in no group, so it opens no finding)"
       )
         == true, "\(full)")
     let unread = try await service.told("unsymbolicated", at: later)
@@ -516,7 +544,7 @@ extension Service {
       "\(brief)")
     let told = try await service.told("dayFull", at: now)
     #expect(
-      told.first?.contains("a crash of an install in the sample comes without the lines before it")
+      told.first?.contains("a sampled install's crash comes without the lines before it")
         == true, "\(told)")
   }
 }

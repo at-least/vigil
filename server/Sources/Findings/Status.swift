@@ -157,7 +157,7 @@ public struct StatusPlace: Equatable, Sendable {
   }
 }
 
-/// A project's day that did not store everything, with what each of its services stored.
+/// A project's day that did not store everything, with what each of its services sent.
 public struct FullDayFacts: Equatable, Sendable {
   public var day: ProjectDay
   public var services: [ServiceDay]
@@ -175,7 +175,7 @@ public struct FullDay: Equatable, Sendable {
   public var problemsAloneSince: Timestamp
   /// It holds less than the bound that it reached: bodies filled it that the worker has dropped since.
   public var isOfDroppedBodies: Bool
-  /// The service that stored the most rows, and the one that stored the most bytes where that is another.
+  /// The service that sent the most rows, and the one that sent the most bytes where that is another.
   public var most: [FullDaySender]
 
   public init(
@@ -188,19 +188,28 @@ public struct FullDay: Equatable, Sendable {
   }
 }
 
-/// What a service stored of a full day.
+/// What a service sent of a full day.
 public struct FullDaySender: Equatable, Sendable {
   public var service: String
   public var use: DayUse
-  /// The service whose rate sampled the most of it, and its rate now.
-  public var origin: String
-  public var rate: SamplingRate
+  /// The service whose rate sampled the most of it, nil where nothing of it was sampled.
+  public var origin: Origin?
 
-  public init(service: String, use: DayUse, origin: String, rate: SamplingRate) {
+  public struct Origin: Equatable, Sendable {
+    public var service: String
+    /// Its rate now.
+    public var rate: SamplingRate
+
+    public init(service: String, rate: SamplingRate) {
+      self.service = service
+      self.rate = rate
+    }
+  }
+
+  public init(service: String, use: DayUse, origin: Origin?) {
     self.service = service
     self.use = use
     self.origin = origin
-    self.rate = rate
   }
 }
 
@@ -336,19 +345,17 @@ private func standing(_ service: ServiceFacts, at place: StatusPlace, now: Times
 func fullDay(_ facts: FullDayFacts) -> FullDay? {
   let day = facts.day
   guard let since = day.problemsAloneSince else { return nil }
-  /// The service that stored the most of `portion`, the first by name of two alike.
+  /// The service that sent the most of `portion`, the first by name of two alike.
   func most(_ portion: KeyPath<DayUse, Portion>) -> FullDaySender? {
     let names = Set(facts.services.map(\.service)).sorted()
-    let senders = names.compactMap { name -> FullDaySender? in
+    let senders = names.map { name in
       let rows = facts.services.filter { $0.service == name }
-      guard
-        let origin = rows.max(by: {
-          $0.use[keyPath: portion].sampled < $1.use[keyPath: portion].sampled
-        })
-      else { return nil }
+      let origin = rows.filter { $0.use[keyPath: portion].sampled > 0 }.max {
+        $0.use[keyPath: portion].sampled < $1.use[keyPath: portion].sampled
+      }
       return FullDaySender(
-        service: name, use: rows.reduce(.none) { $0 + $1.use }, origin: origin.origin,
-        rate: origin.rate)
+        service: name, use: rows.reduce(.none) { $0 + $1.use },
+        origin: origin.map { FullDaySender.Origin(service: $0.origin, rate: $0.rate) })
     }
     return senders.max {
       ($0.use[keyPath: portion].all, $1.service) < ($1.use[keyPath: portion].all, $0.service)

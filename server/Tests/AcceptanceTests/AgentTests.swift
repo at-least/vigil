@@ -5,6 +5,9 @@ import VigilWire
 
 @testable import AcceptanceFixtures
 
+/// The most bytes of a brief (`maxBriefBytes` in Domain).
+private let maxBriefBytes = 10 << 10
+
 /// The brief's sections, in order.
 let briefSections = [
   "Verdict", "Suspect commits", "Subject", "Earlier findings",
@@ -226,7 +229,7 @@ func newErrors(
     try await withServer(in: folder, clockOffsetSeconds: 2 * hourSeconds) { server in
       let markdown = try await brief(server, token: agent, "1")
       // the CLI prints the body and a line feed
-      #expect(markdown.utf8.count - 1 <= 8 << 10)
+      #expect(markdown.utf8.count - 1 <= maxBriefBytes)
       #expect(headings(markdown) == briefSections)
       #expect(markdown.contains("Left out, as a brief is short:"))
     }

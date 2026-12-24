@@ -602,40 +602,41 @@ private func fullDayWords(_ full: FullDay, project: String) -> String {
     full.day.countsAloneSince.map {
       "nothing that came since \(shown($0)) is stored, and from \(shown(full.problemsAloneSince)) till then only problems"
     } ?? "since \(shown(full.problemsAloneSince)) only problems are stored"
+  let kinds = full.most.map { ServiceKind(named: $0.service) }
   let unread =
     full.day.countsAloneSince == nil
-    ? ""
-    : " (but a crash whose frames need a symbol file is counted for its release, in no group, so it opens no finding)"
+    ? "" : " (a crash whose frames need a symbol file in no group, so it opens no finding)"
   return
-    "\(day) until 24:00 UTC: \(since), with the lines that come with them (a crash of an install in the sample comes "
-    + "without the lines before it), at \(amount(full.day.rows, full.day.bytes)) of the "
-    + "\(amount(rowsPerProjectDay, bytesPerProjectDay)) that a project stores in a day. "
-    + (full.isOfDroppedBodies
-      ? "Bodies filled it that are dropped since, so it holds less than what filled it. " : "")
-    + "Sessions, crashes, errors, groups, operations, installs and deploys are all counted\(unread). "
-    + full.most.map { senderWords($0, of: full, project: project) }.joined(separator: ". ")
+    "\(day) until 24:00 UTC: \(since), with the lines that come with them (a sampled install's crash comes without the lines "
+    + "before it), at \(amount(full.day.rows, full.day.bytes)) of the \(amount(rowsPerProjectDay, bytesPerProjectDay)) of a "
+    + "project's day. "
+    + (full.isOfDroppedBodies ? "Bodies dropped since filled it, so it holds less. " : "")
+    + "All but lines and reports that cannot be read is counted\(unread). "
+    + full.most.map { senderWords($0, of: full, project: project) + ". " }.joined()
+    + (full.most.contains { $0.origin != nil }
+      ? "A lower rate lowers the sampled lines and operations alone. " : "")
+    + "Where a service sent too much, it logs in a loop or somebody else has its key: "
+    + [
+      kinds.contains(.server)
+        ? "replace a server's (vigil-admin key create \(project) --kind server, then key revoke)"
+        : nil,
+      kinds.contains(.app)
+        ? "never revoke an app's, which every copy of the app holds" : nil,
+    ].compactMap(\.self).joined(separator: ", ")
 }
 
-/// What the service stored of the day, of it what a lower rate lowers, and what else may lower it.
+/// What the service sent of the day, and of it what the rate sampled that a lower one would lower the most by.
 private func senderWords(_ sender: FullDaySender, of full: FullDay, project: String) -> String {
   let (rows, bytes) = (sender.use.rows, sender.use.bytes)
   let isAlone = full.most.count == 1
   let what = isAlone ? "rows and bytes" : sender == full.most.first ? "rows" : "bytes"
-  let mending =
-    switch ServiceKind(named: sender.service) {
-    case .server:
-      "a loop in it logs, or somebody else has its key: vigil-admin key create \(project) --kind server, give the server the "
-        + "new key, then vigil-admin key revoke"
-    case .app:
-      "a loop in it logs, or somebody sends with the key that every copy of the app holds; do not revoke it, as that stops "
-        + "every installed build"
-    }
+  let sent = "\(sender.service) sent the most \(what), \(amount(rows.all, bytes.all))"
+  guard let origin = sender.origin else {
+    return "\(sent), all of it reports with what comes whatever the rate, which no rate lowers"
+  }
   return
-    "\(sender.service) stored the most \(what), \(amount(rows.all, bytes.all)): \(amount(rows.sampled, bytes.sampled)) are lines "
-    + "and operations of the sample, which a lower rate lowers (the rate of \(sender.origin), \(sender.rate.rawValue) now, "
-    + "sampled the most of them: vigil-admin service set \(project) \(sender.origin) --rate <rate>), and "
-    + "\(amount(rows.all - rows.sampled, bytes.all - bytes.sampled)) reports with what comes whatever the rate, which none "
-    + "lowers. Where that is more than \(sender.service) should send, \(mending)"
+    "\(sent), \(amount(rows.sampled, bytes.sampled)) of it sampled (vigil-admin service set "
+    + "\(project) \(origin.service) --rate <rate>, \(origin.rate.rawValue) now)"
 }
 
 private func amount(_ rows: Int, _ bytes: Int) -> String { "\(rows) rows and \(bytes >> 20) MiB" }

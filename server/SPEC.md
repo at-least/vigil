@@ -175,7 +175,7 @@ itself and no `-wal` beside it.
 SQLite is enough because what is written is bounded: by sampling, a service's rows a day grow with its rate and its
 problems, not with its traffic, and whatever comes, a project stores `rowsPerProjectDay` rows and `bytesPerProjectDay`
 bytes a day at the most (6.3), as an app's key is in every copy of the app. The status's `dayFull` says of a day that did
-not store everything who stored the most of it, and what lowers that. The reads that `eachQueryReadsItsRowsThroughAnIndex` lists, of the agents' queries, of a deploy's
+not store everything who sent the most of it, and what lowers that. The reads that `eachQueryReadsItsRowsThroughAnIndex` lists, of the agents' queries, of a deploy's
 look and of the daily pass, each seek what grows with a service's days in an index by what they ask (a service, a group,
 a name, a trace, a time), so their cost is those rows and never the table's. The findings, of which a fault has a few and
 an event none, are gone through whole where a read asks of many groups or names: once for all the groups of a look, once
@@ -333,7 +333,8 @@ one after it. Of a batch of 200 lines and 60 operations, stored beside 300,000 l
   each next one is stored, when the day reached each of its bounds, and how many groups were made of what came (6.3). A batch reads and writes the one row by its
   key, in its own transaction; the worker adds what it read of a report, and takes off a body it does not keep.
 - `service_days(service_id, day, origin_service_id, rows, sampled_rows, bytes, sampled_bytes)`:
-  the same by service, and by the service whose rate sampled it, written with it, once a batch for each such service.
+  the same by service, and by the service whose rate sampled it, written with it, once a batch for each such service. A body
+  that the worker drops stays in it, as it tells who filled the day.
   The `sampled_` ones count what
   came with an install or a trace in the sample. A report's row and the lines beside it are not among them, nor are a
   process's own lines, which come whatever the rate, nor a problem operation from outside the sample with its context,
@@ -766,9 +767,9 @@ no quote.
   gaps the release steps left, at least so many where a release lacks more than are read of it, by the setup item's id), `tooManyOperationNames` (a service past `maxOperationNames`, with its newest
   names counted as `(other)`) and `dayFull` (a project's day that did
   not store all that came, 6.3: since when it stored problems alone, and nothing; what is counted all the same; the
-  service that stored the most rows and the one that stored the most bytes; how much of that a lower rate lowers, and the
-  origin whose rate sampled the most of it, as a server's rows from an app's traces are lowered by the app's rate, not its
-  own; and what to do where the service should send less). It works out no rate that would hold such a day: that hangs on
+  service that sent the most rows and the one that sent the most bytes; how much of that a lower rate lowers, and the
+  origin whose rate sampled the most of it, none where nothing of it was sampled, as a server's rows from an app's traces are
+  lowered by the app's rate, not its own; and what to do where a service should send less). It works out no rate that would hold such a day: that hangs on
   how the day would have gone on, which nothing measures. The newer of today and yesterday is told, whatever was mended
   since, as what it did not store is missing all the same; a day that bodies filled which the worker has dropped since says
   so, as it holds less than its bound. An app's key is never to be revoked for it, which stops every installed build.

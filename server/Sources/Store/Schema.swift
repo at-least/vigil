@@ -60,8 +60,8 @@ let schema: [SQL] = [
     PRIMARY KEY ("project_id", "day")
   )
   """,
-  // what a day's batches of the service stored, by the service whose rate sampled it, which `status` tells of a full day:
-  // `sampled_` what a lower rate would have left out
+  // what a day's batches of the service brought that was stored, a body that is dropped since too, by the service whose rate
+  // sampled it, which `status` tells of a full day: `sampled_` what a lower rate would have left out
   """
   CREATE TABLE "service_days" (
     "service_id" INTEGER NOT NULL REFERENCES "services"("id") ON DELETE CASCADE,

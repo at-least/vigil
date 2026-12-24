@@ -83,7 +83,7 @@ private func full(
 }
 
 /// A server whose app sends it most of its traces lowers what it stores by the app's rate, not its own.
-@Test func aFullDayNamesTheServiceThatStoredMostAndTheOriginOfMostOfIt() throws {
+@Test func aFullDayNamesTheServiceThatSentMostAndTheOriginOfMostOfIt() throws {
   let quarter = try #require(SamplingRate(rawValue: 0.25))
   let found = try #require(
     fullDay(
@@ -95,8 +95,17 @@ private func full(
   let ofApi = DayUse(
     rows: Portion(all: 650_009, sampled: 650_000), bytes: Portion(all: 650_009, sampled: 650_000))
   #expect(
-    found.most == [FullDaySender(service: "api", use: ofApi, origin: "ios", rate: quarter)])
+    found.most == [
+      FullDaySender(service: "api", use: ofApi, origin: .init(service: "ios", rate: quarter))
+    ])
   #expect(!found.isOfDroppedBodies)
+}
+
+/// A rate that sampled nothing of what came lowers none of it, whichever service has the first name.
+@Test func aFullDayOfWhichNothingWasSampledHasNoOrigin() throws {
+  let found = try #require(
+    fullDay(full([stored("api", 0, others: 750_000), stored("api", by: "ios", 0, others: 9)])))
+  #expect(found.most.map(\.origin) == [nil])
 }
 
 /// Many short rows of one service and few long ones of another each fill a day.

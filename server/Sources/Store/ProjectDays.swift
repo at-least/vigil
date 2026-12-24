@@ -25,7 +25,7 @@ extension ReadTx {
     ).map(ProjectDay.init(row:))
   }
 
-  /// What each service of the project stored on the day, by the service whose rate sampled it, by both names.
+  /// What came of each service of the project on the day while it had room, by the service whose rate sampled it, by both names.
   public func serviceDays(_ day: Int64, of project: ProjectID) throws -> [ServiceDay] {
     try db.rows(
       """
@@ -132,17 +132,17 @@ extension WriteTx {
     return reached
   }
 
-  /// Adds to the day that an app's report arrived on the bytes of what was read of it, less those of a body that is not kept.
-  /// The next batch finds a bound that this passes: it reaches it.
-  public func addToDay(bytes: Int, of report: WaitingReport) throws {
+  /// Adds to the day that an app's report arrived on the bytes of what was read of it, and takes those of a body that is not
+  /// kept off the project's day alone: its service sent them. The next batch finds a bound that this passes: it reaches it.
+  public func addToDay(read: Int, bodyDropped: Int, of report: WaitingReport) throws {
     let day = report.receivedAt.day
     try db.execute(
       """
-      UPDATE project_days SET bytes = bytes + \(bytes) WHERE project_id = \(report.projectID.rawValue) AND day = \(day)
+      UPDATE project_days SET bytes = bytes + \(read - bodyDropped) WHERE project_id = \(report.projectID.rawValue) AND day = \(day)
       """)
     try db.execute(
       """
-      UPDATE service_days SET bytes = bytes + \(bytes) WHERE service_id = \(report.serviceID.rawValue)
+      UPDATE service_days SET bytes = bytes + \(read) WHERE service_id = \(report.serviceID.rawValue)
       AND day = \(day) AND origin_service_id = \(report.serviceID.rawValue)
       """)
   }

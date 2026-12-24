@@ -586,7 +586,7 @@ another machine.
   counted, on a full day too: 126 bytes for each batch's id, which has no bound but the calls that are answered, 2.2 GB a
   day at 200 a second, and the count rows of the releases, names and groups, whose numbers are bounded
   (`maxNewReleasesPerDay`, `maxOperationNames`, `maxNewGroupsPerDay`).
-  `vigil status` names a project whose day was full (`dayFull`), with who stored the most and what lowers it. Whoever has an
+  `vigil status` names a project whose day was full (`dayFull`), with who sent the most and what lowers it. Whoever has an
   app's key, which is in every copy of the app, can fill a day within a minute, the quarter for problems too, and with it end
   the project's samples and the findings of crashes that need a symbol file until midnight UTC: the other projects' days
   go on, and nothing takes the day back.
@@ -684,8 +684,9 @@ in the next line of that kind, however much later that comes, and by none where 
 
 - `ingest: day full` (`project`, `service`, `batch`, `stores`, `detail`): the first batch that brought its project's day
   (UTC) to a bound of what it stores: `stores` is `problemsAlone` from the next batch on, and at the day's whole number
-  `countsAlone` (server/SPEC.md 6.3). One line for each bound a day. Everything is counted all the same. `status` has the
-  line `dayFull`, which says which service stored the most, as `service` here is only the one that brought the last of it,
+  `countsAlone` (server/SPEC.md 6.3). One line for each bound a day. All but lines and reports that cannot be read is counted all the
+  same. `status` has the
+  line `dayFull`, which says which service sent the most, as `service` here is only the one that brought the last of it,
   and what lowers it.
 - `ingest: refused` (`method`, `path`, `status`, `code`, `detail`, `project`?, `token`?, `calls`?): a batch or a settings
   call refused; `project` once the key named one. A 400 is a batch the SDK then drops for good. With `calls`, one with no

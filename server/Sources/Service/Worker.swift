@@ -151,12 +151,12 @@ extension Service {
         step = .symbolicated(id, read, kept: kept)
       }
       let bodyGoes = try settle(waiting, read.resolved, symbolless: symbolless, tx: tx)
-      try tx.addToDay(bytes: stored - (bodyGoes ? bodyBytes : 0), of: waiting)
+      try tx.addToDay(read: stored, bodyDropped: bodyGoes ? bodyBytes : 0, of: waiting)
       return bodyGoes
     case .unresolved(let id, let reason):
       _ = try tx.setSymbolication(.raw(reason), of: id)
       try tx.dropBodyAndContext(of: id)
-      try tx.addToDay(bytes: -bodyBytes, of: waiting)
+      try tx.addToDay(read: 0, bodyDropped: bodyBytes, of: waiting)
       return true
     case .failed(let id, let failed, _):
       _ = try tx.setSymbolication(.failed(failed), of: id)

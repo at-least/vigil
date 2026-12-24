@@ -514,7 +514,9 @@ struct DayFull: JournalEvent {
   var batch: String
   /// What the day stores from the next batch on, until it is over (UTC).
   var stores: DayRoom
-  var detail = "all is counted; vigil status says what filled the day and what mends it"
+  var detail =
+    "all but lines and reports that cannot be read is counted; vigil status says who sent the most of the day and what "
+    + "lowers it"
 }
 
 /// A settings call answered: the release it named, whether its environment counts (a production call counts its

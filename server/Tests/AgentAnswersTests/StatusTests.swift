@@ -165,10 +165,10 @@ func aClientsTextInTheStatusEndsNoFieldAndBeginsNoLine(crafted: String) throws {
   let week = UnsymbolicatedWeek(
     errors: 2, missing: [library], awaited: 1, lastMinute: now.minute - 1, newestUnreadable: nil)
   let quarter = try #require(SamplingRate(rawValue: 0.25))
-  /// A day of `rows` with `mebibytes`, of which `most` sent the most, a quarter of each by its rate.
+  /// A day of `rows` with `mebibytes`, of which `most` sent the most, a quarter of each by its origin's rate, if it has one.
   func full(
     _ rows: Int, mebibytes: Int, countsAlone: Bool = false, isOfDroppedBodies: Bool = false,
-    _ most: (service: String, origin: String, rows: Int, mebibytes: Int)...
+    _ most: (service: String, origin: String?, rows: Int, mebibytes: Int)...
   ) -> StatusLine {
     .dayFull(
       StatusPlace(project: "shop", service: nil),
@@ -181,9 +181,10 @@ func aClientsTextInTheStatusEndsNoFieldAndBeginsNoLine(crafted: String) throws {
           FullDaySender(
             service: $0.service,
             use: DayUse(
-              rows: Portion(all: $0.rows, sampled: $0.rows / 4),
-              bytes: Portion(all: $0.mebibytes << 20, sampled: $0.mebibytes << 18)),
-            origin: $0.origin, rate: quarter)
+              rows: Portion(all: $0.rows, sampled: $0.origin == nil ? 0 : $0.rows / 4),
+              bytes: Portion(
+                all: $0.mebibytes << 20, sampled: $0.origin == nil ? 0 : $0.mebibytes << 18)),
+            origin: $0.origin.map { FullDaySender.Origin(service: $0, rate: quarter) })
         }))
   }
   func unregistered(_ versions: [String], of count: Int) -> StatusLine {
@@ -240,35 +241,34 @@ func aClientsTextInTheStatusEndsNoFieldAndBeginsNoLine(crafted: String) throws {
     (
       full(800_000, mebibytes: 12, ("api", "ios", 400_000, 8)),
       "dayFull shop - - 2026-12-10 until 24:00 UTC: since 2026-12-10T19:59:00Z only problems are stored, with the lines "
-        + "that come with them (a crash of an install in the sample comes without the lines before it), at 800000 rows and "
-        + "12 MiB of the \(rowsPerProjectDay) rows and 1024 MiB that a project stores in a day. Sessions, crashes, errors, "
-        + "groups, operations, installs and deploys are all counted. api stored the most rows and bytes, 400000 rows and "
-        + "8 MiB: 100000 rows and 2 MiB are lines and operations of the sample, which a lower rate lowers (the rate of ios, "
-        + "0.25 now, sampled the most of them: vigil-admin service set shop ios --rate <rate>), and 300000 rows and 6 MiB "
-        + "reports with what comes whatever the rate, which none lowers. Where that is more than api should send, a loop in "
-        + "it logs, or somebody else has its key: vigil-admin key create shop --kind server, give the server the new key, "
-        + "then vigil-admin key revoke"
+        + "that come with them (a sampled install's crash comes without the lines before it), at 800000 rows and 12 MiB of "
+        + "the \(rowsPerProjectDay) rows and 1024 MiB of a project's day. All but lines and reports that cannot be read is "
+        + "counted. api sent the most rows and bytes, 400000 rows and 8 MiB, 100000 rows and 2 MiB of it sampled "
+        + "(vigil-admin service set shop ios --rate <rate>, 0.25 now). A lower rate lowers the sampled lines and operations "
+        + "alone. Where a service sent too much, it logs in a loop or somebody else has its key: replace a server's (vigil-admin key create shop --kind server, then key revoke)"
     ),
     // an app's key is in every copy of the app
     (
-      full(800_000, mebibytes: 12, ("ios", "ios", 400_000, 8)),
-      "Where that is more than ios should send, a loop in it logs, or somebody sends with the key that every copy of the app "
-        + "holds; do not revoke it, as that stops every installed build"
+      full(800_000, mebibytes: 12, ("ios", nil, 400_000, 8)),
+      "is counted. ios sent the most rows and bytes, 400000 rows and 8 MiB, all of it reports with what comes whatever the "
+        + "rate, which no rate lowers. Where a service sent too much, it logs in a loop or somebody else has its key: never "
+        + "revoke an app's, which every copy of the app holds"
     ),
     (
       full(
         900_000, mebibytes: 512, countsAlone: true, isOfDroppedBodies: true,
         ("api", "api", 400_000, 8), ("ios", "ios", 40, 400)),
       "2026-12-10 until 24:00 UTC: nothing that came since 2026-12-10T21:59:00Z is stored, and from 2026-12-10T19:59:00Z "
-        + "till then only problems, with the lines that come with them (a crash of an install in the sample comes without the "
-        + "lines before it), at 900000 rows and 512 MiB of the \(rowsPerProjectDay) rows and 1024 MiB that a project stores in "
-        + "a day. Bodies filled it that are dropped since, so it holds less than what filled it. Sessions, crashes, errors, "
-        + "groups, operations, installs and deploys are all counted (but a crash whose frames need a symbol file is counted "
-        + "for its release, in no group, so it opens no finding). api stored the most rows, 400000 rows and 8 MiB: "
-    ),
-    (
-      full(900_000, mebibytes: 512, ("api", "api", 400_000, 8), ("ios", "ios", 40, 400)),
-      "then vigil-admin key revoke. ios stored the most bytes, 40 rows and 400 MiB: 10 rows and 100 MiB are lines"
+        + "till then only problems, with the lines that come with them (a sampled install's crash comes without the lines "
+        + "before it), at 900000 rows and 512 MiB of the \(rowsPerProjectDay) rows and 1024 MiB of a project's day. Bodies "
+        + "dropped since filled it, so it holds less. All but lines and reports that cannot be read is counted (a crash whose "
+        + "frames need a symbol file in no group, so it opens no finding). api sent the most rows, 400000 rows and 8 MiB, "
+        + "100000 rows and 2 MiB of it sampled (vigil-admin service set shop api --rate <rate>, 0.25 now). ios "
+        + "sent the most bytes, 40 rows and 400 MiB, 10 rows and 100 MiB of it sampled (vigil-admin service set shop ios "
+        + "--rate <rate>, 0.25 now). A lower rate lowers the sampled lines and operations alone. "
+        + "Where a service sent too much, it logs in a loop or somebody else has its key: replace a server's "
+        + "(vigil-admin key create shop --kind server, then key revoke), never revoke an app's, which every copy of "
+        + "the app holds"
     ),
     (
       .tooManyDebugIDs(place, Listed([ReleaseName(version: "3.0", build: "9")], of: 2)),
@@ -296,6 +296,29 @@ func aClientsTextInTheStatusEndsNoFieldAndBeginsNoLine(crafted: String) throws {
     let answer = text([line], [])
     #expect(answer.contains(expected))
   }
+}
+
+/// A full day is the first thing to know of a project, so what it says leaves room in the status of all for the project's
+/// services, and for a line beside it.
+@Test func theStatusOfAllHasAFullDayWithAnotherLineOfItsProject() throws {
+  let place = StatusPlace(project: "shop", service: nil)
+  let rate = try #require(SamplingRate(rawValue: 0.25))
+  func most(_ service: String) -> FullDaySender {
+    let use = Portion(all: 900_000, sampled: 800_000)
+    return FullDaySender(
+      service: service, use: DayUse(rows: use, bytes: use),
+      origin: .init(service: service, rate: rate))
+  }
+  let full = FullDay(
+    day: ProjectDay(
+      day: now.day, rows: rowsPerProjectDay, bytes: bytesPerProjectDay, problemsAloneSince: now,
+      countsAloneSince: now),
+    problemsAloneSince: now, isOfDroppedBodies: true, most: [most("shop-api"), most("android")])
+  let answer = text(
+    [.dayFull(place, full), .setupGap(place, gaps: 2, isAtLeast: false)],
+    [ProjectStatus(slug: "shop", services: [service("android"), service("shop-api")])])
+  #expect(answer.contains("\ndayFull shop - - 2026-12-10 until"), "\(answer)")
+  #expect(answer.contains("\nsetupGap shop - "), "\(answer)")
 }
 
 /// What a look three hours after the deploy found over the units sampled since, 60 unless given.
