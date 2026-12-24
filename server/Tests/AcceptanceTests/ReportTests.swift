@@ -188,7 +188,8 @@ let mxProbe = "3aa44474-dc71-3f3c-aded-94c8db9fbbbb"
     #expect(crash.types.count == 8)
     #expect(
       crash.answer.head.contains(
-        "; cut: 8 of 21 exceptions shown, each cause after what it caused; the body has all as they were sent; cut: 8 of 21 frames shown"
+        "; cut: 8 of 21 exceptions shown, each cause after what it caused; exception 21 is the root; cut: 8 of 21 frames shown, "
+          + "the innermost first; the body has all as they were sent; cut: "
       ),
       "\(crash.answer.head)")
     let message = try #require(crash.answer.tables.first?.records.first?.last)

@@ -111,12 +111,15 @@ private func deepStack(root: String) -> String {
         ["event", "--id", "1"], environment: ["VIGIL_TOKEN=\(token)"]
       ).stdout
       #expect(event.contains("\n4 \"java.net.SocketException\" \"the root\"\n"), "\(event)")
-      #expect(event.contains(" of 2400 frames shown, the innermost first; "), "\(event)")
+      #expect(
+        event.contains(
+          " of 2400 frames shown, the innermost first; the body has all as they were sent; "),
+        "\(event)")
       #expect(
         event.contains(
           "; 801 of its 2400 frames, the outermost of each exception, are past what vigil keeps of a read report, and a "
             + "symbol file that only they lacked is not named: 200 of exception 1, 200 of exception 2, 200 of exception "
-            + "3, 201 of exception 4; the body has all as they were sent; "), "\(event)")
+            + "3, 201 of exception 4; cut: "), "\(event)")
       let brief = try await brief(server, token: token, "1")
       #expect(
         brief.contains("\ncaused by \"java.net.SocketException\": \"the root\"\n"), "\(brief)")

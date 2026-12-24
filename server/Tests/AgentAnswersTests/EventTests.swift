@@ -123,6 +123,48 @@ private func unreadable(_ id: String) -> Frame {
   #expect(answer.hasSuffix("\nnext: vigil event --id 9 --skip 1"), "\(answer.suffix(80))")
 }
 
+/// The last cause is the root: an answer that is full, and one of a longer chain than is shown, has its innermost frame.
+@Test(arguments: [6, maxEventExceptions + 2])
+func anEventShowsTheRootsInnermostFrameWhateverIsCut(count: Int) {
+  let chain = (1...count).map { place in
+    Thrown(
+      type: "app.shop.E\(place)", message: String(repeating: "m", count: 500),
+      frames: (1...maxEventFrames).map { depth in
+        .java(
+          JavaFrame(
+            className: "app.shop.\(String(repeating: "p", count: 60)).Of\(place)",
+            method: "at\(depth)",
+            file: nil, line: nil, naming: .asSent))
+      })
+  }
+  let answer = event(.done(Resolved(outcome: .crash, unreadTrace: nil, exceptions: chain)))
+  #expect(answer.utf8.count <= maxAnswerBytes)
+  let rows = answer.split(separator: "\n")
+  #expect(rows.contains { $0.hasPrefix("\(count) \"app.shop.E\(count)\" ") }, "\(answer)")
+  #expect(
+    rows.contains { $0.hasPrefix("\(count) - ") && $0.hasSuffix(".Of\(count).at1\"") },
+    "\(answer)")
+  #expect(
+    answer.components(separatedBy: "the body has all as they were sent").count == 2, "\(answer)")
+}
+
+/// The root has the number that it has in the chain as it was sent.
+@Test func anEventCountsTheCausesThatAreNotRead() {
+  func thrown(_ type: String) -> Thrown {
+    Thrown(type: type, message: nil, frames: [java(.asSent)])
+  }
+  var root = thrown("Root")
+  root.causesLeftOut = 7
+  let answer = event(
+    .done(Resolved(outcome: .crash, unreadTrace: nil, exceptions: [thrown("Thrown"), root])))
+  #expect(
+    answer.contains(
+      "; 7 of its 9 exceptions, those right before the root, are past what vigil reads of a report, and no count here "
+        + "has their frames; cut: 2 of 9 exceptions shown, each cause after what it caused; exception 9 is the root; the "
+        + "body has all as they were sent\n"), "\(answer)")
+  #expect(answer.contains("\n9 \"Root\" -\n"), "\(answer)")
+}
+
 /// Those of the exceptions that are not shown are counted together, and once the body is gone nothing has them.
 @Test func anEventCountsTheFramesThatAreNotKept() {
   var cut = Thrown(type: "java.lang.Error", message: "x", frames: [java(.asSent)])
@@ -136,10 +178,13 @@ private func unreadable(_ id: String) -> Frame {
     answer.contains(
       "; 27 of its 37 frames, the outermost of each exception, are past what vigil keeps of a read report, and a symbol "
         + "file that only they lacked is not named: 3 of exception 2, 3 of exception 3, 3 of exception 4, 3 of exception "
-        + "5, 3 of exception 6, 3 of exception 7, 3 of exception 8, 6 of those not shown; no call answers the rest; "
+        + "5, 3 of exception 6, 3 of exception 7, 3 of exception 10, 6 of those not shown; "
     ),
     "\(answer)")
-  #expect(answer.contains("; cut: 8 of 37 frames shown, the innermost first; "), "\(answer)")
+  #expect(
+    answer.contains("; cut: 8 of 37 frames shown, the innermost first; no call answers the rest\n"),
+    "\(answer)")
+  #expect(answer.components(separatedBy: "no call answers the rest").count == 2, "\(answer)")
   #expect(!event(crash([java(.asSent)])).contains("past what vigil keeps"))
 }
 
@@ -185,7 +230,8 @@ private func unreadable(_ id: String) -> Frame {
 @Test func anEventWithNoBodyNamesNoneForWhatItCut() {
   let gone = event(crash([java(.asSent)], causes: 9), body: nil)
   #expect(gone.contains("; its body is no longer kept"), "\(gone)")
-  #expect(gone.contains("after what it caused; no call answers the rest"), "\(gone)")
+  #expect(
+    gone.contains("; cut: 8 of 10 exceptions shown, each cause after what it caused; "), "\(gone)")
   #expect(gone.contains("8 of 10 frames shown, the innermost first; no call answers the rest"))
   #expect(!gone.contains("the body has"), "\(gone)")
 }

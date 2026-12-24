@@ -107,6 +107,48 @@ let stack = """
   #expect(try readANR(dump, budget: &budget)?.frames.count == maxFramesPerException)
 }
 
+/// What a bound leaves out is counted where it stood: an exception's own lines, those its `... N more` stands for, a dump's.
+@Test func theFramesPastAnExceptionsBoundAreCounted() throws {
+  var budget = WorkBudget(reading: 1 << 20)
+  let deep = frameLines(0..<maxFramesPerException + 5)
+  let trace =
+    "java.lang.Error\n" + deep + "Caused by: java.lang.Error\n" + frameLines(3_000..<3_002)
+    + "\t... \(maxFramesPerException) more\nCaused by: java.lang.Error\n"
+    + frameLines(3_000..<3_001)
+    + "\t... 99999999999999999999 more\n"
+  let read = try readStackTrace(trace, budget: &budget)
+  #expect(read.map(\.frames.count) == [maxFramesPerException, 2, 1])
+  // a cause has no more frames in common with the one before it than that one has
+  #expect(read.map(\.framesLeftOut) == [5, maxFramesPerException, maxFramesPerException + 2])
+  let dump =
+    "\"main\" prio=5\n"
+    + String(repeating: "  at a.B.c(B.kt:1)\n", count: maxFramesPerException + 5) + "\n"
+    + "\"other\" prio=5\n  at a.B.c(B.kt:1)\n"
+  #expect(try readANR(dump, budget: &budget)?.framesLeftOut == 5)
+}
+
+/// The root of a chain past the bound is read, its frames copied from the cause before it, which is not kept.
+@Test func theRootOfAChainPastItsBoundIsReadAndTheCausesBeforeItCounted() throws {
+  for past in [0, 1, 7] {
+    let causes = (1...maxCauses + past).map { cause in
+      "Caused by: app.shop.E\(cause)\n" + frameLines(100 + cause..<101 + cause) + "\t... 2 more\n"
+    }
+    let trace = "app.shop.E0\n" + frameLines(0..<3) + causes.joined()
+    var budget = WorkBudget(reading: trace.utf8.count)
+    let read = try readStackTrace(trace, budget: &budget)
+    #expect(
+      read.map(\.type) == (0..<maxCauses).map { "app.shop.E\($0)" } + [
+        "app.shop.E\(maxCauses + past)"
+      ])
+    let leftOut = read.map(\.causesLeftOut)
+    #expect(leftOut == Array(repeating: 0, count: maxCauses) + [past])
+    let own = try framesRead(
+      frameLines(100 + maxCauses + past..<101 + maxCauses + past), causes: [])
+    let shared = try framesRead(frameLines(1..<3), causes: [])
+    #expect(read.last?.frames == own[0] + shared[0])
+  }
+}
+
 /// The frame lines of the numbers `places`, each of another method and of 65 bytes.
 private func frameLines(_ places: Range<Int>) -> String {
   places.map { place in

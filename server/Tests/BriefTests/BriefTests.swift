@@ -1680,7 +1680,7 @@ func operationBrief(sampling sample: Sample) -> Brief {
 @Test(arguments: [
   (frames: maxEventFrames, causes: maxEventExceptions, of: nil as String?),
   (maxEventFrames + 1, 1, "the innermost 40 of each exception"),
-  (1, maxEventExceptions + 1, "the innermost 40 of each of its first 8 exceptions"),
+  (1, maxEventExceptions + 1, "the innermost 40 of each of its first 7 exceptions and of the last"),
 ]) func eventIsSaidToShowTheFramesItDoes(_ shape: (frames: Int, causes: Int, of: String?)) {
   let frame = Frame.source(SourceFrame(fileID: "Shop/Cart.swift", function: "save()", line: 1))
   for isBodyKept in [true, false] {
@@ -1709,6 +1709,69 @@ func operationBrief(sampling sample: Sample) -> Brief {
     #expect(markdown.contains(inCuts), "\(inCuts): \(markdown)")
     #expect(markdown.contains(inNext), "\(inNext): \(markdown)")
   }
+}
+
+/// The last cause is the root, so it is among the exceptions a brief shows, and those before it are counted where they stood.
+@Test func aBriefShowsTheRootOfAChain() {
+  let chain = (1...6).map { place in
+    Thrown(
+      type: "E\(place)", message: nil,
+      frames: [.source(SourceFrame(fileID: "Shop/Cart.swift", function: "of\(place)()", line: 1))])
+  }
+  var one = sample(57, 55)
+  one.of = .report(
+    read(
+      57, loggedAt: nil, isBodyKept: true,
+      Resolved(outcome: .crash, unreadTrace: nil, exceptions: chain)))
+  var brief = groupBrief(.newError, opening: .untracked(untrackedWeek, since: nil))
+  brief.samples = [one]
+  let markdown = render(brief)
+  #expect(
+    markdown.contains(
+      """
+      caused by "E3"
+        "of3() (Shop/Cart.swift:1)"
+      (2 more causes)
+      caused by "E6"
+        "of6() (Shop/Cart.swift:1)"
+      ```
+      """), "\(markdown)")
+}
+
+/// The causes that no reading kept stand before the root, and only the body has them.
+@Test func aBriefCountsTheCausesThatAreNotRead() {
+  func thrown(_ type: String) -> Thrown {
+    Thrown(
+      type: type, message: nil,
+      frames: [.source(SourceFrame(fileID: "Shop/Cart.swift", function: "of()", line: 1))])
+  }
+  var root = thrown("Root")
+  root.causesLeftOut = 7
+  var one = sample(57, 55)
+  one.of = .report(
+    read(
+      57, loggedAt: nil, isBodyKept: true,
+      Resolved(outcome: .crash, unreadTrace: nil, exceptions: [thrown("Thrown"), root])))
+  var brief = groupBrief(.newError, opening: .untracked(untrackedWeek, since: nil))
+  brief.samples = [one]
+  let markdown = render(brief)
+  #expect(markdown.contains("\n(7 more causes)\ncaused by \"Root\"\n"), "\(markdown)")
+  #expect(
+    markdown.contains(
+      ", and its body the rest; 7 of its causes, those right before the root, and their frames, which are not counted "
+        + "here, are past what vigil reads of a report\n"), "\(markdown)")
+}
+
+/// Where the first release of a group's was swept, Subject names one that met it later.
+@Test func aGroupsFirstReleaseThatIsNoLongerKeptIsNotSaidToBeNamed() {
+  var brief = groupBrief(.untracked, opening: .untracked(untrackedWeek, since: nil))
+  brief.group?.isFirstReleaseSwept = true
+  let markdown = render(brief)
+  #expect(
+    markdown.contains(
+      "suspects. The release it began in is no longer kept; Subject, below, names the first kept one that met it.\n"
+    ),
+    "\(markdown)")
 }
 
 /// The frames a stored report was cut of are counted where they stood and in its line of what was left out, though every

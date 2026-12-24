@@ -115,7 +115,7 @@ struct Symbolicated: JournalEvent {
   /// `<kind> <debug id>: <how many>, first <the first's start>: <why>`, listed as those are.
   var refusedNames: [String]?
   var moreRefusedNames: Int?
-  /// Those past `maxReadReportBytes`, which are not stored, nil where all are.
+  /// Those that are not stored, past what is read of an exception or `maxReadReportBytes`, nil where all are.
   var framesLeftOut: Int?
   /// The debug ids it named that are left out, nil where none is.
   var debugIDsLeftOut: Int?

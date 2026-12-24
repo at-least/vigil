@@ -109,7 +109,7 @@ private struct NamedRelease: Decodable {
       if try !payload.contains(list) || payload.decodeNil(forKey: list) { continue }
       guard var diagnostics = try? payload.nestedUnkeyedContainer(forKey: list) else {
         release = .unread
-        // what may be a crash is none that another diagnostic names the release of
+        // the list may hold a crash, so no other diagnostic's release is taken for the payload's
         if list == .crashDiagnostics { return }
         continue
       }

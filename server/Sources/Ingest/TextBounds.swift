@@ -40,7 +40,7 @@ let bytesPerFrame = 256
 
 /// A read report as it is stored, and what of it is not, which the worker's journal line says.
 public struct KeptReport: Equatable, Sendable {
-  /// Each exception says how many of its frames are left out.
+  /// Each exception says how many of its frames are left out, those that its reader left out among them.
   public var resolved: Resolved
   /// The frames whose binary's id has the form of none, and the ids that its release has no room for.
   public var debugIDsLeftOut = 0
@@ -58,7 +58,7 @@ public func kept(_ read: Resolved) -> KeptReport {
     kept.exceptions[place].type = bounded(thrown.type, to: maxSourceNameBytes)
     kept.exceptions[place].message = thrown.message.map { bounded($0, to: maxMessageBytes) }
     kept.exceptions[place].frames = []
-    kept.exceptions[place].framesLeftOut = thrown.frames.count
+    kept.exceptions[place].framesLeftOut = thrown.framesLeftOut + thrown.frames.count
     room -=
       kept.exceptions[place].type.utf8.count + (kept.exceptions[place].message?.utf8.count ?? 0)
   }

@@ -181,4 +181,19 @@ func nativeFrames(_ resolved: Resolved) -> [NativeFrame] {
   let report = try readReport(.androidExit, body: exitBody(reason: 4, javaStackTrace: stack))
   let resolved = try resolve(report, files: [DebugID(kind: .r8Mapping, id: id): mapping])
   #expect(resolved.exceptions.map(\.frames.count) == [maxFramesPerException])
+  // one frame alone is retraced to as many: the other two are not named, and each counts as the one that it was sent as
+  #expect(resolved.framesLeftOut == 2)
+}
+
+/// What a report's reader left out is said of it still once its frames are named.
+@Test func whatAReaderLeftOutIsCountedOfTheSymbolicated() throws {
+  let stack =
+    "java.lang.Error: x\n"
+    + String(repeating: "\tat a.B.c(B.kt:1)\n", count: maxFramesPerException + 5)
+    + String(repeating: "Caused by: java.lang.Error: y\n", count: 70)
+  let report = try readReport(.androidExit, body: exitBody(reason: 4, javaStackTrace: stack))
+  let resolved = try resolve(report, files: [:])
+  #expect(resolved.framesLeftOut == 5)
+  #expect(resolved.exceptionCount == 71)
+  #expect(resolved.causesLeftOut == 6)
 }

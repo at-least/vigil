@@ -843,7 +843,8 @@ no quote.
   A list shows `maxBriefListRows` at most (a guess, measured on no app), of releases the newest. To fit, the rendering
   keeps fewer samples (the newest last), frames, operations (the sample's own first), lines, notes, gaps and releases
   of the deploys Next names in steps down to a floor every list and text of which is cut by count and bytes; the step before it still shows the newest
-  sample. An exception's frames are cut to the innermost, where it happened, whoever's it is, then to those known as the
+  sample. Of a longer chain than `maxExceptions` the root is shown beside the first ones, and the causes between them are counted where
+  they stood. An exception's frames are cut to the innermost, where it happened, whoever's it is, then to those known as the
   app's own, then to the innermost of the others, each run of those left out counted where it stood: a platform's stack
   holds a dozen frames of the system between the app's two ends. Known as the app's is a frame of its source, one a
   symbol file named or was tried on (an app uploads those of its own binaries alone), one of a binary its iOS app
@@ -882,12 +883,14 @@ no quote.
     `maxLogsPage` (the window, the page and its bound are each a guess, measured on no app); the next starts at the time
     of the first line left out, past how many at that time were read. A long message is cut in a page, and shown to
     `maxLoneLineBytes` alone.
-  - `event --id`: a report's exceptions and frames, with the symbol files that left a frame unnamed, those of the frames
+  - `event --id`: a report's exceptions, of a longer chain than it shows the first and the root, each by its number in the chain, and
+    their frames, the innermost of each, then the next of each, so what is cut at the end is no cause's place of failure; with the symbol files that left a frame unnamed, those of the frames
     shown first and then those of every other frame of the report, of which the ones that could not be read stand before
     the rest, as `status` sends its reader here for them, and which give way to the frames where the answer has no
     room; then the body its client sent, in parts at its lines' ends: the first few beside the frames, which were read
     from it, and the rest by `--skip`. What is cut of an event's exceptions and frames its body has, those too
-    that are past `maxReadReportBytes` and so not kept beside it, which the head line counts by exception; once the body is no
+    that are past what is read of an exception or a chain, or past `maxReadReportBytes`, and so not kept beside it, which the head
+    line counts; once the body is no
     longer kept no call answers it, and the head line says so.
 
   Of the lists of groups, a group's reports, operations, lines and a body's parts, one a page holds part of ends in a
@@ -1385,7 +1388,9 @@ none).
   another wire type than `tombstone.proto` gives it; a string it reads that is no UTF-8 and a group (proto3 has none,
   and debuggerd writes none) are no tombstone. `keptTombstone` copies what it keeps as it came, and the worker
   reads the crashing thread to `maxFramesPerException` frames and no further. Innermost frame first everywhere. A Java stack or an ANR
-  dump is read up to `maxFramesPerException` frames an exception (the JVM's MaxJavaStackTraceDepth) and `maxCauses` causes, and only a cause's
+  dump is read up to `maxFramesPerException` frames an exception (the JVM's MaxJavaStackTraceDepth), and a chain up to its first causes and
+  its last, the root, `maxCauses` together. What is past either is counted where it stood (`framesLeftOut`, `causesLeftOut`), stored with
+  the exception, and both answers say it. Only a cause's
   first `... N more` copies frames, those of one trace `copiedBytesPerByte` times the bytes of its frame lines read so
   far at the most, so what a report allocates grows with its bytes and no faster. `... N more` stands for the outermost
   frames of the exception before it, so a cause copies only from one whose frames are all here; one that a bound cut, one

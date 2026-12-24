@@ -123,10 +123,14 @@ public struct Resolved: Equatable, Sendable, Codable {
     self.exceptions = exceptions
   }
 
-  /// The frames that it was read with and that are not in it.
+  /// The frames of its exceptions that are not in it.
   public var framesLeftOut: Int { exceptions.reduce(0) { $0 + $1.framesLeftOut } }
   /// Those and the ones in it.
   public var frameCount: Int { exceptions.reduce(framesLeftOut) { $0 + $1.frames.count } }
+  /// The causes of its chain that are not in it, whose frames no count here has.
+  public var causesLeftOut: Int { exceptions.reduce(0) { $0 + $1.causesLeftOut } }
+  /// Those and the exceptions in it.
+  public var exceptionCount: Int { exceptions.count + causesLeftOut }
 }
 
 public struct Thrown: Equatable, Sendable, Codable {
@@ -137,8 +141,11 @@ public struct Thrown: Equatable, Sendable, Codable {
   public var message: String?
   /// Innermost first.
   public var frames: [Frame]
-  /// How many more it was read with, past the innermost in `frames`: a stored report's are bounded (Ingest's `kept`).
+  /// How many more it has as it was sent, past the innermost in `frames`: the readers take `maxFramesPerException`, and a
+  /// stored report's are bounded (Ingest's `kept`).
   public var framesLeftOut = 0
+  /// How many causes stand between the exception before it and it that are not read: a chain keeps its first and its root.
+  public var causesLeftOut = 0
 
   public init(type: String, message: String?, frames: [Frame]) {
     self.type = type
