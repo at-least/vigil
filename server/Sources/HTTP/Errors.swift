@@ -109,7 +109,7 @@ func response(
 }
 
 /// What `SendRecords`' and `GetSettings`' handler throws: a refusal answered as it is, or an error of the server's, which the route throws on
-/// for `Routes.serve` to journal and answer once, as it does every route's.
+/// for `Routes.respondWithBody(to:)` to journal and answer once, as it does every route's.
 enum BatchFailure: OneRPCFailure {
   case refused(APIError)
   case unexpected(any Error)

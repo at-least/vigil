@@ -71,8 +71,8 @@ import VigilWire
         return all
       }
       // the 200 admitted are read, and refused as no batch
-      let tooLarge = statuses.filter { $0.0 == 400 }
-      #expect(tooLarge.count == 200)
+      let admitted = statuses.filter { $0.0 == 400 }
+      #expect(admitted.count == 200)
       let refused = statuses.filter { $0.0 == 429 }
       #expect(refused.count == 50)
       let first = try #require(refused.first)
