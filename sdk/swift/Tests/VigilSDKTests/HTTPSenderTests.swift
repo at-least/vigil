@@ -215,6 +215,26 @@ private final class StubProtocol: URLProtocol {
       "a redirect followed carries the device's lines to an address the app did not name")
   }
 
+  /// Else the call would hold up every send of the launch, and nothing would say so. URLSession's own limits are longer than
+  /// the test's.
+  @Test(.timeLimit(.minutes(1)), arguments: [Listener.Answer.After.isSilent, .trickles])
+  func anAnswerThatDoesNotEndFailsItsSendAlone(after head: Listener.Answer.After) async throws {
+    let listener = try Listener([
+      Listener.Answer(text: "HTTP/1.1 200 OK\r\nContent-Length: 1000000\r\n\r\n", after: head)
+    ])
+    defer { listener.stop() }
+    let sender = HTTPSender(
+      url: try listener.url, key: "key-1", session: HTTPSender.session(timeout: 1))
+    guard case .later = await sender.send(batch) else {
+      Issue.record("a batch whose answer never ends is kept for later")
+      return
+    }
+    #expect(listener.headsWritten == 1, "its answer's end was waited for, and not its head")
+    #expect(
+      HTTPSender.session().configuration.timeoutIntervalForResource == HTTPSender.callTimeout,
+      "the session an app sends by")
+  }
+
   @Test func aRequestTheNetworkFailsIsLater() async throws {
     StubProtocol.failure = URLError(.notConnectedToInternet)
     guard case .later(let reason) = try await sender().send(batch) else {

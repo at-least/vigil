@@ -108,7 +108,7 @@ public object Vigil {
             open(
                 dir,
                 launch,
-                HttpSender(url, key),
+                HttpSender(url, key, SystemClock::elapsedRealtime),
                 System::currentTimeMillis,
                 // since boot, deep sleep included: an operation the user waited on through it took
                 // that long, and a failed send's backoff passes in it

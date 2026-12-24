@@ -4,6 +4,7 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.MalformedURLException
+import java.net.SocketTimeoutException
 import java.net.URL
 import java.util.zip.GZIPOutputStream
 import kotlin.coroutines.Continuation
@@ -56,9 +57,13 @@ internal interface Sender {
  * Sends a batch with the API's `sendRecords`, and asks for the settings with its `getSettings`,
  * over an [OneRPCSignedInTransport] that POSTs its body gzipped (java.util.zip) on the platform's
  * HttpURLConnection: the SDK brings no HTTP library into the app, so it cannot meet another version
- * of one there.
+ * of one there. [elapsedMs] is a monotonic clock, which an answer's time is read by.
  */
-internal class HttpSender(private val url: String, private val key: String) : Sender {
+internal class HttpSender(
+    private val url: String,
+    private val key: String,
+    private val elapsedMs: () -> Long,
+) : Sender {
     /**
      * What a request's path is appended to, or null for a URL the app gave that is none, or of
      * another scheme than http's (an `ftp:` or `file:` URL opens no HttpURLConnection): every send
@@ -123,7 +128,11 @@ internal class HttpSender(private val url: String, private val key: String) : Se
         override suspend fun send(request: OneRPCRequest): OneRPCResponse = post(base, request)
     }
 
-    /** One request, its body gzipped; the answer's body is read up to [MAX_ANSWER_BYTES]. */
+    /**
+     * One request, its body gzipped; the answer's body is read up to [MAX_ANSWER_BYTES] and for
+     * [ANSWER_TIMEOUT_MS] once the request is written: HttpURLConnection's own timeout begins anew
+     * at each byte, so an answer that trickles would hold up every send of the launch.
+     */
     private fun post(base: String, request: OneRPCRequest): OneRPCResponse {
         val zipped =
             ByteArrayOutputStream()
@@ -148,10 +157,17 @@ internal class HttpSender(private val url: String, private val key: String) : Se
             c.setRequestProperty("Content-Encoding", "gzip")
             c.setRequestProperty("Authorization", "Bearer $key")
             c.outputStream.use { it.write(zipped) }
+            val writtenAtMs = elapsedMs()
             val status = c.responseCode
             val body = (if (status < 400) c.inputStream else c.errorStream)
-            val text =
-                body?.use { readAtMost(it, MAX_ANSWER_BYTES) }?.toString(Charsets.UTF_8).orEmpty()
+            val read = body?.use {
+                readAtMost(it, MAX_ANSWER_BYTES) {
+                    if (elapsedMs() - writtenAtMs > ANSWER_TIMEOUT_MS) {
+                        throw SocketTimeoutException("no whole answer in $ANSWER_TIMEOUT_MS ms")
+                    }
+                }
+            }
+            val text = read?.toString(Charsets.UTF_8).orEmpty()
             return OneRPCResponse(status, text)
         } finally {
             opened?.disconnect()
@@ -159,7 +175,11 @@ internal class HttpSender(private val url: String, private val key: String) : Se
     }
 
     private companion object {
+        /** To connect, and for each read of the answer. */
         const val TIMEOUT_MS = 30_000
+
+        /** For the whole answer: a guess, measured on no app. */
+        const val ANSWER_TIMEOUT_MS = 60_000L
         val HTTP_SCHEMES = setOf("http", "https")
         const val MAX_ANSWER_BYTES = 64 * 1024
         const val MAX_REASON_CHARS = 200

@@ -105,7 +105,7 @@ public enum Vigil: Sendable {
                 executableUUID: executableUUID.uuidString.lowercased(), appBinaries: binaries)),
             sampled: sampling.sampled, rate: sampling.rate, threshold: sampling.threshold)
         },
-        sender: HTTPSender(url: url, key: key, session: URLSession(configuration: .ephemeral)),
+        sender: HTTPSender(url: url, key: key, session: HTTPSender.session()),
         now: { Date() },
         // goes on while the device sleeps: an operation the user waited on through it took that long, and a failed
         // send's backoff passes in it. RAW, which time adjustments do not touch: man

@@ -153,11 +153,19 @@ internal fun traceOf(stream: InputStream?, pid: Int, err: PrintStream = System.e
     return read
 }
 
-/** At most [limit] bytes of [stream]: what is past them is never read. */
-internal fun readAtMost(stream: InputStream, limit: Int): ByteArray {
+/**
+ * At most [limit] bytes of [stream]: what is past them is never read. [beforeEachRead] ends the
+ * reading by what it throws.
+ */
+internal fun readAtMost(
+    stream: InputStream,
+    limit: Int,
+    beforeEachRead: () -> Unit = {},
+): ByteArray {
     val bytes = ByteArray(limit)
     var read = 0
     while (read < limit) {
+        beforeEachRead()
         val n = stream.read(bytes, read, limit - read)
         if (n < 0) break
         read += n

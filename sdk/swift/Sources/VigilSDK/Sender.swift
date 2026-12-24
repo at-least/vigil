@@ -27,6 +27,18 @@ struct HTTPSender: Sender {
   let key: String
   let session: URLSession
 
+  /// How long a call may take, its answer's last byte among it: a guess, measured on no app, which leaves a batch at its
+  /// limit the time a slow network needs.
+  static let callTimeout: TimeInterval = 5 * 60
+
+  /// The session an app sends by. A call ends by `timeout`: URLSession's own wait begins anew at each byte and its limit
+  /// of the whole is seven days, so an answer that trickles would hold up every send of the launch.
+  static func session(timeout: TimeInterval = callTimeout) -> URLSession {
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.timeoutIntervalForResource = timeout
+    return URLSession(configuration: configuration)
+  }
+
   /// The most of a reason a line carries: a proxy's page is said as it is, cut short.
   private static let maxReasonCharacters = 200
 
