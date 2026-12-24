@@ -102,7 +102,8 @@ func storage(_ name: String) -> UnsafeRawPointer? {
 @Test func whatRelocatesASectionIsGivenBack() {
   let bytes = Crafted.elfRelocations(count: 100, symbols: 1_000)
   var budget = WorkBudget(reading: bytes.count)
-  // .debug_info holds no unit, so the DWARF is malformed once the relocations are applied
+  // the relocations write over the zeros .debug_info begins with what reads as a unit of version 1, so the DWARF is
+  // malformed once they are applied
   #expect {
     try readTable(bytes, budget: &budget)
   } throws: { error in

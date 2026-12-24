@@ -160,15 +160,17 @@ reader for each rule.
 
 ## 4. The data
 
-SQLite through OneSQLite, which carries its own SQLite. A row's columns are read by name into the type the place asks for,
-an id, a time or a plain enum by its raw value (`SQLiteRow.raw`, which refuses a value the type does not hold) and any
-other value of ours by its Codable JSON (`SQLiteRow.json`; written through `OneRPCWire.encoder`, declared `JSONTEXT`, so
-hazard 7's test tells it from text). Times are `Timestamp`, Int64 microseconds, so a nanosecond `Date` never meets a
-microsecond column. The schema is version 1, its statements in Schema.swift run in one write with
-`PRAGMA user_version = 1`, by `init` alone; every other command refuses a file of another version, 0 being a file
-vigil did not make. No database is in use before
-the switch, so version 1 is edited in place until then. Every command closes the database before it ends
-(`Store.close`), which leaves every write in the file itself and no `-wal` beside it.
+SQLite through OneSQLite, which carries its own SQLite. A row's columns are read by name into the type the place asks
+for, an id, a time or a plain enum by its raw value (`SQLiteRow.raw`, which refuses a value the type does not hold) and
+any other value of ours by its Codable JSON (`SQLiteRow.json`; written through `OneRPCWire.encoder`, declared
+`JSONTEXT`, so hazard 7's test tells it from text). Times are `Timestamp`, Int64 microseconds, so a nanosecond `Date`
+never meets a microsecond column. The schema is version 1, its statements in Schema.swift run in one write with
+`PRAGMA user_version = 1`, by `init` alone; every other command refuses a file of another version, 0 being a file vigil
+did not make. No database is in use before the switch, so version 1 is edited in place until then. A change of the JSON
+that a column holds is a change of the schema, though no statement of it changes: before the switch its commit says, on
+one line, `former JSON is not read`, by which RUNBOOK.md's Upgrade finds it, and after the switch the version goes up
+with a migration. Every command closes the database before it ends (`Store.close`), which leaves every write in the file
+itself and no `-wal` beside it.
 
 SQLite is enough because sampling bounds what is written: a service's rows a day grow with its rate and its problems,
 not with its traffic, and its rate is lowered where they grow past what a day should hold (5.5, the status's
@@ -602,7 +604,10 @@ such a file.
   `service=` is `ios` or `android`, or a server's own name (`isName`), which takes no `build=`: one sent with it is
   refused, as it is an app's registration under a mistyped name.
 - `project create` prints the curl calls, the apps' SDKs' start call and the servers' SDK's configuration, which reads its
-  key from the server's environment: a server key is in no code.
+  key from the server's environment: a server key is in no code. A key or a token is in no program's words either, which
+  every user of the machine can read while it runs: the calls are bash's and give curl the header in a file, and
+  `key revoke` reads its key from the input (`theCallsProjectCreatePrintsAreAnswered`, `aKeyIsRevokedByItsInput`, and
+  the repository's checks).
 
 ### 5.3 The agents
 
@@ -1081,7 +1086,7 @@ emptied or not); a `-wal` or a `-journal` that is more than an empty file beside
 spoken of, as the database may be whole on a disk that is not mounted), and by the other commands such a `-wal` beside
 an emptied file too, as they may hold a database's last writes: OneSQLite refuses the log and leaves it, SQLite would
 delete the journal with a new database, and `leftByADatabase` alone says of both what they are and how they are put back
-or away, and names RUNBOOK.md's section for a vigil that still runs on that database; a `BLOB_DIR` that does not exist
+or away, and names RUNBOOK.md's sections, for a vigil that still runs on that database and for a copy that goes back; a `BLOB_DIR` that does not exist
 (but for `init`, which makes it with a new database) or takes no file (every command writes and deletes one file there,
 so a batch never meets it first as a 500), or that `serve` cannot lock or another `serve` holds; a `LISTEN_ADDR` that is
 not `<host>:<port>` split at its last colon (an IPv6 host stands in brackets), whose port is past 65535, where another
@@ -1807,14 +1812,13 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     its last lines, its logged errors, the operations it began and a MetricKit payload, which Apple hands over once, and
     the next launch cannot know that anything is missing. A launch sends first thing, so an app that crashes at its
     start is the likeliest to meet it. In the Swift SDK `Sender`'s calls are `async` and the recorder's queue runs
-    synchronous closures alone, so an `await` of an answer on it does not compile; a Task beside the queue awaits it.
-    A wait that blocks the queue's thread does compile (a semaphore a Task signals, the hazard's own form): a
-    swift-syntax check refuses, anywhere in the Swift SDK's sources, a queue's `sync` or `asyncAndWait`, either of
-    which would hold the app's own thread through a trim and never end on the recorder's queue, and a call of hazard
-    3's, but for `Task.sleep`, which blocks no thread. It goes by those names: another call that blocks (`pthread_cond_wait`, a lock, a read to a file's
-    end) it does not know. Held by the compiler, by that check (`swiftSDKWaits`), and by tests with a sender that does not answer
-    until the test does
-    (`whatIsLoggedBegunAndEndedWhileASendIsUnderWayIsOnTheDisk`,
+    synchronous closures alone, so an `await` of an answer on it does not compile; a Task beside the queue awaits it. A
+    wait that blocks the queue's thread does compile (a semaphore a Task signals, the hazard's own form): a swift-syntax
+    check refuses, anywhere in the Swift SDK's sources, a queue's `sync` or `asyncAndWait`, either of which would hold
+    the app's own thread through a trim and never end on the recorder's queue, and a call of hazard 3's, but for
+    `Task.sleep`, which blocks no thread. It goes by those names: another call that blocks (`pthread_cond_wait`, a lock,
+    a read to a file's end) it does not know. Held by the compiler, by that check (`swiftSDKWaits`), and by tests with a
+    sender that does not answer until the test does (`whatIsLoggedBegunAndEndedWhileASendIsUnderWayIsOnTheDisk`,
     `aPayloadReportedWhileASendIsUnderWayIsOnTheDiskAndGoesAfterIt`). The Android SDK has the hazard: its one thread
     writes and sends (5.1).
 
@@ -1943,6 +1947,10 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
   - No text marks whose decision a sentence is, with a date or without: a test named for the behavior holds it, and
     the sentence keeps its reason. Read in the documents, the sources (Kotlin, Swift), the scripts, the workflow and Gradle files, and deploy's units.
   - A symbol file has one name in every text and identifier.
+  - No key or token is shown or run among a program's words, which every user of the machine can read while it runs: no
+    `Authorization` header as a word of `-H` or kept to become one, and no key's variable set among the words of another
+    program. The ways it does not tell are in the comment of `keysInWords`
+    (checks/Sources/GateChecks/RepositoryChecks.swift).
   - No Swift or Kotlin test takes the system's temporary folder itself, as what it makes there stays after it. The check
     goes by the names it lists (`swiftNames`, `kotlinNames` in checks/Sources/GateChecks/RepositoryChecks.swift), so a
     way to it by another name is not seen. In each of the two Swift SDKs' tests the one file that gives a test its folder
@@ -2354,7 +2362,8 @@ What the server or an SDK needs is taken in this order:
       the SDK deletes the batch), and any other change is a method of another name or a `v2` beside `v1`. Until then the
       schema changes freely, as no installed app sends it.
     - Tests: `theRunbooksQueriesRunOnADatabaseTheServerMade` (every `sql` block of RUNBOOK.md, run with the sqlite3
-      CLI on a database made through the entry points; it fails where the CLI is not installed).
+      CLI on a database made through the entry points; it fails where the CLI is not installed), and on Linux
+      RunbookCommandsTests, which gives the commands of its sections from "A stop" to "Backup" as they stand there.
     - A week after it: Android's sampled sessions (launches) are compared per release against the exit records of its
       sampled installs, which every process death leaves. Their difference should be the processes still alive or not
       yet reported; a larger one is told to the developer before an Android crash_rate finding is acted on.
