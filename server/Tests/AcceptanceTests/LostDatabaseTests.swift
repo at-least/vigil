@@ -249,7 +249,9 @@ func aBodyThatComesOnceTheDatabaseIsLostIsWrittenNowhere(_ call: BringsABody) as
   }
 }
 
-/// Of a file whose pages are gone vigil makes no copy that has less, and has its maintainer asked.
+/// Of a file whose pages are gone vigil makes no copy that has less, and has its maintainer asked. Where a read or a write failed
+/// of it none is begun, as that would let go of the rows in the memory of the connection that writes it; one that a person asks
+/// for then fails.
 @Test(arguments: [
   Loss(
     testDescription: "emptied", line: "truncate -s 0 vigil.db", found: "vigil.db was emptied"),
@@ -272,11 +274,22 @@ func aDatabaseWhosePagesAreGoneIsSaidToBeSoAndNoSmallerCopyIsMade(_ loss: Loss) 
 
     try await waitForJournal(server, #""msg":"database: not copied""#)
     let lines = try databaseLines(server)
-    #expect(lines.map(\.msg) == ["database: lost", "database: copying", "database: not copied"])
+    let isBegun = lines.first?.error == nil
+    #expect(
+      lines.map(\.msg) == ["database: lost"] + (isBegun ? ["database: copying"] : [])
+        + ["database: not copied"])
     #expect(lines.first?.found?.contains(loss.found) == true)
-    let fix = try #require(lines.last?.fix)
-    #expect(fix.contains(theMaintainerIsAsked), "\(fix)")
-    #expect(!fix.contains("systemctl kill"), "\(fix)")
+    // a copy's name is of its second
+    try server.clock.advance(seconds: 1)
+    try server.askForACopy()
+    try await waitForJournal(server, #""msg":"database: not copied""#, count: 2)
+    let asked = try databaseLines(server).dropFirst(lines.count)
+    #expect(asked.map(\.msg) == ["database: copying", "database: not copied"])
+    for line in [lines.last, asked.last] {
+      let fix = try #require(line?.fix)
+      #expect(fix.contains(theMaintainerIsAsked), "\(fix)")
+      #expect(!fix.contains("systemctl kill"), "\(fix)")
+    }
     #expect(try copies(in: server.folder) == [])
   }
 }
@@ -289,10 +302,12 @@ enum AfterItWasWrittenOver: CaseIterable {
 }
 
 /// Where a file is written over by an older one that is sound, a copy succeeds and lacks rows, and only a read that met it
-/// shows it: the copy's line says so, and so it does where the file was moved after that. Where the read comes after a copy
-/// of which nothing was said, the last line is that of another, with the doubt.
+/// shows it. vigil makes none by itself from then on, and its last line says so, also after a copy of which nothing was said. One
+/// that a person asks for is made, and its line says the doubt, and so it does where the file was moved after that.
 @Test(arguments: AfterItWasWrittenOver.allCases)
-func aCopyOfAFileThatWasWrittenOverIsSaidToBeInDoubt(_ then: AfterItWasWrittenOver) async throws {
+func ofAFileThatWasWrittenOverACopyIsMadeOnlyWhereAPersonAsksAndIsInDoubt(
+  _ then: AfterItWasWrittenOver
+) async throws {
   let isMoved = then != .itStayed
   try await withFolder { folder in
     let database = folder.appending(path: "vigil.db").path
@@ -331,6 +346,17 @@ func aCopyOfAFileThatWasWrittenOverIsSaidToBeInDoubt(_ then: AfterItWasWrittenOv
         try server.clock.advance(seconds: 1)
       }
       #expect(try await server.send(.get, "/api/v1/status", headers: agent).status == 503)
+      try await waitForJournal(server, #""msg":"database: not copied""#)
+      let byItself = try databaseLines(server)
+      #expect(
+        byItself.map(\.msg) == ["database: lost"]
+          + (then == .itWasFoundMoved ? ["database: copying", "database: copied"] : [])
+          + ["database: not copied"])
+      let fix = try #require(byItself.last?.fix)
+      #expect(fix.contains(theMaintainerIsAsked), "\(fix)")
+      #expect(!fix.contains("systemctl kill"), "\(fix)")
+
+      try server.askForACopy()
       try await waitForJournal(
         server, #""msg":"database: copied""#, count: then == .itWasFoundMoved ? 2 : 1)
       let lines = try databaseLines(server)

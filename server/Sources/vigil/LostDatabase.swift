@@ -22,15 +22,24 @@ func callAtEachCopySignal(_ asked: @escaping @Sendable () -> Void) {
   source.resume()
 }
 
-/// Makes a copy of the lost database at each of `asks`, one after the other, until they end: the first comes as the loss is
-/// found, one more where a read fails of the lost file after that, whose line then says the doubt that the first one's lacks,
-/// and each other is the operator's. One that fails is not tried again by itself, as on a full disk. It is
-/// never cancelled in the middle of one, so a stop waits for the copy under way.
-func saveTheLostDatabase(_ service: Service, asks: AsyncStream<Void>, notifier: SystemdNotifier?)
-  async
-{
+/// Who asks for a copy of the lost database.
+enum AsksForACopy: Sendable {
+  /// vigil itself, as the loss is found, and once more where a read fails of the lost file after that.
+  case theLoss
+  /// Somebody, by `copySignal`.
+  case aPerson
+}
+
+/// Makes a copy of the lost database at each of `asks`, one after the other, until they end. One that fails is not tried again
+/// by itself, as on a full disk. By itself vigil makes none where a read or a write failed as on a file that was written over
+/// or cut, and says so, also after a copy of which no doubt was said: a copy costs rows that its memory alone may have, and
+/// whether the reads that give them come first a person decides. It is never cancelled in the middle of one, so a stop waits for
+/// the copy under way.
+func saveTheLostDatabase(
+  _ service: Service, asks: AsyncStream<AsksForACopy>, notifier: SystemdNotifier?
+) async {
   var isSaid = false
-  for await _ in asks {
+  for await asking in asks {
     guard let lost = service.databaseLost else {
       journal(
         DatabaseNotCopiedLine(
@@ -44,6 +53,15 @@ func saveTheLostDatabase(_ service: Service, asks: AsyncStream<Void>, notifier: 
     if !isSaid {
       journal(DatabaseLostLine(lost))
       isSaid = true
+    }
+    if asking == .theLoss, lost.error != nil {
+      journal(
+        DatabaseNotCopiedLine(
+          error:
+            "a read or a write failed as on a file that was written over or cut, and the connection that writes a copy "
+            + "lets go of the rows in its memory first, which may be the last: vigil makes none by itself",
+          fix: "vigil's memory alone may have rows: \(askingTheMaintainer)", durationMs: 0))
+      continue
     }
     let path = service.copyPath(at: now())
     journal(DatabaseCopying(file: path))

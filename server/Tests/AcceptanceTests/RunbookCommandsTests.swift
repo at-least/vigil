@@ -1011,7 +1011,8 @@ private struct RunbookCommandsTests {
 
   /// A log can be lost with the database's file whole, or written over before by what is a database too, and another file can
   /// be put at the path and opened by nobody, or by a program that takes the log's rows into it: vigil sees no difference. So its
-  /// copy, sound in each, is said to be in doubt and goes back by no way of the page.
+  /// copy, sound in each, is said to be in doubt and goes back by no way of the page. Of a file whose reads show that it was
+  /// written over, it makes one only where a person asks.
   @Test(arguments: [
     ("rm vigil.db-wal", 4, stood), ("echo x > new; mv new vigil.db-wal", 4, stood),
     ("cp ../backup.db vigil.db; rm vigil.db-wal vigil.db-shm", 2, stood),
@@ -1029,7 +1030,18 @@ private struct RunbookCommandsTests {
       // or vigil has the rows in its log and its memory still
       try box.run("systemctl restart vigil")
       #expect(try box.run("cd var/lib/vigil && \(loss)").end == .exited(0))
-      let look = try await box.whatVigilDid()
+      var look = try await box.whatVigilDid()
+      if loss.hasPrefix("cp ../backup.db") {
+        #expect(look.copyThatGoesBack == nil)
+        #expect(look.ofTheDatabase.last?.msg == "database: not copied", "\(look)")
+        #expect(look.copies == [])
+        try box.run("systemctl kill --signal=SIGUSR1 vigil")
+        let isCopied = try await becomesTrue {
+          look = try box.lookAtALoss()
+          return look.ofTheDatabase.last?.msg == "database: copied"
+        }
+        #expect(isCopied, "\(look)")
+      }
       #expect(look.copyThatGoesBack == nil)
       let copied = try #require(look.ofTheDatabase.last)
       #expect(

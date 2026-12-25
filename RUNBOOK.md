@@ -714,7 +714,9 @@ in the next line of that kind, however much later that comes, and by none where 
   answers each batch and /health 503 from then on and says none of them here, and its passes stop without a line. "A log without
   its database" says what is done.
 - `database: not copied` (`error`, `fix`, `duration_ms`): no whole copy of the lost database was made or has its name, or one was
-  asked for by SIGUSR1 while nothing was found lost.
+  asked for by SIGUSR1 while nothing was found lost. Or a read or a write failed as on a file that was written over or cut, maybe
+  after a copy was made, which then does not go back: vigil makes none by itself then, as it would let go of rows that its memory
+  alone may have.
 - `systemd: notify failed` (`state`, `socket`, `error`): serve could not reach systemd's socket; the watchdog will
   restart it.
 
@@ -724,8 +726,7 @@ in the next line of that kind, however much later that comes, and by none where 
   it lost, or a part of one (.unfinished): "A log without its database" says whether it goes back, and until then it is neither moved nor deleted. Its rows may name
   files of `BLOB_DIR` that the database's do not, so that start deleted no symbol file, and `project delete` is refused.
 - `database: copied` (`file`, `doubt`?, `not_flushed`?, `duration_ms`): the lost database is saved in `file`. With a `doubt` it
-  may lack rows, as the database's file may have been written over or cut, which a read may meet after a copy without one, and vigil
-  then makes another, or as another file has its path, and a program that opened it may have taken rows of the log; it does not go
+  may lack rows, as the database's file may have been written over or cut, or as another file has its path, and a program that opened it may have taken rows of the log; it does not go
   back: vigil is not stopped, and its maintainer is asked.
   With `not_flushed`, its folder could not be flushed to the disk, and why: a power loss may take the file, so it is brought away
   at once.
