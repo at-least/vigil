@@ -756,7 +756,8 @@ private func week(_ group: Int64, events: Int, installs: Int) -> Untracked {
   let dismissed = FindingState.dismissed(reason: "x", by: agent, at: now)
   func settled(_ state: FindingState, sessions: Double = 100) -> Settlement {
     settlement(
-      of: errorRate(before: 0, after: 40, expected: 1, over: sessions), newest: (state, rate))
+      of: errorRate(before: 0, after: 40, expected: 1, over: sessions), newest: (state, rate),
+      levelsDay: [])
   }
   #expect(settled(.open) == .logRecurrence)
   #expect(settled(.fixed(commit: commit, declaredAt: now, by: agent)) == .logRecurrence)
@@ -776,6 +777,15 @@ private func week(_ group: Int64, events: Int, installs: Int) -> Untracked {
       + "to judge this fix on (1 of 100, 2 of 100, 3 of 100, 4 of 100, 5 of 100, 6 of 100, 7 of 100, 8 of 100, "
       + "9 of 100, 10 of 100 and 2 more). A later deploy that holds the commit can settle it; "
       + "where none will, vigil dismiss closes the finding.")
+}
+
+@Test func theWordsOfAFixWithNoWholeDaySayWhatCutIt() {
+  let unsettled = [3, 5].map { UnsettledFix(deploy: DeployID(rawValue: $0), why: .noWholeDay) }
+  #expect(
+    unsettledFixWords(unsettled, project: "shop", naming: maxListedNumbers)
+      == "Deploys 3 and 5 held the commit, but served no whole day, which a fix of a fall in runs is judged on alone: "
+      + "the next deploy, or a share of the runs answered by another release, came within it. A later deploy that holds "
+      + "the commit can settle it; where none will, vigil dismiss closes the finding.")
 }
 
 /// Nothing that comes verifies a fix whose window holds an unsymbolicated error, or that its deploy's own look found
@@ -830,6 +840,16 @@ func summed(_ origins: [OriginSeen]) -> (ran: Int, failed: Int) {
   )
 }
 
+/// What a dismissal does with a look's regression whose windows name every origin of the level it was dismissed at.
+private func afterDismissal(of dismissed: FindingEvidence, regression: Regression) -> AfterDismissal
+{
+  let day =
+    if case .dailyVolume(_, _, _, _, let days) = regression { days.map(\.after) } else {
+      [OriginSeen]()
+    }
+  return afterDismissal(of: dismissed, regression: regression, levelsDay: day)
+}
+
 /// The fix of what was found, on a window of a server's that held `window` of its operation.
 func judged(_ found: Regression, _ window: [OriginSeen], holdsAWholeDay: Bool = true) -> FixJudgment
 {
@@ -837,7 +857,8 @@ func judged(_ found: Regression, _ window: [OriginSeen], holdsAWholeDay: Bool = 
   return judgeFix(
     fixRule(of: opened(found), outcome: nil),
     seen: Evidence(
-      service: .app, lookedAt: now, before: Exposure(units: .whole(0), crashed: .whole(0)),
+      service: .server(holdsAWholeDay ? .wholeDay : .underADay), lookedAt: now,
+      before: Exposure(units: .whole(0), crashed: .whole(0)),
       after: Exposure(units: .whole(2_000), crashed: .whole(0)), unitsToDecide: minSessions,
       unsymbolicated: .none, pendingReports: 0),
     subject: SubjectSeen(
@@ -879,12 +900,30 @@ func judged(_ found: Regression, _ window: [OriginSeen], holdsAWholeDay: Bool = 
       origins((100, failed: 0), (other, failed: 0)))
     let first = { (runs: Int) in Array(origins((runs, failed: 0), (0, failed: 0)).prefix(1)) }
     return afterDismissal(
-      of: opened(found), regression: fallen(first(ran * 2), first(ran)))
+      of: opened(found), regression: fallen(first(ran * 2), first(ran)),
+      levelsDay: origins((ran, failed: 0), (0, failed: 0)))
   }
   #expect(laterLook(60, after: 100) == .reopen)
   #expect(
     laterLook(100, after: 20) == .note,
     "one that ran a sixth of the level is not the half a fall is")
+}
+
+/// An origin that ran 40 times a day and is sampled at a hundredth since shows none of its runs: no sign that it stopped.
+@Test func anOriginSampledLessSinceIsNotUnderTheVolumeItWasDismissedAt() throws {
+  let dismissed = opened(
+    dailyVolume(
+      windows(
+        [try day(120, weight: 1), try day(160, weight: 1, origin: 2)],
+        [try day(30, weight: 1), try day(40, weight: 1, origin: 2)])))
+  func laterLook(sampledAt weight: Double) throws -> AfterDismissal {
+    afterDismissal(
+      of: dismissed,
+      regression: dailyVolume(windows([try day(120, weight: 1)], [try day(30, weight: 1)])),
+      levelsDay: [try day(30, weight: 1), try day(0, weight: weight, origin: 2)])
+  }
+  #expect(try laterLook(sampledAt: 1) == .reopen)
+  #expect(try laterLook(sampledAt: 100) == .note)
 }
 
 /// An app's requests fail more than the server's own, and their share of the runs moves between windows: a window that

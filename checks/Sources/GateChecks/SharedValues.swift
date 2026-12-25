@@ -109,7 +109,7 @@ private func toldToServers(_ what: String, root: String, design: String) -> Shar
 /// A package the servers' SDK and the server both take, by the last part of its URL: the SDK in its own package and in
 /// the root's, which a server takes it by.
 func sdkFloor(_ package: String) -> SharedValue {
-  let floors = [serverSDKPath, SwiftSDKManifest.root.path].map { path in
+  let floors = [SwiftSDKManifest.servers.path, SwiftSDKManifest.root.path].map { path in
     SharedValue.Place(
       path: path, written: .text(#"/\#(package)\.git", from: "([\d.]+)""#),
       whenAbsent: { version in

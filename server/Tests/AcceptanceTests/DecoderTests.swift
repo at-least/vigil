@@ -89,6 +89,8 @@ import VigilWire
     try FileManager.default.removeItem(at: hold)
     try await withServer(in: folder) { server in
       try await waitForTheWorker(server)
+      // the deepest payload's, the last one read
+      try await waitForJournal(server, #""msg":"worker: symbolicated""#, count: 2)
       let said = try server.journal().filter { $0.contains(#""msg":"worker: "#) }
       let unread = said.filter { $0.contains(#""reason":"notAMetricKitPayload""#) }
       let read = said.filter { $0.contains(#""msg":"worker: symbolicated""#) }

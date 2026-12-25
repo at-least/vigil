@@ -22,9 +22,11 @@ public struct StoredServerBatch: Equatable, Sendable {
   /// The problems its count records said: counted, with no row.
   public var counted: Int
   /// The trace parts and lines from outside the sample whose every problem is past the keep rule: of each its problems
-  /// are counted, and its logged errors' rows alone stored.
+  /// are counted, and its logged errors' rows alone stored. A part sent again is none of them where each of its problems
+  /// was stored before, as nothing of it is counted now.
   public var pastKeep: Int
-  /// The trace parts and lines that the project's day has no room for: counted and not stored.
+  /// The trace parts and lines that the project's day has no room for: counted and not stored, but for a part sent again
+  /// of which all was stored before.
   public var pastDay: Int
   /// The root operations sampled: its exposure.
   public var roots: Int
@@ -298,13 +300,17 @@ private struct ServerBatchWrite {
       let name = try tx.operationName(span.operation.name, service: service.id)
       keeps = try tx.read.keepsProblem(name, service: service.id, release: release, at: now)
     }
-    if !hasRoom {
-      stored.pastDay += 1
-    } else if !keeps {
-      stored.pastKeep += 1
-    }
+    // a line has no id by which it could be known, so each is one more
+    var holdsMore = part.lines.contains { $0.error != nil || taken.sampledAt != nil }
     for span in part.spans where keeps || taken.sampledAt != nil || span.isProblem {
-      try store(span, sampledAt: taken.sampledAt, origin: originID, keeps: keeps)
+      if try store(span, sampledAt: taken.sampledAt, origin: originID, keeps: keeps) {
+        holdsMore = true
+      }
+    }
+    if !hasRoom, holdsMore {
+      stored.pastDay += 1
+    } else if !keeps, holdsMore {
+      stored.pastKeep += 1
     }
     for line in part.lines where keeps {
       try insert(
@@ -459,10 +465,10 @@ private struct ServerBatchWrite {
   }
 
   /// Stores a span when its part is kept, and counts it unless it was stored before. One that is a problem's context
-  /// counts nothing, and its name takes no place of the service's.
+  /// counts nothing, and its name takes no place of the service's. Answers false of one stored before.
   private mutating func store(
     _ span: PlannedSpan, sampledAt rate: SamplingRate?, origin: ServiceID, keeps: Bool
-  ) throws {
+  ) throws -> Bool {
     let operation = span.operation
     let isCounted = process.counts && (rate != nil || span.isProblem)
     let name =
@@ -479,13 +485,13 @@ private struct ServerBatchWrite {
           weight: serverWeight(isProblem: span.isProblem, sampledAt: rate), sampled: rate != nil,
           origin: origin, isRoot: span.isRoot, counts: process.counts, isProblem: span.isProblem),
         service: service.id, release: release, instance: process.instance, receivedAt: now)
-      guard let inserted else { return }
+      guard let inserted else { return false }
       stored.operations += 1
       addRow(bytes: inserted.bytes, isSampled: rate != nil, origin: origin)
     } else if try tx.read.isStored(operation.span, of: service.id) {
-      return
+      return false
     }
-    guard isCounted else { return }
+    guard isCounted else { return true }
     try tx.countOperation(
       CountedOperation(
         name: name, durationMicroseconds: operation.durationMicroseconds,
@@ -497,5 +503,6 @@ private struct ServerBatchWrite {
         service: service.id, release: release, at: now, weight: Estimated(sampledAt: rate))
       stored.roots += 1
     }
+    return true
   }
 }

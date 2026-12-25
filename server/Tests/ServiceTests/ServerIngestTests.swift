@@ -598,11 +598,43 @@ extension Service {
     #expect(
       try await service.store.storedRows("operation_minutes", ["name", "problems"], by: "name")
         == [["TEXT GET /orders", "INTEGER 6"], ["TEXT POST /pay", "INTEGER 1"]])
-    // one stored already is counted once, whether the rule would keep it now or not
-    _ = try await service.send(batch("b-2", parts: [outside(1)]))
+    // one stored already is counted once, whether the rule would keep it now or not, and is not said as past the rule
+    let again = try await service.send(batch("b-2", parts: [outside(1)]))
+    #expect(again.pastKeep == 0)
     #expect(
       try await service.store.storedRows("operation_minutes", ["problems"], by: "name").first
         == ["INTEGER 6"])
+    // a part is past it with one problem that is counted here alone, whatever was stored before of its others
+    var more = outside(1)
+    more.spans.append(span("t-1", "1-more", name: "GET /orders", isRoot: false, failed: true))
+    #expect(try await service.send(batch("b-3", parts: [more])).pastKeep == 1)
+    #expect(
+      try await service.store.storedRows("operation_minutes", ["problems"], by: "name").first
+        == ["INTEGER 7"])
+    // a logged error is its own in each batch, so a part that is sent again with one is counted again
+    for (id, pastKeep) in [("b-4", 0), ("b-5", 0), ("b-6", 1)] {
+      let logged = outside(1, lines: [line("no stock", isError: true)])
+      #expect(try await service.send(batch(id, parts: [logged])).pastKeep == pastKeep, "\(id)")
+    }
+  }
+}
+
+/// The clock may step back over the start of an hour: what arrived in the later one takes none of the earlier one's room.
+@Test func anHoursProblemOperationsAreKeptWhateverCameInALaterHour() async throws {
+  try await withService { service, _, _ in
+    func sent(_ numbers: ClosedRange<Int>, at time: Timestamp) async throws -> StoredServerBatch {
+      try await service.send(
+        batch(
+          "b-\(numbers.lowerBound)",
+          parts: numbers.map { n in
+            part("t-\(n)", sampledAt: nil, spans: [span("t-\(n)", "\(n)", failed: true)])
+          }), at: time)
+    }
+    // the release's first, which fill the later hour
+    #expect(try await sent(1...4, at: now.adding(3_600_000_000)).pastKeep == 1)
+    let earlier = try await sent(5...7, at: now)
+    #expect(earlier.operations == 2)
+    #expect(earlier.pastKeep == 1)
   }
 }
 
@@ -875,10 +907,12 @@ extension Service {
 /// as it does a server's.
 @Test func anAppsProblemOperationPastTheKeepRuleIsCountedAlone() async throws {
   try await withService { service, _, _ in
-    func sent(_ n: Int, sampled: Bool = false) async throws -> StoredBatch {
+    func sent(_ n: Int, sampled: Bool = false, as batchID: String? = nil) async throws
+      -> StoredBatch
+    {
       let run = span("t-\(n)", "\(n)", name: "checkout", failed: true).operation
       let plan = IngestPlan(
-        batchID: "b-\(n)", instance: "i-\(n)", service: .ios,
+        batchID: batchID ?? "b-\(n)", instance: "i-\(n)", service: .ios,
         release: ReleaseName(version: "1", build: "1"), counts: true, startsSession: false,
         sampled: sampled, rate: half, debugIDs: [], mapIDLeftOut: false,
         lines: [
@@ -902,6 +936,10 @@ extension Service {
     #expect(past.operations == 0)
     #expect(past.lines == 0)
     #expect(past.pastKeep == 1)
+    // one stored before was counted then, and is not said as past the rule
+    let again = try await sent(1, as: "b-1-again")
+    #expect(again.operations == 0)
+    #expect(again.pastKeep == 0)
     // one in the sample is stored whatever its outcome
     #expect(try await sent(5, sampled: true).operations == 1)
     #expect(

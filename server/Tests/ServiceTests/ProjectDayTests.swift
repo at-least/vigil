@@ -329,8 +329,8 @@ func aCrashPastTheDaysWholeNumberIsCountedInItsReleaseAndGroup(_ full: (rows: In
               ? PlannedLoggedError(error: logged, dedupeKey: UUID().uuidString) : nil)
         ])
     }
-    func send(_ id: String) async throws -> StoredServerBatch {
-      let plan = ServerPlan(
+    func plan(_ id: String) -> ServerPlan {
+      ServerPlan(
         batchID: id,
         process: PlannedProcess(
           service: "shop-api", release: ReleaseName(version: "4b5887e", build: ""), counts: true,
@@ -342,18 +342,20 @@ func aCrashPastTheDaysWholeNumberIsCountedInItsReleaseAndGroup(_ full: (rows: In
         ], looseLines: [], counted: [],
         ownLines: [Line(at: now, severity: .info, message: "the process's own")], unreadable: 0,
         attributesLeftOut: 0)
+    }
+    func send(_ plan: ServerPlan) async throws -> StoredServerBatch {
       guard case .stored(let stored) = try await service.ingest(plan, project: shop, now: now).0
       else { throw NotStored() }
       return stored
     }
     try await service.use(rows: shares[0].rows, bytes: 0)
-    let problems = try await send("a")
+    let problems = try await send(plan("a"))
     #expect(problems.operations == 2)
     #expect(problems.lines == 2)
     #expect(problems.reports == 1)
     #expect(problems.pastDay == 2, "the part with no problem and the process's own line")
     try await service.use(rows: rowsPerProjectDay, bytes: 0)
-    let counted = try await send("b")
+    let counted = try await send(plan("b"))
     #expect(counted.operations + counted.lines + counted.reports == 0)
     #expect(counted.pastDay == 4)
     #expect(counted.roots == 3)
@@ -362,6 +364,12 @@ func aCrashPastTheDaysWholeNumberIsCountedInItsReleaseAndGroup(_ full: (rows: In
     #expect(
       try await service.store.storedRows("operation_minutes", ["name", "count"], by: "name")
         == [["TEXT GET /orders", "INTEGER 4"], ["TEXT POST /pay", "INTEGER 2"]])
+    // the operations of the first batch again: the one with no problem was not stored then, and the others are no more
+    var again = plan("a")
+    again.batchID = "a-again"
+    again.ownLines = []
+    for index in again.parts.indices { again.parts[index].lines = [] }
+    #expect(try await send(again).pastDay == 1)
   }
 }
 

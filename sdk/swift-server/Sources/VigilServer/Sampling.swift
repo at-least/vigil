@@ -34,6 +34,7 @@ struct HeldSettings: Sendable {
         $0.rawValue.utf8.elementsEqual(settings.threshold.rawValue.utf8)
       } ?? .error
     // vigil names each operation once; were one named twice, the last is taken, as an app's SDK takes it
+    // lookup: a budget is asked for by its operation's name
     budgets = Dictionary(
       settings.budgets.filter { $0.operation.utf8.count <= maxNameBytes }
         .map { ($0.operation, $0.milliseconds) },

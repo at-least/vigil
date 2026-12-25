@@ -212,7 +212,9 @@ func concludeLook(_ read: LookSeen, now: Timestamp, tx: WriteTx) throws -> Looke
   }
   var opened: [FindingID] = []
   for regression in settling.named {
-    if let finding = try settle(regression, of: deploy, evidence: evidence, now: now, tx: tx) {
+    if let finding = try settle(
+      regression, of: deploy, evidence: evidence, after: seen.after, now: now, tx: tx)
+    {
       opened.append(finding)
     }
   }
@@ -252,9 +254,10 @@ private func settling(
 
 /// What a look's regression does to the findings of its subject: an open or fixed one notes it, a verified one is
 /// followed by a finding of its own, a dismissed one holds, reopens or is followed by one as `afterDismissal` says.
-/// Answers the finding it opened, if it opened one.
+/// `after` are the minutes of its window after. Answers the finding it opened, if it opened one.
 private func settle(
-  _ regression: Regression, of deploy: DueDeploy, evidence: Evidence, now: Timestamp, tx: WriteTx
+  _ regression: Regression, of deploy: DueDeploy, evidence: Evidence, after: ClosedRange<Int64>,
+  now: Timestamp, tx: WriteTx
 ) throws -> FindingID? {
   let found = FindingEvidence.regression(regression, deploy: deploy.id)
   func open() throws -> FindingID {
@@ -277,7 +280,17 @@ private func settle(
     }
     return nil
   }
-  switch settlement(of: regression, newest: (newest.state, newest.evidence)) {
+  var levelsDay: [OriginSeen] = []
+  if case .dismissed = newest.state,
+    case .regression(.dailyVolume(let operation, _, _, _, let days), _) = newest.evidence
+  {
+    levelsDay = try tx.read.operationOrigins(
+      service: operation.service, name: operation.name, release: deploy.releaseID, minutes: after,
+      origins: days.map(\.after.origin))
+  }
+  switch settlement(
+    of: regression, newest: (newest.state, newest.evidence), levelsDay: levelsDay)
+  {
   case .openFinding:
     return try open()
   case .logRecurrence:

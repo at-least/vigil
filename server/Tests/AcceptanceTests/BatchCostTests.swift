@@ -143,6 +143,8 @@ private func databaseBytes(_ server: Server) throws -> Int {
       let before = try databaseBytes(server)
       let ofAll = try await read(batches: few + 1...few + all, beside: longestBinaries)
       let kept = try databaseBytes(server) - before
+      try await waitForJournal(
+        server, #""msg":"worker: symbolicated""#, count: (few + all) * maxReportsKept)
       let symbolicated = try server.journal().count {
         $0.contains(#""msg":"worker: symbolicated""#)
       }

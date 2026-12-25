@@ -101,7 +101,7 @@ One name per concept, in code, SQL, CLI and JSON alike.
 | release | (service, version, build): what an app's SDK reads from the build and its release step registers; a server's version, the commit its SDK is configured with, with no build |
 | registration | CI's or a deploy step's record of a release's commits; a deploy of an app's release that is live already, never of one that is not |
 | instance | one running copy of a service: an app's **install** (one copy on one device, a random UUID the SDK keeps; never an account) or a server's process (a random UUID its SDK makes at the process's start) |
-| session | one start of an instance: an app's launch with the SDK started in it, a server's process start |
+| session | one start of an app's instance: a launch with the SDK started in it; a server has none, as what its rates are over is its root operations (exposure) |
 | line | one log line an instance wrote: time, severity, message, attributes, and the trace and span it was written in |
 | operation | one named piece of work with its outcome (`ok` or `failed`, with a reason), its duration and attributes, in a trace: an app's `Vigil.operation` and a server's span are both one; a **root** operation is one that began in its own process: every operation of an app, and a server's span with no parent or a remote one (its parent in another process, as the wire says of it); a server's span is a root whether or not an app's operation is its parent |
 | trace | the operations and lines of one trace id, across an app and the servers its requests reached |
@@ -1156,7 +1156,8 @@ app's, as any app binary holds an app key and one forged record would make a ser
   is cut as a span's `url.path` is; and `hb.request.headers`, under which it writes the request's headers, those that
   the server has it write, a dictionary that `authorization`, `cookie` and `set-cookie` are taken out of, their names in
   any case, and that is sent with every other header as it is. A value there that is no dictionary has no names to go by
-  and is left out whole. A call at or above the threshold is also a logged error, its site the call's `file`, `function`
+  and is left out whole. A dictionary among the metadata, those headers' too, is written with its pairs in the order of
+  their names, as swift-log's own words for it have them in another order in each process. A call at or above the threshold is also a logged error, its site the call's `file`, `function`
   and `line`; a server's event is one occurrence, so `error_rate` reads occurrences over roots.
 - **A span** is an operation: its name, its outcome (failed when its status is an error or its
   `http.response.status_code` is 500 or more, as a handler that returns a 5xx answer sets no error status; else ok), the
@@ -2007,7 +2008,8 @@ installs.
     rise from the one opened at, by `fallenP`'s test, over sessions of which half would still be `fellMinExpected`; a
     verdict waits for it until a return would show though it ran a little under (`predictedRunsThatShowAReturn`). A
     server's `volume` is judged on a whole day its release served, by `dayCompared` against the day before the
-    regression, over the origins alone that had fallen to half or less (`fallenOrigins`), as the runs of one that never
+    regression, over the origins alone that had fallen to half or less of what each is estimated to have run
+    (`fallenOrigins`), as the runs of one that never
     fell are no return of another's, and its rise against what the level it was opened at leaves there. A server's
     `failure_rate` opened at five or six failures of a whole day's runs is verified by no day of the same traffic, as a
     fall from so few shows only over more of it: it stays fixed, and `status` says why. The cost, stated: one that fell
@@ -2047,7 +2049,8 @@ installs.
   when its count `rose` over the dismissed rate scaled by exposure, a `failure_rate`'s by each origin's runs at that
   origin's share (the same test as every rate: at least twice it and unlikely by chance, not merely above it), a
   dismissed `duration` or `volume` when it moves past the dismissed level by its own rule, an origin of a server's
-  volume with no run in either day of the look having run none of its level; a crash rate's opens anew.
+  volume with no run in either day of the look having run none of its level, which predicts what it would show at the lower
+  of its rate then and its least one in that day; a crash rate's opens anew.
   One pure function, `settlement`, decides what a regression does with the newest finding of its subject.
 - A dismissed finding a rate reopens stands for the rate it reopened at, a rate finding of its subject from then
   on (its evidence and subject both), which a later dismissal holds and a fix is judged by; its brief shows the
@@ -2108,7 +2111,8 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
    written by `OneRPCWire.json`, whose encoder, in OneRPC's generated files, sets `.sortedKeys`, but a long line of the
    journal, which `withinALine` writes again by `JSONSerialization` with `.sortedKeys`. A `Set`'s order is
    seeded the same way. Held
-   by the gate (a swift-syntax check refuses a `Dictionary` type or an inferred dictionary literal under Sources/, and a
+   by the gate (a swift-syntax check refuses a `Dictionary` type or an inferred dictionary literal in the sources of the
+   server's targets, of the wires' and of VigilServer, the servers' SDK, and a
    `Set` type or a `Set(…)` not sorted where it is made (`Set(x).sorted()`, `Array(Set(x)).sorted()`), except a lookup
    marked `// lookup: <reason>` on the line before its declaration, and the name `JSONEncoder` outside the generated files) and by a test
    that produces each golden output (brief, answers, row ids) in two processes and compares them.
@@ -2135,7 +2139,10 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
    AsyncHTTPClient, Store, Blobs, Outbound or networking; no target but `HTTP`, and `TracedServer`, which stands for a
    user's server (section 8), imports Hummingbird, none but `Outbound` AsyncHTTPClient, none but `HTTP` and `Outbound`
    NIO, but for the NIOCore of `TracedServer`, and none but `TracedServer` and `AcceptanceTests` VigilServer and
-   swift-distributed-tracing, which are a user's server's. Held by the gate: its import check (a target imports one of
+   swift-distributed-tracing, which are a user's server's. The servers' SDK, VigilServer, is no target of the server's: it
+   runs in a user's server, is what swift-log and swift-distributed-tracing hand their records to, and sends by
+   AsyncHTTPClient, whose requests and answers are of NIO's types, so those four are its own to import and the rest stay
+   refused there (`Role.serversSDK`). Held by the gate: its import check (a target imports one of
    the package's targets, or a product server/Package.swift names, only as its own direct dependency; OneSQLite only in
    Store, Hummingbird only in HTTP and TracedServer, HTTPTypes only in HTTP, AsyncHTTPClient only in Outbound, NIO only
    in HTTP and Outbound, and NIOCore in TracedServer too, each also in its target's own tests; VigilServer and each
@@ -2530,7 +2537,8 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     and the targets VigilWire and VigilSDK, the second depending on the first alone, VigilWireServer, depending on
     VigilWire alone, VigilServerWire, and VigilServerWireServer, depending on VigilServerWire alone.
     sdk/swift-server/Package.swift takes the packages of `serverSDKPackages` and the products listed with each alone, of
-    sdk/swift's the VigilServerWire target. The root Package.swift takes the same packages, by the same floors, and each
+    sdk/swift's the VigilServerWire target, and holds the targets that `SwiftSDKManifest.servers` lists and no other,
+    VigilServer depending on VigilServerTrait beside those products. The root Package.swift takes the same packages, by the same floors, and each
     product of theirs under the trait `Server`, with no trait enabled by default, and holds the targets that
     `SwiftSDKManifest.root` lists (checks/Sources/GateChecks/RepositoryChecks.swift) and no other, those of the apps' SDK
     taking no package.

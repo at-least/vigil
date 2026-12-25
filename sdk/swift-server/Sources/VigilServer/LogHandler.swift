@@ -57,7 +57,7 @@ private func sentValue(ofMetadata value: Logger.Metadata.Value, under key: Strin
   switch key {
   case "hb.request.path": throughPath(value.description)
   case "hb.request.headers": loggedHeaders(value)
-  default: value.description
+  default: words(of: value)
   }
 }
 

@@ -101,12 +101,19 @@ actor Sender<Transport: OneRPCSignedInTransport> where Transport.Failure: Custom
   /// A stop's sends: everything recorded, tried once each, all of it within `limit`. What cannot go is lost, and said, and
   /// what is recorded from then on is nothing, as nobody sends it.
   func finish(within limit: Duration = Vigil.stopTimeout) async {
+    await finish {
+      // a cancelled sleep throws: the sends were through first, and nobody reads that the time was over
+      try? await Task.sleep(for: limit)
+    }
+  }
+
+  /// The same, its time over once `time` returns, which is cancelled where the sends were through first.
+  func finish(before time: @escaping @Sendable () async -> Void) async {
     recorder.with { $0.finish(at: $1) }
     let failure = await withTaskGroup(of: String?.self) { group in
       group.addTask { await self.sendAll() }
       group.addTask {
-        // a cancelled sleep throws: the sends were through first, and this answer is not read
-        try? await Task.sleep(for: limit)
+        await time()
         return "the stop's time was over"
       }
       let first = await group.next()
@@ -124,9 +131,10 @@ actor Sender<Transport: OneRPCSignedInTransport> where Transport.Failure: Custom
     )
   }
 
-  /// Why it stopped before the queue was empty, nil when it did not.
+  /// Why it stopped before the queue was empty, nil when it did not. It begins no send once its task is cancelled, which
+  /// `finish` does as the stop's time is over: the answer to the one in flight may come at that moment all the same.
   private func sendAll() async -> String? {
-    while let attempt = await sendNext() {
+    while !Task.isCancelled, let attempt = await sendNext() {
       if case .failed(let reason) = attempt { return reason }
     }
     return nil
@@ -141,16 +149,22 @@ actor Sender<Transport: OneRPCSignedInTransport> where Transport.Failure: Custom
   /// Sends the batch left from a failure, or the next one: nil when nothing waits.
   private func sendNext() async -> Attempt? {
     let batch: API.SendServerRecords.Input
+    let tookAll: Bool
     if let left = self.batch {
       batch = left
+      tookAll = recorder.with { recording, _ in recording.queue.count == 0 }
     } else {
-      let records = recorder.with { recording, _ in recording.takeBatch(at: Date()) }
+      let records: [API.ServerRecord]
+      // under one hold of the lock: a record that comes after the batch was taken waits for the next round
+      (records, tookAll) = recorder.with { recording, _ in
+        let taken = recording.takeBatch(at: Date())
+        return (taken, recording.queue.count == 0)
+      }
       if records.isEmpty { return nil }
       batch = API.SendServerRecords.Input(
         batchID: UUID().uuidString.lowercased(), process: process, records: records.map(\.asSent))
       self.batch = batch
     }
-    let tookAll = recorder.with { recording, _ in recording.queue.count == 0 }
     switch await send(batch) {
     case .stored(let settings):
       recorder.with {

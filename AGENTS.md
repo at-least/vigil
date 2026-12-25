@@ -1,8 +1,9 @@
 # vigil
 
 server/SPEC.md is the server's design and DESIGN.md an app's and a server's setup, both for agents; README.md is for people. This file
-holds only what the maintainer's global ~/.claude/CLAUDE.md asks of every repo. boss (Debian 13) and the mini (a Mac) are
-the maintainer's machines that this file names: on others, read Linux and macOS.
+holds only what the maintainer's global ~/.claude/CLAUDE.md asks of every repo. boss, a Linux
+worker (both Debian 13) and the mini (a Mac) are the maintainer's machines that this file names: on others, read Linux for
+a worker and macOS for the mini, and run a command there without the `on-worker` or `on-mini` before it.
 
 ## The gate's runs
 
@@ -12,9 +13,15 @@ address, is a note on the commit: `git fetch origin '+refs/notes/*:refs/notes/*'
 the maintainer's machines, whose message tells the maintainer what failed. A change that needs the Mac's word before it is on main has it from
 `on-mini one-gate test`, run from the checkout on boss.
 
+## Where a command runs
+
+boss holds the checkout and gives work out: nothing is built, tested or gated there. A command on what the checkout holds,
+committed or not, is run from it as `on-worker <command>`, on a Linux worker, or as `on-mini <command>`, on the mini
+(dotfiles bin/on-machine): `on-worker one-gate test` before a commit. `fleet gate` runs a commit's whole gate.
+
 ## On macOS
 
-What an agent runs by hand is done on boss, but for this, which is the mini's alone:
+What an agent runs by hand is done on a Linux worker, but for this, which is the mini's alone:
 
 - The Swift SDK's acceptance and end-to-end tests: `on-mini one-gate test` builds MacAcceptanceTests, which macOS alone
   lists, with VigilSDK, and the iOS app by xcodegen (Homebrew) and Xcode; `theIOSAppsReleaseStepAndLaunchReachTheServer`
@@ -25,15 +32,16 @@ What an agent runs by hand is done on boss, but for this, which is the mini's al
 - The Swift SDK: `on-mini one-gate test` builds the root `Package.swift`, which an app and a server take their SDKs by, and
   runs `sdk/swift`'s tests.
 - What the servers' SDK does on macOS, where it has code that Linux does not compile and sends by Network.framework:
-  `on-mini one-gate test` builds `sdk/swift-server` and runs its tests there, as `one-gate test` does on boss.
+  `on-mini one-gate test` builds `sdk/swift-server` and runs its tests there, as `on-worker one-gate test` does on a
+  Linux worker.
 - The reference answers of Apple's tools, which the server's `swift test` reads on any machine:
   `server/testdata/debuginfo/record-atos.sh` (atos; after a fixture is rebuilt or `record-llvm-symbolizer.sh` ran on
-  boss) and `server/testdata/swiftdemangle/record-swift-demangle.sh` (swift-demangle; when the port moves to another
+  a Linux worker) and `server/testdata/swiftdemangle/record-swift-demangle.sh` (swift-demangle; when the port moves to another
   Swift tag).
 - The Mach-O fixtures of `server/testdata/debuginfo`: `src/names/build-macho.sh <out dir>` (names.dSYM),
   `src/swift/build.sh <out dir>` (SwiftApp.dSYM's DWARF file and SwiftAppNoDebug) and `src/swift-shapes/build.sh <out
   dir>` (SwiftShapes.dSYM's DWARF file), run from a path that names no account; the scripts print the debug ids the
   tests name.
 
-Each is run from the checkout on boss as `on-mini <command>` (dotfiles bin/on-mini), on what that checkout holds. What a
+Each is run from the checkout on boss as `on-mini <command>`, on what that checkout holds. What a
 script writes lies in the mini's worktree, `~/.cache/on-mini/vigil`, until the next run: fetch it with scp before then.

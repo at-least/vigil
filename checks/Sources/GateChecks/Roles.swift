@@ -65,6 +65,11 @@ public enum Role {
   public static let tracedServerMayTake: Set<String> = [
     "Hummingbird", "Logging", "NIOCore", "Tracing", "VigilServer",
   ]
+  /// The servers' SDK, a target of sdk/swift-server's and none of vigil's server: it runs in a user's server, whose logger
+  /// and spans reach it by swift-log and swift-distributed-tracing, and sends what they give by AsyncHTTPClient, whose
+  /// requests and answers are of NIO's types. So the rules that leave each of those to a target of the server's do not
+  /// hold for it, and every other one does. What its manifest may take is `serverSDKPackages`'.
+  public static let serversSDK = "VigilServer"
   /// Why TracedServer may not take anything else, and what to do.
   static let tracedServerTakesNoOther =
     "TracedServer takes only \(tracedServerMayTake.sorted().joined(separator: " and ")), as the user's server it stands "
@@ -117,6 +122,7 @@ public enum Library: Sendable {
   func mayBeTaken(by target: String) -> Bool {
     owners.contains { target == $0 || target == "\($0)Tests" }
       || ([.httpServer, .nio].contains(self) && target == Role.tracedServer)
+      || ([.httpClient, .nio, .usersServer].contains(self) && target == Role.serversSDK)
   }
 
   var owners: [String] {

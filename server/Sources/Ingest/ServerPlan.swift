@@ -233,6 +233,8 @@ public func plan(_ batch: API.SendServerRecords.Input) throws(IngestRefusal) -> 
           }.map(\.element)))
     case .line(let loose):
       let parameter = "records[\(place)].line"
+      // before the line is read, as one left out for its severity is refused for its rate all the same
+      let sampledAt = try rate(loose.sampledAt, parameter: "\(parameter).sampledAt")
       guard loose.sampledAt != nil || loose.errorSite != nil else {
         throw .looseLineOutsideTheSample(parameter: parameter)
       }
@@ -258,9 +260,7 @@ public func plan(_ batch: API.SendServerRecords.Input) throws(IngestRefusal) -> 
         parameter: "\(parameter).line")
       {
         plan.looseLines.append(
-          PlannedLooseLine(
-            line: line, sampledAt: try rate(loose.sampledAt, parameter: "\(parameter).sampledAt"),
-            before: before))
+          PlannedLooseLine(line: line, sampledAt: sampledAt, before: before))
       } else {
         plan.unreadable += before.count
       }
