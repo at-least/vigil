@@ -380,6 +380,31 @@ extension String {
   #expect(recording.sender.sent.last?.messages == ["the room is given back"])
 }
 
+/// What the app asks of the recorder reaches its actor in the order it was asked, however much is asked at once: the lines
+/// are sent in that order, and those between an operation's begin and its end are its own.
+@Test(.ownFolder) func whatIsAskedIsWrittenInTheOrderItWasAsked() async throws {
+  let recording = Recording()
+  let recorder = try recording.recorder()
+  recorder.start()
+  func log(_ numbers: Range<Int>) {
+    for number in numbers {
+      recorder.log(.info, "line \(number)", site: site)
+    }
+  }
+  log(0..<100)
+  let operation = recorder.begin("checkout", attributes: [:])
+  log(100..<200)
+  operation.end(.ok)
+  log(200..<300)
+  await recorder.tickNow()
+  let lines = recording.sender.sent.flatMap(\.records).compactMap { record in
+    if case .line(let line) = record { line } else { nil }
+  }
+  #expect(lines.map(\.message) == (0..<300).map { "line \($0)" })
+  let inOperation = lines.filter { $0.spanID != nil }.map(\.message)
+  #expect(inOperation == (100..<200).map { "line \($0)" })
+}
+
 /// vigil cuts a message past the most, so a longer one is cut here, where it is written, and says how much went: the
 /// line's and its logged error's.
 @Test(.ownFolder) func aLongMessageIsCutByItsBytes() async throws {
