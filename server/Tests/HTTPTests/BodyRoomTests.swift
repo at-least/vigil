@@ -123,7 +123,7 @@ private struct ReaderEnded: Error {}
         }
       })
     let isSettled = try await becomesTrue {
-      await room.waiting + steps.withLock { $0.count } == number + 1
+      await room.room(of: .apps).waiting + steps.withLock { $0.count } == number + 1
     }
     #expect(isSettled)
   }
@@ -184,7 +184,7 @@ private struct ReaderEnded: Error {}
       #expect(
         refused == .noRoom(asked: 2 * leastBytesHeld + 1, .apps, isProjectAtItsHalf: true))
       async let hasRoom = refusal(room, 2 * leastBytesHeld, shop)
-      let isWaiting = try await becomesTrue { await room.waiting == 1 }
+      let isWaiting = try await becomesTrue { await room.room(of: .apps).waiting == 1 }
       #expect(isWaiting)
       letGo.finish()
       #expect(await hasRoom == nil)

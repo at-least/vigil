@@ -4,7 +4,7 @@ import Hummingbird
 import Journal
 import NIOCore
 
-/// The bodies that share one room of `BodyRoom`'s: a flood of one share leaves the others theirs.
+/// The bodies that share one room (`RoomOfAShare`): a flood of one share leaves the others theirs.
 enum BodyShare: String, Encodable {
   /// Apps' calls: an app's key is in every copy of the app, so whoever has one is a stranger.
   case apps
@@ -135,7 +135,7 @@ struct Bodies: Sendable {
         throw BodyEnd.tooSlow(read: read)
       } catch {
         // the connection's own failure, or what is no HTTP where the body goes on: the caller's either way. That of a body
-        // that gave way comes here too, and `BodyRoom.holding` throws how it ended in place of this
+        // that gave way comes here too, and `RoomOfAShare.holding` throws how it ended in place of this
         throw BodyEnd.cutOff(read: read)
       }
       guard let next else { return }

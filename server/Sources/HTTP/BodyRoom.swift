@@ -86,8 +86,39 @@ enum RoomBound: Equatable {
   }
 }
 
-/// The bodies held, their paces, and which of them gives way: `Bodies` owns the one value.
-actor BodyRoom {
+/// The bodies held, their paces, and which of them gives way: `Bodies` owns the one value. Each share has an owner of its own, so
+/// that a body asks, and counts what it brought, behind those of its share alone, and a choice looks at no others.
+struct BodyRoom {
+  private let apps: RoomOfAShare
+  private let keyed: RoomOfAShare
+  private let oldFormat: RoomOfAShare
+
+  /// `now` is the time by which the paces are counted.
+  init(now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }) {
+    apps = RoomOfAShare(now: now)
+    keyed = RoomOfAShare(now: now)
+    oldFormat = RoomOfAShare(now: now)
+  }
+
+  func room(of share: BodyShare) -> RoomOfAShare {
+    switch share {
+    case .apps: apps
+    case .keyed: keyed
+    case .oldFormat: oldFormat
+    }
+  }
+
+  /// `RoomOfAShare.holding`, in the owner's share.
+  func holding<Answer>(
+    _ bytes: Int, of owner: BodyOwner, comingOn connection: CallersConnection? = nil,
+    _ work: (inout HeldRoom) async throws -> Answer
+  ) async throws -> Answer {
+    try await room(of: owner.share).holding(bytes, of: owner, comingOn: connection, work)
+  }
+}
+
+/// The bodies of one share.
+actor RoomOfAShare {
   /// A body that gave way, until its reader has let go of it. Nobody is refused for it and none more gives way, as it ends at
   /// once; but it is in memory still, so whoever asks for room that it holds waits until it is gone.
   private struct Leaving {
@@ -99,13 +130,12 @@ actor BodyRoom {
 
   private let now: @Sendable () -> ContinuousClock.Instant
   private var made = 0
-  // lookup: a body and what ends it, found by its number; the bounds of the shares bound how many hold room
+  // lookup: a body and what ends it, found by its number; the bound of the share bounds how many hold room
   private var bodies: [Int: (held: HeldBody, connection: CallersConnection?)] = [:]
   // lookup: a body that gave way, found by its number
   private var leaving: [Int: Leaving] = [:]
 
-  /// `now` is the time by which the paces are counted.
-  init(now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }) {
+  fileprivate init(now: @escaping @Sendable () -> ContinuousClock.Instant) {
     self.now = now
   }
 
@@ -148,8 +178,9 @@ actor BodyRoom {
   /// Has the body hold `bytes` more. Where a bound that it counts to is met, as many bodies as it takes give way, by
   /// `givesWay`, the body that asks among them. None does where those that give way to none leave no room even so: that is said to
   /// the one that asks. Those are the bodies that are whole and, where the one that asks is whole itself, each that goes on: it asks
-  /// for the size that its gzip says, which cost its caller nothing to say. With every place of every share taken, 544 bodies, one that gives way to another takes 0.1 ms to choose and end, and
-  /// 40 for one that asks for 5 MiB take 1.2 ms: measured on the processor of a desktop, the code optimized.
+  /// for the size that its gzip says, which cost its caller nothing to say. With every place of a share taken, which
+  /// for the largest is 256 bodies, it takes 0.03 ms to choose one that gives way, and 1.1 ms to choose 40 for one that asks for 5 MiB;
+  /// among the 32 of `/v1/batches`, which asks for no key, 0.004 ms: measured on the processor of a desktop, the code optimized.
   fileprivate func take(_ bytes: Int, for number: Int) async throws(BodyEnd) {
     guard let asking = bodies[number]?.held else { throw end(of: number) }
     let now = now()
@@ -233,13 +264,13 @@ actor BodyRoom {
   }
 }
 
-/// The room that one body holds: `BodyRoom.holding` makes it, and gives it back.
+/// The room that one body holds: `RoomOfAShare.holding` makes it, and gives it back.
 struct HeldRoom: ~Copyable {
-  private let room: BodyRoom
+  private let room: RoomOfAShare
   fileprivate let number: Int
   private(set) var bytes = 0
 
-  fileprivate init(number: Int, in room: BodyRoom) {
+  fileprivate init(number: Int, in room: RoomOfAShare) {
     self.room = room
     self.number = number
   }

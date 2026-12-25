@@ -1375,7 +1375,7 @@ none).
     with a server's key or a token, and `oldFormatBytesHeld` for `/v1/batches`, which asks for no key. The apps
     of one project hold `appBytesHeldOfAProject` at the most. vigil bounds its bodies itself, and asks nothing of the proxy for it.
   - Where a bound is met, a share's or a project's half of the apps', a body that is still being read gives way to the one that asks,
-    as many as it takes: the slowest of those that count to that bound (`BodyRoom`, which has the one count of the room and of the
+    as many as it takes: the slowest of those that count to that bound (`BodyRoom`, which has the one count of each share's room and of the
     paces; `givesWay`, which says who is the slowest). So no body ends for one of another share, nor for one of a project at its
     half but that project's own. A pace is what a body brought in the `paceSpan` that runs and the one before it, and the slowest is
     looked for among those that brought next to nothing, then among those and the new ones, then among all, by which of these holds half
