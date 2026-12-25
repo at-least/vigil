@@ -13,30 +13,23 @@ struct HeldBody {
   /// Whether it still comes. One that is whole gives way to none, as its call may be at a write.
   var isBeingRead: Bool
 
-  /// Whether it brought next to nothing lately.
-  func isStalled(at now: ContinuousClock.Instant) -> Bool {
-    pace.lately(at: now) < headStart
-  }
-
-  /// Whether it is a body that goes on: it was begun a `paceSpan` ago or more, and it is not stalled.
+  /// Whether it is a body that goes on: it was begun a `paceSpan` ago or more, and it brought more than next to nothing lately.
   func goesOn(at now: ContinuousClock.Instant) -> Bool {
-    !isStalled(at: now) && !pace.isYoungerThanASpan(at: now)
+    pace.lately(at: now) >= headStart && !pace.isYoungerThanASpan(at: now)
   }
 }
 
-/// The one of `bodies`, all being read, that gives way: the slowest of the first of three groups that holds at least half of
-/// what they all hold. The groups are those that lately brought next to nothing; those and the ones younger than a
-/// `paceSpan`; and all. So new ones, whatever they bring at once, give way to each other while they are the greater half, and
-/// a burst of them ends none that has gone on for a span; and where the old ones are the greater half, whoever came first does
-/// not keep the room by it. Paces are told apart by whole `headStart`s, and of two as slow the older gives way, so one whose head alone has come outlasts
+/// The one of `bodies`, all being read, that gives way: the slowest of those that do not go on (`HeldBody.goesOn`) where they hold at
+/// least half of what all hold, else the slowest of all. So new ones, whatever they bring at once, give way to each other while they
+/// are the greater half, and a burst of them ends none that has gone on for a span; and where the old ones are the greater half, whoever
+/// came first does not keep the room by it. Paces are told apart by whole `headStart`s, so one that lately brought next to nothing is slower
+/// than each that brought more; and of two as slow the older gives way, so one whose head alone has come outlasts
 /// older ones that brought a few bytes. Nil of none.
 func givesWay(among bodies: [HeldBody], at now: ContinuousClock.Instant) -> HeldBody? {
   let half = (bodies.reduce(0) { $0 + $1.bytes } + 1) / 2
-  let groups = [
-    bodies.filter { $0.isStalled(at: now) }, bodies.filter { !$0.goesOn(at: now) }, bodies,
-  ]
-  let group = groups.first { group in group.reduce(0) { $0 + $1.bytes } >= half }
-  return group?.min {
+  let doNotGoOn = bodies.filter { !$0.goesOn(at: now) }
+  let areHalf = doNotGoOn.reduce(0) { $0 + $1.bytes } >= half
+  return (areHalf ? doNotGoOn : bodies).min {
     ($0.pace.lately(at: now) / headStart, $0.number)
       < ($1.pace.lately(at: now) / headStart, $1.number)
   }

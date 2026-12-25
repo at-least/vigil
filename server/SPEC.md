@@ -1378,8 +1378,7 @@ none).
     as many as it takes: the slowest of those that count to that bound (`BodyRoom`, which has the one count of each share's room and of the
     paces; `givesWay`, which says who is the slowest). So no body ends for one of another share, nor for one of a project at its
     half but that project's own. A pace is what a body brought in the `paceSpan` that runs and the one before it, and the slowest is
-    looked for among those that brought next to nothing, then among those and the new ones, then among all, by which of these holds half
-    of the room: new ones give way to each other while they are the greater half, and a batch at its limit that comes evenly within
+    looked for among those that brought next to nothing and the new ones where these hold half of the room, else among all: new ones give way to each other while they are the greater half, and a batch at its limit that comes evenly within
     `wholeBodyTime` outlasts, once it has gone on for a span, calls that bring nothing, that bring little and that are sent anew as they end. What a body that gave way
     held counts until its reader has let go of it: each that asks for room which only such bodies hold still, the one that they gave
     way to and any that comes after, has it once all are gone that had given way by then. A body that is whole gives way to none, as its call may be at a write.

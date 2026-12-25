@@ -34,7 +34,7 @@ private func bodies(_ numbers: ClosedRange<Int>, spansAgo: Int, lately: Int) -> 
   #expect(pace.lately(at: start + paceSpan * 9) == 0)
 }
 
-@Test func thoseThatBringNextToNothingGiveWayFirstWhereTheyHoldHalf() {
+@Test func thoseThatBringNextToNothingGiveWayFirst() {
   let stalled = bodies(10...13, spansAgo: 3, lately: 5)
   let others =
     bodies(1...2, spansAgo: 0, lately: 0) + bodies(3...4, spansAgo: 9, lately: headStart)
