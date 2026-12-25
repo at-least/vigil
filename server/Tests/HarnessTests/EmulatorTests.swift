@@ -66,12 +66,14 @@
 
   /// Runs `body` with a stand-in for the emulator's script, whose Android has booted at once, and one for adb, whose
   /// server is a sleep that `startServer` starts and `killServer` is to end, and whose `adb devices` ends with `devicesEnd`.
+  /// As adb itself, `startServer` answers once its server runs: the shell's child opens its file before it becomes the sleep.
   /// The script holds `outside`.emulator open for writing and the server `outside`.adb, and the script is killed 2 s after
   /// `ending` is there, as a booted emulator takes that long to end once asked.
   private func withStandIn(
     startServer: String = """
     sleep 3600 3>"$OUTSIDE.adb" &
     echo $! >"$TMPDIR/server.pid"
+    until grep -q ^sleep "/proc/$!/cmdline"; do sleep 0.01; done
     echo daemon started successfully
     """, devicesEnd: Int = 0, killServer: String = #"kill "$(cat "$TMPDIR/server.pid")""#,
     pollsForEnds: Int = pollsBeforeGivingUp,
