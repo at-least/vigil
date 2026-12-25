@@ -143,7 +143,7 @@ struct Box {
       case .stoppedByThisProcess: first = "once Docker answers"
       case .exited, .signaled: first = "once what docker says here is mended"
       }
-      why = "docker rm \(whatItSaid(log))ended with \(end)"
+      why = "docker rm \(whatItSaid(log))ended with \(whatHappened(by: end))"
     } catch {
       // `docker run` may have failed before it made one, as where Docker is missing
       first = "once docker can be started"
@@ -162,7 +162,8 @@ struct Box {
     let (end, log) = try attemptInOneLog(
       words("kill -TERM $(cat \(data)/pid)"), environment: environment, stoppingAfter: timeToAnswer)
     let how =
-      "\(theErrors(at: errors))\nThe command that sends it \(whatItSaid(log))ended with \(end)"
+      "\(theErrors(at: errors))\nThe command that sends it \(whatItSaid(log))ended with "
+      + whatHappened(by: end)
     switch end {
     case .exited(0): return
     case .exited, .signaled:
@@ -176,6 +177,15 @@ struct Box {
 
   /// What a program printed, before how it ended: that comes last, as the words of a stop are several sentences.
   private func whatItSaid(_ log: String) -> String { log.isEmpty ? "" : "said: \(log), and " }
+
+  /// An end as whoever runs the smoke is told it. A stop's own description also says which argument of ProcessRunner's gives the
+  /// program longer, and whoever runs the smoke writes no call of it.
+  private func whatHappened(by end: End) -> String {
+    switch end {
+    case .stoppedByThisProcess(let stop): stop.whatHappened
+    case .exited, .signaled: "\(end)"
+    }
+  }
 
   /// `script` as the command a shell in the box runs.
   private func words(_ script: String) -> [String] { shell + [script] }

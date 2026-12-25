@@ -40,7 +40,7 @@ private let heedsNoSignal = """
           Box(here: program, data: folder.path, unit: ""), version: "test", journal: journal,
           errors: folder.appending(path: "stderr").path)
       }
-      #expect(refused?.description == "ended by signal \(SIGTERM)")
+      #expect(refused?.description == "this process was asked to end by signal 15 (SIGTERM)")
       let text = try String(contentsOf: folder.appending(path: "pid"), encoding: .utf8)
       let server = try #require(pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)))
       // 0 where a process of that number is there
@@ -138,8 +138,9 @@ private let hangsLater = """
   }
   let said = String(decoding: try #require(ended).standardOutputContent, as: UTF8.self)
   let lines = said.split(separator: "\n").map(String.init)
-  // whole, as what may still run stands in these words where something may
-  let end = End.stoppedByThisProcess(Stop(after: .seconds(1), isKilled: false))
+  // whole, as what may still run stands in these words where something may, and with no argument of a call that whoever runs
+  // the smoke does not write
+  let end = Stop(after: .seconds(1), isKilled: false).whatHappened
   let name = try #require(lines.first { $0.hasPrefix("name: ") }?.dropFirst("name: ".count))
   #expect(
     lines.suffix(5) == [
