@@ -2137,6 +2137,17 @@ enum LeftOfADatabase: CaseIterable {
   case nothing, anEmptiedFile, aLinkToAMissingFile
 }
 
+/// The log of the database whose file is at `file`, or was, as SQLite names it: by its folder's own path, which leads through no
+/// link, as macOS's temporary folder does.
+func pathOfTheLog(of file: String) throws -> String {
+  let url = URL(filePath: file)
+  guard let folder = unsafe realpath(url.deletingLastPathComponent().path, nil) else {
+    throw Planted()
+  }
+  defer { unsafe free(folder) }
+  return unsafe String(cString: folder) + "/" + url.lastPathComponent + "-wal"
+}
+
 /// The last writes of a database whose file was lost are in its log alone.
 @Test(arguments: LeftOfADatabase.allCases)
 func aLogWithoutItsDatabaseIsRefusedAndKept(_ left: LeftOfADatabase) async throws {
@@ -2159,11 +2170,7 @@ func aLogWithoutItsDatabaseIsRefusedAndKept(_ left: LeftOfADatabase) async throw
     }
     let before = try names()
 
-    // SQLite names the log by its folder's own path, which leads through no link, as macOS's temporary folder does
-    guard let real = unsafe realpath(folder.path, nil) else { throw Planted() }
-    defer { unsafe free(real) }
-    let log =
-      unsafe String(cString: real) + "/" + URL(filePath: file).lastPathComponent + "-wal"
+    let log = try pathOfTheLog(of: file)
     for _ in 1...2 {
       await #expect(throws: StoreError.logWithoutDatabase(path: lost, log: log)) {
         try await Store.make(at: lost)

@@ -205,8 +205,8 @@ extension Settings {
     let movingBack =
       isOnlyMoved
       ? "Where none runs, files were only moved, within their disk or while no vigil ran, and nothing has opened the "
-        + "database since (a start that was refused has not), put every one of them back where it was, all together, "
-        + "\(file) among them. Else ask vigil's maintainer, as it says"
+        + "database since (a start that was refused has not, but for one whose open lost the log), put every one of them "
+        + "back where it was, all together, \(file) among them. Else ask vigil's maintainer, as it says"
       : "Where none runs, ask vigil's maintainer, as it says"
     // `init` makes no database through a link
     let namingTheFile =
@@ -224,6 +224,21 @@ extension Settings {
           + "move \(putAway.joined(separator: " and ")) to another folder, as the user vigil runs as and not as "
           + "root, which would write through a path that this user could have made a link of, and then run `vigil-admin init`")
     )
+  }
+
+  /// What is said where the log beside the database's file went while this command opened the two. The next open finds no
+  /// loss, so this alone tells of it.
+  func logLostInTheOpen(of path: String, log: String, _ writes: StoreError.LostLogsWrites)
+    throws(Mistake)
+    -> Mistake
+  {
+    Mistake(
+      words:
+        "DATABASE_PATH is \(path), and as vigil opened it something deleted its log, \(log), or put another in its "
+        + "place: \(writes.words). The next start would open the database as if nothing was lost, so none is made, no vigil "
+        + "that runs on it (`pgrep -af 'vigil serve'`) is stopped, nothing is moved and nothing is given to sqlite3, before "
+        + "RUNBOOK.md's \"A log without its database\" is read"
+        + (try ofASavedCopy(beside: path) ?? ""))
   }
 
   /// Whether more than an empty file is at `file`: a log or a journal of no bytes holds no write, and a folder there keeps
@@ -399,6 +414,8 @@ extension Settings {
       throw mistake
     } catch StoreError.logWithoutDatabase(_, let log) {
       throw try leftByADatabase(at: path, log: log)
+    } catch StoreError.logLostInTheOpen(_, let log, let writes) {
+      throw try logLostInTheOpen(of: path, log: log, writes)
     } catch StoreError.notADatabase {
       throw Mistake(
         words:

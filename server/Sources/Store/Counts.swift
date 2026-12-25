@@ -17,6 +17,9 @@ public enum StoreError: Error, Equatable, Sendable, CustomStringConvertible {
   /// The file at the path is missing or empty, and the log (`-wal`) of the database that was there, which may hold its last
   /// writes, stands at `log`: beside the target, where a link is at the path. Nothing was touched.
   case logWithoutDatabase(path: String, log: String)
+  /// The log beside the database's file was deleted while the open was under way, or another was put in its place: refused
+  /// once alone, as the next open finds no loss.
+  case logLostInTheOpen(path: String, log: String, writes: LostLogsWrites)
   /// Something is at the path a new database is made at.
   case fileExists(path: String)
   /// The file at the path is not SQLite's, or is empty with no log beside it.
@@ -27,6 +30,36 @@ public enum StoreError: Error, Equatable, Sendable, CustomStringConvertible {
   case storedTwice(dedupeKey: String)
   /// A column holds no value of the type it stores.
   case unknownValue(column: String, type: String)
+
+  /// What became of the writes in a log that was lost while the database was being opened.
+  public enum LostLogsWrites: Equatable, Sendable {
+    /// Each is in the database's file.
+    case inTheFile
+    /// `copied` of the log's `pages` are in the file: another program's read held back the rest.
+    case inPart(pages: Int, copied: Int)
+    /// None is known to be in the file. The words are SQLite's.
+    case notInTheFile(why: String)
+
+    init(_ writes: SQLiteLostLog.Writes) {
+      self =
+        switch writes {
+        case .copied: .inTheFile
+        case .copiedInPart(let pages, let copied): .inPart(pages: pages, copied: copied)
+        case .notCopied(let code, let message): .notInTheFile(why: "\(message) (\(code))")
+        }
+    }
+
+    public var words: String {
+      switch self {
+      case .inTheFile:
+        "the writes in it are in the database's file now, which is a mix of two where another was written over it before"
+      case .inPart(let pages, let copied):
+        "of its \(pages) pages \(copied) are in the database's file now, and a program that still has it open alone has the rest"
+      case .notInTheFile(let why):
+        "the writes in it are not in the database's file (\(why)): a program that still has it open alone has them"
+      }
+    }
+  }
 
   public var description: String {
     switch self {
@@ -48,6 +81,9 @@ public enum StoreError: Error, Equatable, Sendable, CustomStringConvertible {
     case .logWithoutDatabase(let path, let log):
       "the database at \(path) is missing or empty, and its log \(log), which may hold its last writes, is there: nothing was "
         + "touched. Put the database back beside its log, or move the log away to begin anew"
+    case .logLostInTheOpen(let path, let log, let writes):
+      "the log \(log) of the database at \(path) was deleted or replaced by another while it was opened, and \(writes.words): open "
+        + "it no more, and end no program that has it open, before RUNBOOK.md's \"A log without its database\" was read"
     case .fileExists(let path):
       "a database was to be made at \(path), and something is there, which is not touched: give another path, or move it away"
     case .notADatabase(let path):

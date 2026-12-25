@@ -33,6 +33,25 @@ private func whileAnotherWrites<T>(at path: String, _ body: () async throws -> T
   return try ended.get()
 }
 
+/// The next open finds a whole database without what was in that log, so the refused one alone tells of it. Here the writes went
+/// into the file, as the open itself still had the log.
+@Test func anOpenDuringWhichTheLogGoesSaysWhatBecameOfItsWrites() async throws {
+  try await withFolder { folder in
+    let path = folder.appending(path: "vigil.db").path
+    try await Store.make(at: path)
+    let refused = StoreError.logLostInTheOpen(
+      path: path, log: try pathOfTheLog(of: path), writes: .inTheFile)
+    try await losing(.log, duringTheOpenOf: path) {
+      _ = await #expect(throws: refused) { _ = try await Store(path: path) }
+    }
+    #expect("\(refused)".contains("the writes in it are in the database's file now"))
+    try await withStore(at: path) { store in
+      let projects = try await store.read { tx in try tx.projects() }
+      #expect(projects == [])
+    }
+  }
+}
+
 /// A write that waits for the writer as the loss is found has its turn once the copy may have been made, which would lack it: it
 /// is refused before its body runs.
 @Test func aWriteThatWaitedAsTheDatabaseWasFoundLostIsRefusedUnbegun() async throws {

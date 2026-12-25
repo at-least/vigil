@@ -1281,7 +1281,8 @@ emptied or not); a `-wal` or a `-journal` that is more than an empty file beside
 spoken of, as the database may be whole on a disk that is not mounted), and by the other commands such a `-wal` beside
 an emptied file too, as they may hold a database's last writes: OneSQLite refuses the log and leaves it, SQLite would
 delete the journal with a new database, and `leftByADatabase` alone says of both what they are and how they are put back
-or away, and names RUNBOOK.md's "A log without its database"; where a vigil saved a copy there, it says that in place of the ways back
+or away, and names RUNBOOK.md's "A log without its database"; a log that went while the command opened the database, with what
+became of its writes (`logLostInTheOpen`), as the next open finds nothing amiss; where a vigil saved a copy there, it says that in place of the ways back
 or away; a `BLOB_DIR` that does not exist
 (but for `init`, which makes it with a new database) or takes no file (every command writes and deletes one file there,
 so a batch never meets it first as a 500), or that `serve` cannot lock or another `serve` holds; a `LISTEN_ADDR` that is

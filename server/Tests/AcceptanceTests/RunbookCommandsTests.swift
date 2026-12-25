@@ -1348,7 +1348,7 @@ private struct RunbookCommandsTests {
       "Then vigil is stopped: `\(stop)`",
       "A filled log or journal with no vigil.db, or one of 0 bytes, is renamed",
       "Then Restore from its step 3 on",
-      "**Files that were only moved go back** where no vigil runs, no saved-<time>.db lies there, they were moved within their disk or while none ran, nothing has opened the database since (a start that was refused has not), and nothing was put in their place",
+      "**Files that were only moved go back** where no vigil runs, no saved-<time>.db lies there, they were moved within their disk or while none ran, nothing has opened the database since (a start that was refused has not, but for one whose open lost the log), and nothing was put in their place",
       "A saved-<time>.db.unfinished there is a part of a copy, and is deleted before that start, but for one that a `database: not copied` names.",
       "**In every other state nothing is stopped, started, moved, opened or deleted, and vigil's maintainer is asked** by an issue at https://github.com/at-least/vigil/issues, with what the look printed, and never with a file of the database, which holds users' data",
     ] {

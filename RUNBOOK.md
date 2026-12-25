@@ -497,7 +497,8 @@ makes it, vigil itself of a lost database where "A log without its database" say
 ## A log without its database
 
 The journal says `database: lost` or `database: copy not restored`; or the look before a stop printed other than the three files
-at their paths; or no vigil runs, and a filled vigil.db-wal or -journal is left without its vigil.db.
+at their paths; or no vigil runs, and a filled vigil.db-wal or -journal is left without its vigil.db; or a start or a command was
+refused as the log went while it opened the database, which the next one would open as if nothing was lost.
 
 Where vigil runs, it is not stopped, whatever backup there is, the box is not restarted, and nothing is moved, put at the path or
 opened, not by `sqlite3` and not by `vigil-admin`: vigil may be the last to have what it stored, and saves that in one file beside
@@ -534,8 +535,8 @@ runuser -u vigil -- sh -c 'cd /var/lib/vigil || exit; test -s vigil.db || for lo
 Then Restore from its step 3 on, with that copy as the backup and the blobs/ of the folder that was put aside.
 
 **Files that were only moved go back** where no vigil runs, no saved-<time>.db lies there, they were moved within their disk or
-while none ran, nothing has opened the database since (a start that was refused has not), and nothing was put in their place, a
-vigil.db-journal neither: all of them together. Then Restore's step 4's look, on /var/lib/vigil/vigil.db, and The way back's last
+while none ran, nothing has opened the database since (a start that was refused has not, but for one whose open lost the log), and nothing was
+put in their place, a vigil.db-journal neither: all of them together. Then Restore's step 4's look, on /var/lib/vigil/vigil.db, and The way back's last
 command. A saved-<time>.db.unfinished there is a part of a copy, and is deleted before that start, but for one that a
 `database: not copied` names.
 

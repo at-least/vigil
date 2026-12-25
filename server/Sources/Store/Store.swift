@@ -36,8 +36,12 @@ public final class Store: Sendable {
       throw StoreError.logWithoutDatabase(path: path, log: log)
     } catch .emptyFile {
       throw StoreError.notADatabase(path: path)
-    } catch .cannotOpen(_, _, let failure) where failure.isNotADatabase {
-      throw StoreError.notADatabase(path: path)
+    } catch .cannotOpen(let opened, let log, let failure) {
+      if failure.isNotADatabase { throw StoreError.notADatabase(path: path) }
+      if let lost = failure.lostLog {
+        throw StoreError.logLostInTheOpen(path: path, log: lost.path, writes: .init(lost.writes))
+      }
+      throw SQLiteError.cannotOpen(path: opened, log: log, failure)
     }
     do {
       let version = try await database.read { tx in try tx.value("PRAGMA user_version") ?? 0 }
