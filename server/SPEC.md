@@ -1402,12 +1402,10 @@ none).
     leaves a body one stretch more, a symbol file too, so it ends within the unit's `TimeoutStopSec`; what still comes of a
     body whose request is answered has as long.
   - What a stranger can still do: hold room by bodies that are whole, gzipped ones that inflate to much among them, for as long as their
-    answers take to make; use up what `callsPerProjectPerSecond` leaves the apps of a project whose key they have; send, on many connections,
-    bodies that come faster than others' and so outlast them; with no key, by `maxConnections` connections that ask for nothing or read no answer, keep every
-    caller out; and with no key, by `mostWaitingForHealth` calls of `/health` while a write runs,
-    have the box's own check answered 429 (RUNBOOK.md, of `/health`, says how that is told from a
-    writer that is stuck). What the bounds save is the server's memory, its other callers and what is stored; an address that sends
-    too much is the proxy's to refuse.
+    answers take to make; use up `callsPerProjectPerSecond` of a project whose app's key they have; send, on many connections, bodies
+    that come faster than others' and so outlast them; and with no key, by `mostWaitingForHealth` calls of `/health` while a write runs,
+    have the box's own check answered 429 (RUNBOOK.md, of `/health`, says how that is told from a writer that is stuck). What the bounds
+    save is the server's memory, its other callers and what is stored; an address that sends too much is the proxy's to refuse.
   - An SDK drops a batch on 400 alone, so it keeps one answered 429 or 408 and sends it again by its backoff, but at a
     server's own stop: its SDK then sends what is left once more, within `Vigil.stopTimeout`, gives up what does not go, and says on
     standard error how much that was. A CI step's
@@ -1416,12 +1414,21 @@ none).
   - Each of the last four ends is a notice of its own (`body: cut off`, `body: too slow`, `body: gave way`, `body: no room`), never an
     `api: unexpected`: it is the caller's or the network's doing.
 - At most `maxConnections` connections are open at once, more than all shares' bodies, the uploads (`mostUploads`) and the calls of
-  `/health` that wait hold, so `/health` answers the box's own check while those are all being read. Past them vigil accepts none: a caller, that check among them, waits
-  unanswered until one closes, and the journal says `serve: connections full`. One with no request on it, or with a head
-  that does not end, is closed after `idleTimeout`, longer than Caddy keeps one open to vigil between two requests; one
-  whose caller does not read its answer stays open until that caller closes it, where the answer is larger than the
-  socket's buffers or is one of many asked for on that connection. A small one counts as written, and `idleTimeout` closes
-  behind it.
+  `/health` that wait hold. Past them vigil accepts none, and the journal says `serve: connections full`: a caller waits in the system's queue until
+  one closes, which has the next accepted at once. `placesKept` places are kept free, so that a call mostly waits for none: while
+  fewer are, connections give way, as many as it takes (`OpenConnections`, whose `giveWay` says which; `serve: connection gave way`).
+  - First is one that is silent for `stillFor`, no request on it, or each answered and every byte of the answers taken by the system, the longest
+    silent first; then one of whose answer the system took nothing for as long; then the slowest of the answers that have gone on for
+    a `paceSpan`, by the pace that a body gives way by. One whose request is being read or answered gives way to none:
+    a body has its own rule, and a call may be at a write. So a call finds a place within a few seconds, `/health`'s too, whatever the
+    others do with their answers.
+  - While places are free none gives way: a caller that takes its answer slowly is given the whole, and one with no request on it, or with a head
+    that does not end, is closed after `idleTimeout`, longer than Caddy keeps one open to vigil between two requests. Where places
+    are wanted, a silent one that Caddy keeps may be closed as Caddy sends on it, which answers that call 502, and an SDK sends its batch again.
+  - What the system took of an answer is what counts, as vigil sees no further: the sockets' buffers and the proxy's hold an answer of
+    a few hundred KB before its caller took any of it, and its connection is then a silent one.
+  - What a connection does is its own event loop's (`AnswerWatch`), which `OpenConnections` asks; the listening socket keeps a count of its own
+    (`ConnectionsTaken`), as it cannot wait for an answer.
 - A report's release is the one it names (an exit record's planted release, a diagnostic's own version and build),
   and the launch's when it names none (a version or a build left out or empty).
 - A production batch or settings call adds its install to `release_installs`; the `liveInstalls`th distinct install
@@ -2138,7 +2145,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
    exception, a cost stated: an operation past the keep rule (6.3) has no row to conflict with, so one sent again under
    another batch's id is counted again; an SDK sends a batch again under its own id. Held by the schema and acceptance
    tests, and the exception by `aProblemPastTheKeepRuleSentAgainIsCountedAgain`.
-9. **State shared between tasks** (the rate limiter, the room of the bodies held, the counts of strangers' refusals,
+9. **State shared between tasks** (the rate limiter, the room of the bodies held, the open connections, the counts of strangers' refusals,
    the uploads under way, `/health`'s newest answer). Each is an `actor` owned by `serve`, but for what was found lost of the
    database (4), a lock of the Store's own (`Store.firstLoss`): the body of a write reads it, which the writer's thread calls and
    where nothing can be awaited. Held by Swift 6's strict concurrency.
@@ -2675,7 +2682,8 @@ What the server or an SDK needs is taken in this order:
    `aThirdProjectsBatchIsStoredWhileTwoProjectsBodiesFillTheShare`, `aSteadyUploadOutlastsTheCallsThatFillTheRoom`,
    `wholeBodiesThatWaitForTheWriterGiveWayToNone`,
    `slowBodiesOfTheGreatestDeclaredLengthLeaveABatchItsRoom`, `bodiesOfTheOldFormatInAnyNumberLeaveTheOthersTheirRoom`,
-   `aBodyThatIsCutOffIsANoticeAndNoFailure`, `aStopEndsThoughBodiesStall`, `aConnectionPastTheMostWaitsForAnother`,
+   `aBodyThatIsCutOffIsANoticeAndNoFailure`, `aStopEndsThoughBodiesStall`, `aCallFindsAPlaceWhileSilentConnectionsHoldThemAll`,
+   `aCallFindsAPlaceWhileAnswersAreNotTaken`, `aSlowCallerGetsItsWholeAnswerWhilePlacesAreFree`,
    `theMemoryOfAFloodOfBatchesIsItsShares`, `theWriterIsAskedOnceForAllTheCallsOfASecond`,
    `healthAnswers429WhileAsManyCallsAsMayWaitForTheWriter`,
    `strangersRefusalsAreALineASecond`, `cliMistakesAreAnsweredInTheirWords`, `aToolsCallThatIsRedirectedIsFollowedNowhere`,

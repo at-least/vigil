@@ -6,40 +6,41 @@ import Journal
 import NIOCore
 import NIOHTTPTypes
 
-/// How long a connection stays open with no request on it, or with a head that does not end: past the 2 minutes for which
+/// How long a connection stays open with no request on it, or with a head that does not end, while places are free: past the 2 minutes for which
 /// Caddy, by its default (`keepalive` of its `reverse_proxy`), keeps a connection to vigil open to send another request on.
 /// Were vigil's the shorter, Caddy would at times send a request on a connection that vigil is closing, and would answer a
-/// POST with a 502, as it repeats none. A proxy that keeps one longer is given a shorter `keepalive`.
+/// POST with a 502, as it repeats none. A proxy that keeps one longer is given a shorter `keepalive`. Where fewer than
+/// `placesKept` places are free, one that is silent for `stillFor` is closed for the next caller all the same: Caddy keeps few such (32 to
+/// one server, by its default) and sends on the newest first, where the one that is silent longest is closed first, and a
+/// 502, on which an SDK sends its batch again, is less than a caller that finds no place.
 let idleTimeout: TimeAmount = .minutes(3)
 
-/// The most connections open at once, but for up to three more, as NIO accepts four at a time. Past it vigil accepts none: a caller's waits, connected and unanswered, in the
-/// system's queue until one closes, `/health`'s among them, and past that queue's length it does not connect. The bodies
-/// that the shares read hold fewer than it (`leastBytesHeld`), and so do the uploads (`mostUploads`) and the calls of `/health` that
-/// wait for the writer (`mostWaitingForHealth`). What else holds one is bounded by time alone: one that asks for nothing by `idleTimeout`, and what
-/// still comes of a body that was refused by `bodyStretch`. By nothing is an answer whose
-/// caller does not read it, where it is larger than the socket's buffers, or one of many asked for on one connection: it
-/// stays until that caller closes. A small one counts as written once the system has it, and `idleTimeout` closes behind it. So whoever holds this many keeps
-/// every other caller out, with no key: what stops them is the proxy's to do. It is under 1,024, the files a systemd service may have open where its unit
+/// The most connections open at once, but for up to three more, as NIO accepts four at a time. Past it vigil accepts none: a
+/// caller's waits in the system's queue until one closes, which has the listening socket take the next. From `placesKept` before it on,
+/// connections give way (`OpenConnections`). Those whose request is being read or answered do not: the bodies that the
+/// shares read (`leastBytesHeld`), the uploads (`mostUploads`) and the calls of `/health` that wait for the writer
+/// (`mostWaitingForHealth`) hold fewer than there are, and a body gives way by `BodyRoom`'s rule. It is under 1,024, the files a systemd service may have open where its unit
 /// says nothing, less what the database and the bodies' files take. A guess, measured on no server.
 let maxConnections = 768
 
-/// Holds the open connections to `maxConnections`, and says in the journal when they reach it, as a caller past it, the
-/// box's own check among them, has no answer to read. The listening socket owns the one value.
-struct OpenConnections: AvailableConnectionsDelegate {
+/// Holds the open connections to `most`, and says in the journal when they reach it. The listening socket owns the one value.
+struct ConnectionsTaken: AvailableConnectionsDelegate {
+  let most: Int
   let clock: @Sendable () -> Timestamp
   private var open = 0
   private var reached = RefusalTally()
 
-  init(clock: @escaping @Sendable () -> Timestamp) {
+  init(most: Int, clock: @escaping @Sendable () -> Timestamp) {
+    self.most = most
     self.clock = clock
   }
 
   mutating func connectionOpened() {
     open += 1
-    guard open == maxConnections, let times = reached.count(at: clock().rawValue / 1_000_000) else {
+    guard open == most, let times = reached.count(at: clock().rawValue / 1_000_000) else {
       return
     }
-    journal(ConnectionsFull(connections: maxConnections, times: times))
+    journal(ConnectionsFull(connections: most, times: times))
   }
 
   mutating func connectionClosed() {
@@ -47,7 +48,7 @@ struct OpenConnections: AvailableConnectionsDelegate {
   }
 
   func isAcceptingNewConnections() -> Bool {
-    open < maxConnections
+    open < most
   }
 }
 
@@ -250,5 +251,5 @@ final class BodyTime: ChannelDuplexHandler, RemovableChannelHandler {
 func channelConfiguration() -> HTTP1Channel.Configuration {
   // the handlers are made anew for each connection: the argument is a closure
   HTTP1Channel.Configuration(
-    additionalChannelHandlers: [BodyTime()], idleTimeout: idleTimeout)
+    additionalChannelHandlers: [BodyTime(), AnswerWatch()], idleTimeout: idleTimeout)
 }

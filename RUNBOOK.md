@@ -720,7 +720,9 @@ in the next line of that kind, however much later that comes, and by none where 
   `queryTimeLimit` at the most. A daily pass after a long stop may run as long with nothing wrong: its `sweep` line then says how
   long, and that no step was near that time.
 - `serve: connections full` (`connections`, `times`): as many connections are open as vigil takes (`maxConnections`), so a
-  caller waits unanswered until one closes, `/health` and the box's own check of it among them: a check that times out. At most one line a second,
+  caller waits unanswered until one closes, `/health` and the box's own check of it among them. Those that are silent, or whose
+  answers are not taken, give way within seconds (`serve: connection gave way`); where none does, each has a call that is being read or
+  answered: `serve: pass running long` and `/health` say whether they wait for the database's writer. At most one line a second,
   `times` how often it came to that since the line before. `ss -Htnp state established '( sport = :9003 )'` names who holds
   them: Caddy, for its callers, whose addresses are Caddy's to say.
 - `serve: test levers set` (`levers`): vigil.env holds a setting only tests give; remove it.
@@ -749,6 +751,11 @@ in the next line of that kind, however much later that comes, and by none where 
   it sends the batch again. At most one line a
   second, `answered` the calls since the line before. Expected for months after an app moved to `SendRecords`, and
   nothing to fix on the box.
+- `serve: connection gave way` (`was`, `connections`): fewer than `placesKept` (server/Sources/HTTP/OpenConnections.swift) of the places
+  for connections were free, and one was closed for the next caller. `was` is `silent` for one with no request on it, whose answers the
+  system had taken, and `answering` for one whose caller took nothing of its answer, or took it the slowest. An SDK or a
+  caller that wanted its answer asks again. At most one line a second, `connections` how many gave way since the line before, `was` the newest's.
+  Many of these for long mean that somebody opens many connections: `ss`, as in `serve: connections full`, names who.
 - `body: cut off` (`path`, `bytes`, `calls`): a caller went away before its body's end, or went on with what is no
   HTTP, `bytes` of it read, as a phone that loses its network does. An SDK sends its batch again. One line a second at most.
 - `body: too slow` (`path`, `bytes`, `calls`): a body brought less than `leastBodyBytesPerSecond` over a

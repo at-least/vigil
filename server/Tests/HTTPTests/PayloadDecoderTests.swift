@@ -26,16 +26,20 @@ extension PayloadDecoder {
   }
 }
 
-/// An app's call with a batch of `records`.
-private func call(_ records: String, key: String) -> Request {
+/// A batch of `records`, as an app sends it.
+func aBatch(of records: String) -> String {
   let id = UUID().uuidString
-  let body =
+  return
     #"{"batchID":"\#(id)","launchStart":false,"launch":{"installID":"\#(id)","version":"2","build":"2","#
     + #""environment":"production","osVersion":"26","deviceModel":"iPhone","platform":{"ios":{"#
     + #""executableUUID":"\#(id)","appBinaries":[]}},"sampled":true,"rate":1,"threshold":"error"},"records":[\#(records)]}"#
+}
+
+/// An app's call with a batch of `records`.
+private func call(_ records: String, key: String) -> Request {
   var head = HTTPRequest(method: .post, scheme: "http", authority: "vigil", path: sendRecordsPath)
   head.headerFields[.authorization] = "Bearer \(key)"
-  return Request(head: head, body: RequestBody(buffer: ByteBuffer(string: body)))
+  return Request(head: head, body: RequestBody(buffer: ByteBuffer(string: aBatch(of: records))))
 }
 
 /// A batch of one payload, whose release was read.

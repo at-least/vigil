@@ -1,0 +1,293 @@
+import Domain
+import Hummingbird
+import HummingbirdCore
+import Ingest
+import Journal
+import Logging
+import NIOCore
+import NIOHTTPTypes
+
+/// The places of `maxConnections` that vigil keeps free, by having connections give way: a call that comes is accepted at once,
+/// and the system's queue holds it only while more than these came together. A guess, measured on no server.
+let placesKept = 32
+
+/// How long nothing happens on a connection before it is of the first that give way: no request came, or the system took nothing
+/// of its answer. A guess, of what a caller that takes its answer never pauses for.
+let stillFor: Duration = .seconds(2)
+
+/// How long until a connection is looked for again where none may give way yet, and how often one whose answer is under way counts
+/// what was taken of it.
+let lookAgain: TimeAmount = .seconds(1)
+
+/// What an open connection does, but for one whose request is being read or being answered, which gives way to none.
+enum ConnectionState: Equatable {
+  /// Every request on it was answered, or none came, and the system took all of the answers.
+  case silent(since: ContinuousClock.Instant)
+  /// The system has not taken all of an answer; `takenAt` is when it last took some, or when the answer began.
+  case answering(takenAt: ContinuousClock.Instant, pace: Pace)
+}
+
+/// The requests and answers of one connection, as its event loop sees them go by.
+struct AnswersUnderWay {
+  /// The heads of the requests that came, and of the answers that were written.
+  private(set) var requests = 0
+  private var answers = 0
+  /// The bytes of the answers that the system had not taken when they were last looked at.
+  private(set) var left = 0
+  private var movedAt: ContinuousClock.Instant
+  private var pace: Pace
+
+  init(openedAt now: ContinuousClock.Instant) {
+    movedAt = now
+    pace = Pace(began: now)
+  }
+
+  mutating func requestCame() {
+    requests += 1
+  }
+
+  mutating func answerBegan(at now: ContinuousClock.Instant) {
+    answers += 1
+    // one that is asked for before the last was taken goes on with that one's pace
+    if left == 0 { pace = Pace(began: now) }
+    movedAt = now
+  }
+
+  /// Sees what the system has yet to take.
+  mutating func look(left now: Int, at time: ContinuousClock.Instant) {
+    if now < left {
+      pace.count(left - now, at: time)
+      movedAt = time
+    }
+    left = now
+  }
+
+  /// Nil of one whose request is being read or answered.
+  var state: ConnectionState? {
+    if left > 0 { return .answering(takenAt: movedAt, pace: pace) }
+    return answers >= requests ? .silent(since: movedAt) : nil
+  }
+}
+
+/// Sees the requests and answers of its connection go by, on the connection's event loop, and what the system took of a large
+/// answer meanwhile: that one is written whole, and what is left of it is looked at each `lookAgain`.
+final class AnswerWatch: ChannelDuplexHandler, RemovableChannelHandler {
+  typealias InboundIn = HTTPRequestPart
+  typealias InboundOut = HTTPRequestPart
+  typealias OutboundIn = HTTPResponsePart
+  typealias OutboundOut = HTTPResponsePart
+
+  private(set) var answers = AnswersUnderWay(openedAt: .now)
+  private var nextLook: Scheduled<Void>?
+
+  func channelRead(context: ChannelHandlerContext, data: NIOAny) {
+    if case .head = unwrapInboundIn(data) { answers.requestCame() }
+    context.fireChannelRead(data)
+  }
+
+  func write(context: ChannelHandlerContext, data: NIOAny, promise: EventLoopPromise<Void>?) {
+    if case .head(let head) = unwrapOutboundIn(data), head.status.kind != .informational {
+      look(context)
+      answers.answerBegan(at: .now)
+    }
+    context.write(data, promise: promise)
+  }
+
+  func flush(context: ChannelHandlerContext) {
+    context.flush()
+    look(context)
+  }
+
+  func handlerRemoved(context: ChannelHandlerContext) {
+    nextLook?.cancel()
+  }
+
+  private func look(_ context: ChannelHandlerContext) {
+    // a channel that is closed has none, and one of no socket no such option
+    guard let left = try? context.channel.syncOptions?.getOption(.bufferedWritableBytes) else {
+      return
+    }
+    answers.look(left: left, at: .now)
+    guard left > 0, nextLook == nil else { return }
+    nextLook = context.eventLoop.assumeIsolated().scheduleTask(in: lookAgain) {
+      self.nextLook = nil
+      self.look(context)
+    }
+  }
+}
+
+/// One open connection as the choice of those that give way sees it.
+struct SeenConnection {
+  /// Its number among all that were opened, in the order they came.
+  let number: Int
+  /// The requests that had come on it: with another's it is not the one that was seen.
+  let requests: Int
+  let state: ConnectionState
+}
+
+/// Those of `seen` that give way, `count` at the most: first those that are silent for `stillFor`, the longest silent first; then
+/// those of whose answer the system took nothing for as long, the longest so first; then the slowest of the answers that have
+/// gone on for a `paceSpan`, by the pace that a body gives way by.
+func giveWay(
+  _ count: Int, of seen: [SeenConnection], at now: ContinuousClock.Instant
+) -> [SeenConnection] {
+  var silent: [(connection: SeenConnection, since: ContinuousClock.Instant)] = []
+  var untaken: [(connection: SeenConnection, since: ContinuousClock.Instant)] = []
+  var slow: [(connection: SeenConnection, lately: Int)] = []
+  for connection in seen {
+    switch connection.state {
+    case .silent(let since):
+      if now - since >= stillFor { silent.append((connection, since)) }
+    case .answering(let takenAt, let pace):
+      if now - takenAt >= stillFor {
+        untaken.append((connection, takenAt))
+      } else if !pace.isYoungerThanASpan(at: now) {
+        slow.append((connection, pace.lately(at: now)))
+      }
+    }
+  }
+  silent.sort { $0.since < $1.since }
+  untaken.sort { $0.since < $1.since }
+  slow.sort { $0.lately < $1.lately }
+  let inTurn = silent.map(\.connection) + untaken.map(\.connection) + slow.map(\.connection)
+  return Array(inTurn.prefix(count))
+}
+
+/// The connections that are open, and which of them give way while fewer than `placesKept` places are free. `serve` owns the one
+/// value. What a connection does is its own event loop's (`AnswerWatch`), which is asked for it. `ConnectionsTaken` counts them too, as
+/// the listening socket cannot wait for an actor's answer.
+actor OpenConnections {
+  private let most: Int
+  private let clock: @Sendable () -> Timestamp
+  private var opened = 0
+  // lookup: a connection found by its number, but for those that gave way: `most` bounds how many there are
+  private var channels: [Int: any Channel] = [:]
+  private var said = RefusalTally()
+  /// Has a value where a connection was opened and fewer than `placesKept` places are free.
+  private let isCrowded: AsyncStream<Void>
+  private let crowded: AsyncStream<Void>.Continuation
+
+  init(most: Int, clock: @escaping @Sendable () -> Timestamp) {
+    self.most = most
+    self.clock = clock
+    (isCrowded, crowded) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
+  }
+
+  /// Runs `work`, all of a connection's time, with it among the open ones.
+  nonisolated func holding(_ channel: any Channel, _ work: () async -> Void) async {
+    let number = await open(channel)
+    await work()
+    await close(number)
+  }
+
+  private func open(_ channel: any Channel) -> Int {
+    opened += 1
+    channels[opened] = channel
+    if missing > 0 { crowded.yield() }
+    return opened
+  }
+
+  private func close(_ number: Int) {
+    channels[number] = nil
+  }
+
+  /// How many of the kept places are taken.
+  private var missing: Int { channels.count - (most - placesKept) }
+
+  /// Has connections give way for as long as the task runs, as many as it takes for `placesKept` places to be free: each that closes
+  /// has the listening socket take the next caller of the system's queue at once. Where none may give way yet it looks again after
+  /// `lookAgain`.
+  func keepPlaces() async {
+    for await _ in isCrowded {
+      while missing > 0, !Task.isCancelled {
+        let now = ContinuousClock.now
+        var gaveWay = 0
+        for connection in giveWay(missing, of: await seen(), at: now)
+        where await close(connection) {
+          gaveWay += 1
+          say(connection.state)
+        }
+        if gaveWay == 0 {
+          // a stop ends the wait, and then the loop
+          try? await Task.sleep(for: .nanoseconds(lookAgain.nanoseconds))
+        }
+      }
+    }
+  }
+
+  /// What each connection does now that may give way.
+  private func seen() async -> [SeenConnection] {
+    // all are asked, then each answer is waited for
+    let asked = channels.map { number, channel in
+      channel.eventLoop.submit { () -> SeenConnection? in
+        // a channel that is closed has no handlers
+        guard let watch = try? channel.pipeline.syncOperations.handler(type: AnswerWatch.self),
+          let state = watch.answers.state
+        else { return nil }
+        return SeenConnection(number: number, requests: watch.answers.requests, state: state)
+      }
+    }
+    var seen: [SeenConnection] = []
+    for answer in asked {
+      if let connection = try? await answer.get() { seen.append(connection) }
+    }
+    return seen
+  }
+
+  /// Closes a connection that does still what was seen, and answers whether it did: a request that came since is answered.
+  private func close(_ seen: SeenConnection) async -> Bool {
+    guard let channel = channels[seen.number] else { return false }
+    let isClosed = channel.eventLoop.submit {
+      guard let watch = try? channel.pipeline.syncOperations.handler(type: AnswerWatch.self),
+        watch.answers.requests == seen.requests, watch.answers.state == seen.state
+      else { return false }
+      channel.close(promise: nil)
+      return true
+    }
+    guard (try? await isClosed.get()) == true else { return false }
+    channels[seen.number] = nil
+    return true
+  }
+
+  private func say(_ state: ConnectionState) {
+    guard let connections = said.count(at: clock().rawValue / 1_000_000) else { return }
+    let was: ConnectionGaveWay.Was =
+      switch state {
+      case .silent: .silent
+      case .answering: .answering
+      }
+    journal(ConnectionGaveWay(was: was, connections: connections))
+  }
+}
+
+/// A connection was closed so that a place is free for the next caller. One line a second at most.
+struct ConnectionGaveWay: JournalEvent {
+  /// What it did: nothing, or its caller did not take its answer, or took it the slowest.
+  enum Was: String, Encodable {
+    case silent
+    case answering
+  }
+
+  var level: JournalLevel { .notice }
+  var msg = "serve: connection gave way"
+  /// The newest's.
+  var was: Was
+  /// How many gave way since the line before this one, this one among them.
+  var connections: Int
+}
+
+/// HTTP/1.1's connections, each among `OpenConnections` for as long as it is open.
+struct WatchedHTTP1: ServerChildChannel {
+  let http: HTTP1Channel
+  let connections: OpenConnections
+
+  func setup(channel: any Channel, logger: Logger) -> EventLoopFuture<HTTP1Channel.Value> {
+    http.setup(channel: channel, logger: logger)
+  }
+
+  func handle(value: HTTP1Channel.Value, logger: Logger) async {
+    await connections.holding(value.channel) {
+      await http.handle(value: value, logger: logger)
+    }
+  }
+}

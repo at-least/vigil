@@ -182,5 +182,6 @@ func aShareHoldsItsMostAndNoByteMoreAndTheOthersTheirOwn(owner: BodyOwner) async
 @Test func theBodiesReadAtOnceHoldFewerConnectionsThanThereAre() {
   let shares = [BodyShare.apps, .keyed, .oldFormat]
   let bodies = shares.map(\.most).reduce(0, +) / leastBytesHeld
-  #expect(bodies + mostUploads + mostWaitingForHealth < maxConnections, "\(bodies)")
+  let places = maxConnections - placesKept
+  #expect(bodies + mostUploads + mostWaitingForHealth < places, "\(bodies)")
 }

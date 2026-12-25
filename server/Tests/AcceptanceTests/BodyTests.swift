@@ -194,24 +194,32 @@ func serversBatch(textOf bytes: Int, isAnError: Bool = false) throws -> Data {
   }
 }
 
-/// `maxConnections` in HTTP: past it a caller waits, `/health` too, and is answered once one of the others is gone.
-@Test func aConnectionPastTheMostWaitsForAnother() async throws {
+/// More connections than there may be (`maxConnections` in HTTP) that ask for nothing, or read no answer: those that are silent
+/// longest give way, and a batch is stored and `/health` answered within a few seconds.
+@Test(arguments: ["", "GET /health HTTP/1.1\r\nHost: vigil\r\n\r\n"])
+func aCallFindsAPlaceWhileSilentConnectionsHoldThemAll(asking: String) async throws {
   try await withServer { server in
     let most = 768
-    let clock = ContinuousClock()
-    let (asking, closing) = try await server.withSilentConnections(most) {
-      try await waitForJournal(server, #""msg":"serve: connections full""#)
-      let asking = Task { (try await server.send(.get, "/health").status, at: clock.now) }
-      // time for an answer that would come at once were there a connection left
-      try await Task.sleep(for: .milliseconds(500))
-      return (asking, clock.now)
+    let key = try await createProject(server, "shop")
+    let batch = try makeBatch(start: true)
+    try await server.withSilentConnections(most + 100, sending: asking) {
+      let began = ContinuousClock.now
+      let stored = try await statusOfALongBody(server, key: key, batch)
+      #expect(stored == 200)
+      let health = try server.status(ofHead: "GET /health HTTP/1.1\r\nHost: vigil\r\n\r\n")
+      #expect(health == 200)
+      let took = ContinuousClock.now - began
+      #expect(took < .seconds(10))
     }
-    let answer = try await asking.value
-    #expect(answer.0 == 200)
-    #expect(answer.at > closing)
-    let said = try server.journal().filter { $0.contains(#""msg":"serve: connections full""#) }
-    #expect(said.count == 1, "\(said)")
-    #expect(said.first?.contains(#""connections":768"#) == true, "\(said)")
+    let lines = try server.journal()
+    let full = lines.filter { $0.contains(#""msg":"serve: connections full""#) }
+    // the server's clock stands still, and each has a line a second
+    #expect(full.count == 1, "\(full)")
+    #expect(full.first?.contains(#""connections":768"#) == true, "\(full)")
+    let gaveWay = lines.filter { $0.contains(#""msg":"serve: connection gave way""#) }
+    #expect(gaveWay.count == 1, "\(gaveWay)")
+    #expect(gaveWay.first?.contains(#""was":"silent""#) == true, "\(gaveWay)")
+    #expect(gaveWay.first?.contains(#""level":"notice""#) == true, "\(gaveWay)")
   }
 }
 

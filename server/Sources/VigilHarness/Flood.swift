@@ -110,6 +110,59 @@ extension Server {
   }
 }
 
+/// Runs `body` while `count` calls of `ask`, to the port of this machine, are not taken: each caller's receive buffer is small, and it
+/// takes `bytesASecond` of its answer. `body` runs once `ask` was sent on each.
+public func whileAnswersAreUntaken<T>(
+  toPort port: Int, ask: String, count: Int, bytesASecond: Int, _ body: () async throws -> T
+) async throws -> T {
+  let allSent = Mutex(false)
+  return try await whileAThreadRuns { isOver in
+    var connections: [Int32] = []
+    defer { for connection in connections { close(connection) } }
+    for _ in 0..<count {
+      let connection = try connected(toPort: port, receiving: 2_048)
+      connections.append(connection)
+      try sendWhole(Array(ask.utf8), on: connection)
+    }
+    allSent.withLock { $0 = true }
+    var part = [UInt8](repeating: 0, count: max(1, bytesASecond / 4))
+    while !isOver() {
+      Thread.sleep(forTimeInterval: 0.25)
+      guard bytesASecond > 0 else { continue }
+      for connection in connections {
+        _ = unsafe recv(connection, &part, part.count, Int32(MSG_DONTWAIT))
+      }
+    }
+  } _: {
+    guard try await becomesTrue({ allSent.withLock { $0 } }) else {
+      throw HarnessError(description: "\(count) calls were not sent within \(waitedBeforeGivingUp)")
+    }
+    return try await body()
+  }
+}
+
+/// How many bytes answer `ask`, its head among them, where the caller takes `bytesASecond` for `slowly` and then all that is
+/// left, until the server closes the connection.
+public func bytesAnswered(
+  to ask: String, onPort port: Int, bytesASecond: Int, slowly: Duration
+) async throws -> Int {
+  try await onThreadsOfItsOwn {
+    let connection = try connected(toPort: port, receiving: 2_048)
+    defer { close(connection) }
+    try sendWhole(Array(ask.utf8), on: connection)
+    var taken = 0
+    var part = [UInt8](repeating: 0, count: 1 << 20)
+    let began = ContinuousClock.now
+    while true {
+      let isSlow = ContinuousClock.now - began < slowly
+      let count = unsafe recv(connection, &part, isSlow ? bytesASecond / 4 : part.count, 0)
+      guard count > 0 else { return taken }
+      taken += count
+      if isSlow { try await pause(for: .milliseconds(250)) }
+    }
+  }
+}
+
 /// Runs `body` beside a thread that runs `work` until `work`'s argument says that `body` is over, and throws what either threw.
 /// The caller's sockets are closed once both ended.
 private func whileAThreadRuns<T>(

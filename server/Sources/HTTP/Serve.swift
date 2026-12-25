@@ -18,25 +18,18 @@ public func serve(
 ) async throws {
   let api = Routes(
     service: service, version: version, reportsStored: reportsStored, clock: clock)
-  let logger = Logger(label: "hummingbird")
-  let application = Application(
-    responder: CallbackResponder { (request: Request, context: CallersContext) in
-      await api.respond(to: request, on: context.connection)
-    },
-    server: .http1(configuration: channelConfiguration()),
-    configuration: ApplicationConfiguration(
-      address: .hostname(host, port: port),
-      availableConnectionsDelegate: OpenConnections(clock: clock)),
-    onServerRunning: { channel in
-      journal(Listening(host: host, port: channel.localAddress?.port, version: version))
-      callAtTheSignal {
-        stopping()
-        Task { await api.uploads.stop() }
-      }
-      listening()
-    }, logger: logger)
   do {
-    try await application.runService()
+    try await listen(
+      host: host, port: port, most: maxConnections, clock: clock,
+      answering: { request, connection in await api.respond(to: request, on: connection) },
+      listening: { channel in
+        journal(Listening(host: host, port: channel.localAddress?.port, version: version))
+        callAtTheSignal {
+          stopping()
+          Task { await api.uploads.stop() }
+        }
+        listening()
+      })
   } catch let error as IOError where error.errnoCode == EADDRINUSE {
     throw ListenFailure.addressInUse
   } catch let error as IOError where error.errnoCode == EADDRNOTAVAIL {
@@ -48,6 +41,32 @@ public func serve(
   } catch let error as IOError {
     throw ListenFailure.other("\(error)")
   }
+}
+
+/// Listens on `host`:`port` until SIGTERM or SIGINT, or until its task is cancelled, and answers each request by `answering`: at
+/// most `most` connections are open. `listening` is called with the listening socket.
+func listen(
+  host: String, port: Int, most: Int, clock: @escaping @Sendable () -> Timestamp,
+  answering: @escaping @Sendable (Request, CallersConnection) async -> Response,
+  listening: @escaping @Sendable (any Channel) async -> Void
+) async throws {
+  let connections = OpenConnections(most: most, clock: clock)
+  let application = Application(
+    responder: CallbackResponder { (request: Request, context: CallersContext) in
+      await answering(request, context.connection)
+    },
+    server: HTTPServerBuilder { responder in
+      WatchedHTTP1(
+        http: HTTP1Channel(responder: responder, configuration: channelConfiguration()),
+        connections: connections)
+    },
+    configuration: ApplicationConfiguration(
+      address: .hostname(host, port: port),
+      availableConnectionsDelegate: ConnectionsTaken(most: most, clock: clock)),
+    onServerRunning: listening, logger: Logger(label: "hummingbird"))
+  // it is cancelled as this function ends
+  async let _: Void = connections.keepPlaces()
+  try await application.runService()
 }
 
 /// What Hummingbird hands on with each request.

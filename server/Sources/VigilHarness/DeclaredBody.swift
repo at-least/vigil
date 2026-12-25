@@ -149,7 +149,7 @@ extension Server {
     try sendWhole(Array(beginning.utf8), on: connection)
   }
 
-  var port: Int {
+  public var port: Int {
     get throws {
       guard let port = url.port else {
         throw HarnessError(description: "\(url.absoluteString) names no port")
@@ -213,6 +213,13 @@ private final class HeldPosts: Sendable {
   }
 }
 
+/// `Server.status(ofHead:)` of whatever listens on the port of this machine. `head` may go on with a body.
+public func status(ofHead head: String, toPort port: Int) throws -> Int {
+  let connection = try connected(toPort: port)
+  defer { close(connection) }
+  return try statusAnswered(toHead: Array(head.utf8), on: connection)
+}
+
 /// The server closed the connection before all was sent, or before an answer came.
 struct ServerClosed: Error, CustomStringConvertible {
   var description: String
@@ -234,7 +241,8 @@ private func failure(_ description: String) -> any Error {
 }
 
 /// A connection to the port of this machine, which the caller closes.
-func connected(toPort port: Int) throws -> Int32 {
+/// `receiving` is the size asked for its receive buffer, the system's own where it is nil.
+func connected(toPort port: Int, receiving buffer: Int32? = nil) throws -> Int32 {
   #if canImport(Glibc)
     let stream = Int32(SOCK_STREAM.rawValue)
   #else
@@ -243,6 +251,11 @@ func connected(toPort port: Int) throws -> Int32 {
   let connection = socket(AF_INET, stream, 0)
   guard connection >= 0 else {
     throw HarnessError(description: "no socket to port \(port)")
+  }
+  if var buffer {
+    // before it connects, as the window that the other side is told then is never taken back
+    unsafe setsockopt(
+      connection, SOL_SOCKET, SO_RCVBUF, &buffer, socklen_t(MemoryLayout<Int32>.size))
   }
   var address = sockaddr_in()
   address.sin_family = sa_family_t(AF_INET)
