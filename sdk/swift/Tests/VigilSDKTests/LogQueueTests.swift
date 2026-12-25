@@ -25,6 +25,37 @@ import VigilWire
   #expect(Set(batches.map(\.batchID)).count == 2)
 }
 
+/// A launch killed after it wrote a batch and before it emptied the current files leaves the same lines in both: the next
+/// launch seals them no second time, as vigil would store both batches. So it is where the kill came between the two files.
+@Test(.ownFolder, arguments: [["current.items", "current.operations"], ["current.items"]])
+func linesThatAKilledLaunchHadSealedAreSealedNoSecondTime(left: [String]) throws {
+  let dir = try temporaryDirectory()
+  let first = LogQueue(dir: dir)
+  _ = try first.open(launch: launch("2.1"))
+  _ = try first.append(line("a"))
+  _ = try first.append(line("b"))
+  _ = try first.append(
+    Begun(
+      name: "sync", traceID: String(repeating: "1", count: 32),
+      spanID: String(repeating: "2", count: 16), startMs: 5, attributes: []
+    ).record(.ok, durationMs: 1, count: 1))
+  let before = try left.map {
+    let file = dir.appendingPathComponent($0)
+    return (file, try Data(contentsOf: file))
+  }
+  _ = try first.seal()
+  for (file, bytes) in before {
+    try bytes.write(to: file)
+  }
+
+  let second = LogQueue(dir: dir)
+  _ = try second.open(launch: launch("2.2"))
+  // of the launch that runs, and the same text again
+  _ = try second.append(line("b"))
+  _ = try second.seal()
+  #expect(try sealed(second).map(\.messages) == [["a", "b"], ["b"]])
+}
+
 /// An operation that a killed launch began and whose line cannot be read is left out, and counted with the lines that cannot
 /// be.
 @Test(.ownFolder) func aRunningOperationThatCannotBeReadIsCounted() throws {

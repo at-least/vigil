@@ -523,7 +523,9 @@ body past it is answered 400, since it will never fit, and the SDK drops it. The
 before they pass half the limit, so long lines make more batches instead of one past it; a batch that would still pass
 it (one line or one MetricKit payload past the limit) is never written, and a `warn` line of its own says what went.
 Batches are oldest first by a number that only grows, which a launch counts on from the largest in the folder: a device's
-clock set right after it was ahead sends none early and has no trim delete the newer.
+clock set right after it was ahead sends none early and has no trim delete the newer. A launch killed after it wrote a batch and before it
+emptied the current files leaves the same records in both: the next launch seals none that the newest batch begins with, as under
+another batchID vigil would store them twice.
 A trim on either platform deletes log batches before starts and crash reports, oldest first within each, and says
 what it deleted in one `warn` line of the same words on both, so one query reads both platforms' trims:
 `vigil.queue status=full dropped_lines=N dropped_payloads=M dropped_starts=K`, a payload being a MetricKit

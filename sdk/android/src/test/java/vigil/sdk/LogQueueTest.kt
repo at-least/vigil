@@ -135,6 +135,41 @@ class LogQueueTest {
     }
 
     /**
+     * A launch killed after it wrote a batch and before it emptied the current files leaves the
+     * same lines in both: the next launch seals them no second time, as vigil would store both
+     * batches. So it is where the kill came between the two files.
+     */
+    @Test
+    fun linesThatAKilledLaunchHadSealedAreSealedNoSecondTime() {
+        for (left in
+            listOf(listOf("current.lines", "current.operations"), listOf("current.lines"))) {
+            val folder = File(dir, "${left.size}")
+            val first = LogQueue(folder, noLimits)
+            first.open(launch("219"), nowMs = 10, pid = 1)
+            first.append(line("a"))
+            first.append(line("b"))
+            first.appendOperation(
+                Begun("sync", "1".repeat(32), "2".repeat(16), 5, emptyList())
+                    .record(Vigil.Outcome.Ok, durationMs = 1, count = 1),
+            )
+            val before = left.associateWith { File(folder, it).readBytes() }
+            first.seal()
+            for ((name, bytes) in before) File(folder, name).writeBytes(bytes)
+
+            val second = LogQueue(folder, noLimits)
+            second.open(launch("220"), nowMs = 20, pid = 1)
+            // of the launch that runs, and the same text again
+            second.append(line("b"))
+            second.seal()
+            assertEquals(
+                "the kill left $left",
+                listOf(emptyList(), listOf(line("a"), line("b")), emptyList(), listOf(line("b"))),
+                second.batches().map { second.readBack(it).logs },
+            )
+        }
+    }
+
+    /**
      * Lines whose launch cannot be read (an older SDK's file) are dropped and counted, and the
      * launch records as any other.
      */

@@ -109,8 +109,10 @@ final class LogQueue {
       if let written = try? JSONDecoder().decode(API.Launch.self, from: written) {
         before = written
         unreadable = left.unreadable + leftOperations.unreadable
-        tooLarge = try seal(
-          lines: left.lines, operations: leftOperations.operations, under: written)
+        if try !wereSealed(left.lines, leftOperations.operations, under: written) {
+          tooLarge = try seal(
+            lines: left.lines, operations: leftOperations.operations, under: written)
+        }
       } else {
         unreadable =
           left.lines.count + left.unreadable + leftOperations.operations.count
@@ -180,13 +182,26 @@ final class LogQueue {
     return tooLarge
   }
 
+  /// Whether the launch before, `under`, sealed `lines` and `operations` and was killed before it emptied the current files
+  /// of them: nothing is sealed between the two, so the newest batch begins with them. Sealed again they would have
+  /// another batchID, and vigil would store both.
+  private func wereSealed(
+    _ lines: [API.LogLine], _ operations: [API.Operation], under: API.Launch
+  ) throws -> Bool {
+    let records = lines.map { API.BatchRecord.line($0) } + operations.map { .operation($0) }
+    guard !records.isEmpty, let newest = try batches().last, let batch = try read(newest) else {
+      return false
+    }
+    return batch.launch == under && batch.records.starts(with: records)
+  }
+
   /// Takes `lines` and `operations` of `under`: every launch's lines into the ring, a sampled launch's into a batch
   /// with its operations. Answers the records of a batch past its limit, never written.
   private func seal(lines: [API.LogLine], operations: [API.Operation], under: API.Launch) throws
     -> Int
   {
-    // the ring first: a failure or a kill past it repeats the lines in the ring alone, which count nothing, where one
-    // after the batch would seal them again under another batchID
+    // the ring first: a kill past it repeats the lines in the ring alone, which count nothing, where one between the batch
+    // and the ring would leave them out of it, as `wereSealed` finds them sealed
     try roll(lines)
     guard under.sampled, !lines.isEmpty || !operations.isEmpty else { return 0 }
     let written = try write(logs: lines, operations: operations, under: under)

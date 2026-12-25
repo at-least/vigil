@@ -142,7 +142,7 @@ internal class LogQueue(
                         serializer<Launch>(),
                         "${currentLaunch.name}, the launch before",
                     )
-                seal()
+                seal(afterAKill = true)
             } else {
                 SealResult(sealed = false, unreadableLines = 0)
             }
@@ -274,7 +274,12 @@ internal class LogQueue(
      * Takes the lines out of `current.lines`: a sampled launch's into a batch, with the operations
      * of `current.operations`, every launch's into the ring.
      */
-    fun seal(): SealResult {
+    fun seal(): SealResult = seal(afterAKill = false)
+
+    /**
+     * Seals as the other does, but [afterAKill], as a launch starts, no records that [wereSealed].
+     */
+    private fun seal(afterAKill: Boolean): SealResult {
         out?.close()
         out = null
         val lines = readLines(current, serializer<LogLine>())
@@ -282,11 +287,15 @@ internal class LogQueue(
         val logs = lines.values
         val operations = operationLines.values
         val sealing = launch
-        // the ring first: a failure or a kill past it repeats the lines in the ring alone, which
-        // count nothing, where one after the batch would seal them again under another batchID
-        if (sealing != null) roll(logs)
+        val records =
+            logs.map { BatchRecord.line(it) } + operations.map { BatchRecord.operation(it) }
+        val isSealed = afterAKill && sealing != null && wereSealed(records, sealing)
+        // the ring first: a kill past it repeats the lines in the ring alone, which count nothing,
+        // where one between the batch and the ring would leave them out of it
+        if (sealing != null && !isSealed) roll(logs)
         val sealed =
             sealing != null &&
+                !isSealed &&
                 sealing.sampled &&
                 (logs.isNotEmpty() || operations.isNotEmpty()) &&
                 writeBatch(logs = logs, operations = operations, under = sealing) != null
@@ -297,6 +306,17 @@ internal class LogQueue(
         deleteOrThrow(currentOperations)
         openCurrent()
         return SealResult(sealed = sealed, unreadableLines = unreadable)
+    }
+
+    /**
+     * Whether the launch before, [under], sealed [records] and was killed before it emptied the
+     * current files of them: nothing is sealed between the two, so the newest batch begins with
+     * them. Sealed again they would have another batchID, and vigil would store both.
+     */
+    private fun wereSealed(records: List<BatchRecord>, under: Launch): Boolean {
+        if (records.isEmpty()) return false
+        val newest = batches().lastOrNull()?.let(::read) ?: return false
+        return newest.launch == under && newest.records.take(records.size) == records
     }
 
     /** Keeps the last [CONTEXT_LINES] of the ring and [lines], written whole. */
