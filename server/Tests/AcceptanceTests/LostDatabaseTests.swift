@@ -301,12 +301,18 @@ enum AfterItWasWrittenOver: CaseIterable {
   case itWasFoundMoved
 }
 
+/// What has vigil make the copy that it left out.
+enum HasACopyMade: CaseIterable {
+  case aPerson, aStop
+}
+
 /// Where a file is written over by an older one that is sound, a copy succeeds and lacks rows, and only a read that met it
-/// shows it. vigil makes none by itself from then on, and its last line says so, also after a copy of which nothing was said. One
-/// that a person asks for is made, and its line says the doubt, and so it does where the file was moved after that.
-@Test(arguments: AfterItWasWrittenOver.allCases)
-func ofAFileThatWasWrittenOverACopyIsMadeOnlyWhereAPersonAsksAndIsInDoubt(
-  _ then: AfterItWasWrittenOver
+/// shows it. vigil makes none by itself from then on, runs on, and its last line and /health say so, also after a copy of which
+/// nothing was said. One is made where a person asks, or where vigil is stopped, as its memory ends with it, and its line says
+/// the doubt, and so it does where the file was moved after that.
+@Test(arguments: AfterItWasWrittenOver.allCases, HasACopyMade.allCases)
+func ofAFileThatWasWrittenOverACopyIsMadeWhereAPersonAsksOrAtTheStopAndIsInDoubt(
+  _ then: AfterItWasWrittenOver, _ by: HasACopyMade
 ) async throws {
   let isMoved = then != .itStayed
   try await withFolder { folder in
@@ -356,15 +362,29 @@ func ofAFileThatWasWrittenOverACopyIsMadeOnlyWhereAPersonAsksAndIsInDoubt(
       #expect(fix.contains(theMaintainerIsAsked), "\(fix)")
       #expect(!fix.contains("systemctl kill"), "\(fix)")
 
-      try server.askForACopy()
-      try await waitForJournal(
-        server, #""msg":"database: copied""#, count: then == .itWasFoundMoved ? 2 : 1)
+      let health = try await server.send(.get, "/health")
+      #expect(health.status == 503)
+      let told = String(decoding: health.body, as: UTF8.self)
+      #expect(
+        told.contains("and makes no copy by itself, as that lets go of these rows"), "\(told)")
+
+      switch by {
+      case .aPerson:
+        try server.askForACopy()
+        try await waitForJournal(
+          server, #""msg":"database: copied""#, count: then == .itWasFoundMoved ? 2 : 1)
+      case .aStop:
+        try server.askToStop()
+        #expect(try await server.end() == .exited(0))
+      }
       let lines = try databaseLines(server)
       #expect(lines.first?.found?.contains("vigil.db was deleted or moved") == isMoved)
       if then != .itWasFoundMoved {
         #expect(lines.first?.found?.contains("whose file was written over or cut") == true)
         #expect(lines.first?.error?.contains("malformed") == true, "\(lines)")
       }
+      #expect(
+        lines.dropFirst(byItself.count).map(\.msg) == ["database: copying", "database: copied"])
       let copied = try #require(lines.last)
       let doubt = try #require(copied.doubt, "\(copied)")
       let why =

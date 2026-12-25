@@ -518,7 +518,9 @@ while vigil runs. After a `database: not copied` whose `fix` names `systemctl ki
 
 A file written over in its place (`cp`), a cut log, or an emptied file with bytes again is seen only once a read or a write fails
 of it: so nothing is ever copied over them, and where it was done neither of the two ways below is, nor is vigil asked for a
-copy: the connection that writes one first lets go of the rows in its memory, which may be the last.
+copy: the connection that writes one first lets go of the rows in its memory, which may be the last. vigil makes none by itself
+then either, says so by a `database: not copied`, and runs on. Its maintainer says when it is asked for one, once the rows were
+read, by `systemctl kill --signal=SIGUSR1 vigil`.
 
 Before anything is renamed, moved or put back, `df /var/lib/vigil` has to name the disk that belongs there: that of the longest
 folder on the way to it in `findmnt --fstab --evaluate`, or, where that lists none but `/`, the one that who runs the box says.
@@ -598,7 +600,8 @@ another machine.
   that; the next start counts the reading (`worker: reading did not end`).
 - Either while a file of the database is lost ("A log without its database"): all that vigil stored and that is in no whole
   copy. A stop waits for the copy under way, however long that takes, as vigil asks systemd for more time each second, and makes
-  none again that failed. A kill midway leaves a saved-<time>.db.unfinished, and at times a saved-<time>.db.unfinished-journal beside
+  none again that failed. One that vigil left out, as a read or a write had failed, a stop has it make, since what its memory alone
+  has ends with it, and that copy may lack rows. A kill midway leaves a saved-<time>.db.unfinished, and at times a saved-<time>.db.unfinished-journal beside
   it.
 - A kill -9, a power loss, a watchdog kill: nothing that was answered 2xx, but for a power loss soon after a kill that
   came between the making of a folder and its flush, or after a flush of it that failed (server/SPEC.md, section 4). A
@@ -715,8 +718,8 @@ in the next line of that kind, however much later that comes, and by none where 
   its database" says what is done.
 - `database: not copied` (`error`, `fix`, `duration_ms`): no whole copy of the lost database was made or has its name, or one was
   asked for by SIGUSR1 while nothing was found lost. Or a read or a write failed as on a file that was written over or cut, maybe
-  after a copy was made, which then does not go back: vigil makes none by itself then, as it would let go of rows that its memory
-  alone may have.
+  after a copy was made, which then does not go back: vigil makes none by itself while it runs then, as it would let go of rows that
+  its memory alone may have. SIGUSR1 has it make one, which its maintainer asks for once the rows were read.
 - `systemd: notify failed` (`state`, `socket`, `error`): serve could not reach systemd's socket; the watchdog will
   restart it.
 

@@ -1363,6 +1363,7 @@ private struct RunbookCommandsTests {
       "A `database: copying` with no line after it is waited for while vigil runs",
       "that `fix` is done where it can be",
       "nothing is ever copied over them, and where it was done neither of the two ways below is, nor is vigil asked for a copy",
+      "vigil makes none by itself then either, says so by a `database: not copied`, and runs on. Its maintainer says when it is asked for one, once the rows were read, by `systemctl kill --signal=SIGUSR1 vigil`",
       "Before anything is renamed, moved or put back, `df /var/lib/vigil` has to name the disk that belongs there",
       "Where it is not mounted, the database is whole on it",
       "**The copy goes back** where the journal's last `database:` line is `database: copied` with no `doubt`, no `serve: listening` stands after it, and no other file whose name begins with saved- lies in /var/lib/vigil: it has all that was answered 2xx",

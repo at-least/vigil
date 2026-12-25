@@ -187,9 +187,11 @@ ends, whatever comes back to the path, as that lacks what was written since. Fro
 - serve saves the database in one copy by its own connection (`Service.copyDatabase`), once the writes under way have ended:
   `saved-<time>.db`, beside the database, as the unit lets vigil write nowhere else. It is written as `<that name>.unfinished`,
   has its name once it is whole and flushed, and is never written over. One that fails is made again at SIGUSR1 alone, to a
-  new name. Where a read or a write failed as on a file that was written over or cut, serve makes none by itself, also not after a
-  copy that it made before, and says so (`database: not copied`): the connection that writes one first lets go of the rows in its
-  memory, which may be the last. SIGUSR1 has it make one there too, for the maintainer once the rows were read. Of a file whose pages are gone the copy fails, and no rows are read out of what is left. Of one that was written over
+  new name. Where a read or a write failed as on a file that was written over or cut, serve makes none by itself while it runs, also
+  not after a copy that it made before, and says so (`database: not copied`): the connection that writes one first lets go of the
+  rows in its memory, which may be the last. SIGUSR1 has it make one there too, for the maintainer once the rows were read, and no
+  ask by it is lost behind serve's own (`AsksForACopy`). A stop has it make the one that was left out, as serve's memory ends with
+  it. Of a file whose pages are gone the copy fails, and no rows are read out of what is left. Of one that was written over
   by what is a database too it may succeed and lack rows, and so it may where another file has the database's path, as a program that
   opened that file may have moved the log's rows into it. So the line of the copy says a `doubt` but in one state, that the database's
   file is gone from its path with no other in its place and no read or write failed (`DatabaseLost.doubt`), and the paths are looked

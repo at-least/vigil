@@ -728,10 +728,10 @@ struct Serve: AsyncParsableCommand {
     signal(SIGPIPE, SIG_IGN)
     let settings = entrySettings
     let notifier = settings.notifySocket.map(SystemdNotifier.init)
-    // one that comes while a copy is made waits, and stands for all that come until then
-    let (asks, ask) = AsyncStream<AsksForACopy>.makeStream(bufferingPolicy: .bufferingNewest(1))
-    callAtEachCopySignal { ask.yield(.aPerson) }
-    try await withService(settings, whenLost: { ask.yield(.theLoss) }) { service in
+    let asks = AsksForACopy()
+    callAtEachCopySignal { asks.ask(.aPerson) }
+    let whenLost: @Sendable () -> Void = { asks.ask(.theLoss) }
+    try await withService(settings, whenLost: whenLost) { service in
       async let saved: Void = saveTheLostDatabase(service, asks: asks, notifier: notifier)
       let ended: Result<Void, any Error>
       do {
@@ -745,8 +745,8 @@ struct Serve: AsyncParsableCommand {
       } catch {
         ended = .failure(error)
       }
-      // the copy under way is waited for, and that of a loss that the stop's own write found
-      ask.finish()
+      // waited for: the copy under way, that of a loss that the stop's own write found, and one that was left out
+      asks.finish()
       await saved
       try ended.get()
     }
