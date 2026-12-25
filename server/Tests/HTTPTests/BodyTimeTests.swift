@@ -266,9 +266,9 @@ func aBodyIsEndedAtItsWholeTimeHoweverMuchItBrings(_ path: String, _ wholeTime: 
   #expect(connection.reader.tooSlow == 1)
 }
 
-/// What `serve` gives each connection: a time of its own for the bodies on it, and the idle time.
+/// What `listen` gives each connection: a time of its own for the bodies on it, and the idle time.
 @Test func eachConnectionHasABodyTimeOfItsOwnAndTheIdleTime() throws {
-  let configuration = channelConfiguration()
+  let configuration = channelConfiguration(idleTimeout: idleTimeout)
   #expect(configuration.idleTimeout == idleTimeout)
   let handlers = [configuration, configuration].map {
     $0.additionalChannelHandlers().compactMap { $0 as? BodyTime }

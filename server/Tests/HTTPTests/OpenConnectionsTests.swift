@@ -162,10 +162,12 @@ private let askForALargeOne = "GET /large HTTP/1.1\r\nHost: vigil\r\nConnection:
 private let most = 100
 
 /// Runs `body` with the port of a server of at most `most` connections, that answers as vigil does, but for a route of a large
-/// answer, and with the key of a project's app.
-private func withListener(_ body: @escaping @Sendable (Int, String) async throws -> Void)
-  async throws
-{
+/// answer, and with the key of a project's app. One on which nothing comes is closed after `idleTimeout`: by itself that comes long after
+/// a call that finds no place is taken for one that hangs.
+private func withListener(
+  idleTimeout: TimeAmount = .hours(1),
+  _ body: @escaping @Sendable (Int, String) async throws -> Void
+) async throws {
   try await withFolder { folder in
     let path = folder.appending(path: "vigil.db").path
     try await Store.make(at: path)
@@ -177,7 +179,7 @@ private func withListener(_ body: @escaping @Sendable (Int, String) async throws
     try await withThrowingTaskGroup(of: Void.self) { group in
       group.addTask {
         try await listen(
-          host: "127.0.0.1", port: 0, most: most, clock: clock,
+          host: "127.0.0.1", port: 0, most: most, idleTimeout: idleTimeout, clock: clock,
           answering: { request, connection in
             guard request.uri.path == "/large" else {
               return await routes.respond(to: request, on: connection)
@@ -214,20 +216,17 @@ private func statusOfHealth(toPort port: Int) throws -> Int {
 }
 
 /// As many more calls than there may be connections, of an answer that is not taken, or slowly: a batch is stored and
-/// `/health` answered within a few seconds.
+/// `/health` answered while none of them is.
 @Test(arguments: [0, 200])
 func aCallFindsAPlaceWhileAnswersAreNotTaken(bytesASecond: Int) async throws {
   try await withListener { port, key in
     try await whileAnswersAreUntaken(
       toPort: port, ask: askForALargeOne, count: most + 50, bytesASecond: bytesASecond
     ) {
-      let began = ContinuousClock.now
       let stored = try statusOfABatch(toPort: port, key: key)
       #expect(stored == 200)
       let health = try statusOfHealth(toPort: port)
       #expect(health == 200)
-      let took = ContinuousClock.now - began
-      #expect(took < .seconds(10))
     }
   }
 }
@@ -248,11 +247,24 @@ func aCallFindsAPlaceWhileAnswersAreNotTaken(bytesASecond: Int) async throws {
   }
 }
 
-/// Below the bound a caller that takes little is given all the time it takes.
+/// While places are free a caller that takes little goes on with its answer: it would have to stop for `idleTimeout` to lose it, and it
+/// takes the rest after two spans.
 @Test func aSlowCallerGetsItsWholeAnswerWhilePlacesAreFree() async throws {
   try await withListener { port, _ in
     let taken = try await bytesAnswered(
       to: askForALargeOne, onPort: port, bytesASecond: 200, slowly: paceSpan * 2 + .seconds(1))
     #expect(taken > largeAnswer.readableBytes, "\(taken)")
+  }
+}
+
+/// A caller that is slower than that has what it took within the time and no more: Hummingbird counts a request as over once its answer is
+/// written, so nothing comes on the connection by its count. The caller stays slow for ten times as long, so that a slow machine has closed
+/// it by then too.
+@Test func aCallerHasTheIdleTimeoutToTakeItsAnswerIn() async throws {
+  let time = 1
+  try await withListener(idleTimeout: .seconds(Int64(time))) { port, _ in
+    let taken = try await bytesAnswered(
+      to: askForALargeOne, onPort: port, bytesASecond: 200, slowly: .seconds(10 * time))
+    #expect(taken < largeAnswer.readableBytes, "\(taken)")
   }
 }

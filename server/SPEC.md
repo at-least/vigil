@@ -1424,15 +1424,17 @@ none).
   - First is one that is silent for `stillFor`, no request on it, or each answered and every byte of the answers taken by the system, the longest
     silent first; then one of whose answer the system took nothing for as long; then the slowest of the answers that have gone on for
     a `paceSpan`, by the pace that a body gives way by; and last one that was answered and is silent for less than `stillFor`, the
-    longest silent first. One whose request is being read or answered gives way to none: a body has its own rule, and a call may be at
-    a write. So a call finds a place within a few seconds, `/health`'s too, whatever the others do with their answers and however
+    longest silent first. One whose request is being read or answered gives way to none, as a body has its own rule and a call may be at
+    a write; but where its caller sent that request before it had taken the answer before, what it takes of that one counts. So a call finds a place within a few seconds, `/health`'s too, whatever the others do with their answers and however
     often they ask.
   - They are looked over every `roundEvery` at the most, whose comment says what a round costs and how many callers have a place in a
     second by it: whoever opens connection after connection has the others wait behind theirs in the system's queue, and has not the
     server at that alone. A caller that the queue has no place for (Hummingbird's `backlog`) is heard as its system tries again, after
     1 second, 3 and 7.
-  - While places are free none gives way: a caller that takes its answer slowly is given the whole, and one with no request on it, or with a head
-    that does not end, is closed after `idleTimeout`, longer than Caddy keeps one open to vigil between two requests. Where places
+  - While places are free none gives way, and a connection is closed once nothing came on it for `idleTimeout`, longer than Caddy
+    keeps one open to vigil between two requests: one with no request on it, with a head that does not end, or whose answer is made. A
+    request is over for Hummingbird once its answer is written, though the system has yet to take it: so a caller that takes its answer
+    slowly is given what it takes within that time. Where places
     are wanted, a silent one that Caddy keeps may be closed as Caddy sends on it, which answers that call 502, and an SDK sends its batch again.
   - What the system took of an answer is what counts, as vigil sees no further: the sockets' buffers and the proxy's hold an answer of
     a few hundred KB before its caller took any of it, and its connection is then a silent one.
@@ -1624,7 +1626,10 @@ installs.
   set that would leave a service more than either, whole, with the numbers of both, and `--no-budget` takes the budget of
   an operation away, before the same command sets any. A service that a database holds with more is read as it is, and its
   next set has to bring it within both. What a server's answer has beside them, the rates of each service of its project,
-  grows with those services alone, which the admin names.
+  grows with those services alone. A service is made by the first batch, settings call or registration that names it, so by whoever
+  holds a server's key of the project or a token of CI's, and nothing bounds how many. Each takes its name and some 30 bytes: the
+  8 KiB that the budgets leave hold some 90 whose names are as long as a name may be (`maxNameLength`), and more of shorter ones. Past
+  that an answer may hold a connection whose caller does not read it, until it gives way to another (6.1).
 - **A judgement reads estimates and is tested on what was sampled.** Each rule names the population of its count and of
   its exposure. A group's events are problems, sent by every install and trace, so its count is whole and its exposure
   the estimated sessions or roots (`error_rate`, a logged error's fix): sampling adds the noise of an estimate to the
@@ -2694,7 +2699,8 @@ What the server or an SDK needs is taken in this order:
    `wholeBodiesThatWaitForTheWriterGiveWayToNone`,
    `slowBodiesOfTheGreatestDeclaredLengthLeaveABatchItsRoom`, `bodiesOfTheOldFormatInAnyNumberLeaveTheOthersTheirRoom`,
    `aBodyThatIsCutOffIsANoticeAndNoFailure`, `aStopEndsThoughBodiesStall`, `aCallFindsAPlaceWhileSilentConnectionsHoldThemAll`,
-   `aCallFindsAPlaceWhileAnswersAreNotTaken`, `aCallFindsAPlaceWhileConnectionsAskOften`, `aSlowCallerGetsItsWholeAnswerWhilePlacesAreFree`,
+   `aCallFindsAPlaceWhileAnswersAreNotTaken`, `aCallFindsAPlaceWhileConnectionsAskOften`, `aSlowCallerGetsItsWholeAnswerWhilePlacesAreFree`, `aCallerHasTheIdleTimeoutToTakeItsAnswerIn`,
+   `theConnectionsAreLookedOverNoOftenerThanEveryRound`,
    `theMemoryOfAFloodOfBatchesIsItsShares`, `theWriterIsAskedOnceForAllTheCallsOfASecond`,
    `healthAnswers429WhileAsManyCallsAsMayWaitForTheWriter`,
    `strangersRefusalsAreALineASecond`, `cliMistakesAreAnsweredInTheirWords`, `aToolsCallThatIsRedirectedIsFollowedNowhere`,

@@ -6,7 +6,9 @@ import Journal
 import NIOCore
 import NIOHTTPTypes
 
-/// How long a connection stays open with no request on it, or with a head that does not end, while places are free: past the 2 minutes for which
+/// How long a connection stays open while nothing comes on it and places are free: with no request on it, with a head that does not end,
+/// or with an answer that is made, as Hummingbird counts a request as over once its answer is written into the channel. So this is also
+/// the time that a caller has to take its answer in. It is past the 2 minutes for which
 /// Caddy, by its default (`keepalive` of its `reverse_proxy`), keeps a connection to vigil open to send another request on.
 /// Were vigil's the shorter, Caddy would at times send a request on a connection that vigil is closing, and would answer a
 /// POST with a 502, as it repeats none. A proxy that keeps one longer is given a shorter `keepalive`. Where fewer than
@@ -247,8 +249,8 @@ final class BodyTime: ChannelDuplexHandler, RemovableChannelHandler {
   }
 }
 
-/// How `serve` sets up each connection.
-func channelConfiguration() -> HTTP1Channel.Configuration {
+/// How `listen` sets up each connection.
+func channelConfiguration(idleTimeout: TimeAmount) -> HTTP1Channel.Configuration {
   // the handlers are made anew for each connection: the argument is a closure
   HTTP1Channel.Configuration(
     additionalChannelHandlers: [BodyTime(), AnswerWatch()], idleTimeout: idleTimeout)

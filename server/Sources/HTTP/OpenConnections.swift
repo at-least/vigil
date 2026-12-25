@@ -25,7 +25,8 @@ let lookAgain: TimeAmount = .seconds(1)
 /// half: measured on a desktop of 24 processors, the code optimized, by callers that each ask for an unknown path every second.
 let roundEvery: Duration = .milliseconds(20)
 
-/// What an open connection does, but for one whose request is being read or being answered, which gives way to none.
+/// What an open connection does, but for one whose request is being read or being answered, which gives way to none. One whose
+/// caller sent that request before the system had taken the answer before is `answering`, by what is taken of that one.
 enum ConnectionState: Equatable {
   /// Every request on it was answered, or none came, and the system took all of the answers.
   case silent(since: ContinuousClock.Instant)
@@ -69,7 +70,7 @@ struct AnswersUnderWay {
   }
 
   /// The connection as it is at `time`, with `left` of its answers for the system to take. Nil of one that may not give way, as a
-  /// request on it is being read or answered.
+  /// request on it is being read or answered and nothing is left of an answer before.
   mutating func seen(as number: Int, left: Int, at time: ContinuousClock.Instant)
     -> SeenConnection?
   {

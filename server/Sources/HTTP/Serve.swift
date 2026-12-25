@@ -20,7 +20,7 @@ public func serve(
     service: service, version: version, reportsStored: reportsStored, clock: clock)
   do {
     try await listen(
-      host: host, port: port, most: maxConnections, clock: clock,
+      host: host, port: port, most: maxConnections, idleTimeout: idleTimeout, clock: clock,
       answering: { request, connection in await api.respond(to: request, on: connection) },
       listening: { channel in
         journal(Listening(host: host, port: channel.localAddress?.port, version: version))
@@ -44,9 +44,10 @@ public func serve(
 }
 
 /// Listens on `host`:`port` until SIGTERM or SIGINT, or until its task is cancelled, and answers each request by `answering`: at
-/// most `most` connections are open. `listening` is called with the listening socket.
+/// most `most` connections are open, and one on which nothing comes for `idleTimeout` is closed. `listening` is called with the listening socket.
 func listen(
-  host: String, port: Int, most: Int, clock: @escaping @Sendable () -> Timestamp,
+  host: String, port: Int, most: Int, idleTimeout: TimeAmount,
+  clock: @escaping @Sendable () -> Timestamp,
   answering: @escaping @Sendable (Request, CallersConnection) async -> Response,
   listening: @escaping @Sendable (any Channel) async -> Void
 ) async throws {
@@ -57,7 +58,8 @@ func listen(
     },
     server: HTTPServerBuilder { responder in
       WatchedHTTP1(
-        http: HTTP1Channel(responder: responder, configuration: channelConfiguration()),
+        http: HTTP1Channel(
+          responder: responder, configuration: channelConfiguration(idleTimeout: idleTimeout)),
         connections: connections)
     },
     configuration: ApplicationConfiguration(

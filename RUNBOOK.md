@@ -753,7 +753,9 @@ in the next line of that kind, however much later that comes, and by none where 
   nothing to fix on the box.
 - `serve: connection gave way` (`was`, `connections`): fewer than `placesKept` (server/Sources/HTTP/OpenConnections.swift) of the places
   for connections were free, and one was closed for the next caller. `was` is `silent` for one with no request on it, whose answers the
-  system had taken, and `answering` for one whose caller took nothing of its answer, or took it the slowest. An SDK or a
+  system had taken, and `answering` for one of whose answer the system took nothing for `stillFor`, or the least: a caller
+  that takes little is seen to take some only once a good part of the socket's buffer is free, so one that takes it steadily may be the
+  former. An SDK or a
   caller that wanted its answer asks again. At most one line a second, `connections` how many gave way since the line before, `was` the newest's.
   Many of these for long mean that somebody opens many connections: `ss`, as in `serve: connections full`, names who.
 - `body: cut off` (`path`, `bytes`, `calls`): a caller went away before its body's end, or went on with what is no
