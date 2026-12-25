@@ -592,6 +592,9 @@ internal sealed interface Started {
 internal class StartSlot {
     @Volatile private var started: Started? = null
 
+    /** Set as a start begins, so that of two at once one is refused and neither waits. */
+    private val claimed = AtomicBoolean(false)
+
     private val dropSaid = AtomicBoolean(false)
 
     val installId: String
@@ -600,11 +603,11 @@ internal class StartSlot {
     /**
      * Keeps what [make] begins, run only where nothing began: a second start throws before it opens
      * the queue, on which a second recorder would seal the first's lines and count a second
-     * session.
+     * session. One that threw began nothing, and start may be called again.
      */
     fun begin(make: () -> Started) {
-        check(started == null) { "Vigil.start was called twice" }
-        started = make()
+        check(claimed.compareAndSet(false, true)) { "Vigil.start was called twice" }
+        started = runCatching(make).onFailure { claimed.set(false) }.getOrThrow()
     }
 
     /** The recorder, or null after saying once on System.err that [what] was dropped. */

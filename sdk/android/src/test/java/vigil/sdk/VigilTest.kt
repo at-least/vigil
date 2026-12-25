@@ -247,6 +247,32 @@ class VigilTest {
         assertEquals("the first's id", slot.installId)
     }
 
+    /**
+     * Two threads that start together open one queue: the second is refused while the first is not
+     * done. A start that threw may be called again, as by an app that names its version late.
+     */
+    @Test
+    fun aStartWithinAnothersIsTheSecond() {
+        val slot = StartSlot()
+        var opened = false
+        slot.begin {
+            assertThrows(IllegalStateException::class.java) {
+                slot.begin {
+                    opened = true
+                    Started.OtherProcess("com.shop:remote", "the second's id")
+                }
+            }
+            Started.OtherProcess("com.shop:remote", "the first's id")
+        }
+        assertFalse("it opened the queue", opened)
+        assertEquals("the first's id", slot.installId)
+
+        val again = StartSlot()
+        assertThrows(IOException::class.java) { again.begin { throw IOException("no version") } }
+        again.begin { Started.OtherProcess("com.shop:remote", "its id") }
+        assertEquals("its id", again.installId)
+    }
+
     /** An app does not fail over its logging: a call before start is dropped, and said once. */
     @Test
     fun aCallBeforeStartIsDroppedAndSaidOnce() {
