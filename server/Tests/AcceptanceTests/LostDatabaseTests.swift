@@ -757,13 +757,22 @@ func aStartWhoseFileGoesWhileItOpensItIsFollowedByNone(_ then: DuringTheOpen) as
     #expect(isHeld)
     async let start = onThreadsOfItsOwn {
       try outcome(
-        [checkout.appending(path: "server/.build/debug/vigil").path, "serve"], in: folder,
+        [
+          "/bin/sh", "-c", #""$0" serve; status=$?; : > ended; exit $status"#,
+          checkout.appending(path: "server/.build/debug/vigil").path,
+        ], in: folder,
         environment: ["DATABASE_PATH": database, "LISTEN_ADDR": "127.0.0.1:0"])
     }
     // whatever fails here, both end
     defer { try? Data().write(to: done) }
-    let isOpen = try await becomesTrue { try programsThatHaveOpen(database).contains("vigil") }
-    #expect(isOpen)
+    // it waits some 10 s for the lock, and one that ended before it was seen is never seen
+    let ended = folder.appending(path: "ended").path
+    var isOpen = false
+    _ = try await becomesTrue {
+      isOpen = hasOpen(database, "vigil")
+      return isOpen || FileManager.default.fileExists(atPath: ended)
+    }
+    try #require(isOpen, "vigil ended before it was seen to have \(database) open")
     switch then {
     case .itIsReplaced: try run("mv vigil.db away.db; cp away.db vigil.db", in: folder)
     case .itIsMoved: try run("mv vigil.db away.db", in: folder)
@@ -787,11 +796,18 @@ func aStartWhoseFileGoesWhileItOpensItIsFollowedByNone(_ then: DuringTheOpen) as
   }
 }
 
-/// The names of the processes of this account that have the file at `path` open.
-private func programsThatHaveOpen(_ path: String) throws -> [String] {
-  try command([
-    "bash", "-c",
-    #"for fd in /proc/[0-9]*/fd/*; do [[ $(readlink "$fd") != "$0" ]] || cat "${fd%/fd/*}/comm"; done 2> /dev/null || true"#,
-    path,
-  ]).split(separator: "\n").map(String.init)
+/// Whether a process of this account whose program is named `program` has the file at `path` open. It looks at the files of these
+/// alone: those of every process take longer than what is waited for may last, while a whole suite runs beside this.
+private func hasOpen(_ path: String, _ program: String) -> Bool {
+  let files = FileManager.default
+  // a process, or a file of one, may be gone as it is looked at
+  return ((try? files.contentsOfDirectory(atPath: "/proc")) ?? []).contains { process in
+    guard let name = try? String(contentsOfFile: "/proc/\(process)/comm", encoding: .utf8),
+      name == program + "\n"
+    else { return false }
+    let descriptors = (try? files.contentsOfDirectory(atPath: "/proc/\(process)/fd")) ?? []
+    return descriptors.contains {
+      (try? files.destinationOfSymbolicLink(atPath: "/proc/\(process)/fd/\($0)")) == path
+    }
+  }
 }
