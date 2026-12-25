@@ -50,18 +50,25 @@ private func numbers(_ count: Int, of seen: [SeenConnection]) -> [Int] {
   #expect(numbers(9, of: all).isEmpty)
 }
 
+/// What the connection of `answers` does at `time`, nil where it may not give way.
+private func state(_ answers: AnswersUnderWay, left: Int, at time: ContinuousClock.Instant)
+  -> ConnectionState?
+{
+  var answers = answers
+  return answers.seen(as: 1, left: left, at: time)?.state
+}
+
 @Test func aConnectionWhoseRequestIsReadOrAnsweredIsNotOfThoseThatMayGiveWay() {
   var answers = AnswersUnderWay(openedAt: start)
-  #expect(answers.state == .silent(since: start))
+  #expect(state(answers, left: 0, at: start) == .silent(since: start))
   answers.requestCame()
-  #expect(answers.state == nil)
+  #expect(state(answers, left: 0, at: start) == nil)
   let began = start + .seconds(1)
   answers.answerBegan(at: began)
   // taken at once
-  answers.look(left: 0, at: began)
-  #expect(answers.state == .silent(since: began))
+  #expect(state(answers, left: 0, at: began) == .silent(since: began))
   answers.requestCame()
-  #expect(answers.state == nil)
+  #expect(state(answers, left: 0, at: began) == nil)
 }
 
 @Test func whatIsTakenOfAnAnswerIsItsPace() {
@@ -70,14 +77,47 @@ private func numbers(_ count: Int, of seen: [SeenConnection]) -> [Int] {
   let began = start + .seconds(60)
   answers.answerBegan(at: began)
   answers.look(left: 1_000, at: began)
-  answers.look(left: 1_000, at: began + .seconds(1))
-  #expect(answers.state == .answering(takenAt: began, pace: Pace(began: began)))
-  answers.look(left: 300, at: began + .seconds(2))
+  #expect(
+    state(answers, left: 1_000, at: began + .seconds(1))
+      == .answering(takenAt: began, pace: Pace(began: began)))
   var pace = Pace(began: began)
   pace.count(700, at: began + .seconds(2))
-  #expect(answers.state == .answering(takenAt: began + .seconds(2), pace: pace))
-  answers.look(left: 0, at: began + .seconds(3))
-  #expect(answers.state == .silent(since: began + .seconds(3)))
+  answers.look(left: 300, at: began + .seconds(2))
+  #expect(
+    state(answers, left: 300, at: began + .seconds(2))
+      == .answering(takenAt: began + .seconds(2), pace: pace))
+  #expect(
+    state(answers, left: 0, at: began + .seconds(3)) == .silent(since: began + .seconds(3)))
+}
+
+/// What was left of an answer when it was last looked at says nothing of now: once its caller took the rest, a request that came
+/// since is being read, and the connection is not of those that may give way.
+@Test func aConnectionIsSeenByWhatIsLeftOfItsAnswerAtThatMoment() {
+  var answers = AnswersUnderWay(openedAt: start)
+  answers.requestCame()
+  answers.answerBegan(at: start)
+  for second in 0...2 { answers.look(left: 1_000, at: start + .seconds(second)) }
+  // the rest is taken at 2.1 s, and nothing tells of it
+  answers.requestCame()
+  #expect(state(answers, left: 0, at: start + .seconds(2.5)) == nil)
+}
+
+/// Between the look and the close too: neither is one closed whose next request is being read, nor one that is silent for a moment.
+@Test(arguments: [false, true])
+func aConnectionIsClosedOnlyWhereItDoesStillWhatWasSeen(hasAnotherRequest: Bool) throws {
+  var answers = AnswersUnderWay(openedAt: start)
+  answers.requestCame()
+  answers.answerBegan(at: start)
+  answers.look(left: 1_000, at: start)
+  // one that is sent before the answer before is taken
+  if hasAnotherRequest { answers.requestCame() }
+  let found = answers.seen(as: 1, left: 1_000, at: start + .seconds(2.05))
+  let seen = try #require(found)
+  #expect(giveWay(1, of: [seen], at: start + .seconds(2.05)).count == 1)
+  let isTheSame = answers.doesStill(seen, left: 1_000, at: start + .seconds(2.06))
+  #expect(isTheSame)
+  let isTheSameOnceTaken = answers.doesStill(seen, left: 0, at: start + .seconds(2.1))
+  #expect(!isTheSameOnceTaken)
 }
 
 /// More than the buffers of a connection hold, on this machine and on the mini.

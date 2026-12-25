@@ -30,10 +30,10 @@ enum ConnectionState: Equatable {
 /// The requests and answers of one connection, as its event loop sees them go by.
 struct AnswersUnderWay {
   /// The heads of the requests that came, and of the answers that were written.
-  private(set) var requests = 0
+  private var requests = 0
   private var answers = 0
   /// The bytes of the answers that the system had not taken when they were last looked at.
-  private(set) var left = 0
+  private var left = 0
   private var movedAt: ContinuousClock.Instant
   private var pace: Pace
 
@@ -62,22 +62,40 @@ struct AnswersUnderWay {
     left = now
   }
 
-  /// Nil of one whose request is being read or answered.
-  var state: ConnectionState? {
+  /// The connection as it is at `time`, with `left` of its answers for the system to take. Nil of one that may not give way, as a
+  /// request on it is being read or answered.
+  mutating func seen(as number: Int, left: Int, at time: ContinuousClock.Instant)
+    -> SeenConnection?
+  {
+    look(left: left, at: time)
+    return state.map { SeenConnection(number: number, requests: requests, state: $0) }
+  }
+
+  /// Whether the connection does at `time` what it did as it was `seen`.
+  mutating func doesStill(_ seen: SeenConnection, left: Int, at time: ContinuousClock.Instant)
+    -> Bool
+  {
+    look(left: left, at: time)
+    return requests == seen.requests && state == seen.state
+  }
+
+  /// As of the last look: whoever asks for it looks first (`seen`, `doesStill`).
+  private var state: ConnectionState? {
     if left > 0 { return .answering(takenAt: movedAt, pace: pace) }
     return answers >= requests ? .silent(since: movedAt) : nil
   }
 }
 
 /// Sees the requests and answers of its connection go by, on the connection's event loop, and what the system took of a large
-/// answer meanwhile: that one is written whole, and what is left of it is looked at each `lookAgain`.
+/// answer meanwhile: that one is written whole, and what is left of it is looked at each `lookAgain`, for its pace, and whenever
+/// the connection is asked what it does.
 final class AnswerWatch: ChannelDuplexHandler, RemovableChannelHandler {
   typealias InboundIn = HTTPRequestPart
   typealias InboundOut = HTTPRequestPart
   typealias OutboundIn = HTTPResponsePart
   typealias OutboundOut = HTTPResponsePart
 
-  private(set) var answers = AnswersUnderWay(openedAt: .now)
+  private var answers = AnswersUnderWay(openedAt: .now)
   private var nextLook: Scheduled<Void>?
 
   func channelRead(context: ChannelHandlerContext, data: NIOAny) {
@@ -102,11 +120,35 @@ final class AnswerWatch: ChannelDuplexHandler, RemovableChannelHandler {
     nextLook?.cancel()
   }
 
+  /// `AnswersUnderWay.seen`, at this moment.
+  static func seen(_ channel: any Channel, as number: Int) -> SeenConnection? {
+    guard let (watch, left) = now(channel) else { return nil }
+    return watch.answers.seen(as: number, left: left, at: .now)
+  }
+
+  /// Closes the channel where it does still what was `seen`, and answers whether it did.
+  static func close(_ channel: any Channel, asItWas seen: SeenConnection) -> Bool {
+    guard let (watch, left) = now(channel), watch.answers.doesStill(seen, left: left, at: .now)
+    else { return false }
+    channel.close(promise: nil)
+    return true
+  }
+
+  /// The channel's own handler, and what is left of its answers; nil of a channel that is closed.
+  private static func now(_ channel: any Channel) -> (AnswerWatch, left: Int)? {
+    guard let watch = try? channel.pipeline.syncOperations.handler(type: AnswerWatch.self),
+      let left = bytesLeft(channel)
+    else { return nil }
+    return (watch, left)
+  }
+
+  /// Nil of a channel that is closed.
+  private static func bytesLeft(_ channel: any Channel) -> Int? {
+    try? channel.syncOptions?.getOption(.bufferedWritableBytes)
+  }
+
   private func look(_ context: ChannelHandlerContext) {
-    // a channel that is closed has none, and one of no socket no such option
-    guard let left = try? context.channel.syncOptions?.getOption(.bufferedWritableBytes) else {
-      return
-    }
+    guard let left = Self.bytesLeft(context.channel) else { return }
     answers.look(left: left, at: .now)
     guard left > 0, nextLook == nil else { return }
     nextLook = context.eventLoop.assumeIsolated().scheduleTask(in: lookAgain) {
@@ -219,13 +261,7 @@ actor OpenConnections {
   private func seen() async -> [SeenConnection] {
     // all are asked, then each answer is waited for
     let asked = channels.map { number, channel in
-      channel.eventLoop.submit { () -> SeenConnection? in
-        // a channel that is closed has no handlers
-        guard let watch = try? channel.pipeline.syncOperations.handler(type: AnswerWatch.self),
-          let state = watch.answers.state
-        else { return nil }
-        return SeenConnection(number: number, requests: watch.answers.requests, state: state)
-      }
+      channel.eventLoop.submit { AnswerWatch.seen(channel, as: number) }
     }
     var seen: [SeenConnection] = []
     for answer in asked {
@@ -237,13 +273,7 @@ actor OpenConnections {
   /// Closes a connection that does still what was seen, and answers whether it did: a request that came since is answered.
   private func close(_ seen: SeenConnection) async -> Bool {
     guard let channel = channels[seen.number] else { return false }
-    let isClosed = channel.eventLoop.submit {
-      guard let watch = try? channel.pipeline.syncOperations.handler(type: AnswerWatch.self),
-        watch.answers.requests == seen.requests, watch.answers.state == seen.state
-      else { return false }
-      channel.close(promise: nil)
-      return true
-    }
+    let isClosed = channel.eventLoop.submit { AnswerWatch.close(channel, asItWas: seen) }
     guard (try? await isClosed.get()) == true else { return false }
     channels[seen.number] = nil
     return true
