@@ -13,6 +13,7 @@ private let settingsFile = """
 private let unit = """
   [Service]
   WatchdogSec=180
+  RestartSec=2s
   User=vigil
   EnvironmentFile=/etc/vigil/vigil.env
   StateDirectory=vigil
@@ -61,7 +62,7 @@ private let catalog = """
   DATABASE_PATH and `LISTEN_ADDR` (default 127.0.0.1:9003) are set there, and QUERY_TIMEOUT is a code.
   {"level":"info","looked_at_ms":1,"msg":"verify: pass","time":"2026-12-11T10:18:29.172Z"}
   ## Diagnosis: the journal
-  Watchdog timeout comes after 180 s without a tick.
+  Watchdog timeout comes after 180 s without a tick, and systemd starts it again after 2 s.
   **notice**: refused.
   - `ingest: refused` (`limit`): past the rate.
   - `ingest: refused` (`status`, `token`?): a batch
@@ -199,7 +200,8 @@ private func changed(_ text: String, _ old: String, _ new: String) -> String {
 
 @Test func aUnitValueTheRunbookShowsOtherwiseIsRefused() {
   for (old, new) in [
-    ("WatchdogSec=180", "WatchdogSec=90"), ("User=vigil", "User=other"),
+    ("WatchdogSec=180", "WatchdogSec=90"), ("RestartSec=2s", "RestartSec=5s"),
+    ("RestartSec=2s", "RestartSec=2min"), ("User=vigil", "User=other"),
     ("vigil.env", "other.env"), ("bin/vigil", "bin/other"),
     ("StateDirectory=vigil", "StateDirectory=other"), ("0750", "0700"),
   ] {
@@ -212,6 +214,7 @@ private func changed(_ text: String, _ old: String, _ new: String) -> String {
     ("SQLite /var/lib/vigil/", "SQLite /var/lib/other/", 1),
     ("runuser -u vigil", "runuser -u root", 2), ("sudo -u vigil", "sudo -u root", 2),
     ("bin/vigil version", "bin/other version", 2), ("(0750)", "(0700)", 2),
+    ("starts it again after 2 s", "starts it again after 5 s", 7),
     ("useradd --system vigil", "useradd --system other", 19),
   ] {
     #expect(
