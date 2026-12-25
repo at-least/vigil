@@ -58,6 +58,14 @@ public object Vigil {
      * drops its lines for the launch, and [installId] lasts for the launch. A second [start]
      * throws, as [installId] before [start] does.
      *
+     * It works on the disk before it returns, on the caller's thread: it reads the install's id and
+     * the settings vigil answered last, and at the first launch writes the id, as [log] has to know
+     * from its first line which install this is and whether it is in the sample. Another process of
+     * the app that writes the id meanwhile is waited for a moment and no longer: past it the launch
+     * is as one on a disk that cannot be written. An app whose StrictMode refuses disk work on the
+     * main thread permits it for this call. The rest, the queue's files among it, is done on a
+     * thread of the SDK's own.
+     *
      * Only the app's main process records, the one its manifest's `<application>` names. In another
      * (a `:remote` service, WorkManager's or LeakCanary's process, whose `Application.onCreate`
      * runs this too) [start] plants the release and keeps an uncaught exception's stack for
@@ -460,16 +468,26 @@ public object Vigil {
     /**
      * Runs [body] holding `install_id.lock`: the main process and another of the app's start
      * together, and two that each wrote an id would race on `install_id.tmp`, or keep two ids.
+     * [start] waits here on the app's thread, so past [INSTALL_ID_LOCK_MS] it throws, as a disk
+     * that cannot be written does. The system has no wait for a file's lock that ends.
      */
     private fun <T> holdingInstallIdLock(dir: File, body: () -> T): T {
         makeFolder(dir)
         RandomAccessFile(File(dir, "install_id.lock"), "rw").use { file ->
-            val lock = file.channel.lock()
-            try {
-                return body()
-            } finally {
-                lock.release()
+            val deadline = System.nanoTime() + INSTALL_ID_LOCK_MS * 1_000_000
+            var lock = file.channel.tryLock()
+            while (lock == null) {
+                if (System.nanoTime() >= deadline) {
+                    throw IOException(
+                        "another process of the app held $dir/install_id.lock for " +
+                            "$INSTALL_ID_LOCK_MS ms",
+                    )
+                }
+                Thread.sleep(INSTALL_ID_LOCK_POLL_MS)
+                lock = file.channel.tryLock()
             }
+            // closing the file gives the lock back
+            return body()
         }
     }
 
@@ -494,6 +512,11 @@ public object Vigil {
     @Suppress("DEPRECATION")
     private fun versionCode(pkg: PackageInfo): Long =
         if (Build.VERSION.SDK_INT >= 28) pkg.longVersionCode else pkg.versionCode.toLong()
+
+    /** How long [start] waits for another process that writes the install's id: a guess. */
+    private const val INSTALL_ID_LOCK_MS = 500L
+
+    private const val INSTALL_ID_LOCK_POLL_MS = 10L
 
     /** The most bytes of a release's version that vigil takes. */
     internal const val MAX_RELEASE_TEXT_BYTES = 1_024

@@ -82,6 +82,12 @@ public enum Vigil: Sendable {
 
   /// Starts recording this launch: url is the vigil server
   /// (`https://vigil.example.com`), key the project's ingest key.
+  ///
+  /// It works on the disk before it returns, on the caller's thread: it reads the names of the app's embedded
+  /// frameworks, the install's id and the settings vigil answered last, and at the first launch writes the id, as `log`
+  /// has to know from its first line which install this is and whether it is in the sample. A `log`, an `operation` or an
+  /// `installID` on another thread meanwhile waits for it. The rest, the queue's files among it, is done on a queue of
+  /// the SDK's own.
   public static func start(url: URL, key: String) {
     guard records(bundle: Bundle.main.bundleURL) else {
       begin(in: state) { .appExtension(installID: UUID().uuidString.lowercased()) }

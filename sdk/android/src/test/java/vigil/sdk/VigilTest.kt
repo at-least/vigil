@@ -4,6 +4,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.PrintStream
+import java.io.RandomAccessFile
 import java.util.UUID
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -61,7 +62,7 @@ class VigilTest {
         // an id is written holding the lock, which another process waits on: held here, the write
         // meets it (in one JVM, as an overlap)
         val locked = File(dir, "locked").apply { mkdirs() }
-        java.io.RandomAccessFile(File(locked, "install_id.lock"), "rw").use { file ->
+        RandomAccessFile(File(locked, "install_id.lock"), "rw").use { file ->
             file.channel.lock().use {
                 assertThrows(java.nio.channels.OverlappingFileLockException::class.java) {
                     Vigil.storedInstallId(locked)
@@ -150,6 +151,40 @@ class VigilTest {
         file.setReadable(true)
         assertEquals(kept, file.readText())
         assertEquals(Vigil.StoredInstallId(kept, replaced = false), Vigil.storedInstallId(dir))
+    }
+
+    /**
+     * A start waits a moment for another process of the app that holds the install's lock, and no
+     * longer, as it waits on the app's main thread: past it the launch has an id of its own.
+     */
+    @Test(timeout = 10_000)
+    fun aStartWaitsNoLongerThanAMomentForAnotherProcess() {
+        val classPath =
+            listOf(InstallIdLockHolder::class.java, Unit::class.java).joinToString(":") {
+                checkNotNull(it.protectionDomain).codeSource.location.path
+            }
+        val holder =
+            ProcessBuilder(
+                    File("/proc/self/exe").canonicalPath,
+                    "-cp",
+                    classPath,
+                    InstallIdLockHolder::class.java.name,
+                    File(dir, "install_id.lock").path,
+                )
+                .start()
+        try {
+            assertEquals("held", holder.errorStream.bufferedReader().readLine())
+            val e = assertThrows(IOException::class.java) { Vigil.storedInstallId(dir) }
+            assertEquals(
+                "another process of the app held $dir/install_id.lock for 500 ms",
+                e.message,
+            )
+            assertFalse("it wrote an id without the lock", File(dir, "install_id").exists())
+        } finally {
+            holder.outputStream.close()
+            holder.waitFor()
+        }
+        assertEquals(false, Vigil.storedInstallId(dir).replaced)
     }
 
     /** An app may name its main process, `<application android:process>`: that one records. */
@@ -251,5 +286,22 @@ class VigilTest {
             listOf("info", "warn", "error", "fatal"),
             Vigil.Severity.entries.map { it.wire.rawValue },
         )
+    }
+}
+
+/**
+ * Another process that holds the lock of the file its argument names until its input ends: a lock
+ * of the test's own process is another thing to the system.
+ */
+internal object InstallIdLockHolder {
+    @JvmStatic
+    fun main(args: Array<String>) {
+        RandomAccessFile(args[0], "rw").use { file ->
+            file.channel.lock()
+            System.err.println("held")
+            while (System.`in`.read() >= 0) {
+                // nothing is sent: the end is all it waits for
+            }
+        }
     }
 }
