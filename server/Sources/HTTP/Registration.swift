@@ -1,11 +1,9 @@
 import Domain
-import Foundation
 import Hummingbird
 import Ingest
 import Journal
 import MarkRuns
 import Service
-import Tools
 
 /// A registration's body: one SHA a line, as `git log --format=%H` prints a release's commits.
 let registrationLimitBytes = 4 << 20

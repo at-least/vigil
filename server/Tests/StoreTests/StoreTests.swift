@@ -557,11 +557,11 @@ let launch = ReportLaunch(
       try tx.countToolCall(tool: "logs", token: token, day: 9, bytes: 1)
       try tx.countToolCall(tool: "logs", token: token, day: 10, bytes: 20)
       try tx.countToolCall(tool: "logs", token: token, day: 10, bytes: 300)
-      try tx.countToolCall(tool: "projects", token: token, day: 10, bytes: 4_000)
+      try tx.countToolCall(tool: "status", token: token, day: 10, bytes: 4_000)
       try tx.countToolCall(tool: "logs", token: other, day: 10, bytes: 50_000)
     }
     let counts = try await store.read { tx in try tx.toolCalls(fromDay: 10) }
-    #expect(counts.map(\.tool) == ["logs", "logs", "projects"])
+    #expect(counts.map(\.tool) == ["logs", "logs", "status"])
     #expect(counts.map(\.token) == [token, other, token].map(\.rawValue))
     #expect(counts.map(\.calls) == [2, 1, 1])
     #expect(counts.map(\.bytes) == [320, 50_000, 4_000])
