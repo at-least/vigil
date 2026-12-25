@@ -272,12 +272,41 @@ private func changed(_ text: String, _ old: String, _ new: String) -> String {
     (binary, "chown root:root new", ["`chown root:root new` writes new, and whose"]),
     (binary, "chown root:root /srv/new", ["writes /srv/new, and whose"]),
     (folders, "install --owner=vigil x /opt/x; " + folders, ["the option --owner=vigil"]),
+    (binary, "chown -R vigil:vigil /opt/vigil", ["write `chown root:root`"]),
+    // a command whose words are not read
+    (
+      binary, "ssh -p 22 root@vigil.example.com chown vigil:vigil /opt/vigil/bin/vigil",
+      ["the option -p after ssh"]
+    ),
+    (
+      binary, "ssh root@vigil.example.com -p 22 chown vigil:vigil /opt/vigil/bin/vigil",
+      ["the option -p after ssh"]
+    ),
+    (
+      binary, "sudo -n chown vigil:vigil /opt/vigil/bin/vigil",
+      ["`sudo -n chown vigil:vigil /opt/vigil/bin/vigil` has the option -n after sudo"]
+    ),
+    (
+      binary, "ssh root@vigil.example.com sudo -n install -o vigil -g vigil x /opt/vigil/bin/vigil",
+      ["the option -n after sudo"]
+    ),
+    (
+      binary, "chown --reference=/var/lib/vigil /opt/vigil/bin/vigil",
+      ["the option --reference=/var/lib/vigil"]
+    ),
+    (binary, "chown --from=root vigil:vigil /opt/vigil/bin/vigil", ["the option --from=root"]),
+    (binary, "chown vigil:vigil", ["names vigil:vigil alone"]),
   ] {
     let findings = runbook(files(runbook: changed(catalog, old, new)))
     #expect(findings.map(\.place) == said.map { _ in "RUNBOOK.md:2" }, "\(new): \(findings)")
     for (finding, words) in zip(findings, said) {
       #expect(finding.message.contains(words), "\(new): \(finding)")
     }
+  }
+  // the program's name in a sentence, and options of a command that gives no file
+  for text in ["`chown`", "`ssh -t`", "`sudo -n true`", "ssh -p 22 root@vigil.example.com ls"] {
+    let findings = runbook(files(runbook: changed(catalog, binary, "\(binary); \(text)")))
+    #expect(findings == [], "\(text)")
   }
   // a folder no command writes in would be compared with nothing
   let unread = runbook(files(runbook: changed(catalog, database, "")))
