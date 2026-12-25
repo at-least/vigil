@@ -194,7 +194,7 @@ public struct Run: Sendable {
   public var stderr: String
 }
 
-/// Starts `vigil serve` on a free port with a folder of the test's own, runs `body`, and stops it.
+/// Starts `vigil serve` on a free port with a folder of the test's own, runs `body`, and ends it.
 public func withServer<T>(_ body: (Server) async throws -> T) async throws -> T {
   try await withFolder { folder in try await withServer(in: folder, body) }
 }
@@ -235,7 +235,8 @@ private func withFolderNow<T>(_ body: (URL) async throws -> T) async throws -> T
 
 /// Starts `vigil serve` on the database and blobs in `folder` (made by `vigil init` where there are none yet,
 /// or left by an earlier server of the test), its clock standing `clockOffsetSeconds` past the test's start
-/// (`ServerClock`), with `environment` beside the harness's.
+/// (`ServerClock`), with `environment` beside the harness's. The server is asked to stop once `body` returns, and killed where
+/// it throws.
 public func withServer<T>(
   in folder: URL, clockOffsetSeconds: Int64 = 0, environment: [String] = [],
   _ body: (Server) async throws -> T
@@ -276,7 +277,9 @@ private func withServer<T>(
     await serving.stop()
     return result
   } catch {
-    await serving.stop()
+    // killed, as a stop would wait without end for what a lever holds that the body did not come to let go (a copy, a
+    // request's write), and the body's error would never be told
+    await serving.endAtOnce()
     throw error
   }
 }

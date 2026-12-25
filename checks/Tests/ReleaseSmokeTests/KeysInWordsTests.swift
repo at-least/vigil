@@ -6,12 +6,13 @@ import Testing
 @testable import ReleaseSmoke
 
 /// A server and a curl that answer the smoke as it wants, each of which writes down the words of every process there is,
-/// as Linux has them, each word ended by a zero byte.
+/// as Linux has them, each word ended by a zero byte. A word is any bytes, a file's name that is no UTF-8 too: the `cat` that
+/// reads them has one such word itself, of a file that is not there.
 /// `$1` is the folder both are made in, and the key and the token they give hold `$2`, made for the run, as another
 /// process may name whatever is written here. `$3` is what its status runs.
 private let making = """
   cat >"$1/noted" <<'END'
-  cat /proc/[0-9]*/cmdline 2>/dev/null | tr '\\0' ' ' >>"${0%/*}/words"
+  cat /proc/self/cmdline /proc/[0-9]*/cmdline "$(printf 'no-UTF-8-\\377')" 2>/dev/null | tr '\\0' ' ' >>"${0%/*}/words"
   END
   printf '%s\\n' "$3" >"$1/status"
   printf '#!/bin/sh\\nsecret=%s\\n' "$2" >"$1/vigil"
@@ -112,9 +113,11 @@ func theSmokesKeyAndTokenAreInNoProgramsWords() async throws {
           in: folder, secret: secret,
           status: #"echo status; echo ok; echo "asked with $VIGIL_TOKEN" >>"${0%/*}/asked""#)
         func read(_ name: String) throws -> String {
-          try String(contentsOf: folder.appending(path: name), encoding: .utf8)
+          // what is no UTF-8 is read as U+FFFD, and the secret is ASCII
+          String(decoding: try Data(contentsOf: folder.appending(path: name)), as: UTF8.self)
         }
         let words = try read("words")
+        #expect(words.contains("no-UTF-8-\u{FFFD}"))
         #expect(words.contains("vigil status"))
         #expect(words.contains("/v1/SendRecords"))
         let holding = words.split(separator: " ").filter { $0.contains(secret) }
