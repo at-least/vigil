@@ -548,8 +548,7 @@ final class LogQueue {
   }
 }
 
-/// `value` in decimal, led by zeros to `width` digits, so names sort as their numbers do.
-/// `value` in `radix`, led by zeros to `width` digits.
+/// `value` in `radix`, led by zeros to `width` digits, so texts of one width sort as their numbers do.
 func zeroPadded(_ value: some BinaryInteger, to width: Int, radix: Int = 10) -> String {
   let digits = String(value, radix: radix)
   return String(repeating: "0", count: max(0, width - digits.count)) + digits
