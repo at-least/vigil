@@ -586,10 +586,10 @@ func sdkDependencies(_ files: [RepositoryFile]) -> [Finding] {
       findings.append(missingManifest(path, "the Swift SDK's"))
     }
   }
-  if let manifest = files.first(where: { $0.path == serverSDKPath }) {
+  if let manifest = files.first(where: { $0.path == SwiftSDKManifest.servers.path }) {
     findings += serverSDKManifest(manifest.text)
   } else {
-    findings.append(missingManifest(serverSDKPath, "the servers' SDK's"))
+    findings.append(missingManifest(SwiftSDKManifest.servers.path, "the servers' SDK's"))
   }
   return findings
 }
@@ -716,14 +716,51 @@ func gradleDependencies(_ gradle: String, path: String) -> [Finding] {
 }
 
 /// The calls a manifest makes, read as Swift: `.package(…)` and `.target(name:dependencies:)`.
+/// A dependency of a target, as a manifest writes it.
+private enum TargetDependency {
+  /// `"Name"` or `.byName(name: "Name")`, two spellings of one: a target of the package, or a product of one it takes.
+  case name(String)
+  /// `.product(…)`, which `ManifestCalls.products` holds.
+  case product
+  /// Anything else, a constant's name among it: what it takes is not known.
+  case unread
+
+  init(_ expression: ExprSyntax) {
+    if let name = stringLiteral(expression) {
+      self = .name(name)
+      return
+    }
+    let call = expression.as(FunctionCallExprSyntax.self)
+    let member = call?.calledExpression.as(MemberAccessExprSyntax.self)?.declName.baseName.text
+    let name = call?.arguments.first { $0.label?.text == "name" }?.expression
+    if member == "byName", let name = name.flatMap(stringLiteral) {
+      self = .name(name)
+    } else if member == "product" {
+      self = .product
+    } else {
+      self = .unread
+    }
+  }
+
+  var name: String? {
+    guard case .name(let name) = self else { return nil }
+    return name
+  }
+
+  var isProduct: Bool {
+    guard case .product = self else { return false }
+    return true
+  }
+}
+
 private final class ManifestCalls: SyntaxVisitor {
   /// Each `.package(…)`: its line, and its `url:` or `path:` when that is one string literal.
   var packages: [(line: Int, source: String?)] = []
   /// Each `.product(name:package:condition:)`: its line, its names when both are string literals, and its condition as
   /// it is written, without its spaces.
   var products: [(line: Int, name: String?, package: String?, condition: String?)] = []
-  /// Each `.target(…)`, with its dependencies when it names any: nil for one that is not a string literal.
-  var targets: [(name: String, dependencies: [String?]?)] = []
+  /// Each target of any kind but a test's, with its dependencies.
+  var targets: [(name: String, dependencies: [TargetDependency])] = []
   /// Each `.default(enabledTraits:)`: its line, and the traits as they are written, without their spaces.
   var defaultTraits: [(line: Int, enabled: String)] = []
   let converter: SourceLocationConverter
@@ -752,11 +789,11 @@ private final class ManifestCalls: SyntaxVisitor {
           argument("package").flatMap(stringLiteral),
           (argument("condition")?.trimmedDescription).map { $0.filter { !$0.isWhitespace } }
         ))
-    case "target":
+    case "target", "executableTarget", "macro", "plugin", "binaryTarget", "systemLibrary":
       let dependencies = argument("dependencies").map { list in
-        list.as(ArrayExprSyntax.self)?.elements.map { stringLiteral($0.expression) } ?? [nil]
+        list.as(ArrayExprSyntax.self)?.elements.map { TargetDependency($0.expression) } ?? [.unread]
       }
-      targets.append((argument("name").flatMap(stringLiteral) ?? "", dependencies))
+      targets.append((argument("name").flatMap(stringLiteral) ?? "", dependencies ?? []))
     case "default":
       if let enabled = argument("enabledTraits") {
         defaultTraits.append(
@@ -789,17 +826,23 @@ private func calls(of manifest: String, path: String) -> ManifestCalls {
   return calls
 }
 
-/// A Swift SDK manifest and the library targets it holds, in any order.
+/// A manifest of a Swift SDK's, and the targets it holds beside its tests', in any order.
 struct SwiftSDKManifest {
   let path: String
-  let targets: [String]
+  /// Each target, with the names it depends on: its API's own types, which take nothing themselves, and neither API's the
+  /// other's. The servers' SDK also takes the target that refuses it without its trait, and products, which
+  /// `serversPackages` reads.
+  let targets: [(name: String, takes: [String])]
   /// Why, in the refusal.
   let said: String
 
   /// The package an app and a server take.
   static let root = SwiftSDKManifest(
     path: "Package.swift",
-    targets: ["VigilWire", "VigilSDK", "VigilServerWire", "VigilServerTrait", "VigilServer"],
+    targets: [
+      ("VigilWire", []), ("VigilSDK", ["VigilWire"]), ("VigilServerWire", []),
+      ("VigilServerTrait", []), (Role.serversSDK, ["VigilServerTrait", "VigilServerWire"]),
+    ],
     said:
       "VigilWire, VigilSDK, VigilServerWire, VigilServerTrait and VigilServer alone: an app's batch's types and its "
       + "SDK, and a server's, with what refuses a build of its SDK without the trait"
@@ -809,23 +852,22 @@ struct SwiftSDKManifest {
   static let sdk = SwiftSDKManifest(
     path: "sdk/swift/Package.swift",
     targets: [
-      "VigilWire", "VigilSDK", "VigilWireServer", "VigilServerWire", "VigilServerWireServer",
+      ("VigilWire", []), ("VigilSDK", ["VigilWire"]), ("VigilWireServer", ["VigilWire"]),
+      ("VigilServerWire", []), ("VigilServerWireServer", ["VigilServerWire"]),
     ],
     said:
       "VigilWire, VigilSDK, VigilWireServer, VigilServerWire and VigilServerWireServer alone: the batch's types, "
       + "which the server takes too, the SDK, the server's side of the API, which OneRPC writes beside the types, and "
       + "the servers' API, its types and its server's side")
+  /// The servers' SDK's own package, which takes the servers' API as a product of the one above.
+  static let servers = SwiftSDKManifest(
+    path: "sdk/swift-server/Package.swift",
+    targets: [("VigilServerTrait", []), (Role.serversSDK, ["VigilServerTrait"])],
+    said:
+      "VigilServerTrait and VigilServer alone: the servers' SDK, with what refuses a build of it without the trait"
+  )
 }
 
-/// What each target of the SDK's packages may depend on, its API's own types: the types themselves take nothing, and
-/// neither API's the other's. The servers' SDK also takes the target that refuses it without its trait, and products,
-/// which `serversPackages` reads.
-private let swiftSDKDependencies = [
-  "VigilSDK": ["VigilWire"], "VigilWireServer": ["VigilWire"],
-  "VigilServerWireServer": ["VigilServerWire"],
-  serversSDK: ["VigilServerTrait", "VigilServerWire"],
-]
-private let serversSDK = "VigilServer"
 /// The condition each product of a package has in the root's manifest: SwiftPM then resolves no package for one who
 /// takes it without the trait.
 private let underTheTrait = #".when(traits:["Server"])"#
@@ -849,16 +891,23 @@ func swiftSDKManifest(_ manifest: String, _ wanted: SwiftSDKManifest) -> [Findin
       "enables the traits \($0.enabled) by default: write .default(enabledTraits: []), or every app that takes vigil's "
         + "SDK resolves and pins the servers' packages")
   }
+  return findings + sdkTargets(calls, wanted)
+}
+
+/// The manifest declares the targets `wanted` and no other, and each depends on those of its own alone: a further one of
+/// either is one more in every build that takes the SDK.
+private func sdkTargets(_ calls: ManifestCalls, _ wanted: SwiftSDKManifest) -> [Finding] {
+  let path = wanted.path
+  var findings: [Finding] = []
   let names = calls.targets.map(\.name)
-  if names.sorted() != wanted.targets.sorted() {
+  if names.sorted() != wanted.targets.map(\.name).sorted() {
     findings.append(
-      Finding(place: path, message: "has the library targets \(names), want \(wanted.said)"))
+      Finding(place: path, message: "has the targets \(names), want \(wanted.said)"))
   }
   for target in calls.targets {
-    let own = swiftSDKDependencies[target.name] ?? []
-    let isServersSDK = target.name == serversSDK
-    // a product of a package is no string literal
-    let dependencies = (target.dependencies ?? []).filter { !isServersSDK || $0 != nil }
+    let own = wanted.targets.first { $0.name == target.name }?.takes ?? []
+    let isServersSDK = target.name == Role.serversSDK
+    let dependencies = target.dependencies.filter { !isServersSDK || !$0.isProduct }.map(\.name)
     guard Set(dependencies) != Set(own), isServersSDK || !dependencies.isEmpty else { continue }
     findings.append(
       Finding(
@@ -877,8 +926,6 @@ func swiftSDKManifest(_ manifest: String, _ wanted: SwiftSDKManifest) -> [Findin
   }
   return findings
 }
-
-let serverSDKPath = "sdk/swift-server/Package.swift"
 
 /// The packages the servers' SDK takes, each with the products of it (server/SPEC.md 5.4): the two APIs every server's
 /// library logs and traces through, the client it sends with, that client's own base, whose types its requests and
@@ -900,9 +947,11 @@ let serverSDKPackages: [(source: String, name: String, products: Set<String>)] =
 /// A server builds the SDK in its own process: a package the SDK takes is one more of that server's, resolved with its
 /// own.
 func serverSDKManifest(_ manifest: String) -> [Finding] {
-  serversPackages(
-    calls(of: manifest, path: serverSDKPath), path: serverSDKPath, of: serverSDKPackages,
-    areUnderTheTrait: false)
+  let wanted = SwiftSDKManifest.servers
+  let calls = calls(of: manifest, path: wanted.path)
+  return serversPackages(
+    calls, path: wanted.path, of: serverSDKPackages, areUnderTheTrait: false)
+    + sdkTargets(calls, wanted)
 }
 
 /// The manifest at `path` takes the packages `taken` and the products of each that the servers' SDK does, and no other:

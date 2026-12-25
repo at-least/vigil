@@ -602,7 +602,7 @@ private func root(_ old: String, with new: String) throws -> [Finding] {
       "    .target(name: \"VigilServerWire\"),",
       with: "    .target(name: \"Extras\"),\n    .target(name: \"VigilServerWire\"),"
     ).map(\.message) == [
-      "has the library targets [\"VigilWire\", \"VigilSDK\", \"Extras\", \"VigilServerWire\", \"VigilServerTrait\", "
+      "has the targets [\"VigilWire\", \"VigilSDK\", \"Extras\", \"VigilServerWire\", \"VigilServerTrait\", "
         + "\"VigilServer\"], want VigilWire, VigilSDK, VigilServerWire, VigilServerTrait and VigilServer alone: an app's "
         + "batch's types and its SDK, and a server's, with what refuses a build of its SDK without the trait"
     ])
@@ -653,7 +653,7 @@ private let withServer = sdkManifest.replacing(
   #expect(swiftSDKManifest(withServer, .sdk) == [])
   #expect(
     swiftSDKManifest(sdkManifest, .sdk).map(\.message) == [
-      "has the library targets [\"VigilWire\", \"VigilSDK\"], want VigilWire, VigilSDK, VigilWireServer, "
+      "has the targets [\"VigilWire\", \"VigilSDK\"], want VigilWire, VigilSDK, VigilWireServer, "
         + "VigilServerWire and VigilServerWireServer alone: the batch's types, which the server takes too, the SDK, "
         + "the server's side of the API, which OneRPC writes beside the types, and the servers' API, its types and "
         + "its server's side"
@@ -709,9 +709,11 @@ private let serverSDK = """
       .target(
         name: "VigilServer",
         dependencies: [
-          .product(name: "VigilServerWire", package: "swift"),
+          "VigilServerTrait", .product(name: "VigilServerWire", package: "swift"),
           .product(name: "Logging", package: "swift-log"),
-        ])
+        ]),
+      .target(name: "VigilServerTrait"),
+      .testTarget(name: "VigilServerTests", dependencies: ["VigilServer"]),
     ]
   )
   """
@@ -736,6 +738,69 @@ private let serverSDK = """
     let other = serverSDK.replacing("\"VigilServerWire\"", with: "\"\(product)\"")
     #expect(
       serverSDKManifest(other).map(\.place) == ["sdk/swift-server/Package.swift:15"], "\(product)")
+  }
+}
+
+/// `serverSDK` with `old` replaced, which has to be there.
+private func servers(_ old: String, with new: String) throws -> [Finding] {
+  try #require(serverSDK.contains(old))
+  return serverSDKManifest(serverSDK.replacing(old, with: new))
+}
+
+/// A target's name reaches a target of the package itself, or a product of one it takes, `../swift`'s VigilSDK among them.
+@Test func theServersSDKDependsOnItsOwnTraitAndProductsAlone() throws {
+  for spelling in ["\"VigilSDK\"", ".byName(name: \"VigilSDK\")"] {
+    #expect(
+      try servers(
+        "\"VigilServerTrait\", .product", with: "\"VigilServerTrait\", \(spelling), .product"
+      )
+      .map(\.message) == [
+        "VigilServer depends on [\"VigilServerTrait\", \"VigilSDK\"], want nothing but \"VigilServerTrait\" and products: "
+          + "the first says which trait is off where a server forgot it, and is compiled before VigilServer as that "
+          + "depends on it"
+      ], "\(spelling)")
+  }
+  // a name this cannot read is none it lets by
+  for spelling in ["extra", ".byName(name: extra)"] {
+    #expect(
+      try servers(
+        "\"VigilServerTrait\", .product", with: "\"VigilServerTrait\", \(spelling), .product"
+      )
+      .map(\.place) == ["sdk/swift-server/Package.swift"], "\(spelling)")
+  }
+  #expect(try servers("\"VigilServerTrait\", .product", with: ".product").count == 1)
+  #expect(
+    try servers(
+      "\"VigilServerTrait\", .product", with: ".byName(name: \"VigilServerTrait\"), .product")
+      == [])
+  #expect(
+    try servers(
+      ".target(name: \"VigilServerTrait\")",
+      with: ".target(name: \"VigilServerTrait\", dependencies: [\"VigilServerWire\"])"
+    ).map(\.place) == ["sdk/swift-server/Package.swift"])
+}
+
+@Test func theServersSDKsPackageHasItsTwoTargetsAlone() throws {
+  for kind in ["target", "executableTarget", "binaryTarget", "macro", "plugin", "systemLibrary"] {
+    #expect(
+      try servers(
+        ".target(name: \"VigilServerTrait\"),",
+        with: ".target(name: \"VigilServerTrait\"),\n    .\(kind)(name: \"Extras\"),"
+      ).map(\.message) == [
+        "has the targets [\"VigilServer\", \"VigilServerTrait\", \"Extras\"], want VigilServerTrait and VigilServer "
+          + "alone: the servers' SDK, with what refuses a build of it without the trait"
+      ], "\(kind)")
+  }
+}
+
+/// `.byName(name:)` is a string's longer spelling.
+@Test func theRootsServersSDKTakesNoAppsSDKUnderAnotherSpelling() throws {
+  for spelling in ["\"VigilSDK\"", ".byName(name: \"VigilSDK\")", "extra"] {
+    #expect(
+      try root(
+        "\"VigilServerTrait\", \"VigilServerWire\",",
+        with: "\"VigilServerTrait\", \"VigilServerWire\", \(spelling),"
+      ).map(\.place) == ["Package.swift"], "\(spelling)")
   }
 }
 

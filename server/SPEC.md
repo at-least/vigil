@@ -2530,7 +2530,8 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     and the targets VigilWire and VigilSDK, the second depending on the first alone, VigilWireServer, depending on
     VigilWire alone, VigilServerWire, and VigilServerWireServer, depending on VigilServerWire alone.
     sdk/swift-server/Package.swift takes the packages of `serverSDKPackages` and the products listed with each alone, of
-    sdk/swift's the VigilServerWire target. The root Package.swift takes the same packages, by the same floors, and each
+    sdk/swift's the VigilServerWire target, and holds the targets that `SwiftSDKManifest.servers` lists and no other,
+    VigilServer depending on VigilServerTrait beside those products. The root Package.swift takes the same packages, by the same floors, and each
     product of theirs under the trait `Server`, with no trait enabled by default, and holds the targets that
     `SwiftSDKManifest.root` lists (checks/Sources/GateChecks/RepositoryChecks.swift) and no other, those of the apps' SDK
     taking no package.
