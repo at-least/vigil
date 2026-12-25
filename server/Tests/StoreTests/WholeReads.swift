@@ -18,17 +18,28 @@ func refusingWholeReads<T>(
     _ = try await store.read { tx in try tx.count("SELECT 0") }
     do { ended = .success(try await body()) } catch { ended = .failure(error) }
   }
-  for statement in statements where !statement.sql.hasSuffix(testsMark.text) {
+  let answer = try #require(ended).get()
+  let refused = try statements.filter { !$0.sql.hasSuffix(testsMark.text) }.compactMap {
+    statement in
     let found = wholeReads(in: statement.sql, plan: try statement.plan)
-    #expect(
-      found.isEmpty,
-      """
-      `\(statement.sql)` can read all of a table, or all that one owner has of a large one, by \(found): give it an index that \
-      begins with what it asks by, in Schema.swift; or write the line into `excused` in WholeReads.swift with why it reads \
-      little; or, where the statement is a test's own, give it by ofATest(…)
-      """)
+    return found.isEmpty ? nil : "`\(statement.sql)`, by \(found)"
   }
-  return try #require(ended).get()
+  guard refused.isEmpty else { throw CanReadAWholeTable(statements: refused) }
+  return answer
+}
+
+/// The statements that `refusingWholeReads` refuses, each with the lines of its plan.
+struct CanReadAWholeTable: Error, CustomStringConvertible {
+  var statements: [String]
+
+  var description: String {
+    """
+    these can read all of a table, or all that one owner has of a large one:
+    \(statements.joined(separator: "\n"))
+    Give each an index that begins with what it asks by, in Schema.swift; or write the line into `excused` in WholeReads.swift \
+    with why it reads little; or, where the statement is a test's own, give it by ofATest(…)
+    """
+  }
 }
 
 /// The lines of `plan` that `refusingWholeReads` refuses.
