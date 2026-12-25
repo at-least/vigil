@@ -209,9 +209,12 @@ ends, whatever comes back to the path, as that lacks what was written since. Fro
 SQLite is enough because what is written is bounded: by sampling, a service's rows a day grow with its rate and its
 problems, not with its traffic, and whatever comes, a project stores `rowsPerProjectDay` rows and `bytesPerProjectDay`
 bytes a day at the most (6.3), as an app's key is in every copy of the app. The status's `dayFull` says of a day that did
-not store everything who sent the most of it, and what lowers that. The reads that `eachQueryReadsItsRowsThroughAnIndex` lists, of the agents' queries, of a deploy's
-look and of the daily pass, each seek what grows with a service's days in an index by what they ask (a service, a group,
-a name, a trace, a time), so their cost is those rows and never the table's. The findings, of which a fault has a few and
+not store everything who sent the most of it, and what lowers that. The reads of the agents' queries, of a deploy's
+look and of the daily pass each seek what grows with a service's days in an index by what they ask (a service, a group,
+a name, a trace, a time), so their cost is those rows and never the table's. The store's tests hold it of every statement of
+vigil's that runs in them (`refusingWholeReads`, by OneSQLite's `statementsWithPlans`): one whose plan can read all of a table,
+or all that one owner has of a table that grows with what is sent, is refused, but for the lines that server/Tests/StoreTests/WholeReads.swift
+excuses, each with its reason. The findings, of which a fault has a few and
 an event none, are gone through whole where a read asks of many groups or names: once for all the groups of a look, once
 for the operations of a verdict that found one of them worse, and once for the operations of each project in the daily
 pass and for each operation it is to open. A look then asks for the newest finding of each subject it settles, of which a rule
@@ -2937,7 +2940,7 @@ What the server or an SDK needs is taken in this order:
     `aClientsTextBeginsNoLineAndEndsNoFieldOfAFencesList`, `logsReadsTheLinesOfAClockLongBehind`,
     `logsNeedsAServiceAndAWindowOfADayAtMost`,
     `logsFiltersByAnAttributesValue`, `aTraceIsItsOperationsAsATreeAcrossServices`,
-    `eachQueryReadsItsRowsThroughAnIndex`, `aClientsTextEndsNoFieldOfAnyQuerysAnswer`,
+    `theReadsThatTheServiceAloneAsksReadNoWholeTable`, `aClientsTextEndsNoFieldOfAnyQuerysAnswer`,
     `eachOperationIsInItsTreeOnceWhateverParentsAClientNamed`, `anArgumentGivenTwiceIsRefused`,
     `everyToolCallCountsItsAnswersBytes`, `noAnswerBringsBackAnArgumentWholeOrBare`,
     `noSurfaceShowsACharacterItWouldActOn`, `howAnAnswerIsReadIsSaidOverMCPAndByTheCLIsHelp`,

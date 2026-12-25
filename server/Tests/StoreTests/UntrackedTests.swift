@@ -26,20 +26,24 @@ private func fill(_ tx: borrowing WriteTx, groups: Int) throws {
   _ = try tx.ensureService(project: project, name: "ios")
   _ = try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
   try tx.db.execute(
-    """
-    WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < \(groups))
-    INSERT INTO groups (service_id, fingerprint, title, outcome, first_release_id, made_at, seen_day)
-    SELECT 1, i, 't', iif(i % 2, 'crash', 'loggedError'), 1, 1, 1 FROM n
-    """)
+    ofATest(
+      """
+      WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < \(groups))
+      INSERT INTO groups (service_id, fingerprint, title, outcome, first_release_id, made_at, seen_day)
+      SELECT 1, i, 't', iif(i % 2, 'crash', 'loggedError'), 1, 1, 1 FROM n
+      """))
   try tx.db.execute(
-    "INSERT INTO error_minutes SELECT id, 1, \(now.minute - 1), id FROM groups")
-  try tx.db.execute("INSERT INTO group_releases SELECT id, 1, id FROM groups")
-  try tx.db.execute("INSERT INTO group_installs SELECT id, \(now.hour), 1, 'i' FROM groups")
+    ofATest(
+      "INSERT INTO error_minutes SELECT id, 1, \(now.minute - 1), id FROM groups"))
+  try tx.db.execute(ofATest("INSERT INTO group_releases SELECT id, 1, id FROM groups"))
   try tx.db.execute(
-    """
-    INSERT INTO exposure_minutes (service_id, release_id, minute, units_sampled, units_estimated,
-    crashed_sampled, crashed_estimated) VALUES (1, 1, \(now.minute - 1), 10, 10, 0, 0)
-    """)
+    ofATest("INSERT INTO group_installs SELECT id, \(now.hour), 1, 'i' FROM groups"))
+  try tx.db.execute(
+    ofATest(
+      """
+      INSERT INTO exposure_minutes (service_id, release_id, minute, units_sampled, units_estimated,
+      crashed_sampled, crashed_estimated) VALUES (1, 1, \(now.minute - 1), 10, 10, 0, 0)
+      """))
 }
 
 /// Puts in `table`'s place a view of it that fails the statement which reads `column`, but in a row that `allowed` holds
@@ -51,15 +55,17 @@ private func refuse(
   let kept = "\(table)_kept"
   try await store.write { tx in
     try tx.db.execute(
-      """
-      ALTER TABLE \(identifier: table) RENAME TO \(identifier: kept)
-      """)
+      ofATest(
+        """
+        ALTER TABLE \(identifier: table) RENAME TO \(identifier: kept)
+        """))
     try tx.db.execute(
-      """
-      CREATE VIEW \(identifier: table) AS SELECT \(sql: SQL(trusted: columns)),
-      CASE WHEN \(sql: SQL(trusted: allowed)) THEN \(identifier: column)
-      ELSE json('this is not to be read') END AS \(identifier: column) FROM \(identifier: kept)
-      """)
+      ofATest(
+        """
+        CREATE VIEW \(identifier: table) AS SELECT \(sql: SQL(trusted: columns)),
+        CASE WHEN \(sql: SQL(trusted: allowed)) THEN \(identifier: column)
+        ELSE json('this is not to be read') END AS \(identifier: column) FROM \(identifier: kept)
+        """))
   }
 }
 

@@ -212,15 +212,15 @@ private func sweep(_ store: Store, before batch: Int) async throws {
     return try await store.everything()
   }
   for ended in [1, 3, 4, 6, 9] {
-    let left = try await withRows(["a"], batches: batches) { store, path, _ in
-      for _ in 0..<ended {
-        #expect(try await nextPage(store, before: 4) != nil)
+    let left = try await withRows(["a"], batches: batches) { next, path, _ in
+      try await withStore(at: path) { store in
+        for _ in 0..<ended {
+          let page = try await nextPage(store, before: 4)
+          #expect(page != nil)
+        }
       }
-      await store.close()
-      return try await withStore(at: path) { next in
-        try await sweep(next, before: 4)
-        return try await next.everything()
-      }
+      try await sweep(next, before: 4)
+      return try await next.everything()
     }
     #expect(left == whole, "ended after \(ended) pages")
   }
@@ -249,77 +249,6 @@ private func sweep(_ store: Store, before batch: Int) async throws {
   }
 }
 
-/// The steps of a statement's plan that read a table or an index.
-private func reads(_ store: Store, _ statement: SQL) async throws -> [String] {
-  try await store.storedValues(["detail"], "EXPLAIN QUERY PLAN \(sql: statement)").flatMap { $0 }
-    .map { String($0.dropFirst("TEXT ".count)) }
-    .filter { step in ["SEARCH ", "SCAN ", "USING ROWID SEARCH "].contains { step.hasPrefix($0) } }
-}
-
-/// A page of the sweep reads what it deletes, and of what stays the releases and the operations' names alone, however many
-/// rows are kept: each statement seeks its rows by their time (`<?`), and then each row by its key. Of the last
-/// transaction's, `service_days` is gone through whole: it has a row a day of each service and origin, for the kept days.
-@Test func aPageOfTheSweepReadsNoRowThatStays() async throws {
-  try await withStore { store, _ in
-    let byRow = "USING INTEGER PRIMARY KEY (rowid=?)"
-    // each release there is, and in it the rows of the time alone
-    func ofReleases(_ table: String, by index: String, _ time: String) -> [String] {
-      [
-        "SEARCH \(table) \(byRow)",
-        "SEARCH \(table) USING COVERING INDEX \(index) (release_id=? AND \(time)<?)",
-        "USING ROWID SEARCH ON TABLE releases FOR IN-OPERATOR",
-      ]
-    }
-    // what refers to a row that goes, by the row
-    let context = "SEARCH lines USING COVERING INDEX lines_by"
-    let referring = [
-      "reports": ["\(context)_report (context_of_report=?)"],
-      "batch_launches": ["SEARCH reports USING COVERING INDEX reports_by_launch (launch_id=?)"],
-      "operations": ["\(context)_operation (context_of_operation=?)"],
-    ]
-    var cases: [(statement: SQL, steps: [String])] = []
-    for table in arrivedTables {
-      let name = table.text
-      let byArrival = "SEARCH \(name) USING COVERING INDEX \(name)_by_arrival (received_at<?)"
-      cases.append((arrivalQuery(table, before: start, after: 10), [byArrival]))
-      cases.append((arrivalsSwept(table, before: start), [byArrival] + (referring[name] ?? [])))
-    }
-    let indexes = [
-      "exposure_minutes_by_time", "error_minutes_by_time",
-      "sqlite_autoindex_unsymbolicated_minutes_1",
-    ]
-    for (table, index) in zip(minuteTables, indexes) {
-      cases.append(
-        (countsSwept(table, before: 1, limit: 10), ofReleases(table.text, by: index, "minute")))
-    }
-    let last = lastSwept(before: start)
-    try #require(last.count == 4)
-    let byName = "USING PRIMARY KEY (service_id=? AND name=?"
-    cases += [
-      (
-        installsSwept(before: 1, limit: 10),
-        ofReleases("group_installs", by: "group_installs_by_time", "hour")
-      ),
-      (
-        operationMinutesSwept(before: 1, limit: 10),
-        [
-          "SEARCH operation_minutes \(byName) AND minute=? AND release_id=? AND origin_service_id=?)",
-          "SCAN operation_names", "SCAN services USING COVERING INDEX sqlite_autoindex_services_1",
-          "SCAN named", "SEARCH kept \(byName) AND minute<?)",
-        ]
-      ),
-      (last[0], ["SCAN operation_names", "SEARCH operation_minutes \(byName))"]),
-      (last[1], ["SCAN service_days"]), (last[2], ["SCAN project_days"]),
-      (last[3], ["SEARCH tool_days USING INDEX sqlite_autoindex_tool_days_1 (day<?)"]),
-    ]
-    #expect(cases.count == 2 * arrivedTables.count + minuteTables.count + 6)
-    for (statement, steps) in cases {
-      let read = try await reads(store, statement)
-      #expect(read == steps, "\(statement.text)")
-    }
-  }
-}
-
 /// `tablesOfAProject` is written by hand, so the schema says whether a table with rows of a project is missing there, and
 /// whether one stands behind a table its rows refer to.
 @Test func aProjectsDeletionHasEveryTableOfItInAnOrderThatTakesNoOtherAlong() async throws {
@@ -336,24 +265,6 @@ private func reads(_ store: Store, _ statement: SQL) async throws -> [String] {
     for key in keys where key[0] != key[1] {
       let (child, parent) = (order.firstIndex(of: key[0]), order.firstIndex(of: key[1]))
       #expect(try #require(child) < #require(parent), "\(key)")
-    }
-    let project = ProjectID(rawValue: 1)
-    let deletions = tablesOfAProject.flatMap { table in
-      table.referring.map { ($0.name, $0.deletion(of: table.first(10, of: project), limit: 10)) }
-        + [(table.name, table.deletion(of: project, limit: 10))]
-    }
-    for (table, deletion) in deletions {
-      let steps = try await reads(store, deletion)
-      // the columns that ForeignKeyTests names as those that need no index, the deploys, which are few, and the page's own
-      // list
-      let read = steps.filter { step in
-        step.hasPrefix("SCAN ")
-          && !["ingest_keys", "service_days", "deploys USING COVERING INDEX", "(subquery"].contains
-          {
-            step.hasPrefix("SCAN \($0)")
-          }
-      }
-      #expect(read.isEmpty, "\(table): \(steps)")
     }
   }
 }
@@ -390,30 +301,33 @@ private func reads(_ store: Store, _ statement: SQL) async throws -> [String] {
     let project = try await store.write { tx in
       let project = try tx.fill("a", batches: 1)
       try tx.db.execute(
-        """
-        WITH RECURSIVE n(i) AS (SELECT 2 UNION ALL SELECT i + 1 FROM n WHERE i < 40)
-        INSERT INTO releases (service_id, version, build, made_day, seen_day) SELECT 1, 'made ' || i, '', 1, 1 FROM n
-        """)
+        ofATest(
+          """
+          WITH RECURSIVE n(i) AS (SELECT 2 UNION ALL SELECT i + 1 FROM n WHERE i < 40)
+          INSERT INTO releases (service_id, version, build, made_day, seen_day) SELECT 1, 'made ' || i, '', 1, 1 FROM n
+          """))
       try tx.db.execute(
-        """
-        INSERT INTO groups (service_id, fingerprint, title, outcome, first_release_id, made_at, seen_day)
-        SELECT 1, 'made ' || id, 't', 'crash', id, 1, 1 FROM releases WHERE version LIKE 'made %'
-        """)
+        ofATest(
+          """
+          INSERT INTO groups (service_id, fingerprint, title, outcome, first_release_id, made_at, seen_day)
+          SELECT 1, 'made ' || id, 't', 'crash', id, 1, 1 FROM releases WHERE version LIKE 'made %'
+          """))
       for statement: SQL in [
         "INSERT INTO group_shares SELECT id, 'os', '17', 1 FROM groups WHERE title = 't' AND fingerprint LIKE 'made %'",
         "INSERT INTO group_shares SELECT id, 'os', '18', 1 FROM groups",
         "INSERT INTO release_debug_ids SELECT id, 'elf', '0b', 'x' FROM releases",
         "INSERT INTO release_debug_ids SELECT id, 'elf', '0c', 'x' FROM releases",
-      ] { try tx.db.execute(statement) }
+      ] { try tx.db.execute(ofATest(statement)) }
       return project
     }
     func begun(_ table: SQL, _ referring: SQL, by column: SQL) async throws -> Int {
       try await store.read { tx in
         try tx.db.value(
-          """
-          SELECT COUNT(*) FROM \(sql: table) AS there
-          WHERE (SELECT COUNT(*) FROM \(sql: referring) WHERE \(sql: column) = there.id) < 2
-          """) ?? 0
+          ofATest(
+            """
+            SELECT COUNT(*) FROM \(sql: table) AS there
+            WHERE (SELECT COUNT(*) FROM \(sql: referring) WHERE \(sql: column) = there.id) < 2
+            """)) ?? 0
       }
     }
     var pages = 0

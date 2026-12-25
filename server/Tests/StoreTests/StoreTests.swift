@@ -17,11 +17,12 @@ func withStore<T>(_ body: (Store, _ path: String) async throws -> T) async throw
   }
 }
 
-/// Runs `body` with the database at `path`, closed when `body` returns or throws.
+/// Runs `body` with the database at `path`, closed when `body` returns or throws, and refuses each statement of vigil's in it that
+/// can read all of a table (`refusingWholeReads`).
 func withStore<T>(at path: String, _ body: (Store) async throws -> T) async throws -> T {
   let store = try await Store(path: path)
   do {
-    let result = try await body(store)
+    let result = try await refusingWholeReads(on: store) { try await body(store) }
     await store.close()
     return result
   } catch {
@@ -507,8 +508,8 @@ let launch = ReportLaunch(
       }
     }
     try await store.write { tx in
-      try tx.db.execute("DELETE FROM reports")
-      try tx.db.execute("DELETE FROM operations")
+      try tx.db.execute(ofATest("DELETE FROM reports"))
+      try tx.db.execute(ofATest("DELETE FROM operations"))
     }
     #expect(
       try await store.storedValues(["message"], "SELECT message FROM lines") == [
@@ -579,10 +580,6 @@ let launch = ReportLaunch(
     }
     #expect(second?.blobKey == "reports/k2")
     #expect(read?.symbolication == .raw(.notAnExitRecord))
-    let plan = try await store.storedValues(
-      ["detail"], "EXPLAIN QUERY PLAN \(sql: waitingReport)")
-    let isSought = plan.flatMap { $0 }.contains { $0.contains("reports_waiting") }
-    #expect(isSought, "\(plan)")
   }
 }
 
@@ -612,11 +609,6 @@ let launch = ReportLaunch(
     #expect(counted?.times == 1)
     let countedAgain = try await store.write { tx in try tx.countUnendedReading() }
     #expect(countedAgain == nil)
-    for sql in [reportBeingReadQuery, noReportBeingRead, unendedReadingCounted] {
-      let plan = try await store.storedValues(["detail"], "EXPLAIN QUERY PLAN \(sql: sql)")
-      let isSought = plan.flatMap { $0 }.contains { $0.contains("reports_being_read") }
-      #expect(isSought, "\(plan)")
-    }
   }
 }
 
@@ -654,10 +646,6 @@ let launch = ReportLaunch(
     #expect(try await set("of-both", [first, second]) == ["of-first", "universal"])
     let isNamedAtTheEnd = try await store.read { tx in try tx.namesSymbolFile("universal") }
     #expect(!isNamedAtTheEnd)
-    let plan = try await store.storedValues(
-      ["detail"], "EXPLAIN QUERY PLAN \(sql: symbolFileNamedQuery("universal"))")
-    let usesTheIndex = plan.joined().contains { $0.contains("symbol_files_by_blob_key") }
-    #expect(usesTheIndex, "\(plan)")
   }
 }
 
@@ -777,10 +765,11 @@ let launch = ReportLaunch(
       for (index, file) in files.reversed().enumerated() {
         // the first of all is lacked by two errors, and is one file
         try tx.db.execute(
-          """
-          INSERT INTO unsymbolicated_minutes (release_id, minute, missing, count)
-          VALUES (\(release.rawValue), \(index), \(try storedJSON(Listed([file, files[0]].sorted().map { named($0) }, of: 2))), 3)
-          """)
+          ofATest(
+            """
+            INSERT INTO unsymbolicated_minutes (release_id, minute, missing, count)
+            VALUES (\(release.rawValue), \(index), \(try storedJSON(Listed([file, files[0]].sorted().map { named($0) }, of: 2))), 3)
+            """))
       }
       return try tx.read.unsymbolicated(release: release, minutes: 0...Int64(files.count))
     }
@@ -831,7 +820,9 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
     let (one, two) = (ReleaseID(rawValue: 1), ReleaseID(rawValue: 2))
     func rows(_ release: ReleaseID) throws -> [Int] {
       try tx.db.rows(
-        "SELECT count FROM unsymbolicated_minutes WHERE release_id = \(release.rawValue) ORDER BY count"
+        ofATest(
+          "SELECT count FROM unsymbolicated_minutes WHERE release_id = \(release.rawValue) ORDER BY count"
+        )
       ).map { try $0["count"] }
     }
     func lacked(_ release: ReleaseID, in minute: Int64) throws -> Unsymbolicated {
@@ -888,7 +879,8 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
     let first = files(1...maxMissingListed)
     try lookSees(LackedFiles(first, of: 30, isAtLeast: true))
     let stored: Int? = try tx.db.value(
-      "SELECT MAX(length(json(missing))) FROM unsymbolicated_minutes")
+      ofATest(
+        "SELECT MAX(length(json(missing))) FROM unsymbolicated_minutes"))
     let listed = Listed(first.map { named($0) }, of: 30)
     #expect(try stored == storedJSON(listed).count)
     // ten that an error beside it lacked: some of them may be the ten that the first row counts and does not name
@@ -1028,7 +1020,7 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
         _ = try tx.ensureRelease(
           service: service, version: version, build: "1", at: now.adding(last * day))
       }
-      try tx.db.execute("UPDATE releases SET live_at = \(now.adding(-9 * day).rawValue)")
+      try tx.db.execute(ofATest("UPDATE releases SET live_at = \(now.adding(-9 * day).rawValue)"))
       func found(from kept: Int64) throws -> [String] {
         try tx.read.productionReleases(
           .newest(9, keptFrom: kept), of: service, project: project, missing: 3, seenFrom: kept
@@ -1237,10 +1229,11 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
             service: service, fingerprint: "\(index)", title: "t", outcome: one.outcome,
             release: releases[one.of.hasPrefix("old") ? 0 : 1], at: now))
         try tx.db.execute(
-          """
-          INSERT INTO error_minutes (group_id, release_id, minute, count)
-          VALUES (\(group.rawValue), \(releases[1].rawValue), 15, \(one.events))
-          """)
+          ofATest(
+            """
+            INSERT INTO error_minutes (group_id, release_id, minute, count)
+            VALUES (\(group.rawValue), \(releases[1].rawValue), 15, \(one.events))
+            """))
         if one.of.hasSuffix("named") {
           _ = try tx.openUntracked(
             project: project,
@@ -1316,7 +1309,8 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
         _ = try tx.setSymbolication(
           .done(Resolved(outcome: .crash, unreadTrace: nil, exceptions: [])),
           of: ReportID(rawValue: id))
-        try tx.db.execute("UPDATE reports SET group_id = \(group.rawValue) WHERE id = \(id)")
+        try tx.db.execute(
+          ofATest("UPDATE reports SET group_id = \(group.rawValue) WHERE id = \(id)"))
       }
       try tx.dropBodyAndContext(of: ReportID(rawValue: 2))
     }
@@ -1408,10 +1402,6 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
     let due = try await store.read { tx in try tx.nextDueReport(now: failed.nextTryAt) }
     #expect(due?.blobKey == "reports/k1")
     #expect(due?.attempts == 3)
-    let plan = try await store.storedValues(
-      ["detail"], "EXPLAIN QUERY PLAN \(sql: failedReport(dueAt: now))")
-    let isSought = plan.flatMap { $0 }.contains { $0.contains("reports_failed") }
-    #expect(isSought, "\(plan)")
   }
 }
 
@@ -1456,399 +1446,6 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
   }
 }
 
-/// The reads here, of the agents' queries, of a deploy's look and of the daily pass, seek the rows that grow with a
-/// service's days in an index of SPEC section 4 by what each was asked: the table's step in SQLite's plan names the index
-/// and each column the seek holds to. A read is one of them only where it is in this list. Of some, each table's step is
-/// held: of a look's read of its groups (`windowGroupsQuery`) and of the daily pass's of the operations no finding names
-/// (`unnamedOperationsQuery`, `isOperationLeftQuery`), which go through the findings in one list for all they ask of, of
-/// its reads of the groups none names (`unnamedGroupsQuery`, `isGroupLeftQuery`), and of the two of the reports in no group (`keptUngroupedReportsQuery`,
-/// `newestReportOfAnUnreadableFileQuery`).
-@Test func eachQueryReadsItsRowsThroughAnIndex() async throws {
-  try await withStore { store, _ in
-    let window = Window(from: now, to: now.adding(3_600_000_000), keptFrom: nil)
-    let shop = ServiceID(rawValue: 1)
-    func lines(_ severities: [Severity]?) -> SQL {
-      linePageQuery(
-        service: shop,
-        LineFilter(
-          severities: severities, instance: "a", attribute: Attribute(key: "k", value: "v"),
-          text: "x"
-        ),
-        window: window, skip: 0, limit: 10)
-    }
-    let trace = traceQueries(service: shop, "0a")
-    let (group, checkout) = (GroupID(rawValue: 1), "checkout")
-    let ofGroup =
-      "error_minutes USING INDEX sqlite_autoindex_error_minutes_1 (group_id=? AND release_id=? AND minute>? AND minute<?)"
-    let ofInstalls =
-      "group_installs USING COVERING INDEX sqlite_autoindex_group_installs_1 (group_id=? AND hour>? AND hour<?)"
-    let ofOperation =
-      "operation_minutes USING PRIMARY KEY (service_id=? AND name=? AND minute>? AND minute<?)"
-    let installs = groupInstallsQueries(group, hours: window.hours, release: nil)
-    let ofItsRelease = groupInstallsQueries(
-      group, hours: window.hours, release: ReleaseID(rawValue: 1))
-    let byHour = operationPartsQueries(
-      service: shop, name: checkout, window: window, by: .hour, limit: 10)
-    let byRelease = operationPartsQueries(
-      service: shop, name: checkout, window: window, by: .release, limit: 10)
-    func linesBefore(_ severities: [Severity]?) -> SQL {
-      linesBeforeQuery(
-        service: shop,
-        LineFilter(severities: severities, instance: nil, attribute: nil, text: nil), at: now,
-        before: 9)
-    }
-    let kept = now.minute - 1_440...now.minute
-    let ofItsWeek: SQL = """
-      release_id IN (SELECT id FROM releases WHERE service_id = \(shop.rawValue))
-      AND minute BETWEEN \(kept.lowerBound) AND \(kept.upperBound)
-      """
-    let one = ReleaseID(rawValue: 1)
-    let ofOperationsRelease =
-      "operation_minutes USING INDEX operation_minutes_by_release (release_id=? AND service_id=? AND name=?"
-    // a look's sides: the other releases' minutes, then the release's own
-    let sides = operationSides(
-      service: shop, name: checkout, release: one, before: kept, after: kept)
-    let compared = zip(
-      sides, [ofOperation, "\(ofOperationsRelease) AND minute>? AND minute<?)"]
-    ).flatMap { rows, seek in
-      [
-        operationSumsQuery(where: rows), operationDurationsQuery(where: rows),
-        originRunsQuery(where: rows),
-      ].map { ($0, [seek]) }
-    }
-    let samples = [true, false].flatMap { problemsAlone in
-      let read = sampleOperationsQueries(
-        service: shop, name: checkout, problemsAlone: problemsAlone, newest: 2)
-      return [read.first, read.newest].map {
-        ($0, ["operations USING INDEX operations_by_name (service_id=? AND name=?)"])
-      }
-    }
-    let ofExposure = "exposure_minutes USING INDEX sqlite_autoindex_exposure_minutes_1"
-    let sampled = sampleReportsQueries(of: group, newest: 2)
-    let cases: [(query: SQL, seeks: [String])] =
-      [
-        (
-          exposureQuery(
-            service: shop, releases: otherReleases(of: shop, than: ReleaseID(rawValue: 1)),
-            minutes: kept),
-          ["\(ofExposure) (service_id=? AND release_id=? AND minute>? AND minute<?)"]
-        ),
-        (
-          exposureQuery(service: shop, releases: "1", minutes: kept),
-          ["\(ofExposure) (service_id=? AND release_id=? AND minute>? AND minute<?)"]
-        ),
-        (
-          groupsQuery(service: shop, window: window, skip: 0, limit: 10),
-          [
-            "error_minutes USING INDEX error_minutes_by_time (release_id=? AND minute>? AND minute<?)"
-          ]
-        ),
-        (groupQuery(group, service: shop, window: window), [ofGroup]),
-        (eventsByReleaseQuery(of: group, window: window, limit: 10), [ofGroup]),
-        (groupHoursQuery(group, window: window, limit: 10), [ofGroup]),
-        (installs.perHour, [ofInstalls]), (installs.distinct, [ofInstalls]),
-        (ofItsRelease.perHour, [ofInstalls]), (ofItsRelease.distinct, [ofInstalls]),
-        (byHour.problems, [ofOperation]), (byHour.runs(1), [ofOperation]),
-        (byHour.weights(1), [ofOperation]),
-        (byRelease.problems, [ofOperation]), (byRelease.runs(1), [ofOperation]),
-        (byRelease.weights(1), [ofOperation]),
-        (
-          failureReasonsQuery(service: shop, name: checkout, limit: 10),
-          ["operations USING INDEX operations_problems (service_id=? AND name=?)"]
-        ),
-        (linesBefore(nil), ["lines USING INDEX lines_by_time (service_id=? AND at=? AND rowid<?)"]),
-        (
-          linesBefore([.warn, .error]),
-          Array(
-            repeating:
-              "lines USING INDEX lines_by_severity (service_id=? AND severity=? AND at=? AND rowid<?)",
-            count: 2)
-        ),
-        (
-          groupReportsQuery(group, window: window, skip: 0, limit: 10),
-          ["reports USING INDEX reports_by_group (group_id=? AND received_at>? AND received_at<?)"]
-        ),
-        (
-          operationNamesQuery(service: shop, window: window, skip: 0, limit: 10),
-          [
-            "operation_minutes USING PRIMARY KEY (service_id=? AND name=? AND minute>? AND minute<?)"
-          ]
-        ),
-        (
-          problemReasonsQuery(service: shop, name: "checkout", window: window, limit: 10),
-          [
-            "operations USING INDEX operations_problems (service_id=? AND name=? AND release_id=? AND received_at>? AND received_at<?)"
-          ]
-        ),
-        (lines(nil), ["lines USING INDEX lines_by_time (service_id=? AND at>? AND at<?)"]),
-        (
-          lines([.warn, .error]),
-          Array(
-            repeating:
-              "lines USING INDEX lines_by_severity (service_id=? AND severity=? AND at>? AND at<?)",
-            count: 2)
-        ),
-        (
-          trace.operations,
-          ["operations USING INDEX operations_by_trace (trace_id=? AND service_id=?)"]
-        ),
-        (trace.lines, ["lines USING INDEX lines_by_trace (trace_id=? AND service_id=?)"]),
-        (trace.errors, ["reports USING INDEX reports_by_trace (trace_id=? AND service_id=?)"]),
-        (
-          lastLinesQuery(project: project, instance: "a", from: now, to: now.adding(10), limit: 10),
-          ["lines USING INDEX lines_by_time (service_id=? AND at>? AND at<?)"]
-        ),
-        (
-          unsymbolicatedQuery(ofItsWeek),
-          [
-            "unsymbolicated_minutes USING INDEX sqlite_autoindex_unsymbolicated_minutes_1 (release_id=? AND minute>? AND minute<?)"
-          ]
-        ),
-        (
-          errorsLackingAFileQuery(of: shop, minutes: 1...2),
-          [
-            "unsymbolicated_minutes USING INDEX sqlite_autoindex_unsymbolicated_minutes_1 (release_id=? AND minute>? AND minute<?)"
-          ]
-        ),
-        (
-          lackedFilesQuery(by: ofItsWeek, limit: maxMissingListed),
-          [
-            "unsymbolicated_minutes USING COVERING INDEX sqlite_autoindex_unsymbolicated_minutes_1 (release_id=? AND minute>? AND minute<?)"
-          ]
-        ),
-        (isPastTheOperationNamesQuery(service: shop, minutes: kept), [ofOperation]),
-        (sampled.first, ["reports USING INDEX reports_by_group (group_id=?)"]),
-        (sampled.newest, ["reports USING INDEX reports_by_group (group_id=?)"]),
-        (
-          unsymbolicatedBeforeQuery(one, lacking: "TRUE", limit: 10),
-          [
-            "unsymbolicated_minutes USING INDEX sqlite_autoindex_unsymbolicated_minutes_1 (release_id=?)"
-          ]
-        ),
-        (
-          errorsPastTheDaysGroupsQuery(before: one, madeAt: now, limit: 10),
-          [
-            "unsymbolicated_minutes USING INDEX sqlite_autoindex_unsymbolicated_minutes_1 (release_id=? AND minute<?)"
-          ]
-        ),
-        (
-          newestPastTheOperationNamesQuery(service: shop),
-          ["operations USING INDEX operations_by_name (service_id=? AND name=?)"]
-        ),
-        (
-          operationReleasesQuery(service: shop, name: checkout, limit: 10),
-          ["operation_minutes USING PRIMARY KEY (service_id=? AND name=?)"]
-        ),
-        (
-          operationSumsQuery(where: ofRelease(one, service: shop, name: checkout)),
-          ["\(ofOperationsRelease))"]
-        ),
-        // no finding is sought: the index holds those that are fixed alone, and each of them is read
-        (everyFixedFindingQuery, ["findings USING INDEX findings_fixed"]),
-        (
-          fixedFindingsQuery(service: shop, heldBy: one), ["findings USING INDEX findings_fixed"]
-        ),
-        (
-          dueDeploysQuery(now: now, limit: 10),
-          ["deploys USING COVERING INDEX deploys_watching (<expr><?)"]
-        ),
-        (watchingDeploysQuery, ["deploys USING INDEX deploys_watching"]),
-        (
-          deploysRangedByQuery(one),
-          [
-            "deploys USING COVERING INDEX sqlite_autoindex_deploys_1 (release_id=?)",
-            "deploys USING COVERING INDEX deploys_by_previous (previous_id=?)",
-            "deploys USING COVERING INDEX sqlite_autoindex_deploys_1 (release_id=?)",
-          ]
-        ),
-        (
-          try latestFindingQuery(project: project, subject: .group(id: group, rule: .newError)),
-          ["findings USING INDEX findings_by_group (<expr>=?)"]
-        ),
-        (
-          findingLogQuery(FindingID(rawValue: 1), newest: 30),
-          [
-            "finding_log USING INDEX finding_log_by_finding (finding_id=?)",
-            "finding_log USING COVERING INDEX finding_log_by_finding (finding_id=?)",
-          ]
-        ),
-        (
-          newestRecurrenceQuery(inLogOf: FindingID(rawValue: 1)),
-          Array(
-            repeating: "finding_log USING INDEX finding_log_by_finding (finding_id=?)", count: 2)
-        ),
-        (oldestWaitingReportQuery, ["reports USING INDEX reports_waiting"]),
-        (
-          newestLookQuery(inLogOf: FindingID(rawValue: 1), of: DeployID(rawValue: 1), before: 9),
-          ["finding_log USING INDEX finding_log_by_finding (finding_id=? AND rowid<?)"]
-        ),
-      ] + compared + samples
-    for (query, seeks) in cases {
-      let plan = try await store.storedValues(["detail"], "EXPLAIN QUERY PLAN \(sql: query)")
-        .flatMap { $0 }
-      let first = seeks.first?.prefix { $0 != " " }
-      let table = try #require(first)
-      // a row a seek found is then read by its id
-      let steps = plan.filter {
-        $0.contains(" \(table) ") && !$0.hasSuffix("USING INTEGER PRIMARY KEY (rowid=?)")
-      }
-      let sought = steps.map {
-        $0.replacing("TEXT SEARCH ", with: "").replacing("TEXT SCAN ", with: "")
-      }
-      #expect(sought == seeks, "\(plan)")
-    }
-
-    let ofServices =
-      "SEARCH services USING COVERING INDEX sqlite_autoindex_services_1 (project_id=?)"
-    let ofWindow =
-      "SEARCH error_minutes USING INDEX error_minutes_by_time (release_id=? AND minute>? AND minute<?)"
-    let ofGroups = "SEARCH groups USING INTEGER PRIMARY KEY (rowid=?)"
-    let ofYetToJudge = [
-      "MATERIALIZE", "SCAN deploys USING INDEX deploys_watching", "SCAN yet_to_judge",
-    ]
-    // a step under CORRELATED is run for each row of the read, and is a seek; one under LIST or MATERIALIZE once
-    let ofNamedOperations =
-      [
-        "LIST", "SCAN findings", "LIST", "SCAN json_each VIRTUAL TABLE INDEX 1:",
-        "CORRELATED",
-      ] + ofYetToJudge + [
-        "SEARCH judged USING INDEX operation_minutes_by_release (release_id=? AND service_id=? AND name=? AND minute>?)"
-      ]
-    let ofNamedGroups =
-      [
-        ofGroups, "CORRELATED",
-        "SEARCH findings USING COVERING INDEX findings_by_group (<expr>=?)", "CORRELATED",
-      ] + ofYetToJudge + [
-        "SEARCH error_minutes USING COVERING INDEX sqlite_autoindex_error_minutes_1 (group_id=? AND release_id=? AND minute>?)"
-      ]
-    let ofMissingFiles = [
-      "CORRELATED",
-      "SEARCH symbol_files USING COVERING INDEX sqlite_autoindex_symbol_files_1 (project_id=? AND kind=? AND debug_id=?)",
-      "CORRELATED",
-      "SEARCH symbolless_binaries USING COVERING INDEX sqlite_autoindex_symbolless_binaries_1 (project_id=? AND name=?)",
-    ]
-    let ofDebugIDs =
-      ["CORRELATED", "SEARCH ids USING PRIMARY KEY (release_id=?)"] + ofMissingFiles
-    let whole: [(query: SQL, plan: [String])] = [
-      (
-        lackedFilesQuery(
-          by: ofItsWeek, first: isMissingLackedFile(of: project), limit: maxMissingListed),
-        [
-          "MATERIALIZE",
-          "SEARCH unsymbolicated_minutes USING COVERING INDEX sqlite_autoindex_unsymbolicated_minutes_1 (release_id=? AND minute>? AND minute<?)",
-          "LIST",
-          "SEARCH releases USING COVERING INDEX sqlite_autoindex_releases_1 (service_id=?)",
-          "SCAN file VIRTUAL TABLE INDEX 3:", "SCAN lacked",
-        ] + ofMissingFiles + ["SCAN told", "SCAN (subquery-7)"]
-      ),
-      (
-        productionReleasesQuery(
-          try releasesAsked(.newest(2, keptFrom: 1), of: shop), of: shop, project: project,
-          missing: 20,
-          seenFrom: 1),
-        [
-          "MATERIALIZE",
-          "SEARCH releases USING COVERING INDEX releases_registered (service_id=? AND seen_day>?)",
-          "SCAN (subquery-1)",
-          "SEARCH releases USING INDEX releases_unregistered_by_day (service_id=?)",
-          "SCAN (subquery-3)", "SCAN asked",
-          "SEARCH releases USING INTEGER PRIMARY KEY (rowid=?)",
-          "SEARCH services USING INTEGER PRIMARY KEY (rowid=?)",
-          "SEARCH deploys USING COVERING INDEX sqlite_autoindex_deploys_1 (release_id=?) LEFT-JOIN",
-          "CORRELATED",
-          "SEARCH release_installs USING COVERING INDEX sqlite_autoindex_release_installs_1 (release_id=?)",
-          "MATERIALIZE",
-          "SEARCH releases USING COVERING INDEX releases_registered (service_id=?)",
-          "SEARCH deploys USING INDEX sqlite_autoindex_deploys_1 (release_id=?)", "SCAN newest",
-          // in the order of their key, so the read ends at the first that is one too many
-        ] + ofDebugIDs + ["SCAN (subquery-9)"]
-      ),
-      (
-        releasesUnreadQuery(of: shop, newest: 2, keptFrom: 1),
-        [
-          "SCAN CONSTANT ROW",
-          "SEARCH releases USING INDEX releases_registered (service_id=? AND seen_day>?)",
-          "SCAN (subquery-1)",
-          "SEARCH releases USING COVERING INDEX releases_registered (service_id=?)",
-          "SEARCH deploys USING INDEX sqlite_autoindex_deploys_1 (release_id=?)",
-          "SEARCH releases USING INDEX releases_unregistered_by_day (service_id=?)",
-        ]
-      ),
-      (
-        dueDeployQuery(DeployID(rawValue: 1)),
-        ["deploys", "releases", "services"].map {
-          "SEARCH \($0) USING INTEGER PRIMARY KEY (rowid=?)"
-        }
-          + ["CORRELATED", "SEARCH next USING INDEX deploys_by_previous (previous_id=?)"]
-      ),
-      (
-        keptUngroupedReportsQuery(service: shop, limit: 10),
-        ["SEARCH reports USING INDEX reports_ungrouped (service_id=?)"]
-      ),
-      (
-        newestReportOfAnUnreadableFileQuery(service: shop, since: 1),
-        ["SEARCH reports USING INDEX reports_unreadable (service_id=?)"]
-      ),
-      (
-        windowGroupsQuery(
-          deploy: DeployID(rawValue: 1), release: one, before: kept, after: kept, newOfAKind: 9),
-        [
-          "MATERIALIZE", ofWindow, "SCAN met", ofGroups,
-          "LIST", "SCAN findings USING COVERING INDEX findings_by_group",
-          // what is ranked, and what is counted, are read as they were found
-          "SCAN (subquery-12)", "SCAN (subquery-11)", "SCAN ranked",
-          "LIST", "SEARCH findings USING INTEGER PRIMARY KEY (rowid=?)",
-          "LIST", "SCAN findings USING INDEX findings_by_group",
-          "LIST", "SEARCH releases USING INTEGER PRIMARY KEY (rowid=?)",
-          "SCAN registered VIRTUAL TABLE INDEX 1:",
-          "CORRELATED", "SEARCH finding_log USING INDEX finding_log_by_finding (finding_id=?)",
-          "CORRELATED",
-          "SEARCH error_minutes USING INDEX sqlite_autoindex_error_minutes_1 (group_id=?)",
-        ]
-      ),
-      (
-        try unnamedOperationsQuery(project: project, minutes: kept, limit: 3),
-        [
-          "MATERIALIZE", "SEARCH \(ofOperation)", "LIST", ofServices,
-          "LIST",
-          "SEARCH operation_names USING COVERING INDEX sqlite_autoindex_operation_names_1 (service_id=?)",
-          "LIST", ofServices, "SCAN CONSTANT ROW", "SCAN week",
-        ] + ofNamedOperations
-      ),
-      (
-        unnamedGroupsQuery(project: project, minutes: kept, limit: 3),
-        [
-          "MATERIALIZE", ofWindow, "LIST",
-          "SEARCH releases USING COVERING INDEX sqlite_autoindex_releases_1 (service_id=?)",
-          "LIST", ofServices, "SCAN week",
-        ] + ofNamedGroups
-      ),
-      (
-        isGroupLeftQuery(group),
-        ofNamedGroups
-      ),
-      (
-        try isOperationLeftQuery(OperationName(service: shop, name: checkout)),
-        ["SEARCH services USING INTEGER PRIMARY KEY (rowid=?)"] + ofNamedOperations
-      ),
-    ]
-    for (query, expected) in whole {
-      let plan = try await store.storedValues(["detail"], "EXPLAIN QUERY PLAN \(sql: query)")
-        .flatMap { $0 }.map { String($0.dropFirst("TEXT ".count)) }
-      let steps = plan.compactMap { step -> String? in
-        let kind = step.prefix { $0 != " " }
-        return switch kind {
-        case "SEARCH", "SCAN": step
-        case "MATERIALIZE", "LIST", "CORRELATED": String(kind)
-        // how a step's rows are sorted, grouped or put together
-        default: nil
-        }
-      }
-      #expect(steps == expected, "\(plan)")
-    }
-  }
-}
-
 /// A setup item's brief searches them for those that lacked a symbol file, whichever of the project's services sent them.
 @Test func theKeptReportsInNoGroupAreTheNewestOfAllTheProjectsServices() async throws {
   try await withStore { store, _ in
@@ -1870,11 +1467,12 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
         throws -> Int64
       {
         try tx.db.insert(
-          """
-          INSERT INTO reports (service_id, release_id, instance, received_at, kind, dedupe_key, blob_key, symbolication,
-          counts, group_id) VALUES (\(services[service].id.rawValue), \(services[service].release.rawValue), 'i', 1,
-          'androidExit', (SELECT COUNT(*) FROM reports), \(blob), \(sql: symbolication), 1, \(group?.rawValue))
-          """)
+          ofATest(
+            """
+            INSERT INTO reports (service_id, release_id, instance, received_at, kind, dedupe_key, blob_key, symbolication,
+            counts, group_id) VALUES (\(services[service].id.rawValue), \(services[service].release.rawValue), 'i', 1,
+            'androidExit', (SELECT COUNT(*) FROM reports), \(blob), \(sql: symbolication), 1, \(group?.rawValue))
+            """))
       }
       let kept = try [0, 1, 1, 0].map { try add($0, "\(done)") }
       _ = try add(2, "\(done)")
@@ -1912,11 +1510,12 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
               Thrown(type: "unreadable", message: words, frames: [.native(frame)])
             ]))
         return try tx.db.insert(
-          """
-          INSERT INTO reports (service_id, release_id, instance, received_at, kind, dedupe_key, blob_key, symbolication,
-          counts) VALUES (\(service.rawValue), \(release.rawValue), 'i', \(minute * 60_000_000), 'androidExit',
-          (SELECT COUNT(*) FROM reports), 'k', \(try storedJSON(read)), 1)
-          """)
+          ofATest(
+            """
+            INSERT INTO reports (service_id, release_id, instance, received_at, kind, dedupe_key, blob_key, symbolication,
+            counts) VALUES (\(service.rawValue), \(release.rawValue), 'i', \(minute * 60_000_000), 'androidExit',
+            (SELECT COUNT(*) FROM reports), 'k', \(try storedJSON(read)), 1)
+            """))
       }
       let ids = try [
         add(.unreadable(file, why: .malformed), minute: 1),
@@ -1946,53 +1545,6 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
       let sorts = plan.contains { $0.contains("TEMP B-TREE") }
       #expect(!sorts, "\(plan)")
     }
-  }
-}
-
-@Test func aGroupsReportsAreFoundThroughAnIndex() async throws {
-  try await withStore { store, _ in
-    let query = keptBodiesQuery(
-      of: GroupID(rawValue: 1), inHourOf: now, besides: ReportID(rawValue: 1), enough: 2)
-    let plan = try await store.storedValues(["detail"], "EXPLAIN QUERY PLAN \(sql: query)")
-    let isSought = plan.flatMap { $0 }.contains { $0.contains("reports_by_group") }
-    #expect(isSought, "\(plan)")
-  }
-}
-
-/// The sweep deletes the launches while every other write waits, and SQLite looks for a report of each by its foreign key,
-/// a look that the plan of the deletion names beside its own.
-@Test func aLaunchsReportsAreFoundThroughTheirOwnIndex() async throws {
-  try await withStore { store, _ in
-    let plan = try await store.storedValues(
-      ["detail"], "EXPLAIN QUERY PLAN \(sql: arrivalsSwept("batch_launches", before: now))")
-    #expect(
-      plan.contains(["TEXT SEARCH reports USING COVERING INDEX reports_by_launch (launch_id=?)"]),
-      "\(plan)")
-  }
-}
-
-/// The worker asks it for each error it settles that made no group, in the transaction every other write waits for.
-@Test func aReleasesKeptBodiesAreFoundThroughTheirOwnIndex() async throws {
-  try await withStore { store, _ in
-    let query = keptUnsymbolicatedBodiesQuery(
-      of: ReleaseID(rawValue: 1), inHourOf: now, besides: ReportID(rawValue: 1), enough: 2)
-    let plan = try await store.storedValues(["detail"], "EXPLAIN QUERY PLAN \(sql: query)")
-    let isSought = plan.flatMap { $0 }.contains {
-      $0.contains("reports_ungrouped_by_release (release_id=? AND received_at>? AND received_at<?)")
-    }
-    #expect(isSought, "\(plan)")
-  }
-}
-
-/// Ingest asks it for each problem from outside the sample, in the transaction every other write waits for.
-@Test func aNamesKeptProblemsAreFoundThroughTheirOwnIndex() async throws {
-  try await withStore { store, _ in
-    let query = keptProblemsQuery(
-      service: ServiceID(rawValue: 1), name: "checkout", release: ReleaseID(rawValue: 1), from: 0,
-      enough: 3)
-    let plan = try await store.storedValues(["detail"], "EXPLAIN QUERY PLAN \(sql: query)")
-    let isSought = plan.flatMap { $0 }.contains { $0.contains("operations_problems") }
-    #expect(isSought, "\(plan)")
   }
 }
 
@@ -2068,8 +1620,9 @@ final class QueryEnd: Sendable {
     _ = await #expect(throws: StoreError.unknownValue(column: "scope", type: "TokenScope")) {
       _ = try await store.write { tx in
         try tx.db.execute(
-          "INSERT INTO api_tokens (name, hash, scope, created_at) VALUES ('a', x'00', 'everything', 1)"
-        )
+          ofATest(
+            "INSERT INTO api_tokens (name, hash, scope, created_at) VALUES ('a', x'00', 'everything', 1)"
+          ))
         return try tx.read.apiTokens()
       }
     }
@@ -2217,7 +1770,7 @@ func aLogWithoutItsDatabaseIsRefusedAndKept(_ left: LeftOfADatabase) async throw
 
 @Test func aDatabaseOfAnotherSchemaIsRefused() async throws {
   try await withStore { store, path in
-    _ = try await store.write { tx in try tx.db.execute("PRAGMA user_version = 2") }
+    _ = try await store.write { tx in try tx.db.execute(ofATest("PRAGMA user_version = 2")) }
     await #expect(throws: StoreError.otherSchema(path: path, version: 2)) {
       _ = try await Store(path: path)
     }
@@ -2473,9 +2026,10 @@ private let storedLook = (
       registered: [CommitSHA] = [fix]
     ) async throws -> [String] {
       try await store.write { tx in
-        try tx.db.execute("DELETE FROM findings")
+        try tx.db.execute(ofATest("DELETE FROM findings"))
         try tx.db.execute(
-          "UPDATE releases SET commits = \(try storedJSON(registered)) WHERE id = 2")
+          ofATest(
+            "UPDATE releases SET commits = \(try storedJSON(registered)) WHERE id = 2"))
         for (found, state) in findings {
           let finding = try tx.openFinding(
             project: project, regression: found, deploy: DeployID(rawValue: 1), look: evidence,
@@ -2503,10 +2057,11 @@ private let storedLook = (
             service: service, fingerprint: fingerprint, title: "t", outcome: .crash, release: first,
             at: now))
         try tx.db.execute(
-          """
-          INSERT INTO error_minutes (group_id, release_id, minute, count)
-          VALUES (\(group.rawValue), \(second.rawValue), 15, \(roseMinCount))
-          """)
+          ofATest(
+            """
+            INSERT INTO error_minutes (group_id, release_id, minute, count)
+            VALUES (\(group.rawValue), \(second.rawValue), 15, \(roseMinCount))
+            """))
       }
     }
     let verified = FindingState.verified(byDeploy: DeployID(rawValue: 1), at: now)
@@ -2859,7 +2414,8 @@ private let storedLook = (
       let api = try tx.ensureService(project: project, name: "api").id
       let ios = try tx.ensureService(project: project, name: "ios").id
       let lowered = try storedJSON(ServiceSettings.initial.settingRate(tenth, at: now))
-      try tx.db.execute("UPDATE services SET settings = \(lowered) WHERE id = \(ios.rawValue)")
+      try tx.db.execute(
+        ofATest("UPDATE services SET settings = \(lowered) WHERE id = \(ios.rawValue)"))
       let releases = try ["1", "2"].map {
         try tx.ensureRelease(service: api, version: $0, build: "", at: now)
       }
@@ -3050,13 +2606,14 @@ private let storedLook = (
         deploy: DeployID(rawValue: 1), look: evidence, by: "vigil", at: now)
       #expect(try open() == [otherOperations, "group 1", "pay"])
       // what came before its deploy's minute is in none of its windows, so no verdict is left to judge it
-      try tx.db.execute("UPDATE deploys SET at = \(now.adding(60_000_000).rawValue) WHERE id = 2")
+      try tx.db.execute(
+        ofATest("UPDATE deploys SET at = \(now.adding(60_000_000).rawValue) WHERE id = 2"))
       #expect(try open().contains("group 2"))
       try tx.setVerification(.made(firstLookAt: now), of: DeployID(rawValue: 2))
       let all = [otherOperations, "group 1", "group 2", "pay"]
       #expect(try open() == all)
       // nor is one judged by a deploy that has decided
-      try tx.db.execute("UPDATE deploys SET at = \(now.rawValue) WHERE id = 2")
+      try tx.db.execute(ofATest("UPDATE deploys SET at = \(now.rawValue) WHERE id = 2"))
       #expect(try !open().contains("group 2"))
       try tx.setVerification(
         .decided(verdict: .pass, evidence: evidence, found: .nothing), of: DeployID(rawValue: 2))
@@ -3224,10 +2781,11 @@ private let storedLook = (
             at: now))
         for (minute, count) in [(-1, 3), (0, 40), (9, 500)] as [(Int64, Int)] {
           try tx.db.execute(
-            """
-            INSERT INTO error_minutes (group_id, release_id, minute, count)
-            VALUES (\(group.rawValue), \(release.rawValue), \(now.minute + minute), \(count))
-            """)
+            ofATest(
+              """
+              INSERT INTO error_minutes (group_id, release_id, minute, count)
+              VALUES (\(group.rawValue), \(release.rawValue), \(now.minute + minute), \(count))
+              """))
         }
         _ = try tx.openFinding(
           project: project,
@@ -3251,32 +2809,6 @@ private let storedLook = (
       #expect(open.map(\.rule) == ["newError", "newError"])
       #expect(open.map(\.count) == [1, 2])
     }
-  }
-}
-
-/// The status reads a day of a service's errors by the release and the minute, or it would read every group's of every
-/// day kept.
-@Test func aServicesErrorsAreFoundByReleaseAndMinute() async throws {
-  try await withStore { store, _ in
-    let query = errorEventsQuery(
-      of: "SELECT id FROM releases WHERE service_id = 1 AND id <> 1", in: 10...20)
-    let plan = try await store.storedValues(["detail"], "EXPLAIN QUERY PLAN \(sql: query)")
-    let isSought = plan.flatMap { $0 }.contains {
-      $0.contains("INDEX error_minutes_by_time (release_id=? AND minute>? AND minute<?)")
-    }
-    #expect(isSought, "\(plan)")
-  }
-}
-
-/// A project's open findings are read at each session's start, beside every project's ever closed.
-@Test func openFindingsAreFoundByTheirProject() async throws {
-  try await withStore { store, _ in
-    let query = openFindingsQuery(project: project)
-    let plan = try await store.storedValues(["detail"], "EXPLAIN QUERY PLAN \(sql: query)")
-    let isSought = plan.flatMap { $0 }.contains {
-      $0.contains("INDEX findings_open (project_id=?)")
-    }
-    #expect(isSought, "\(plan)")
   }
 }
 
@@ -3371,10 +2903,12 @@ private let storedLook = (
     }
     let counts = try await store.read { tx in
       try tx.db.rows(
-        """
-        SELECT count AS most FROM error_minutes UNION ALL SELECT events FROM group_releases
-        UNION ALL SELECT count FROM group_shares UNION ALL SELECT problems FROM operation_minutes
-        """
+        ofATest(
+          """
+          SELECT count AS most FROM error_minutes UNION ALL SELECT events FROM group_releases
+          UNION ALL SELECT count FROM group_shares UNION ALL SELECT problems FROM operation_minutes
+          """
+        )
       ).map { try $0["most"] as Int }
     }
     #expect(counts == Array(repeating: maxStoredCount, count: 5))

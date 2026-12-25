@@ -47,10 +47,12 @@ private func fill(_ tx: WriteTx) throws {
         at: time))
     for release in releases {
       try tx.db.execute(
-        "INSERT INTO group_releases VALUES (\(group.rawValue), \(release.rawValue), 1)")
+        ofATest(
+          "INSERT INTO group_releases VALUES (\(group.rawValue), \(release.rawValue), 1)"))
     }
     for os in ["17", "18"] {
-      try tx.db.execute("INSERT INTO group_shares VALUES (\(group.rawValue), 'os', \(os), 1)")
+      try tx.db.execute(
+        ofATest("INSERT INTO group_shares VALUES (\(group.rawValue), 'os', \(os), 1)"))
     }
     return group
   }
@@ -67,10 +69,11 @@ private func fill(_ tx: WriteTx) throws {
     "of one that stays", in: alone, other, again, registered, at: first.adding(2 * day))
   let found = try meet("found", in: named)
   try tx.db.execute(
-    """
-    INSERT INTO findings (project_id, subject, state, opened_at, evidence) VALUES (\(project.rawValue),
-    json_object('group', json_object('id', \(found.rawValue))), '{}', 1, '{}')
-    """)
+    ofATest(
+      """
+      INSERT INTO findings (project_id, subject, state, opened_at, evidence) VALUES (\(project.rawValue),
+      json_object('group', json_object('id', \(found.rawValue))), '{}', 1, '{}')
+      """))
   // a call a day later names it, and one of the clock's before changes nothing
   for days: Int64 in [1, 0] {
     _ = try tx.ensureRelease(
@@ -161,10 +164,11 @@ func aGroupThatNobodyMetInTheKeptDaysGoesWithWhatHangsOnIt(
     let named = try await meet("named by a finding", at: first.adding(-day))
     try await store.write { tx in
       _ = try tx.db.execute(
-        """
-        INSERT INTO findings (project_id, subject, state, opened_at, evidence) VALUES (\(project.rawValue),
-        json_object('group', json_object('id', \(named.rawValue))), '{}', 1, '{}')
-        """)
+        ofATest(
+          """
+          INSERT INTO findings (project_id, subject, state, opened_at, evidence) VALUES (\(project.rawValue),
+          json_object('group', json_object('id', \(named.rawValue))), '{}', 1, '{}')
+          """))
     }
     var swept = Swept()
     for _ in 0..<200 {
@@ -181,58 +185,5 @@ func aGroupThatNobodyMetInTheKeptDaysGoesWithWhatHangsOnIt(
     #expect(try await store.storedRows("group_releases", ["events"]).count == 3)
     #expect(
       try await meet("the last moment of the day before", at: first.adding(day)) != old)
-  }
-}
-
-/// A page reads what it deletes, the entries of the index of those left out by a finding, and the findings: no release that
-/// stays for another reason, and no group.
-@Test func aPageOfReleasesThatNobodyRanReadsNoOther() async throws {
-  try await withStore { store, _ in
-    let releases = idsListed("[1]")
-    let byGroup = "(group_id=?)"
-    let ofList = ["SCAN json_each VIRTUAL TABLE INDEX 1:"]
-    let cases: [(SQL, [String])] = [
-      (
-        groupsNobodyMet(since: 1, limit: 10),
-        [
-          "SEARCH groups USING COVERING INDEX groups_by_day (seen_day<?)",
-          "SEARCH findings USING COVERING INDEX findings_by_group (<expr>=?)",
-        ]
-      ),
-      (
-        releasesNobodyNamed(since: 1, limit: 10),
-        [
-          "SEARCH releases USING COVERING INDEX releases_unregistered (seen_day<?)",
-          "SCAN findings USING COVERING INDEX findings_by_group",
-          "SEARCH group_releases USING COVERING INDEX sqlite_autoindex_group_releases_1 \(byGroup)",
-          "SCAN named",
-        ]
-      ),
-      (
-        groupsFirstMet(in: releases, limit: 10),
-        ["SEARCH groups USING COVERING INDEX groups_by_first_release (first_release_id=?)"] + ofList
-      ),
-      (
-        unregisteredReleasesQuery(of: ServiceID(rawValue: 1), madeOn: 1),
-        [
-          "SEARCH releases USING COVERING INDEX releases_unregistered_by_day (service_id=? AND made_day=?)"
-        ]
-      ),
-    ]
-    for (statement, steps) in cases {
-      let read = try await store.storedValues(["detail"], "EXPLAIN QUERY PLAN \(sql: statement)")
-        .flatMap { $0 }.map { String($0.dropFirst("TEXT ".count)) }
-        .filter { $0.hasPrefix("SEARCH ") || $0.hasPrefix("SCAN ") }
-      #expect(read == steps, "\(statement.text)")
-    }
-    let writes: [SQL] = [
-      "DELETE FROM groups WHERE id IN (\(sql: releases))", groupsMovedOn(releases),
-      "DELETE FROM releases WHERE id IN (\(sql: releases))",
-    ]
-    for statement in writes {
-      let scanned = try await store.storedValues(["detail"], "EXPLAIN QUERY PLAN \(sql: statement)")
-        .flatMap { $0 }.filter { $0.hasPrefix("TEXT SCAN ") && !$0.contains("json_each") }
-      #expect(scanned == [], "\(statement.text)")
-    }
   }
 }

@@ -7,7 +7,8 @@ import Synchronization
 /// last whether the files at the path are still those that are open here, and none is made from the first that finds one
 /// lost, that one's own neither.
 public final class Store: Sendable {
-  private let database: SQLiteDatabase
+  /// Not private for this module's tests alone, which ask the plan of each statement that ran on it.
+  let database: SQLiteDatabase
   /// As it was opened.
   public let path: String
   /// What was found lost first, which stands until the process ends: a file that comes back lacks what was written since. A
@@ -281,7 +282,7 @@ public final class Store: Sendable {
   /// pin the stored format.
   func storedValues(_ columns: [String], _ sql: SQL) async throws -> [[String]] {
     try await database.read { tx in
-      try tx.rows(sql).map { row in
+      try tx.rows(ofATest(sql)).map { row in
         try columns.map { column in
           switch try row[column] as SQLiteValue {
           case .null: "NULL"
@@ -308,17 +309,24 @@ public final class Store: Sendable {
   public func columns() async throws -> [SchemaColumn] {
     try await database.read { tx in
       try tx.rows(
-        """
-        SELECT made.name AS "table", held.name, held.type
-        FROM sqlite_schema AS made, pragma_table_info(made.name) AS held
-        WHERE made.type = 'table' AND made.name NOT LIKE 'sqlite_%' ORDER BY made.name, held.cid
-        """
+        ofATest(
+          """
+          SELECT made.name AS "table", held.name, held.type
+          FROM sqlite_schema AS made, pragma_table_info(made.name) AS held
+          WHERE made.type = 'table' AND made.name NOT LIKE 'sqlite_%' ORDER BY made.name, held.cid
+          """)
       ).map {
         SchemaColumn(table: try $0["table"], name: try $0["name"], declaredType: try $0["type"])
       }
     }
   }
 }
+
+/// `sql` marked as a statement of a test's own, by which the store's tests tell it from vigil's, whose plans they judge.
+func ofATest(_ sql: SQL) -> SQL { "\(sql: sql) \(sql: testsMark)" }
+
+/// What stands at the end of a test's own statement.
+let testsMark: SQL = "/* a test's own */"
 
 /// What DATABASE_FAILS_WHILE's file says for a copy that waits.
 private let copyHeld = "copy held"
@@ -378,6 +386,6 @@ public struct ReadTx {
 
   /// The one integer a query answers, for tests.
   func count(_ sql: SQL) throws -> Int {
-    try db.value(sql) ?? 0
+    try db.value(ofATest(sql)) ?? 0
   }
 }
