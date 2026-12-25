@@ -829,7 +829,8 @@ in the next line of that kind, however much later that comes, and by none where 
   `rate_not_held`, `left_out`, `unreadable`, `attributes_left_out`, `deploy`?): a server's batch; `reports` its logged errors, `counted` the
   problems it only said the number of, `past_keep` the trace parts and lines whose problems are all past the keep rule
   (counted, and of them the logged errors' rows alone stored), `past_day` the trace parts and lines that the project's day
-  had no room for, and `roots` its sampled root operations, which are its exposure.
+  had no room for, neither with a part sent again of which nothing is counted anew, and `roots` its sampled root
+  operations, which are its exposure.
   `left_out` counts the trace parts and lines outside the sample that held no problem, which are not stored, and
   `rate_not_held` those sampled at a rate, or by a service, vigil does not hold, taken as outside it. That is above 0 for a
   process cut off from vigil for longer than `rateHeldFor` while `service set` changed a rate, until its next batch is answered.

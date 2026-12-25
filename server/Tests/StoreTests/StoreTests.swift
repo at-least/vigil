@@ -1988,10 +1988,14 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
 @Test func aNamesKeptProblemsAreFoundThroughTheirOwnIndex() async throws {
   try await withStore { store, _ in
     let query = keptProblemsQuery(
-      service: ServiceID(rawValue: 1), name: "checkout", release: ReleaseID(rawValue: 1), from: 0,
-      enough: 3)
+      service: ServiceID(rawValue: 1), name: "checkout", release: ReleaseID(rawValue: 1),
+      in: 0..<1, enough: 3)
     let plan = try await store.storedValues(["detail"], "EXPLAIN QUERY PLAN \(sql: query)")
-    let isSought = plan.flatMap { $0 }.contains { $0.contains("operations_problems") }
+    let isSought = plan.flatMap { $0 }.contains {
+      $0.contains(
+        "operations_problems (service_id=? AND name=? AND release_id=? AND received_at>? AND received_at<?)"
+      )
+    }
     #expect(isSought, "\(plan)")
   }
 }

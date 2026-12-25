@@ -123,18 +123,18 @@ extension WriteTx {
 
 extension ReadTx {
   /// The name's problem operations of the release whose rows are kept, those past `enough` left uncounted, and of them
-  /// those that arrived from the start of `now`'s hour on.
+  /// those that arrived in `now`'s hour: after a step back of the clock some may have come in a later one.
   public func keptProblems(
     service: ServiceID, name: String, release: ReleaseID, at now: Timestamp, enough: Int
   ) throws -> (inRelease: Int, thisHour: Int) {
     let start = now.hour * 3_600_000_000
-    func kept(from: Int64) throws -> Int {
+    func kept(in arrivals: Range<Int64>) throws -> Int {
       try db.value(
         keptProblemsQuery(
-          service: service, name: name, release: release, from: from, enough: enough)) ?? 0
+          service: service, name: name, release: release, in: arrivals, enough: enough)) ?? 0
     }
     return (
-      try kept(from: 0), try kept(from: start)
+      try kept(in: 0..<Int64.max), try kept(in: start..<start + 3_600_000_000)
     )
   }
 
@@ -148,13 +148,14 @@ extension ReadTx {
   }
 }
 
-/// The read of `ReadTx.keptProblems`: those that arrived at `from` or later.
+/// The read of `ReadTx.keptProblems`: those that arrived in the microseconds `arrivals`.
 func keptProblemsQuery(
-  service: ServiceID, name: String, release: ReleaseID, from: Int64, enough: Int
+  service: ServiceID, name: String, release: ReleaseID, in arrivals: Range<Int64>, enough: Int
 ) -> SQL {
   """
   SELECT COUNT(*) FROM (SELECT 1 FROM operations WHERE service_id = \(service.rawValue) AND name = \(name)
-  AND release_id = \(release.rawValue) AND problem AND counts AND received_at >= \(from)
+  AND release_id = \(release.rawValue) AND problem AND counts
+  AND received_at >= \(arrivals.lowerBound) AND received_at < \(arrivals.upperBound)
   LIMIT \(enough))
   """
 }

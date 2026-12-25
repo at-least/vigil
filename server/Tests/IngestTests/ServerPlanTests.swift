@@ -263,6 +263,10 @@ private func refusal(_ records: API.ServerRecord..., process: API.ServerProcess 
     #expect(
       refusal(loose(line, sampledAt: rate))
         == .notARate(parameter: "records[0].line.sampledAt", value: rate))
+    // whether or not the line itself could be read
+    #expect(
+      refusal(loose(written(at: 0, try unknownSeverity()), sampledAt: rate))
+        == .notARate(parameter: "records[0].line.sampledAt", value: rate))
   }
   #expect(throws: IngestRefusal.notAUUID(parameter: "batchID", value: "7")) {
     try plan(batch([], id: "7"))
