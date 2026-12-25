@@ -1,0 +1,64 @@
+https://github.com/at-least/vigil/actions/runs/51717983170
+-- Linux
+server: compile-end-to-end failed after 10s: all it printed: /home/runner/.cache/one-gate/failures/gate-3222-02d19e3d/vigil-2026-12-25-034502-CF11.txt
+one-gate test --all --note ended with exit status 1
+the whole output of each program that failed, whose path a line of this note names under /home/runner/.cache/one-gate/failures, is in this run's artifact failures-Linux
+-- its last lines
+ knows; no private repository's name was looked for, as GitHub did not give them: gh is not signed in here (gh auth status tells of it)
+gate: no plan stands in plans/, so no review of one was looked for
+gate: no commit waits for a push, so no message was read for its trailers
+gate: building the container's image from one-gate.Dockerfile, every line of it run anew; its output is shown if it fails
+gate: the container's image is built from one-gate.Dockerfile (114s)
+gate: every step runs in a container of its own, gate-3222-02d19e3d, made from one-gate.Dockerfile and gone once it ends; it is given this machine's /dev/kvm
+gate: the container stands in user-1001.slice, where what this user does in their login sessions and under their systemd manager goes before it when processors are short
+gate: one-gate 0.49.0 runs what /home/runner/work/vigil/vigil/one-gate.json says
+gate: keys, private repositories' names, whether the repository is to have GitHub's workflow, the plans' reviews and the commits' trailers were looked at by the gate that started this container
+gate: the standard: swift-format took 7.3 s
+gate: the standard: the rules on Swift's syntax took 10.8 s
+gate: the standard: Kotlin took 4.1 s
+gate: the standard: shell took 1.2 s
+gate: the standard: the packages' settings took 13.5 s
+gate: the standard: the packages' dependencies took 30.8 s
+gate: the Xcode projects' settings are left to a one-gate test on macOS, where Xcode is
+gate: the files meet the standard (50s)
+server: checks-build passed (60s)
+server: test-list-checks-native passed (0s)
+server: checks-tests: 207 tests ran, as swift test list lists them
+server: checks-tests passed (3s)
+server: checks: RunGateChecks: read 865 files of the repository and 67 targets, findings: 0
+server: checks passed (17s)
+server: testdata-scripts: ShellCheckTestdata: 20 scripts read, nothing found
+server: testdata-scripts passed (0s)
+server: build passed (245s)
+server: compile-end-to-end failed after 10s: all it printed: /home/runner/.cache/one-gate/failures/gate-3222-02d19e3d/vigil-2026-12-25-034502-CF11.txt
+Fetching distribution.
+Downloading https://services.gradle.org/distributions/gradle-9.7.1-bin.zip
+..............10%..............20%...............30%..............40%...............50%..............60%...............70%..............80%..............90%...............100%
+
+FAILURE: Build failed with an exception.
+
+* Where:
+Build file '/home/runner/work/vigil/vigil/e2e/android/build.gradle' line: 4
+
+* What went wrong:
+Plugin [id: 'org.jetbrains.kotlin.plugin.serialization', version: '2.2.10', apply: false] was not found in any of the following sources:
+
+- Gradle Core Plugins (plugin is not in 'org.gradle' namespace)
+- Included Builds (No included builds contain this plugin)
+- Plugin Repositories (could not resolve plugin artifact 'org.jetbrains.kotlin.plugin.serialization:org.jetbrains.kotlin.plugin.serialization.gradle.plugin:2.2.10')
+  Searched in the following repositories:
+    Google
+    MavenRepo
+    Gradle Central Plugin Repository
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 9s
+one-gate gradle e2e/android -q -Pabi=x86_64 :vigil-sdk:compileDebugUnitTestSources ended with exit status 1: mend what the compiler says above; where that is "SDK location not found", set ANDROID_HOME to the folder of an Android SDK that holds the packages one-gate.Dockerfile installs
+one-gate.json says why compile-end-to-end is there: the end-to-end trace's Kotlin, e2e/trace, takes the SDK's internals, and only an acceptance test of the server runs it, so it is compiled before that test's step; abi is the e2e app's, which this builds nothing of
+gate: stopped at server/compile-end-to-end
+gate: its times are noted on eb4264b14c06, refs/notes/gate-times/linux: one-gate times compares them
