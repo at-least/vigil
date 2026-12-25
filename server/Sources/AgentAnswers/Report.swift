@@ -44,6 +44,8 @@ public struct ReportAnswer: Sendable {
     let parts = body.map { bodyParts(String(decoding: $0, as: UTF8.self)) } ?? []
     if body == nil {
       answer.remark("its body is no longer kept")
+    } else if parts.isEmpty {
+      answer.remark("its kept body is empty")
     } else if skipped >= parts.count {
       answer.remark("no data past the parts of its body skipped")
     }

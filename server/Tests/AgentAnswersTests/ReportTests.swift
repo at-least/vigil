@@ -267,3 +267,12 @@ func aReportShowsTheRootsInnermostFrameWhateverIsCut(count: Int) {
   #expect(quoting.utf8.count <= maxAnswerBytes)
   #expect(quoting.hasSuffix("\nnext: vigil report --id 9 --skip 1"), "\(quoting.suffix(80))")
 }
+
+/// A client may send a diagnostic of no text, which is kept as it came until the worker has read it.
+@Test func aKeptBodyOfNoBytesIsSaidToBeEmpty() {
+  for skipped in [0, 4] {
+    let answer = answered(.waiting, body: "", skipped: skipped)
+    #expect(answer.contains("; its kept body is empty"), "\(answer)")
+    #expect(!answer.contains("no data past"), "\(answer)")
+  }
+}

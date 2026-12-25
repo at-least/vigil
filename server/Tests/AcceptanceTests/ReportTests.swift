@@ -226,3 +226,17 @@ let mxProbe = "3aa44474-dc71-3f3c-aded-94c8db9fbbbb"
     #expect(message.hasSuffix("\"+4976_bytes"), "\(message.suffix(40))")
   }
 }
+
+/// It is kept until the worker has read it, which is off here.
+@Test func aDiagnosticOfNoTextIsKeptAndSaidToBeEmpty() async throws {
+  try await withFolder { folder in
+    try await withServer(in: folder, environment: ["WORKER_OFF=1"]) { server in
+      let key = try await createProject(server, "shop")
+      let token = try await createToken(server, "daily-agent")
+      let sent = try await sendRecords(server, key: key, makeBatch(diagnostics: [""]))
+      #expect(sent.status == 200)
+      let head = try await answeredReport(server, token: token, 1).answer.head
+      #expect(head.contains("; its kept body is empty"), "\(head)")
+    }
+  }
+}
