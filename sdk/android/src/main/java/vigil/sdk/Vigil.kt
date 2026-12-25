@@ -56,7 +56,8 @@ public object Vigil {
      *
      * A disk that cannot be written does not fail the app: it is one line on System.err, [log]
      * drops its lines for the launch, and [installId] lasts for the launch. A second [start]
-     * throws, as [installId] before [start] does.
+     * throws, as does that of an app whose versionName is missing, empty or longer than vigil
+     * takes, which vigil would refuse every batch of; and so does [installId] before [start].
      *
      * It works on the disk before it returns, on the caller's thread: it reads the install's id and
      * the settings vigil answered last, and at the first launch writes the id, as [log] has to know
