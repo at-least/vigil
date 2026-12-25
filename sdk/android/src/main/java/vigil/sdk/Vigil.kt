@@ -486,7 +486,17 @@ public object Vigil {
                             "$INSTALL_ID_LOCK_MS ms",
                     )
                 }
-                Thread.sleep(INSTALL_ID_LOCK_POLL_MS)
+                try {
+                    Thread.sleep(INSTALL_ID_LOCK_POLL_MS)
+                } catch (e: InterruptedException) {
+                    // the app's own word to its thread, which it still finds there
+                    Thread.currentThread().interrupt()
+                    throw IOException(
+                        "the thread was interrupted while another process of the app held " +
+                            "$dir/install_id.lock",
+                        e,
+                    )
+                }
                 lock = file.channel.tryLock()
             }
             // closing the file gives the lock back

@@ -159,6 +159,37 @@ class VigilTest {
      */
     @Test(timeout = 10_000)
     fun aStartWaitsNoLongerThanAMomentForAnotherProcess() {
+        whileAnotherProcessHoldsTheLock {
+            val e = assertThrows(IOException::class.java) { Vigil.storedInstallId(dir) }
+            assertEquals(
+                "another process of the app held $dir/install_id.lock for 500 ms",
+                e.message,
+            )
+            assertFalse("it wrote an id without the lock", File(dir, "install_id").exists())
+        }
+        assertEquals(false, Vigil.storedInstallId(dir).replaced)
+    }
+
+    /**
+     * An app may start the SDK on a thread that was interrupted: the wait for another process ends
+     * as one past its time does, never the app, and the thread is as interrupted as it was.
+     */
+    @Test
+    fun aStartOnAnInterruptedThreadEndsItsWaitAndNotTheApp() {
+        whileAnotherProcessHoldsTheLock {
+            Thread.currentThread().interrupt()
+            val e = assertThrows(IOException::class.java) { Vigil.storedInstallId(dir) }
+            assertTrue("the thread is still interrupted", Thread.interrupted())
+            assertEquals(
+                "the thread was interrupted while another process of the app held " +
+                    "$dir/install_id.lock",
+                e.message,
+            )
+        }
+    }
+
+    /** Runs [body] once another process holds `install_id.lock`, and waits until that one ended. */
+    private fun whileAnotherProcessHoldsTheLock(body: () -> Unit) {
         val classPath =
             listOf(InstallIdLockHolder::class.java, Unit::class.java).joinToString(":") {
                 checkNotNull(it.protectionDomain).codeSource.location.path
@@ -174,17 +205,11 @@ class VigilTest {
                 .start()
         try {
             assertEquals("held", holder.errorStream.bufferedReader().readLine())
-            val e = assertThrows(IOException::class.java) { Vigil.storedInstallId(dir) }
-            assertEquals(
-                "another process of the app held $dir/install_id.lock for 500 ms",
-                e.message,
-            )
-            assertFalse("it wrote an id without the lock", File(dir, "install_id").exists())
+            body()
         } finally {
             holder.outputStream.close()
             holder.waitFor()
         }
-        assertEquals(false, Vigil.storedInstallId(dir).replaced)
     }
 
     /** An app may name its main process, `<application android:process>`: that one records. */

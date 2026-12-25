@@ -459,7 +459,8 @@ recorder on the queue would seal the first's lines and count a second session. O
 sent again, a folder it cannot list, as it is no empty queue (what `java.io.File` answers by a false or a null, the Android SDK's Files.kt throws), or an `install_id` that is there and
 does not read now (a disk's error, or iOS before the first unlock after a restart, which keeps an app's files closed): that
 file stays, as it may hold the id, and a later launch reads it. So does Android's `start` where another process of the
-app holds the lock an id is written under past a moment, as it waits on the app's main thread. An `install_id` that was read and is no lowercase UUID
+app holds the lock an id is written under past a moment, as it waits on the app's main thread, or that thread is
+interrupted as it waits. An `install_id` that was read and is no lowercase UUID
 (empty, cut), or a directory in its place, is replaced by a new id on both platforms, said in
 a `warn` line, `vigil.install status=unreadable_id action=new_install`, since the server refuses a launch that
 names none and stopping would stop every later launch. One process records, the app's own: an Android app's other
