@@ -13,6 +13,7 @@ private let settingsFile = """
 private let unit = """
   [Service]
   WatchdogSec=180
+  RestartSec=2s
   User=vigil
   EnvironmentFile=/etc/vigil/vigil.env
   StateDirectory=vigil
@@ -61,7 +62,7 @@ private let catalog = """
   DATABASE_PATH and `LISTEN_ADDR` (default 127.0.0.1:9003) are set there, and QUERY_TIMEOUT is a code.
   {"level":"info","looked_at_ms":1,"msg":"verify: pass","time":"2026-12-11T10:18:29.172Z"}
   ## Diagnosis: the journal
-  Watchdog timeout comes after 180 s without a tick.
+  Watchdog timeout comes after 180 s without a tick, and systemd starts it again after 2 s.
   **notice**: refused.
   - `ingest: refused` (`limit`): past the rate.
   - `ingest: refused` (`status`, `token`?): a batch
@@ -199,7 +200,8 @@ private func changed(_ text: String, _ old: String, _ new: String) -> String {
 
 @Test func aUnitValueTheRunbookShowsOtherwiseIsRefused() {
   for (old, new) in [
-    ("WatchdogSec=180", "WatchdogSec=90"), ("User=vigil", "User=other"),
+    ("WatchdogSec=180", "WatchdogSec=90"), ("RestartSec=2s", "RestartSec=5s"),
+    ("RestartSec=2s", "RestartSec=2min"), ("User=vigil", "User=other"),
     ("vigil.env", "other.env"), ("bin/vigil", "bin/other"),
     ("StateDirectory=vigil", "StateDirectory=other"), ("0750", "0700"),
   ] {
@@ -212,6 +214,7 @@ private func changed(_ text: String, _ old: String, _ new: String) -> String {
     ("SQLite /var/lib/vigil/", "SQLite /var/lib/other/", 1),
     ("runuser -u vigil", "runuser -u root", 2), ("sudo -u vigil", "sudo -u root", 2),
     ("bin/vigil version", "bin/other version", 2), ("(0750)", "(0700)", 2),
+    ("starts it again after 2 s", "starts it again after 5 s", 7),
     ("useradd --system vigil", "useradd --system other", 19),
   ] {
     #expect(
@@ -272,12 +275,41 @@ private func changed(_ text: String, _ old: String, _ new: String) -> String {
     (binary, "chown root:root new", ["`chown root:root new` writes new, and whose"]),
     (binary, "chown root:root /srv/new", ["writes /srv/new, and whose"]),
     (folders, "install --owner=vigil x /opt/x; " + folders, ["the option --owner=vigil"]),
+    (binary, "chown -R vigil:vigil /opt/vigil", ["write `chown root:root`"]),
+    // a command whose words are not read
+    (
+      binary, "ssh -p 22 root@vigil.example.com chown vigil:vigil /opt/vigil/bin/vigil",
+      ["the option -p after ssh"]
+    ),
+    (
+      binary, "ssh root@vigil.example.com -p 22 chown vigil:vigil /opt/vigil/bin/vigil",
+      ["the option -p after ssh"]
+    ),
+    (
+      binary, "sudo -n chown vigil:vigil /opt/vigil/bin/vigil",
+      ["`sudo -n chown vigil:vigil /opt/vigil/bin/vigil` has the option -n after sudo"]
+    ),
+    (
+      binary, "ssh root@vigil.example.com sudo -n install -o vigil -g vigil x /opt/vigil/bin/vigil",
+      ["the option -n after sudo"]
+    ),
+    (
+      binary, "chown --reference=/var/lib/vigil /opt/vigil/bin/vigil",
+      ["the option --reference=/var/lib/vigil"]
+    ),
+    (binary, "chown --from=root vigil:vigil /opt/vigil/bin/vigil", ["the option --from=root"]),
+    (binary, "chown vigil:vigil", ["names vigil:vigil alone"]),
   ] {
     let findings = runbook(files(runbook: changed(catalog, old, new)))
     #expect(findings.map(\.place) == said.map { _ in "RUNBOOK.md:2" }, "\(new): \(findings)")
     for (finding, words) in zip(findings, said) {
       #expect(finding.message.contains(words), "\(new): \(finding)")
     }
+  }
+  // the program's name in a sentence, and options of a command that gives no file
+  for text in ["`chown`", "`ssh -t`", "`sudo -n true`", "ssh -p 22 root@vigil.example.com ls"] {
+    let findings = runbook(files(runbook: changed(catalog, binary, "\(binary); \(text)")))
+    #expect(findings == [], "\(text)")
   }
   // a folder no command writes in would be compared with nothing
   let unread = runbook(files(runbook: changed(catalog, database, "")))

@@ -38,7 +38,7 @@ binary.
 Memory: 5 GiB free for vigil, beside what the box's other services take, read a crash and an upload at once whatever
 their sizes. A symbol file is read whole for each report that names it, and let go with it. A report with a mapping of
 65 MB takes some 200 MiB while it is read, the file itself counted, and one with a native file of 156 MB some 800 MiB.
-The most is `maxBytes` (server/Sources/Budget/WorkBudget.swift), 1.5 GiB, for the files of the one report read at a time with what
+The most is `maxBytes` (server/Sources/Budget/WorkBudget.swift) for the files of the one report read at a time with what
 is made of them, and as much again for the one symbol file whose ids are read at a time, itself counted. An upload that is still
 coming, or waits for another's ids to be read, is on the disk alone, of which `mostUploads`
 (server/Sources/HTTP/Symbols.swift) take `symbolFileLimitBytes` each at the most, beside the files that are kept. The bodies of every other call are bounded together,

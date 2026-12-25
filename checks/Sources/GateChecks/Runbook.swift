@@ -480,6 +480,8 @@ private let unitValuesShown:
     ("StateDirectory", { $0 }, [#"/var/lib/(\w+)"#]),
     ("StateDirectoryMode", { $0 }, [#"/var/lib/\w+ \((\d+)\)"#]),
     ("WatchdogSec", { $0 }, [#"after (\d+) s without a tick"#]),
+    // `2s`, and any other unit stands as it is, which the runbook's number of seconds is not
+    ("RestartSec", { $0.hasSuffix("s") ? $0.dropLast() : $0 }, [#"starts it again after (\d+) s"#]),
   ]
 
 /// The paths, the account and the modes of the unit that the runbook's commands are written with: each in
@@ -545,9 +547,13 @@ private struct Giving {
 /// The options of `install` that take a value, and those that take none, which the runbook's commands are read with.
 private let installOptions = (ofAValue: ["-o", "-g", "-m"], ofNone: ["-d"])
 
+/// The options of `chown` that leave its words an owner and then the destinations.
+private let chownOptions = ["-R"]
+
 /// Each `install` and `chown` that names a destination, a command in a sentence and one after `ssh <host>` or `sudo`
-/// among them, and a finding for each whose words this does not read. A variable that the command's first line sets to a path
-/// is read as that path, up to what the shell puts in it.
+/// among them, and a finding for each of these whose words this does not read. One after another program (`runuser`,
+/// `env`) is passed over with nothing said. A variable that the command's first line sets to a path is read as that path,
+/// up to what the shell puts in it.
 private func givings(in runbook: RepositoryFile) -> (read: [Giving], findings: [Finding]) {
   var read: [Giving] = []
   var findings: [Finding] = []
@@ -558,13 +564,48 @@ private func givings(in runbook: RepositoryFile) -> (read: [Giving], findings: [
       text = text.replacing("$\(set.name)", with: set.path)
     }
     for command in text.split(whereSeparator: { ";&|'\"`()".contains($0) }) {
-      var words = command.split(whereSeparator: \.isWhitespace).map(String.init)
-      if words.first == "ssh" { words = Array(words.dropFirst(2)) }
-      if words.first == "sudo" { words.removeFirst() }
+      let written = command.split(whereSeparator: \.isWhitespace).map(String.init)
+      var words = written
+      func refuse(_ why: String) {
+        findings.append(
+          finding(runbookPath, line.number, "`\(written.joined(separator: " "))` \(why)"))
+      }
+      // what runs the command, last where one runs the other: an option after it may take the next word as its value
+      var runner: String?
+      if words.first == "ssh" {
+        runner = words.removeFirst()
+        if words.first?.hasPrefix("-") == false { words.removeFirst() }
+      }
+      if words.first == "sudo" { runner = words.removeFirst() }
+      if let runner, let option = words.first, option.hasPrefix("-") {
+        if words.contains(where: ["chown", "install"].contains) {
+          refuse(
+            "has the option \(option) after \(runner), so where the command begins that \(runner) runs is not known: write "
+              + "\(runner == "ssh" ? "ssh <host>" : "sudo") with no option, or have givings in \(thisFile) read it"
+          )
+        }
+        continue
+      }
       switch words.first {
-      case "chown":
+      // `chown` alone is the program's name in a sentence
+      case "chown" where words.count > 1:
+        if let unread = words.dropFirst().first(where: {
+          $0.hasPrefix("-") && !chownOptions.contains($0)
+        }) {
+          refuse(
+            "has the option \(unread), which this does not read: write it with "
+              + "\(chownOptions.joined(separator: ", ")) alone, or add it to chownOptions in \(thisFile)"
+          )
+          continue
+        }
         let operands = words.dropFirst().filter { !$0.hasPrefix("-") }
-        guard operands.count > 1 else { continue }
+        guard operands.count > 1 else {
+          let named = operands.first.map { "\($0) alone" } ?? "no owner and no file"
+          refuse(
+            "names \(named), so which file is given to whom is not known: write chown <user>:<group> <path> on one line"
+          )
+          continue
+        }
         read.append(
           Giving(
             line: line.number, command: words.joined(separator: " "), owner: operands.first,
@@ -588,12 +629,10 @@ private func givings(in runbook: RepositoryFile) -> (read: [Giving], findings: [
           }
         }
         if let unread {
-          findings.append(
-            finding(
-              runbookPath, line.number,
-              "`\(words.joined(separator: " "))` has the option \(unread), which this does not read: write it with "
-                + "\((installOptions.ofAValue + installOptions.ofNone).joined(separator: ", ")) alone, each by itself, "
-                + "or add it to installOptions in \(thisFile)"))
+          refuse(
+            "has the option \(unread), which this does not read: write it with "
+              + "\((installOptions.ofAValue + installOptions.ofNone).joined(separator: ", ")) alone, each by itself, "
+              + "or add it to installOptions in \(thisFile)")
           continue
         }
         guard let last = operands.last else { continue }

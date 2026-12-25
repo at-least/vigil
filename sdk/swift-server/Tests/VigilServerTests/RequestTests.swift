@@ -131,6 +131,9 @@ func aURLIsCutAfterItsPath(_ name: String) throws {
   // a header sent twice
   let both = SpanAttribute.stringArray(["\(page)/1?coupon=k3yword", "\(page)/2"])
   #expect(try sent([name: both]) == [name: #"["\#(page)/1", "\#(page)/2"]"#])
+  let urls = try ["\(page)/1?coupon=k3yword", "\(page)/2"].map { try #require(URL(string: $0)) }
+  #expect(
+    try sent([name: .stringConvertibleArray(urls)]) == [name: #"["\#(page)/1", "\#(page)/2"]"#])
 }
 
 /// The part of a URL after its path is no more than what a caller or a sign-in writes there, and the part before the host

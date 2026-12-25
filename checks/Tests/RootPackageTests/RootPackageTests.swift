@@ -87,7 +87,8 @@ private func withoutTheTrait<Found>(
   )
 }
 
-/// The first error is the one its reader mends, and `no such module` names no trait. DESIGN.md gives the same line.
+/// The first error is the one its reader mends, and `no such module` names no trait. DESIGN.md gives the same line, and
+/// one-gate.json the same command, by which the gate builds the root's package on the versions the SDK is tested on.
 @Test func aServerThatForgotTheTraitIsToldTheLineToWrite() throws {
   let (end, log) = try withoutTheTrait("VigilServer") { package, cache, environment in
     try attemptInOneLog(
@@ -97,12 +98,16 @@ private func withoutTheTrait<Found>(
   #expect(end == .exited(1), "swift build ended with \(end)")
   let line =
     #".package(url: "https://github.com/at-least/vigil", exact: "<version>", traits: ["Server"])"#
+  let command =
+    "cp sdk/swift-server/Package.resolved Package.resolved && swift build --target VigilServer --traits Server"
   // an app that chose this product and a build at the repository's own root end at the same error
   #expect(
     log.contains(
       "In your Package.swift write: \(line) for a server; an app takes the product VigilSDK instead; in vigil's own "
-        + "repository, build with: swift build --target VigilServer --traits Server"), "\(log)")
+        + "repository, build with: \(command)"), "\(log)")
   #expect(!log.contains("no such module"), "\(log)")
   let design = try String(contentsOf: here.appending(path: "DESIGN.md"), encoding: .utf8)
   #expect(design.contains(line), "DESIGN.md, A server's setup, gives another line")
+  let gate = try String(contentsOf: here.appending(path: "one-gate.json"), encoding: .utf8)
+  #expect(gate.contains("\"\(command)\""), "one-gate.json's root-build runs another command")
 }

@@ -262,6 +262,7 @@ private func shared(_ what: String, _ files: [String: String]) throws -> [Findin
     "answered 400 past the limit (`maxRows`)",
     "Below Android 11 the list is bounded (`maxRows`)", "a DWARF 64 unit whose `version` is 5",
     "its 503, `pending` copies",
+    "`keptDays` (server/SPEC.md 6.1), and `maxRows` (server/Sources/Domain/Keeping.swift), 3 of them",
   ] {
     #expect(said(right) == [], "\(right)")
   }
@@ -271,6 +272,9 @@ private func shared(_ what: String, _ files: [String: String]) throws -> [Findin
     "a page of 50 findings\n(`maxRows`)",
     "`keptDays` (about 30 days)", "kept `keptDays`, 30 days, and", "its 30 days `keptDays`",
     "at most three open (`maxRows`)", "`waits` = 1",
+    "the most is `keptDays` (server/Sources/Domain/Keeping.swift), 30 days, for",
+    "`keptDays`\n(server/Sources/Domain/Keeping.swift) is 30 days", "`waits` (Keeping.swift) (1)",
+    "`keptDays` (server/Sources/Domain/Keeping.swift, 30 days)",
   ] {
     #expect(said(written) == ["server/SPEC.md:1"], "\(written)")
   }

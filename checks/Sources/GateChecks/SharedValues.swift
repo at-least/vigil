@@ -636,15 +636,17 @@ private func ownLines(_ text: String) -> [String] {
 /// The documents that name the code's constants.
 private let constantDocuments = ["server/SPEC.md", "RUNBOOK.md", "DESIGN.md", "README.md"]
 
-/// Each `name` of `text` with a number written as its value, by where the pair begins.
+/// Each `name` of `text` with a number written as its value, by where the pair begins. The path of the file that declares
+/// the name may stand between, in parentheses of its own or before the value in the value's: `(server/Sources/A.swift)`.
 private func valuesBesideNames(_ text: String) -> [(
   start: String.Index, name: String, value: String
 )] {
   // `name` (10 s), `name` (about 30 days), `name` = 3, `name` is 7 days
-  let after = #/`(\w+)`\s*(?:\(|= |is )\s*(?:(?:about|at most|up to)\s+)?(\d(?:[\d,._]*\d)?)/#
+  let after =
+    #/`(\w+)`(?:\s+\([\w.\/\-]+\.[a-z]+\))?\s*(?:\((?:[\w.\/\-]+\.[a-z]+,)?|= |is )\s*(?:(?:about|at most|up to)\s+)?(\d(?:[\d,._]*\d)?)/#
   // `name`, 30 days
   let afterAComma =
-    #/`(\w+)`,\s+(\d(?:[\d,._]*\d)?)\s+(?:ms|s|seconds|minutes|hours|days|bytes|KiB|MiB|GiB)\b/#
+    #/`(\w+)`(?:\s+\([\w.\/\-]+\.[a-z]+\))?,\s+(\d(?:[\d,._]*\d)?)\s+(?:ms|s|seconds|minutes|hours|days|bytes|KiB|MiB|GiB)\b/#
   // 50 findings (`name`), over 10 minutes, `name`; a status, or a system's or a format's version, is no value
   let before =
     #/(?:(\w+)\s+)?\b(\d(?:[\d,._]*\d)?)(?:\s+[A-Za-z][\w\-]*){0,6}(?:\s*\(|,\s+)`(\w+)`/#

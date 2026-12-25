@@ -1162,13 +1162,13 @@ app's, as any app binary holds an app key and one forged record would make a ser
   data, whoever put them on the span and whatever the server's set-up says; of an attribute known to hold a URL or a
   path the value is cut after its path, so without its query and its fragment, where a sign-in's token may stand, and
   loses the user and the password before its host; the connection string of a database or a broker, which may hold a
-  password and is often no one URL, an answer's headers that hold a URL among other things, `link`, `refresh` and
-  `hx-location`, and the headers `authorization`, `cookie` and `set-cookie` of a request and of an answer, each of which
+  password and is often no one URL, an answer's headers that hold a URL among other things, so that no cut finds its
+  query, and the headers `authorization`, `cookie` and `set-cookie` of a request and of an answer, each of which
   may hold what signs a user in, are left out whole; and what is left out takes none of the places of `maxAttributes`.
   They are known by name, by one table (sdk/swift-server/Sources/VigilServer/Request.swift): OpenTelemetry's names,
   present and older; the headers in which a proxy or a content network writes the caller, those too of which no writer's
   document was found but whose name says it or is a variant of one here (`x-forwarded`); the three that may hold what
-  signs a user in; and the headers whose value is a URL or holds one, `referer`, `location` and `link` among them. An
+  signs a user in; and the headers whose value is a URL, `referer` and `location` among them, or holds one. An
   attribute of any other name is sent as it is. Hummingbird writes older names, and one it changes is met by
   `nothingStoredHoldsARequestsQueryOrItsCallersAddress` and `nothingStoredHoldsAHeaderThatSignsAUserIn`, which read the
   values. The other end of a call the server makes is no caller, nor is the broker a consumer's span has there, and its
@@ -2206,8 +2206,8 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     arithmetic or a subscript uses it: a universal Mach-O's slices are at most `maxUniversalSlices` and apart, an ELF's compressed
     sections inflate to `maxInflatedSectionBytes` together, units read `.debug_abbrev` once, a LEB128 is at most `maxLEB128Bytes`, CxxDemangle
     prints at most `maxOutputBytes`, a GNU build id is at most `maxBuildIDBytes`, one obfuscated frame retraces to at most `maxFramesPerFrame` and an exception keeps at most
-    `maxFramesPerException` frames. Held by a test of each bound, and of each input once crafted to abort or
-    hang a reader (`CraftedInputs`, which the readers' tests and the acceptance tests build), and by the gate: a swift-syntax check refuses a
+    `maxFramesPerException` frames. Held by a test of each bound; by the inputs once crafted to abort or
+    hang a reader (`CraftedInputs`), each read by a test, or by `ReaderFuzz` alone, which holds its time and its memory and not what it draws; and by the gate: a swift-syntax check refuses a
     `for`, `while` or `repeat` loop in DebugInfo, Retrace, Reports, Symbolicate or the Tombstone reader whose body does
     not open with a plain `try budget.step(…)` (DebugInfo's and the Tombstone reader's `try budget.draw(…)`, of steps),
     so every turn draws, and a
@@ -2237,7 +2237,9 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     from the budget of the report's lookups as well. The
     swift-syntax check of loops leaves the demanglers out: a turn of a loop there can cost more than one step (a list
     made anew, code points moved, a literal read whole), and a recursion over shared parts is no loop, and the check sees
-    neither. The crafted names of their tests and `ReaderFuzz` hold them. A name's budget is given by `readingAName`
+    neither. The crafted names of their tests and `ReaderFuzz` hold them. A look ahead in a C++ name moves past nothing and
+    draws nothing, so the digits that end a name, which may be a local name's discriminator, are looked for once a name and
+    not by each local name in it: a test counts the bytes read (`theDigitsThatEndANameAreLookedForOnce`). A name's budget is given by `readingAName`
     alone, which draws the name's steps from who asks: the check refuses `WorkBudget.ofAName` in a reader or a demangler,
     and a budget made there by `.init(…)` as one made by its type's name.
 11. **A refusal worded in an internal term.** Errors are typed (`throws(IngestRefusal)`, `throws(UploadRefusal)`,
@@ -2507,8 +2509,9 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     VigilWire alone, VigilServerWire, and VigilServerWireServer, depending on VigilServerWire alone.
     sdk/swift-server/Package.swift takes the packages of `serverSDKPackages` and the products listed with each alone, of
     sdk/swift's the VigilServerWire target. The root Package.swift takes the same packages, by the same floors, and each
-    product of theirs under the trait `Server`, with no trait enabled by default, and holds the targets VigilWire,
-    VigilSDK, VigilServerWire, VigilServerTrait and VigilServer, those of the apps' SDK taking no package.
+    product of theirs under the trait `Server`, with no trait enabled by default, and holds the targets that
+    `SwiftSDKManifest.root` lists (checks/Sources/GateChecks/RepositoryChecks.swift) and no other, those of the apps' SDK
+    taking no package.
     sdk/swift-server/Package.resolved pins what server/Package.resolved does of the packages both name.
     checks/Package.swift takes swift-syntax, OneRPC and ProcessRunner alone. The packages server/Package.swift names are
     held by the manifest check against the list of section 10, by URL (its direct ones: what they bring is theirs).
@@ -2520,10 +2523,9 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     another package's type among them, and what each type it declares public conforms to (`serverSDKDeclarations`): its spans
     and its handler are given as swift-distributed-tracing's and swift-log's.
   - An admin command is named `vigil-admin`, as it is run on the box (5.5), in the documents and in what the Swift, the
-    Kotlin and the shell scripts say. Not read are the harness, which runs the binary itself, checks/, the testdata
-    folders, THIRD_PARTY_NOTICES.md and a file of another kind, nor a command broken over two lines in three places:
-    where a `\` ends the first, in a shell script outside its comments, its here-documents too, and in a block comment
-    whose lines begin with no `*`. The commands are read from `VigilAdmin`
+    Kotlin and the shell scripts say, but in the harness, which runs the binary itself. Which other files are not read, and
+    where a command broken over two lines is not, `adminCommands` and its comment say
+    (checks/Sources/GateChecks/AdminCommands.swift). The commands are read from `VigilAdmin`
     (server/Sources/vigil/Admin.swift), the root the binary parses them under, so their own usage says `vigil-admin`
     too; each it lists is declared in that file and says its `commandName`.
   - A value two languages or two programs must each write is one in all of them, read in its own unit: the table

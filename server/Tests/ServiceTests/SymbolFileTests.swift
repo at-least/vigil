@@ -1,6 +1,8 @@
 import Blobs
+import Budget
 import Domain
 import Foundation
+import Symbolicate
 import Testing
 
 @testable import Service
@@ -76,6 +78,21 @@ private func deleteInterruptedUploads(_ service: Service) async throws -> Int {
   try await service.deleteInterruptedUploads(
     left: { Issue.record("a file could not be deleted: \($0)") },
     unread: { Issue.record("a folder could not be read: \($0)") })
+}
+
+/// The file is held whole while its ids are read, so it and what the reading makes of it hold `maxBytes` together: one that
+/// leaves the reading no room is refused, and nothing of it is kept.
+@Test func anUploadAndWhatIsMadeOfItHoldOneBound() async throws {
+  try await withService { service, _, _ in
+    #expect(service.uploadBytes == maxBytes)
+    let whole = try universalFile().whole
+    let small = Service(store: service.store, blobs: service.blobs, uploadBytes: whole.count)
+    await #expect(throws: UploadRefusal.tooLarge(bytes: whole.count, sharing: whole.count)) {
+      try await store(whole, in: small)
+    }
+    #expect(try symbolFiles(service).isEmpty)
+    #expect(try await store(whole, in: service).count == 2)
+  }
 }
 
 /// A file that the disk holds no longer, as a backup may lack one, is no reason to refuse the upload that brings it back.

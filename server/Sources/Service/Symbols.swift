@@ -1,5 +1,4 @@
 import Blobs
-import Budget
 public import Domain
 public import Foundation
 import MarkRuns
@@ -57,7 +56,7 @@ extension Service {
 
   /// Stores a symbol file once, for each id read from inside it: `receive` is given what appends a part of the body to the
   /// file, and `readAlone` runs what it is given while it runs no other's, as the file is whole in memory from when its ids'
-  /// reading begins until that ends, with what the reading makes of it no more than `maxBytes`. Throws `UploadRefusal` of a
+  /// reading begins until that ends, with what the reading makes of it no more than `uploadBytes`. Throws `UploadRefusal` of a
   /// file that is refused, `ProjectDeleted` where the project was deleted since the caller found it, and what the two threw.
   ///
   /// Whether a file stays is told by the rows alone. The file is whole before the transaction that has its ids' rows name
@@ -103,7 +102,7 @@ extension Service {
   /// file's strings lie at offsets, and are cut where DebugInfo reads one.
   private func readIDs(of file: NewSymbolFile) throws -> [DebugID] {
     var bytes = try file.bytes()
-    let ids = try identify(bytes, sharing: maxBytes)
+    let ids = try identify(bytes, sharing: uploadBytes)
     if ids.contains(where: { $0.kind == .r8Mapping }) {
       let sent = bytes.count
       cutLongMarkRuns(inText: &bytes)
