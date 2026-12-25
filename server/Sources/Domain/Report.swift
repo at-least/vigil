@@ -134,8 +134,9 @@ public struct Resolved: Equatable, Sendable, Codable {
   public var exceptionCount: Int { exceptions.count + causesLeftOut }
 }
 
-/// The most bytes of the Java stack of an exit record, which its body holds: the SDK keeps the beginning of a longer one, and
-/// ingest cuts one the same, so the last cause of a cut one is not its root.
+/// The most bytes of the Java stack of an exit record, which its body holds. Of a longer one the SDK keeps the first frames of
+/// each exception, the root's too, with a line in the place of the others (its JavaStack.kt), so none of its is past this;
+/// ingest cuts another client's at its end.
 public let maxStackBytes = 128 << 10
 
 public struct Thrown: Equatable, Sendable, Codable {
@@ -146,11 +147,12 @@ public struct Thrown: Equatable, Sendable, Codable {
   public var message: String?
   /// Innermost first.
   public var frames: [Frame]
-  /// How many more it has as it was sent, past the innermost in `frames`: the readers take `maxFramesPerException`, a line
-  /// that begins as a frame's and does not read as one is counted here alone, and a stored report's are bounded (Ingest's
-  /// `kept`).
+  /// How many more it had, past the innermost in `frames`: the app's SDK leaves out those of a Java stack past its bound,
+  /// the readers take `maxFramesPerException`, a line that begins as a frame's and does not read as one is counted here
+  /// alone, and a stored report's are bounded (Ingest's `kept`).
   public var framesLeftOut = 0
-  /// How many causes stand between the exception before it and it that are not read: a chain keeps its first and its last.
+  /// How many causes stood between the exception before it and it that the app's SDK did not send or that are not read: a
+  /// chain keeps its first and its last.
   public var causesLeftOut = 0
 
   public init(type: String, message: String?, frames: [Frame]) {

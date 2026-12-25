@@ -682,7 +682,7 @@ private let howJSONIsWritten =
     let agent = try await createToken(server, "daily-agent")
     let long = String(repeating: "w", count: 10_000)
     for (body, words) in [
-      ("{", "the body: not JSON, or a number its field cannot hold: "),
+      ("{", "the body: not JSON: it ends too early: "),
       (
         "{\"id\":\"F1\",\"text\":\"a\nb\"}",
         "the body: not JSON: a line end or another control character in a text, not written as its escape: "
@@ -730,7 +730,7 @@ private let howJSONIsWritten =
     #expect(notJSON.code == -32_700)
     #expect(
       notJSON.message
-        == "parse error: the body: not JSON, or a number its field cannot hold, so it is not read: send one JSON-RPC "
+        == "parse error: the body: not JSON: it ends too early, so it is not read: send one JSON-RPC "
         + #"request, as {"jsonrpc":"2.0","id":1,"method":"tools/list"}, "# + howJSONIsWritten)
     // a text that is no JSON's leaves the whole none, wherever it stands
     func call(project: String) -> String {

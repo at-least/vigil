@@ -18,7 +18,7 @@ public struct SentException: Equatable, Sendable {
   public var message: String?
   /// Innermost first.
   public var frames: [SentFrame]
-  /// How many more it has, that a bound of its reader left out or whose line does not read as a frame.
+  /// How many more it had, that the app's SDK or a bound of its reader left out or whose line does not read as a frame.
   public var framesLeftOut = 0
   /// How many causes stand between the exception before it and it that are not read.
   public var causesLeftOut = 0

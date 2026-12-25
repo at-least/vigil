@@ -159,9 +159,9 @@ func aReportShowsTheRootsInnermostFrameWhateverIsCut(count: Int) {
     .done(Resolved(outcome: .crash, unreadTrace: nil, exceptions: [thrown("Thrown"), root])))
   #expect(
     answer.contains(
-      "; 7 of its 9 exceptions, those right before the last, are past what vigil reads of a report, and no count here "
-        + "has their frames; cut: 2 of 9 exceptions shown, each cause after what it caused; exception 9 is the last that was "
-        + "sent, the root unless the stack was cut at its 128 KiB; the body has all as they were sent\n"
+      "; 7 of its 9 exceptions, those right before the last, are past what the app's SDK sends or vigil reads of a stack, and no count here "
+        + "has their frames; cut: 2 of 9 exceptions shown, each cause after what it caused; exception 9 is the last, "
+        + "the root; the body has all as they were sent\n"
     ), "\(answer)")
   #expect(answer.contains("\n9 \"Root\" -\n"), "\(answer)")
 }
@@ -177,7 +177,7 @@ func aReportShowsTheRootsInnermostFrameWhateverIsCut(count: Int) {
   let answer = answered(.done(read), body: nil)
   #expect(
     answer.contains(
-      "; 27 of its 37 frames, the outermost of an exception past what vigil keeps, or ones whose line does not read as a frame, are not in "
+      "; 27 of its 37 frames, the outermost of an exception past what the app's SDK sends or vigil keeps, or ones whose line does not read as a frame, are not in "
         + "the read report that vigil keeps, and a symbol file that only they lacked is not named: 3 of exception 2, 3 of exception 3, 3 of exception 4, 3 of exception "
         + "5, 3 of exception 6, 3 of exception 7, 3 of exception 10, 6 of those not shown; "
     ),
@@ -186,7 +186,8 @@ func aReportShowsTheRootsInnermostFrameWhateverIsCut(count: Int) {
     answer.contains("; cut: 8 of 37 frames shown, the innermost first; no call answers the rest\n"),
     "\(answer)")
   #expect(answer.components(separatedBy: "no call answers the rest").count == 2, "\(answer)")
-  #expect(!answered(crash([java(.asSent)])).contains("past what vigil keeps"))
+  #expect(
+    !answered(crash([java(.asSent)])).contains("past what the app's SDK sends or vigil keeps"))
 }
 
 /// A brief says a state in a sentence.

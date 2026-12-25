@@ -7,9 +7,11 @@ import VigilServerWire
 /// What vigil said to a batch, or to a call for the settings.
 enum Sent: Equatable, Sendable {
   case stored(API.ServerSettings)
-  /// 400: vigil never stores this batch, which is dropped.
+  /// A 400 with vigil's error body: vigil never stores this batch, which is dropped; or never answers this call for the
+  /// settings as it is.
   case refused(String)
-  /// Every other answer, one that is not vigil's among them, and the network: the same batch, later.
+  /// Every other answer (a 401, a 429, a 503, and whatever does not read as vigil's, a 200 and a 400 among them) and the
+  /// network: the same batch, later.
   case later(String)
 }
 
@@ -255,20 +257,14 @@ private func unstored<Failure: Error & CustomStringConvertible>(_ error: OneRPCC
     return .refused(why.description)
   case .refused(_, let status, let error):
     let detail = error.errors.first?.detail ?? ""
-    return answered(status, reason: detail.isEmpty ? "no detail" : detail)
+    let said = detail.isEmpty ? "no detail" : cutBytes(detail, to: maxReasonBytes)
+    return status == 400 ? .refused(said) : .later("http \(status): \(said)")
   case .unreadableAnswer(_, let response, _):
-    // a proxy's page is no error body, and its 200 no stored batch
-    return answered(response.status, reason: String(decoding: response.body, as: UTF8.self))
-  }
-}
-
-/// What an answer that stored nothing means, its reason cut short.
-private func answered(_ status: Int, reason: String) -> Sent {
-  let reason = reason.isEmpty ? "an empty body" : cutBytes(reason, to: maxReasonBytes)
-  return switch status {
-  case 200: .later("http 200: not vigil's answer: \(reason)")
-  case 400: .refused(reason)
-  default: .later("http \(status): \(reason)")
+    // a proxy's, whose 200 stored no batch and whose 400 refused none: taken for vigil's, it would drop one batch after
+    // another until the queue is empty
+    let page = String(decoding: response.body, as: UTF8.self)
+    let said = page.isEmpty ? "an empty body" : cutBytes(page, to: maxReasonBytes)
+    return .later("http \(response.status): not vigil's answer: \(said)")
   }
 }
 

@@ -108,9 +108,10 @@ A pass is recorded for the tree of the files and the machine's system: `one-gate
 on a tree that already passed says so and runs nothing. `one-gate test`, before each
 commit, runs every check and only the test steps that have not passed for the files
 they read, and records no pass of the tree. At a push to main Linux's `one-gate test --all`
-runs on GitHub's machine (.github/workflows/gate.yml) and macOS's on a Mac of the
-maintainer's (`one-gate test-main`); by hand it runs before a release. `one-gate passed`
-says whether a commit passed on both systems, from the notes those runs push on it.
+runs on GitHub's machine (.github/workflows/gate.yml); macOS's runs on main's tip by
+night, on a Mac of the maintainer's, who is told what failed. By hand it runs before a
+release. `one-gate passed` says whether a commit passed on both systems, from the notes
+those runs push on it.
 
 `one-gate format` rewrites the layout of the Swift and, on Linux, the Kotlin.
 The programs of checks/ run from the repository's root:

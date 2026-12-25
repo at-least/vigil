@@ -72,22 +72,46 @@ import VigilWire
       == "vigil dropped an operation begun before Vigil.start")
 }
 
-/// An Info.plist's version or build that is empty is none, as vigil refuses a launch that names an empty one with 400:
-/// `start` ends the app at once, as it does for one with none.
-@Test func anEmptyVersionOrBuildIsNone() {
+/// An Info.plist's version or build that vigil refuses every batch of a launch for, by 400, is none: an empty one, and one
+/// past 1,024 bytes. `start` ends the app at once, as it does for one with none.
+@Test func aVersionOrBuildThatVigilRefusesIsNone() {
   #expect(Vigil.release("CFBundleVersion", in: ["CFBundleVersion": "219"]) == "219")
   #expect(Vigil.release("CFBundleVersion", in: ["CFBundleVersion": ""]) == nil)
   #expect(Vigil.release("CFBundleShortVersionString", in: ["CFBundleVersion": "219"]) == nil)
   #expect(Vigil.release("CFBundleVersion", in: nil) == nil)
+  // 341 characters of three bytes, and one of one
+  let longest = String(repeating: "購", count: 341) + "1"
+  #expect(Vigil.release("CFBundleVersion", in: ["CFBundleVersion": longest]) == longest)
+  #expect(Vigil.release("CFBundleVersion", in: ["CFBundleVersion": longest + "1"]) == nil)
+}
+
+/// `start` ends an app that vigil would refuse every batch of, and one whose crashes no dSYM would be found for: it says
+/// so on the developer's machine, where nothing else would before the app ships.
+@Test func aStartOfAnAppWithNoReleaseOrNoUUIDEndsIt() async {
+  await #expect(processExitsWith: .failure) {
+    _ = Vigil.requiredRelease("CFBundleShortVersionString", in: ["CFBundleVersion": "219"])
+  }
+  await #expect(processExitsWith: .failure) {
+    _ = Vigil.requiredRelease("CFBundleVersion", in: ["CFBundleShortVersionString": "2.2"])
+  }
+  await #expect(processExitsWith: .failure) {
+    _ = Vigil.uuid(of: nil)
+  }
+}
+
+@Test func theInstallIDBeforeStartEndsTheApp() async {
+  await #expect(processExitsWith: .failure) {
+    _ = Vigil.installID
+  }
 }
 
 /// A second `start` traps before it opens anything: a second recorder on the queue would seal the first's lines and
 /// count a second session.
 @Test func aSecondStartTrapsBeforeItOpensTheQueue() async {
   await #expect(processExitsWith: .failure) {
-    let slot = Mutex<Vigil.Started?>(nil)
-    Vigil.begin(in: slot, firstStart)
-    Vigil.begin(in: slot, secondStart)
+    let state = Mutex(Vigil.State())
+    Vigil.begin(in: state, firstStart)
+    Vigil.begin(in: state, secondStart)
   }
 }
 

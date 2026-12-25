@@ -476,6 +476,72 @@ func aJSONDecoderOfNoFunctionIsToBeMovedIntoOne(_ member: String) throws {
   #expect(places(in: "sdk/swift/Tests/VigilSDKTests/RecorderTests.swift") == [])
 }
 
+/// One Character may be a letter with 100,000 marks. The check is one of those the gate runs.
+@Test func aTextCutByCharactersIsRefusedInTheSDKs() async {
+  let text = """
+    let few = rows.prefix(maxRows)
+    let cut = String(reason.prefix(maxReasonCharacters))
+    let other = reason.prefix(Self.maxNameCharacters)
+    """
+  func places(in path: String) async -> [String] {
+    await check([RepositoryFile(path: path, text: text)]).map(\.place).filter {
+      $0.hasPrefix(path + ":")
+    }
+  }
+  for path in [
+    "sdk/swift/Sources/VigilSDK/Sender.swift",
+    "sdk/swift-server/Sources/VigilServer/Sender.swift",
+  ] {
+    #expect(await places(in: path) == ["\(path):2:25", "\(path):3:20"])
+  }
+  #expect(await places(in: "server/Sources/Reports/Text.swift") == [])
+}
+
+@Test func aWallClockThatStartDidNotHandOverIsRefusedInTheAppsSDKs() async {
+  func lines(_ path: String, _ text: String) async -> [String] {
+    await check([RepositoryFile(path: path, text: text)])
+      .filter { $0.message.contains("reads the wall clock") }.map(\.place)
+  }
+  let swift = """
+    static func start() { open(now: { Date() }) }
+    func name() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
+    let at = Date(timeIntervalSince1970: 5)
+    let late = Date.now
+    append(at: .now)
+    let whole = Foundation.Date()
+    let old = NSDate()
+    let since = Date.timeIntervalSinceReferenceDate
+    let seconds = time(nil)
+    clock_gettime(CLOCK_REALTIME, &spec)
+    timer.schedule(deadline: .now() + 5)
+    let read = try c.time(forKey: .at)
+    let given = at.timeIntervalSinceReferenceDate + clock.now
+    """
+  let kotlin = """
+    open(System::currentTimeMillis)
+    // System.currentTimeMillis() in a comment reads none
+    val name = System.currentTimeMillis()
+    open(System::currentTimeMillis, System.currentTimeMillis())
+    val day = Calendar.getInstance()
+    val local = LocalDateTime.now()
+    val at = Instant.fromEpochMilliseconds(5)
+    """
+  let swiftSDK = "sdk/swift/Sources/VigilSDK/"
+  let kotlinSDK = "sdk/android/src/main/java/vigil/sdk/"
+  #expect(
+    await lines(swiftSDK + "Vigil.swift", swift)
+      == [2, 4, 5, 6, 7, 8, 9, 10].map { "\(swiftSDK)Vigil.swift:\($0)" })
+  #expect(
+    await lines(swiftSDK + "LogQueue.swift", swift)
+      == [1, 2, 4, 5, 6, 7, 8, 9, 10].map { "\(swiftSDK)LogQueue.swift:\($0)" })
+  #expect(
+    await lines(kotlinSDK + "Vigil.kt", kotlin)
+      == [3, 4, 5, 6].map { "\(kotlinSDK)Vigil.kt:\($0)" })
+  #expect(
+    await lines(kotlinSDK + "LogQueue.kt", kotlin)
+      == [1, 3, 4, 5, 6].map { "\(kotlinSDK)LogQueue.kt:\($0)" })
+}
+
 /// The check is one of those the gate runs over the repository's files.
 @Test func theGateReadsTheAppsSDKForBlockingWaits() async {
   let path = "sdk/swift/Sources/VigilSDK/Recorder.swift"

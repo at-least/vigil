@@ -1069,3 +1069,25 @@ private func tests(swift: String, kotlin: String) -> [RepositoryFile] {
     #expect(testFolders(others).map(\.place) == [place])
   }
 }
+
+/// java.io.File says that it deleted nothing by a false. The check is one of those the gate runs.
+@Test func aFileCallWhoseFailureNobodyReadsIsRefused() async {
+  let folder = "sdk/android/src/main/java/vigil/sdk/"
+  let text = """
+    fun f(a: java.io.File) { a.delete() }
+    // a.delete() in a comment, and "a.mkdirs()" in a text, call nothing
+    val text = "a.mkdirs()"
+    val names = dir.listFiles { f -> f.isFile }.orEmpty()
+    files.forEach(File::delete)
+    deleteOrThrow(a)
+    val list = queue.listed()
+    """
+  func lines(in path: String) async -> [String] {
+    await check([RepositoryFile(path: path, text: text)])
+      .filter { $0.message.contains("a failure of the disk") }.map(\.place)
+  }
+  let queue = folder + "LogQueue.kt"
+  #expect(await lines(in: queue) == ["\(queue):1", "\(queue):4", "\(queue):5"])
+  #expect(await lines(in: folder + "Files.kt") == [])
+  #expect(await lines(in: "sdk/android/src/test/java/vigil/sdk/LogQueueTest.kt") == [])
+}

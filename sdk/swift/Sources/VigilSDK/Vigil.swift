@@ -39,7 +39,7 @@ import os
 /// for the launch and says so in one line of the system log. A `log` or an
 /// `operation` before `start` does not either: it is dropped, said once. A second
 /// `start`, `installID` before `start`, an Info.plist without a version
-/// or a build, and an executable linked without an LC_UUID end the app.
+/// or a build that vigil takes, and an executable linked without an LC_UUID end the app.
 ///
 /// Only the app records: in an app extension (a `.appex` bundle) `start`
 /// records nothing and says so in one line of the system log, and `log` and
@@ -62,35 +62,47 @@ public enum Vigil: Sendable {
     }
   }
 
-  /// What `start` began: nil before it.
+  /// What `start` began.
   enum Started {
-    case recording(Recorder)
+    /// `subscriber` is held for the app's life, as it is what MetricKit calls.
+    case recording(Recorder, subscriber: MetricKitSubscriber)
     /// `start` in an app extension: the id `installID` gives for the launch, kept nowhere.
     case appExtension(installID: String)
   }
 
-  private static let started = Mutex<Started?>(nil)
+  /// What the public calls read: nil before `start`, and whether a dropped call was said.
+  struct State {
+    var started: Started?
+    var isDropSaid = false
+  }
+
+  /// Any thread of the app's calls `log`, `operation` and `installID`, which answer at once, so none can wait for a task
+  /// or an actor to say what `start` began.
+  private static let state = Mutex(State())
 
   /// Starts recording this launch: url is the vigil server
   /// (`https://vigil.example.com`), key the project's ingest key.
+  ///
+  /// It works on the disk before it returns, on the caller's thread: it reads the names of the app's embedded
+  /// frameworks, the install's id and the settings vigil answered last, and at the first launch writes the id, as `log`
+  /// has to know from its first line which install this is and whether it is in the sample. A `log`, an `operation` or an
+  /// `installID` on another thread meanwhile waits for it. The rest, the queue's files among it, is done on a queue of
+  /// the SDK's own.
   public static func start(url: URL, key: String) {
     guard records(bundle: Bundle.main.bundleURL) else {
-      begin(in: started) { .appExtension(installID: UUID().uuidString.lowercased()) }
+      begin(in: state) { .appExtension(installID: UUID().uuidString.lowercased()) }
       systemLog(
         "vigil records nothing in the app extension \(Bundle.main.bundleURL.lastPathComponent): the app records"
       )
       return
     }
     let osVersion = ProcessInfo.processInfo.operatingSystemVersion
-    guard let executableUUID = executable()?.uuid else {
-      fatalError(
-        "the app's executable has no LC_UUID, which its dSYM is found by: link it without -no_uuid")
-    }
+    let executableUUID = uuid(of: executable())
     let binaries = appBinaries(
       executable: Bundle.main.executableURL, frameworks: Bundle.main.privateFrameworksURL)
-    let version = info("CFBundleShortVersionString")
-    let build = info("CFBundleVersion")
-    begin(in: started) {
+    let version = requiredRelease("CFBundleShortVersionString", in: Bundle.main.infoDictionary)
+    let build = requiredRelease("CFBundleVersion", in: Bundle.main.infoDictionary)
+    begin(in: state) {
       let opened = open(
         dir: URL.applicationSupportDirectory.appendingPathComponent("vigil"),
         launch: { installID, sampling in
@@ -105,7 +117,7 @@ public enum Vigil: Sendable {
                 executableUUID: executableUUID.uuidString.lowercased(), appBinaries: binaries)),
             sampled: sampling.sampled, rate: sampling.rate, threshold: sampling.threshold)
         },
-        sender: HTTPSender(url: url, key: key, session: URLSession(configuration: .ephemeral)),
+        sender: HTTPSender(url: url, key: key, session: HTTPSender.session()),
         now: { Date() },
         // goes on while the device sleeps: an operation the user waited on through it took that long, and a failed
         // send's backoff passes in it. RAW, which time adjustments do not touch: man
@@ -114,8 +126,7 @@ public enum Vigil: Sendable {
       )
       let subscriber = MetricKitSubscriber(recorder: opened)
       MXMetricManager.shared.add(subscriber)
-      metricKit.withLock { $0 = subscriber }
-      return .recording(opened)
+      return .recording(opened, subscriber: subscriber)
     }
   }
 
@@ -128,9 +139,6 @@ public enum Vigil: Sendable {
   static func records(bundle: URL) -> Bool {
     bundle.pathExtension != "appex"
   }
-
-  /// Held for the app's life: the subscriber is what MetricKit calls.
-  private static let metricKit = Mutex<MetricKitSubscriber?>(nil)
 
   /// The disk work of `start`, apart from it so that a test runs it without an app's bundle: `launch` makes the
   /// launch for the install's id and its sampling by the kept settings, both read here.
@@ -174,9 +182,10 @@ public enum Vigil: Sendable {
     return recorder
   }
 
-  /// The install's id from `install_id`, written first when absent. A file that cannot be read as a UUID is replaced
-  /// by a new id, as the Android SDK does, and `replaced` says so: stopping instead would stop every later launch.
-  /// Only a disk that cannot be written throws.
+  /// The install's id from `install_id`, written first when absent. A file that holds no lowercase UUID, or a directory
+  /// in its place, is replaced by a new id, as the Android SDK does, and `replaced` says so: stopping instead would stop every
+  /// later launch. A disk that cannot be written throws, and so does a file that cannot be read now, which stays:
+  /// replaced, a good id would be lost to an error that a later launch does not meet, and the install be another.
   private static func storedInstallID(in dir: URL) throws -> (String, replaced: Bool) {
     var dir = dir
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -185,10 +194,11 @@ public enum Vigil: Sendable {
     try dir.setResourceValues(values)
     let idFile = dir.appendingPathComponent("install_id")
     let exists = FileManager.default.fileExists(atPath: idFile.path)
-    if exists, let text = try? String(contentsOf: idFile, encoding: .utf8),
-      let id = UUID(uuidString: text)
-    {
-      return (id.uuidString.lowercased(), false)
+    if exists, try idFile.resourceValues(forKeys: [.isDirectoryKey]).isDirectory != true {
+      let text = String(decoding: try Data(contentsOf: idFile), as: UTF8.self)
+      if UUID(uuidString: text)?.uuidString.lowercased() == text {
+        return (text, false)
+      }
     }
     if exists {
       try FileManager.default.removeItem(at: idFile)
@@ -201,20 +211,25 @@ public enum Vigil: Sendable {
   /// What `vigil logs --instance` reads this install's lines by, and every answer names it by: a
   /// crash's event is of the same instance.
   public static var installID: String {
-    switch started.withLock({ $0 }) {
-    case .recording(let recorder): recorder.installID
+    switch state.withLock({ $0.started }) {
+    case .recording(let recorder, _): recorder.installID
     case .appExtension(let installID): installID
     case nil: fatalError("Vigil.installID is read before Vigil.start was called")
     }
   }
 
-  /// Records a line, with `attributes` (each key cut at 128 bytes, each value at 1,024, sent ordered by key), in the
+  /// Records a line, with `attributes` (the first ones by key, as many as vigil takes of one line, a key or a value cut
+  /// where it is longer than vigil takes: a value says how many bytes went, as a message past its length does), in the
   /// operation begun last and not yet ended. A line at or above the service's threshold (`error` until vigil has
   /// answered, and as `vigil-admin service set` changes it, from the first launch after vigil's next answer reaches the
   /// install, within a day) is also an error vigil groups by where it was logged, `fileID` and `function`, and judges
-  /// as it does a crash: the first one a launch logs at a site is sent as a report of its own, at the next tick
-  /// (30 s), with the times the site logged meanwhile. A logger of the app's own that calls this forwards its caller's
-  /// `#fileID`, `#function` and `#line`, or every error is grouped as the logger's.
+  /// as it does a crash: the first one a launch logs at a site is sent as a report of its own, with the next batch, with
+  /// the times the site logged meanwhile. A logger of the app's own that calls this forwards its caller's `#fileID`,
+  /// `#function` and `#line`, or every error is grouped as the logger's.
+  ///
+  /// A line is dropped while the calls before it wait for the disk and fill the memory they may take, as in an app that
+  /// logs faster than the disk writes: a `warn` line, `vigil.queue status=full`, then counts it among its
+  /// `dropped_lines`.
   public static func log(
     _ severity: Severity, _ message: String, attributes: [String: String] = [:],
     fileID: String = #fileID, function: String = #function, line: Int = #line
@@ -232,12 +247,13 @@ public enum Vigil: Sendable {
     recorder.log(severity, message, attributes: attributes, site: site)
   }
 
-  /// Begins the operation `name` (a purchase, a sign-in, a sync: the app's own words, at most 128 bytes; an
-  /// attribute's key at most 128, its value 1,024, each cut past it) and answers it. The app puts its `traceparent` and
+  /// Begins the operation `name` (a purchase, a sign-in, a sync: the app's own words, cut where they are longer than
+  /// vigil takes; its attributes are kept as a line's are) and answers it. The app puts its `traceparent` and
   /// `tracestate` on each request the operation makes, so the server's side is the same trace, and calls `end` once
   /// it ends. A line logged while it runs, and no later one begun, carries its trace and span. An operation the
-  /// launch never ended is recorded at the next launch's start as `failed("not ended")`. While 100 others run, one
-  /// more is not recorded, said in a line; a line or an operation keeps its first 32 attributes by key.
+  /// launch never ended is recorded at the next launch's start as `failed("not ended")`. One named "" is not recorded,
+  /// nor one begun while many others run, as in an app that never ends them: a line says so. One begun while too many
+  /// calls wait for the disk is dropped as a line is, and counted in the same `warn` line.
   ///
   /// Before `start`, and in an app extension, the operation is dropped, said once as a line is, and its headers name a
   /// trace no launch records.
@@ -286,15 +302,15 @@ public enum Vigil: Sendable {
 
   /// The recorder, or nil after saying once through `say` that `what` was dropped.
   private static func recording(_ what: String, say: (String) -> Void) -> Recorder? {
-    let started = started.withLock({ $0 })
-    if case .recording(let recorder) = started {
+    let (started, isFirstDrop) = state.withLock { state in
+      if case .recording = state.started { return (state.started, false) }
+      defer { state.isDropSaid = true }
+      return (state.started, !state.isDropSaid)
+    }
+    if case .recording(let recorder, _) = started {
       return recorder
     }
-    let saidBefore = droppedSaid.withLock { said in
-      defer { said = true }
-      return said
-    }
-    if !saidBefore {
+    if isFirstDrop {
       say(dropped(what, started))
     }
     return nil
@@ -309,27 +325,31 @@ public enum Vigil: Sendable {
     }
   }
 
-  private static let droppedSaid = Mutex(false)
-
-  /// Claims `slot` for what `make` begins, run only once the slot is found empty: a second `start` traps before it
+  /// Claims `state` for what `make` begins, run only once it is found to hold none: a second `start` traps before it
   /// opens the queue or starts a second recorder on it.
-  static func begin(in slot: borrowing Mutex<Started?>, _ make: () -> Started) {
-    slot.withLock {
-      guard $0 == nil else { fatalError("Vigil.start was called twice") }
-      $0 = make()
+  static func begin(in state: borrowing Mutex<State>, _ make: () -> Started) {
+    state.withLock {
+      guard $0.started == nil else { fatalError("Vigil.start was called twice") }
+      $0.started = make()
     }
   }
 
-  private static func info(_ key: String) -> String {
-    guard let value = release(key, in: Bundle.main.infoDictionary) else {
-      fatalError("Info.plist has no \(key), or an empty one, which vigil refuses")
+  /// `key`'s value in the Info.plist `info`, or the app's end where `release(_:in:)` takes none.
+  static func requiredRelease(_ key: String, in info: [String: Any]?) -> String {
+    guard let value = release(key, in: info) else {
+      fatalError(
+        "Info.plist has no \(key), or an empty one, or one of more than \(maxReleaseTextBytes) bytes, which vigil refuses"
+      )
     }
     return value
   }
 
-  /// `key`'s value in the Info.plist `info`: nil where it has none, or an empty one, which vigil refuses with 400.
+  /// `key`'s value in the Info.plist `info`: nil where it has none, or an empty one or one past `maxReleaseTextBytes`,
+  /// with which vigil refuses every batch by 400. It is not cut, as a cut one names another release.
   static func release(_ key: String, in info: [String: Any]?) -> String? {
-    guard let value = info?[key] as? String, !value.isEmpty else { return nil }
+    guard let value = info?[key] as? String, !value.isEmpty,
+      value.utf8.count <= maxReleaseTextBytes
+    else { return nil }
     return value
   }
 
@@ -386,6 +406,15 @@ public enum Vigil: Sendable {
       return nil
     }
     return nil
+  }
+
+  /// The UUID of the executable `found`, or the app's end where it has none.
+  static func uuid(of found: (path: String, uuid: UUID)?) -> UUID {
+    guard let found else {
+      fatalError(
+        "the app's executable has no LC_UUID, which its dSYM is found by: link it without -no_uuid")
+    }
+    return found.uuid
   }
 
   /// The device's hw.machine, such as iPad16,10.

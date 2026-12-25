@@ -4,12 +4,11 @@ package vigil.sdk
 
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.io.PrintStream
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.Executors
-import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -44,14 +43,19 @@ class RecorderTest {
     @Volatile private var answer: Sent = storedAtOne
 
     @Volatile private var nowMs = 1_000_000L
-    private val executors = mutableListOf<ScheduledExecutorService>()
+
+    /** The monotonic clock of the launches that a test gives it. */
+    @Volatile private var uptimeMs = 0L
+    private val threads = mutableListOf<LaunchThreads>()
 
     /** A launch of the app over the one directory: a second call is the next launch. */
     private fun launch(
         version: String,
-        executor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor(),
+        own: LaunchThreads = LaunchThreads(),
+        elapsedMs: () -> Long = { nowMs },
+        limits: LogQueue.Limits = LogQueue.Limits.APP,
     ): Recorder {
-        executors += executor
+        threads += own
         return Recorder(
             dir,
             launchOf(version).copy(deviceModel = "M511CD", installID = INSTALL),
@@ -60,11 +64,13 @@ class RecorderTest {
                 answer
             },
             { nowMs },
-            { nowMs },
-            executor,
+            elapsedMs,
+            own.writing,
+            own.sending,
             PID,
             null,
             null,
+            limits,
         )
     }
 
@@ -94,7 +100,7 @@ class RecorderTest {
     fun restoreSystemErrAndEndTheLaunches() {
         System.setErr(systemErr)
         dir.setWritable(true)
-        endAll(executors)
+        threads.forEach { it.end() }
     }
 
     /**
@@ -175,15 +181,15 @@ class RecorderTest {
         recorder.log(Severity.ERROR, "order 0 failed", null, pay)
         recorder.log(Severity.ERROR, "order 1 failed", null, pay)
         recorder.drain(5_000)
+        threads.last().end()
         val load = JVMSite(listOf(JVMFrame("shop.Checkout", "load", "Checkout.kt", 30)))
-        val killedThread = Executors.newSingleThreadScheduledExecutor()
-        val killed = launch("219", killedThread)
+        val killed = launch("219")
         killed.start()
         killed.log(Severity.ERROR, "no profile", null, load)
         killed.log(Severity.ERROR, "no profile again", null, load)
         // no tick, no drain: the process is killed once its thread wrote what it was given
-        killedThread.submit {}.get()
-        killedThread.shutdownNow()
+        killed.settle()
+        threads.last().end()
         answer = storedAtOne
         val next = launch("219")
         next.start()
@@ -193,7 +199,7 @@ class RecorderTest {
     }
 
     /**
-     * The wait doubles from the tick's 30 s to its 30 min cap, and every retry is the batch as
+     * The wait doubles from the tick's 30 s to its longest, 30 min, and every retry is the batch as
      * sealed.
      */
     @Test
@@ -229,6 +235,30 @@ class RecorderTest {
         assertEquals(true to emptyList<LogLine>(), sent[0].launchStart to sent[0].logs)
     }
 
+    /**
+     * The wait after a failed send is measured by the monotonic clock: the device's date set right,
+     * a day back or a day on, neither holds a send up nor sends sooner.
+     */
+    @Test
+    fun theWaitAfterAFailedSendIsNotMeasuredByTheDevicesDate() {
+        val day = 24 * 60 * 60 * 1000L
+        answer = Sent.Later("unavailable")
+        for (step in listOf(-day, day)) {
+            sent.clear()
+            uptimeMs = 0
+            val failing = launch("219", elapsedMs = { uptimeMs })
+            failing.start()
+            failing.settle()
+            nowMs += step
+            uptimeMs = 29_999
+            failing.tickNow()
+            assertEquals("30 s have not passed, the date $step ms off", 1, sent.size)
+            uptimeMs = 30_000
+            failing.tickNow()
+            assertEquals("30 s have passed, the date $step ms off", 2, sent.size)
+        }
+    }
+
     /** A refused batch is deleted, said in a warn line once a launch for each reason. */
     @Test
     fun aRefusedBatchIsDeletedAndSaysSo() {
@@ -236,7 +266,7 @@ class RecorderTest {
         // the start's batch, sent at start
         answer = Sent.Refused("release is required")
         recorder.start()
-        recorder.drain(5_000)
+        recorder.settle()
         answer = storedAtOne
         info("op=nav to=login")
         recorder.tickNow()
@@ -263,7 +293,7 @@ class RecorderTest {
     fun aLaunchVigilRefusesStopsSending() {
         answer = Sent.Refused("release is required")
         recorder.start()
-        recorder.drain(5_000)
+        recorder.settle()
         repeat(4) { recorder.tickNow() }
         assertEquals("the start's batch, then its refusal's line", 2, sent.size)
     }
@@ -277,7 +307,7 @@ class RecorderTest {
     fun aDiskFailureStopsTheRecorderForTheLaunchWithOneLine() {
         recorder.start()
         info("op=nav to=login")
-        recorder.drain(5_000)
+        recorder.settle()
         assertEquals("the start, sent at once", 1, sent.size)
         dir.setWritable(false)
         recorder.tickNow()
@@ -328,8 +358,8 @@ class RecorderTest {
     @Test
     fun anInstallIdThatCannotBeKeptStopsTheRecorderWithOneLine() {
         val file = folder.newFile("not-a-directory")
-        val executor = Executors.newSingleThreadScheduledExecutor()
-        executors += executor
+        val own = LaunchThreads()
+        threads += own
         val launch = { id: String, _: Sampling -> launchOf("219", installID = id) }
         val broken =
             Vigil.open(
@@ -338,7 +368,8 @@ class RecorderTest {
                 senderOf { error("sent") },
                 { nowMs },
                 { nowMs },
-                executor,
+                own.writing,
+                own.sending,
                 PID,
             )
         UUID.fromString(broken.installId)
@@ -368,22 +399,29 @@ class RecorderTest {
         recorder.tickNow()
         val batches = lineBatches()
         assertEquals(
-            "each line cut to 65536 bytes, a batch sealed once past 1 MiB",
+            "each line cut to its 64 KiB, a batch sealed once past 1 MiB",
             listOf(16, 4),
             batches.map { it.logs.size },
         )
-        assertEquals(setOf(65_536), batches.flatMap { it.messages() }.map { it.length }.toSet())
+        assertEquals(
+            setOf("a".repeat(65_523) + "+34477_bytes"),
+            batches.flatMap { it.messages() }.toSet(),
+        )
     }
 
     /**
      * vigil takes a message's bytes, not its characters: one of three bytes each is cut to a third.
+     * The line and its logged error both say how much went.
      */
     @Test
     fun aLongMessageIsCutByItsBytes() {
         recorder.start()
-        info("購".repeat(30_000))
+        val pay = JVMSite(listOf(JVMFrame("shop.Checkout", "pay", "Checkout.kt", 12)))
+        recorder.log(Severity.ERROR, "購".repeat(30_000), null, pay)
         recorder.tickNow()
-        assertEquals(listOf("購".repeat(21_845)), lineBatches().flatMap { it.messages() })
+        val cut = "購".repeat(21_841) + "+24477_bytes"
+        assertEquals(listOf(cut), lineBatches().flatMap { it.messages() })
+        assertEquals(listOf(cut), sent.flatMap { it.loggedErrors }.map { it.message })
     }
 
     /**
@@ -423,7 +461,7 @@ class RecorderTest {
     fun aKilledLaunchsLinesAreSentUnderItsReleaseAndTheNextSaysTheTailWasCut() {
         recorder.start()
         info("op=nav to=login")
-        recorder.drain(5_000)
+        recorder.settle()
         File(dir, "current.lines").appendBytes("{\"at".toByteArray())
 
         val next = launch("220")
@@ -453,21 +491,23 @@ class RecorderTest {
                 """"message":""""",
                 """"message":"""" + "$letter".repeat(bytes - body.length) + "\"",
             )
-        File(dir, "%013d-0001-%d-0-0-%s.batch".format(Locale.ROOT, atMs, lines, UUID.randomUUID()))
+        File(dir, "%013d-%d-0-0-%s.batch".format(Locale.ROOT, atMs, lines, UUID.randomUUID()))
             .writeText(padded)
     }
 
     /**
-     * Past 5 MiB of batches vigil cannot take now the oldest is deleted, and a line says how many
-     * lines went with it: 2.75 MiB and 2 MiB fit, 0.75 MiB more does not.
+     * Past the queue's limit, here 5 MiB, the oldest of the batches vigil cannot take now is
+     * deleted, and a line says how many lines went with it: 2.75 MiB and 2 MiB fit, 0.75 MiB more
+     * does not.
      */
     @Test
-    fun unsentBatchesPast5MiBDropTheOldestAndALineCountsItsLines() {
+    fun aQueuePastItsLimitIsTrimmedWhileVigilCannotBeReached() {
         val mib = 1 shl 20
         plantBatch(1, lines = 2, bytes = mib * 11 / 4, letter = 'a')
         plantBatch(2, lines = 1, bytes = 2 * mib, letter = 'c')
         plantBatch(3, lines = 1, bytes = mib * 3 / 4, letter = 'd')
         answer = Sent.Later("unavailable")
+        recorder = launch("219", limits = LogQueue.Limits(BATCH_LIMIT_BYTES, queue = 5L * mib))
         recorder.start()
         recorder.tickNow()
         sent.clear()
@@ -500,8 +540,8 @@ class RecorderTest {
         // the batch past the limit is the newer: deleting the oldest first would take both
         plantBatch(1, lines = 1, bytes = limit, letter = 'b')
         plantBatch(2, lines = 1, bytes = limit + 1, letter = 'a')
-        val queue = LogQueue(dir, BATCH_LIMIT_BYTES)
-        assertEquals(LogQueue.Dropped(lines = 1), queue.dropPastCap())
+        val queue = LogQueue(dir, LogQueue.Limits.APP)
+        assertEquals(LogQueue.Dropped(lines = 1), queue.dropTooLarge())
         assertEquals(listOf(BATCH_LIMIT_BYTES), queue.batches().map { it.length() })
 
         queue.batches().single().delete()
@@ -533,7 +573,7 @@ class RecorderTest {
      */
     @Test
     fun aBatchFileThatCannotBeReadIsDeletedAndSaysSo() {
-        File(dir, "%013d-0001-1-0-0-%s.batch".format(Locale.ROOT, 1, UUID.randomUUID()))
+        File(dir, "%013d-1-0-0-%s.batch".format(Locale.ROOT, 1, UUID.randomUUID()))
             .writeText("""{"batchID":"$INSTALL"}""")
         recorder.start()
         recorder.tickNow()
@@ -550,17 +590,64 @@ class RecorderTest {
         assertEquals(emptyList<String>(), dir.names().filter { it.endsWith(".batch") })
     }
 
-    /** While vigil takes them, every batch is sent, whatever they come to together. */
+    /**
+     * A file of the SDK's own that does not read (cut, an older SDK's, nested past what is read) is
+     * said on System.err at each read, with what is wrong in it and none of its text, and the
+     * launch records on.
+     */
     @Test
-    fun twoLargeExitRecordsAreBothSentWhileVigilTakesThem() {
+    fun aFileThatCannotBeReadSaysWhyAndTheLaunchRecordsOn() {
+        File(dir, "current.launch").writeText("""{"installID":"""")
+        File(dir, "ring.lines").writeText("""{"at":1,"severity":"info"}""" + "\n{}\n")
+        File(dir, "operations.running").writeText("""{"name":"pay","startMs":"12""" + "\n")
+        val nested = "[".repeat(65) + "]".repeat(65)
+        File(dir, "%013d-1-0-0-x.batch".format(Locale.ROOT, 1)).writeText("""{"x":$nested}""")
+        recorder.start()
+        recorder.settle()
+        info("op=nav to=login")
+        recorder.tickNow()
+        val ring =
+            "vigil could not read 2 of the 2 lines of ring.lines, the first: message: missing"
+        assertEquals(
+            listOf(
+                "vigil could not read current.launch, the launch before: not JSON: it ends too " +
+                    "early",
+                ring,
+                "vigil could not read 1 of the 1 lines of operations.running, the first: not JSON: " +
+                    "it ends too early",
+                "vigil could not read the batch 0000000000001-1-0-0-x.batch: nested deeper " +
+                    "than 64",
+                // as the launch's line is sealed into it, which writes it anew
+                ring,
+            ),
+            errLines(),
+        )
+        assertEquals("op=nav to=login", lineBatches().single().messages().last())
+    }
+
+    /**
+     * Two exit records that a launch reports together, each under a batch's limit and past it
+     * together, both arrive, though vigil could not be reached at first.
+     */
+    @Test
+    fun exitRecordsPastABatchsLimitTogetherAllArrive() {
         val trace = "A".repeat(MAX_TRACE_BYTES * 4 / 3)
+        answer = Sent.Later("offline")
         recorder.start()
         recorder.reportExits {
-            listOf(
+            historyOf(
                 exit(4800, 2_000).copy(traceBase64 = trace),
                 exit(4801, 3_000).copy(traceBase64 = trace),
             )
         }
+        recorder.tickNow()
+        assertEquals("the start, which failed", listOf(true), sent.map { it.launchStart })
+        assertTrue(
+            "the two are past a batch's limit together",
+            dir.listFiles().orEmpty().sumOf { it.length() } > BATCH_LIMIT_BYTES,
+        )
+        answer = storedAtOne
+        nowMs += 30_000
         recorder.tickNow()
         assertEquals(listOf(4800L, 4801L), exitBatches().map { it.exits.single().pid })
     }
@@ -586,38 +673,6 @@ class RecorderTest {
         assertTrue("${body.length} bytes", body.toByteArray().size <= BATCH_LIMIT_BYTES)
     }
 
-    /**
-     * An exception the platform throws on the recorder's thread (a header or a permission
-     * HttpURLConnection refuses) stops the recorder for the launch with one line, as a disk failure
-     * does, rather than silently ending its tick.
-     */
-    @Test
-    fun aRuntimeExceptionStopsTheRecorderWithOneLine() {
-        val executor = Executors.newSingleThreadScheduledExecutor()
-        executors += executor
-        val throwing =
-            Recorder(
-                dir,
-                launchOf("219"),
-                senderOf(ask = { throw SecurityException("no INTERNET") }) {
-                    throw SecurityException("no INTERNET")
-                },
-                { nowMs },
-                { nowMs },
-                executor,
-                PID,
-                null,
-                null,
-            )
-        throwing.start()
-        throwing.tickNow()
-        throwing.tickNow()
-        assertEquals(
-            listOf("vigil stopped recording: java.lang.SecurityException: no INTERNET"),
-            errLines(),
-        )
-    }
-
     @Test
     fun startSchedulesTheTickEvery30Seconds() {
         class Scheduled(
@@ -639,13 +694,14 @@ class RecorderTest {
                     return super.schedule({}, 0, TimeUnit.SECONDS)
                 }
             }
-        val scheduling = launch("219", executor)
+        val scheduling = launch("219", LaunchThreads(writing = executor))
         scheduling.start()
         scheduling.log(Severity.INFO, "op=app action=start", null, null)
         val tick = scheduled.single()
         assertEquals(listOf(30L, 30L), listOf(tick.initialDelay, tick.delay))
         assertEquals(TimeUnit.SECONDS, tick.unit)
         executor.submit(tick.command).get()
+        scheduling.settle()
         assertEquals(
             "what is scheduled sends the lines",
             listOf(listOf("op=app action=start")),
@@ -658,7 +714,7 @@ class RecorderTest {
     fun aLinesTimeIsWhenTheAppLoggedIt() {
         recorder.start()
         val busy = CountDownLatch(1)
-        executors.first().execute { busy.await() }
+        threads.first().writing.execute { busy.await() }
         info("op=nav to=login")
         nowMs += 5_000
         busy.countDown()
@@ -672,7 +728,7 @@ class RecorderTest {
     @Test
     fun drainWaitsUntilTheLinesLoggedSoFarAreOnTheDisk() {
         recorder.start()
-        executors.first().execute { Thread.sleep(200) }
+        threads.first().writing.execute { Thread.sleep(200) }
         info("vigil.crash thread=main")
         recorder.drain(10_000)
         assertTrue(
@@ -681,16 +737,75 @@ class RecorderTest {
         )
     }
 
-    /** A crashing process is not held past the timeout by a recorder that is stuck. */
+    /**
+     * A crashing process is not held past the timeout by a recorder that is stuck, and one line
+     * says that what it logged last may be lost.
+     */
     @Test(timeout = 10_000)
     fun drainReturnsAtItsTimeoutWhenTheRecorderIsBusy() {
         recorder.start()
         val busy = CountDownLatch(1)
-        executors.first().execute { busy.await() }
+        threads.first().writing.execute { busy.await() }
         info("vigil.crash thread=main")
         recorder.drain(50)
         assertEquals("the recorder was still busy when drain returned", 1L, busy.count)
+        assertEquals(
+            listOf(
+                "vigil waited up to 50 ms for the lines logged to reach the disk, " +
+                    "and the last may be lost: java.util.concurrent.TimeoutException",
+            ),
+            errLines(),
+        )
         busy.countDown()
+    }
+
+    /**
+     * An app that logs faster than the disk writes holds no more of its lines in memory than a
+     * bound: the calls past it are dropped, an operation's begin among them, and the tick says how
+     * many. Each line here takes 1,024 bytes and what a call holds beside its texts, 256.
+     */
+    @Test
+    fun theCallsThatWaitForTheDiskAreBounded() {
+        recorder.start()
+        recorder.settle()
+        val busy = CountDownLatch(1)
+        threads.first().writing.execute { busy.await() }
+        val line = "x".repeat(1_024)
+        repeat(100_000) { info(line) }
+        // what is left of the bound is less than its attribute takes
+        val dropped = recorder.begin("checkout", mapOf("cart" to line))
+        busy.countDown()
+        dropped.end()
+        // the first says what was dropped, in a line that the second sends
+        repeat(2) { recorder.tickNow() }
+        val written = (4 shl 20) / (1_024 + 256)
+        assertEquals(
+            mapOf(
+                "x" to written,
+                "vigil.queue status=full dropped_lines=${100_001 - written} " +
+                    "dropped_payloads=0 dropped_starts=0" to 1,
+            ),
+            sent.flatMap { it.messages() }.groupingBy { if (it == line) "x" else it }.eachCount(),
+        )
+        assertEquals("no begin, no end", 0, sent.sumOf { it.operations.size })
+        info("the room is given back")
+        recorder.tickNow()
+        assertEquals(listOf("the room is given back"), sent.last().messages())
+    }
+
+    /** A crash's line is the last its process logs, and before Android 11 all it leaves. */
+    @Test
+    fun aCrashsLineIsWrittenWhateverWaits() {
+        recorder.start()
+        recorder.settle()
+        val busy = CountDownLatch(1)
+        threads.first().writing.execute { busy.await() }
+        // empty ones last, which leave no room for a line of any length
+        for (line in listOf("x".repeat(1_024), "")) repeat(5_000) { info(line) }
+        recorder.log(Severity.FATAL, "vigil.crash thread=main", IllegalStateException(), null)
+        busy.countDown()
+        recorder.tickNow()
+        assertEquals(1, sent.flatMap { it.messages() }.count { it.startsWith("vigil.crash") })
     }
 
     private fun exit(
@@ -708,7 +823,7 @@ class RecorderTest {
     @Test
     fun anExitRecordIsSentOnceInABatchOfItsOwnByTheLaunchThatReadIt() {
         recorder.start()
-        recorder.reportExits { listOf(exit(4800, 2_000), exit(4711, 1_000, release = null)) }
+        recorder.reportExits { historyOf(exit(4800, 2_000), exit(4711, 1_000, release = null)) }
         recorder.tickNow()
         assertEquals(
             listOf(listOf(exit(4711, 1_000, release = null)), listOf(exit(4800, 2_000))),
@@ -725,7 +840,7 @@ class RecorderTest {
         val next = launch("220")
         next.start()
         next.reportExits {
-            listOf(
+            historyOf(
                 exit(4900, 3_000, release = PlantedRelease("219", "219")),
                 exit(4800, 2_000),
                 exit(4711, 1_000, release = null),
@@ -742,6 +857,33 @@ class RecorderTest {
             "220",
             exitBatches()[2].launch.version,
         )
+    }
+
+    /**
+     * The traces of Android's whole history, megabytes each, are not held together: a record is on
+     * the disk before the next one's trace is read, oldest first, and that of one queued before is
+     * never read.
+     */
+    @Test
+    fun eachExitRecordIsQueuedBeforeTheNextOnesTraceIsRead() {
+        recorder.start()
+        recorder.settle()
+        val queuedAtEachRead = mutableListOf<Int>()
+        val history = {
+            (16L downTo 1L).map { pid ->
+                ExitRecord(exit(pid, 1_000 * pid).copy(traceBase64 = null)) {
+                    queuedAtEachRead += dir.names().count { it.endsWith(".batch") }
+                    "ACJtYWluIg=="
+                }
+            }
+        }
+        recorder.reportExits(history)
+        recorder.tickNow()
+        assertEquals((0..15).toList(), queuedAtEachRead)
+        assertEquals((1L..16L).toList(), exitBatches().map { it.exits.single().pid })
+        recorder.reportExits(history)
+        recorder.tickNow()
+        assertEquals("read again", 16, queuedAtEachRead.size)
     }
 
     /**
@@ -763,6 +905,25 @@ class RecorderTest {
     }
 
     /**
+     * An Error on the recorder's thread, as the heap of an app near its limit has no room for a
+     * trace, stops the recorder with one line, as a full disk does: the executor alone would keep
+     * it to itself.
+     */
+    @Test
+    fun anErrorOnTheRecordersThreadStopsTheRecorderWithOneLine() {
+        recorder.start()
+        recorder.settle()
+        recorder.reportExits { throw OutOfMemoryError("a trace") }
+        info("op=app action=start")
+        recorder.tickNow()
+        assertEquals(
+            listOf("vigil stopped recording: java.lang.OutOfMemoryError: a trace"),
+            errLines(),
+        )
+        assertEquals("nothing is sent after the stop", 1, sent.size)
+    }
+
+    /**
      * Android's record of a crashed process has no stack: the one kept at the crash rides in the
      * record of its pid that died after it, whatever reason Android gave, and in no older record of
      * the same pid. A kept stack waits for its record, for a day.
@@ -779,7 +940,9 @@ class RecorderTest {
         val anotherProcessOfThatPidBefore = exitOf(4711, nowMs - 60_000, 6)
         val next = launch("220")
         next.start()
-        next.reportExits { listOf(killedWhileItsCrashDialogShowed, anotherProcessOfThatPidBefore) }
+        next.reportExits {
+            historyOf(killedWhileItsCrashDialogShowed, anotherProcessOfThatPidBefore)
+        }
         next.tickNow()
         val stacks = sent.flatMap { it.exits }.associate { it.reason to it.javaStackTrace }
         val kept = stacks[9L].orEmpty()
@@ -806,7 +969,7 @@ class RecorderTest {
         val third = launch("220")
         third.start()
         third.reportExits {
-            listOf(late, killedWhileItsCrashDialogShowed, anotherProcessOfThatPidBefore)
+            historyOf(late, killedWhileItsCrashDialogShowed, anotherProcessOfThatPidBefore)
         }
         third.tickNow()
         val lateStack = exitBatches().last().exits.single().javaStackTrace.orEmpty()
@@ -823,6 +986,61 @@ class RecorderTest {
         nextDay.reportExits { emptyList() }
         nextDay.tickNow()
         assertEquals(emptyList<String>(), dir.names().filter { it.startsWith("crash-") })
+    }
+
+    /** The root of a crash's chain is what its reader needs first, and it is printed last. */
+    @Test
+    fun aCrashsRootIsInItsRecordHoweverLongItsStack() {
+        val root = IOException("the disk is full")
+        val crash =
+            IllegalStateException("cart was null", root).apply {
+                stackTrace = Array(9_000) { StackTraceElement("a.B$it", "c", "B.kt", it) }
+            }
+        assertTrue(
+            "the root is past the bound",
+            crash.stackTraceToString().indexOf("Caused by: ") > MAX_STACK_BYTES,
+        )
+        recorder.keepCrash(4711, crash)
+        recorder.start()
+        recorder.reportExits { historyOf(exit(4711, nowMs)) }
+        recorder.tickNow()
+        val stack = exitBatches().single().exits.single().javaStackTrace.orEmpty()
+        assertTrue("${stack.length} bytes", stack.toByteArray().size <= MAX_STACK_BYTES)
+        val lines = stack.lines()
+        assertEquals("\tat a.B0.c(B.kt:0)", lines[1])
+        val rootsLine = lines.indexOf("Caused by: java.io.IOException: the disk is full")
+        assertTrue("its root and the root's first frame", rootsLine > 0)
+        assertTrue(lines[rootsLine + 1], lines[rootsLine + 1].startsWith("\tat "))
+    }
+
+    /**
+     * Before Android 11 a crash's own line is all that is left of it: past the bound of a line's
+     * message it keeps the first words of the message and the stack's root, and one that fits is
+     * whole.
+     */
+    @Test
+    fun aCrashsRootIsInItsOwnLineHoweverLongItsMessageAndItsStack() {
+        val root = IOException("the disk is full")
+        val short = IllegalStateException("cart was null", root)
+        val long =
+            IllegalStateException("cart was null", root).apply {
+                stackTrace = Array(9_000) { StackTraceElement("a.B$it", "c", "B.kt", it) }
+            }
+        recorder.start()
+        recorder.log(Severity.FATAL, "vigil.crash thread=main", short, null)
+        recorder.log(Severity.FATAL, "購".repeat(30_000), long, null)
+        recorder.tickNow()
+        val (whole, cut) = lineBatches().flatMap { it.messages() }
+        assertEquals("vigil.crash thread=main\n${short.stackTraceToString()}", whole)
+        val bytes = cut.toByteArray().size
+        assertTrue("$bytes bytes", bytes <= 64 * 1024)
+        val lines = cut.lines()
+        assertTrue(lines[0], lines[0].startsWith("購購") && lines[0].endsWith("_bytes"))
+        assertEquals("java.lang.IllegalStateException: cart was null", lines[1])
+        assertEquals("\tat a.B0.c(B.kt:0)", lines[2])
+        val rootsLine = lines.indexOf("Caused by: java.io.IOException: the disk is full")
+        assertTrue("its root and the root's first frame", rootsLine > 0)
+        assertTrue(lines[rootsLine + 1], lines[rootsLine + 1].startsWith("\tat "))
     }
 
     /**

@@ -223,9 +223,14 @@ private struct Scope {
   }
 }
 
-/// Every declaration of `source` an app can name, by its enclosing types' names and its own, in lower case: public
-/// unless it or a declaration around it says otherwise.
+/// The names of `kotlinDeclarations`.
 func kotlinSurface(_ source: String) -> [String] {
+  kotlinDeclarations(source).map(\.name)
+}
+
+/// Every declaration of `source` an app can name, by its enclosing types' names and its own, in lower case, with its
+/// line: public unless it or a declaration around it says otherwise.
+func kotlinDeclarations(_ source: String) -> [(name: String, line: Int)] {
   // a line that declares: its annotations and modifiers, then `object`, which may take no name, or a keyword and the
   // name it declares, with the type parameters before a function's name or after a class's (two levels of brackets
   // inside them), past which its constructor opens
@@ -242,7 +247,8 @@ func kotlinSurface(_ source: String) -> [String] {
   // an enum class's entry, which its body begins with: a name, then its arguments, its body, or the next entry
   let entry = #/^[\ \t]*(?:@[\w.:]+(?:\([^)]*\))?[\ \t]+)*(\w+)[\ \t]*(?:[(,;{]|$)/#
   let code = kotlinCodeOf(source)
-  var names: [String] = []
+  var names: [(name: String, line: Int)] = []
+  var number = 0
   var scopes = [Scope(name: "", isOpen: true)]
   // the scope the next brace opens, once a type's declaration is read
   var body: Scope?
@@ -257,10 +263,11 @@ func kotlinSurface(_ source: String) -> [String] {
     guard type.isOpen, let close = closingParenthesis(rest) else { return }
     for property in rest[..<close].matches(of: constructorProperty)
     where property.output.1.firstMatch(of: hidden) == nil {
-      names.append("\(type.name).\(property.output.2.lowercased())")
+      names.append(("\(type.name).\(property.output.2.lowercased())", number))
     }
   }
   for line in code.split(separator: "\n", omittingEmptySubsequences: false) {
+    number += 1
     // the type the line before declared, whose header this line may go on with
     let header = headed
     headed = nil
@@ -282,7 +289,7 @@ func kotlinSurface(_ source: String) -> [String] {
       let isPublic = scope.isOpen && modifiers.firstMatch(of: hidden) == nil
       let isType = ["class", "interface", "object"].contains(keyword)
       if isPublic, name != scope.name {
-        names.append(name)
+        names.append((name, number))
       }
       if isType {
         let type = Scope(
@@ -297,7 +304,7 @@ func kotlinSurface(_ source: String) -> [String] {
       }
     } else if parens == 0, entriesAt == scopes.count {
       if let match = line.firstMatch(of: entry), scopes[scopes.count - 1].isOpen {
-        names.append(scopes[scopes.count - 1].member(match.output.1.lowercased()))
+        names.append((scopes[scopes.count - 1].member(match.output.1.lowercased()), number))
       }
       // the entries end at their semicolon
       if line.contains(";") {

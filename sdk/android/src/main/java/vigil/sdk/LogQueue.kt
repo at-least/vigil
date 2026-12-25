@@ -4,7 +4,6 @@ package vigil.sdk
 
 import java.io.File
 import java.io.FileOutputStream
-import java.io.IOException
 import java.util.Locale
 import java.util.UUID
 import kotlinx.serialization.KSerializer
@@ -14,14 +13,24 @@ import vigil.sdk.api.BatchRecord
 import vigil.sdk.api.Launch
 import vigil.sdk.api.LogLine
 import vigil.sdk.api.OneRPCJson
+import vigil.sdk.api.OneRPCMisfit
+import vigil.sdk.api.OneRPCUnreadableJson
 import vigil.sdk.api.Operation as OperationRecord
 import vigil.sdk.api.SendRecords
+import vigil.sdk.api.oneRPCRead
 
 /**
  * The most bytes a batch holds, sent and inflated: vigil's ingest refuses a longer body, and the
  * SDK keeps none.
  */
 internal const val BATCH_LIMIT_BYTES = 5L shl 20
+
+/**
+ * The most bytes of batches a device keeps: a guess, measured on no app. Several of a batch's
+ * limit, so that what a launch reports together (two exit records with their traces) fits and is
+ * sent.
+ */
+internal const val QUEUE_LIMIT_BYTES = 4 * BATCH_LIMIT_BYTES
 
 /**
  * The SDK's lines on disk until vigil has them, so a crash or an OS kill loses none: the running
@@ -43,9 +52,29 @@ internal const val BATCH_LIMIT_BYTES = 5L shl 20
  * process left are sealed by the next under the launch that wrote them, and the exit record of that
  * process is sent with them as its context.
  *
- * Not thread-safe: [Recorder] calls it from its executor's one thread.
+ * It seals and refuses a batch by a batch's limit ([Limits.batch]), and [trim], the recorder's at
+ * every tick, holds it to the queue's ([Limits.queue]): what is sealed between two ticks may pass
+ * that until the second. A test gives `list`, which answers the files of a folder in no order, to
+ * count the listings.
+ *
+ * Not thread-safe: [Recorder] calls it from its writing thread alone.
  */
-internal class LogQueue(private val dir: File, private val maxBatchBytes: Long) {
+internal class LogQueue(
+    private val dir: File,
+    private val limits: Limits,
+    private val list: (File) -> List<File> = ::filesIn,
+) {
+    /**
+     * [batch] is the most bytes one batch takes: one past it is never written. [queue] is the most
+     * that the sealed batches take together, past which [trim] deletes.
+     */
+    data class Limits(val batch: Long, val queue: Long) {
+        companion object {
+            /** What an app's queue is held to. */
+            val APP = Limits(batch = BATCH_LIMIT_BYTES, queue = QUEUE_LIMIT_BYTES)
+        }
+    }
+
     private val current = File(dir, "current.lines")
     private val currentLaunch = File(dir, "current.launch")
     private val exitsQueued = File(dir, "exits_queued")
@@ -73,9 +102,16 @@ internal class LogQueue(private val dir: File, private val maxBatchBytes: Long) 
     var pendingBytes = 0L
         private set
 
-    private var sealedCount = 0
+    /**
+     * The number of the next batch, which its name begins with: past every one in the folder at
+     * [open], and one more at each.
+     */
+    private var nextNumber = 0L
 
-    /** The batches past the cap never sealed since [takeTooLarge] last answered. */
+    /** The batches of the last listing that [takeOldest] has not returned yet, oldest first. */
+    private var listed = ArrayDeque<File>()
+
+    /** The batches past a batch's limit, never sealed, since [takeTooLarge] last answered. */
     private var tooLarge = 0
 
     /**
@@ -87,30 +123,37 @@ internal class LogQueue(private val dir: File, private val maxBatchBytes: Long) 
      * Opens the queue for this launch of the process [pid], whose batches say [launch], and, where
      * it is sampled, seals its first batch, the launch's start, at [nowMs]: a launch outside the
      * sample counts no session. The lines a previous launch left in `current.lines` are sealed
-     * under that launch's, and the result is that seal's.
+     * under that launch's, and the result is that seal's, with the operations running then that
+     * could not be read counted among its unreadable lines.
      */
     fun open(launch: Launch, nowMs: Long, pid: Long): SealResult {
-        dir.mkdirs()
+        makeFolder(dir)
         deleteCutWrites(nowMs)
+        nextNumber = 1 + (list(dir).mapNotNull(::numberOf).maxOrNull() ?: 0)
         // a killed launch's held problems go as they were written, with the count they had then
-        for (held in dir.listFiles { f -> f.name.endsWith(HELD) }.orEmpty()) {
+        for (held in list(dir).filter { it.name.endsWith(HELD) }) {
             release(held, count = 1)
         }
         val left =
             if (currentLaunch.exists()) {
-                this.launch = decodeOrNull(serializer<Launch>(), currentLaunch.readText())
-                seal()
+                this.launch =
+                    readOrNull(
+                        currentLaunch.readText(),
+                        serializer<Launch>(),
+                        "${currentLaunch.name}, the launch before",
+                    )
+                seal(afterAKill = true)
             } else {
                 SealResult(sealed = false, unreadableLines = 0)
             }
         previousLaunch = this.launch
         previousPid = if (currentPid.exists()) currentPid.readText().toLongOrNull() else null
-        previousContext = readLines(ring).filterNotNull()
+        previousContext = readLines(ring, serializer<LogLine>()).values
         this.launch = launch
         // before this launch is kept as current: a kill between the batch and the running file's
         // deletion records them again under the same launch before, and vigil keeps the first of
         // one span it is sent
-        recordNotEnded()
+        val unreadableOperations = recordNotEnded()
         writeAtomically(
             currentLaunch,
             OneRPCJson.encodeToString(serializer<Launch>(), launch).toByteArray(),
@@ -118,7 +161,7 @@ internal class LogQueue(private val dir: File, private val maxBatchBytes: Long) 
         writeAtomically(currentPid, pid.toString().toByteArray())
         openCurrent()
         if (launch.sampled) writeBatch(launchStart = true)
-        return left
+        return left.copy(unreadableLines = left.unreadableLines + unreadableOperations)
     }
 
     /**
@@ -127,8 +170,8 @@ internal class LogQueue(private val dir: File, private val maxBatchBytes: Long) 
      * as a write (another process's crash stack too) takes milliseconds.
      */
     private fun deleteCutWrites(nowMs: Long) {
-        for (file in dir.listFiles { f -> f.name.endsWith(".tmp") }.orEmpty()) {
-            if (nowMs - file.lastModified() > CUT_WRITE_AGE_MS) file.delete()
+        for (file in list(dir).filter { it.name.endsWith(".tmp") }) {
+            if (nowMs - file.lastModified() > CUT_WRITE_AGE_MS) deleteOrThrow(file)
         }
     }
 
@@ -136,17 +179,12 @@ internal class LogQueue(private val dir: File, private val maxBatchBytes: Long) 
      * Records each operation the launch before began and never ended as `failed("not ended")`,
      * under [underTheLaunchBefore], its duration running to the last line the device kept if that
      * came after its start, else 0: under a sampled launch as a batch each, else as problems, one a
-     * name with how many, each with the lines before it.
+     * name with how many, each with the lines before it. Returns how many could not be read, which
+     * are recorded as nothing.
      */
-    private fun recordNotEnded() {
-        val notEnded =
-            if (running.exists()) {
-                running.readText().split("\n").dropLast(1).mapNotNull {
-                    decodeOrNull(serializer<Begun>(), it)
-                }
-            } else {
-                emptyList()
-            }
+    private fun recordNotEnded(): Int {
+        val left = readLines(running, serializer<Begun>())
+        val notEnded = left.values
         if (notEnded.isNotEmpty()) {
             val under = underTheLaunchBefore()
             val lastAt = previousContext.lastOrNull()?.at?.toEpochMilliseconds()
@@ -155,8 +193,8 @@ internal class LogQueue(private val dir: File, private val maxBatchBytes: Long) 
                 begun.record(Vigil.Outcome.Failed(NOT_ENDED), durationMs, count = 1)
             }
             if (under.sampled) {
-                // a batch each, as a problem's is: together they could pass the cap, and a trim
-                // counts them with the reports
+                // a batch each, as a problem's is: together they could pass a batch's limit, and
+                // a trim counts them with the reports
                 for (record in records) {
                     writeBatch(reports = listOf(BatchRecord.operation(record)), under = under)
                 }
@@ -167,15 +205,9 @@ internal class LogQueue(private val dir: File, private val maxBatchBytes: Long) 
                 }
             }
         }
-        deleteRunning()
-    }
-
-    /**
-     * A `operations.running` left behind would send its operations as not ended at every launch
-     * after: one that cannot be deleted is a disk failure, which stops the recorder.
-     */
-    private fun deleteRunning() {
-        if (!running.delete() && running.exists()) throw IOException("delete $running")
+        // left behind, they would be sent as not ended at every launch after
+        deleteOrThrow(running)
+        return left.unreadable
     }
 
     /**
@@ -183,7 +215,7 @@ internal class LogQueue(private val dir: File, private val maxBatchBytes: Long) 
      * next launch would send as not ended.
      */
     fun forgetRunning() {
-        deleteRunning()
+        deleteOrThrow(running)
     }
 
     /** Keeps [begun] in `operations.running` until [ended] writes the file again without it. */
@@ -197,7 +229,7 @@ internal class LogQueue(private val dir: File, private val maxBatchBytes: Long) 
      */
     fun ended(stillRunning: Collection<Begun>) {
         if (stillRunning.isEmpty()) {
-            deleteRunning()
+            deleteOrThrow(running)
         } else {
             writeAtomically(
                 running,
@@ -242,46 +274,55 @@ internal class LogQueue(private val dir: File, private val maxBatchBytes: Long) 
      * Takes the lines out of `current.lines`: a sampled launch's into a batch, with the operations
      * of `current.operations`, every launch's into the ring.
      */
-    fun seal(): SealResult {
+    fun seal(): SealResult = seal(afterAKill = false)
+
+    /**
+     * Seals as the other does, but [afterAKill], as a launch starts, no records that [wereSealed].
+     */
+    private fun seal(afterAKill: Boolean): SealResult {
         out?.close()
         out = null
-        // what follows the last newline: "" after a whole line
-        val written = if (current.exists()) current.readText().split("\n") else listOf("")
-        val lines = written.dropLast(1).map { decodeOrNull(serializer<LogLine>(), it) }
-        val logs = lines.filterNotNull()
-        val writtenOperations =
-            if (currentOperations.exists()) {
-                currentOperations.readText().split("\n")
-            } else {
-                listOf("")
-            }
-        val operationLines =
-            writtenOperations.dropLast(1).map { decodeOrNull(serializer<OperationRecord>(), it) }
-        val operations = operationLines.filterNotNull()
+        val lines = readLines(current, serializer<LogLine>())
+        val operationLines = readLines(currentOperations, serializer<OperationRecord>())
+        val logs = lines.values
+        val operations = operationLines.values
         val sealing = launch
-        // the ring first: a failure or a kill past it repeats the lines in the ring alone, which
-        // count nothing, where one after the batch would seal them again under another batchID
-        if (sealing != null) roll(logs)
+        val records =
+            logs.map { BatchRecord.line(it) } + operations.map { BatchRecord.operation(it) }
+        val isSealed = afterAKill && sealing != null && wereSealed(records, sealing)
+        // the ring first: a kill past it repeats the lines in the ring alone, which count nothing,
+        // where one between the batch and the ring would leave them out of it
+        if (sealing != null && !isSealed) roll(logs)
         val sealed =
             sealing != null &&
+                !isSealed &&
                 sealing.sampled &&
                 (logs.isNotEmpty() || operations.isNotEmpty()) &&
                 writeBatch(logs = logs, operations = operations, under = sealing) != null
         val unreadable =
             (if (sealing == null) logs.size + operations.size else 0) +
-                lines.count { it == null } +
-                operationLines.count { it == null } +
-                (if (written.last().isEmpty()) 0 else 1) +
-                (if (writtenOperations.last().isEmpty()) 0 else 1)
-        currentOperations.delete()
+                lines.unreadable +
+                operationLines.unreadable
+        deleteOrThrow(currentOperations)
         openCurrent()
         return SealResult(sealed = sealed, unreadableLines = unreadable)
+    }
+
+    /**
+     * Whether the launch before, [under], sealed [records] and was killed before it emptied the
+     * current files of them: nothing is sealed between the two, so the newest batch begins with
+     * them. Sealed again they would have another batchID, and vigil would store both.
+     */
+    private fun wereSealed(records: List<BatchRecord>, under: Launch): Boolean {
+        if (records.isEmpty()) return false
+        val newest = batches().lastOrNull()?.let(::read) ?: return false
+        return newest.launch == under && newest.records.take(records.size) == records
     }
 
     /** Keeps the last [CONTEXT_LINES] of the ring and [lines], written whole. */
     private fun roll(lines: List<LogLine>) {
         if (lines.isEmpty()) return
-        val kept = (readLines(ring).filterNotNull() + lines).takeLast(CONTEXT_LINES)
+        val kept = (readLines(ring, serializer<LogLine>()).values + lines).takeLast(CONTEXT_LINES)
         writeAtomically(
             ring,
             kept
@@ -297,26 +338,50 @@ internal class LogQueue(private val dir: File, private val maxBatchBytes: Long) 
      */
     private fun context(): List<LogLine> {
         if (launch?.sampled != false) return emptyList()
-        return (readLines(ring).filterNotNull() + readLines(current).filterNotNull()).takeLast(
-            CONTEXT_LINES,
-        )
+        val kept = listOf(ring, current).flatMap { readLines(it, serializer<LogLine>()).values }
+        return kept.takeLast(CONTEXT_LINES)
     }
 
-    /** The lines of [file], one JSON line each, null for one that cannot be read. */
-    private fun readLines(file: File): List<LogLine?> {
-        if (!file.exists()) return emptyList()
-        // a last line without its newline is one a kill cut
-        return file.readText().split("\n").dropLast(1).map {
-            decodeOrNull(serializer<LogLine>(), it)
+    /**
+     * What a file of JSON lines holds, and how many of its lines could not be read: a last line
+     * without its newline is one that a kill cut, and is one of them.
+     */
+    private class Lines<T>(val values: List<T>, val unreadable: Int)
+
+    /**
+     * The lines of [file], each one JSON; none where it is absent. Whole lines that do not read are
+     * said on System.err at each read of the file, with why the first does not.
+     */
+    private fun <T> readLines(file: File, serializer: KSerializer<T>): Lines<T> {
+        if (!file.exists()) return Lines(emptyList(), 0)
+        val written = file.readText().split("\n")
+        val whole = written.dropLast(1)
+        val values = mutableListOf<T>()
+        var first: OneRPCMisfit? = null
+        for (line in whole) {
+            try {
+                values += oneRPCRead(line, serializer, "a line of ${file.name}")
+            } catch (e: OneRPCUnreadableJson) {
+                first = first ?: e.why
+            }
         }
+        if (first != null) {
+            System.err.println(
+                "vigil could not read ${whole.size - values.size} of the ${whole.size} lines of " +
+                    "${file.name}, the first: ${first.inWords()}",
+            )
+        }
+        // what follows the last newline: "" after a whole line
+        val cut = if (written.last().isEmpty()) 0 else 1
+        return Lines(values, whole.size - values.size + cut)
     }
 
     /**
      * Writes a problem of the running launch ([report], a logged error or an operation) in a batch
      * of its own, as an exit record is, but held: a `.batch.held` file no send reads, which
      * [release] makes a batch with the times its site or name came meanwhile. Its context is the
-     * lines before it, read now. Returns the file, or null for one past the cap, never written and
-     * counted for [takeTooLarge].
+     * lines before it, read now. Returns the file, or null for one past a batch's limit, never
+     * written and counted for [takeTooLarge].
      */
     fun hold(report: BatchRecord): File? = writeProblem(report, context(), held = true)
 
@@ -328,13 +393,13 @@ internal class LogQueue(private val dir: File, private val maxBatchBytes: Long) 
     fun release(held: File, count: Long) {
         val sealed = File(held.path.removeSuffix(HELD))
         if (sealed.exists()) {
-            held.delete()
+            deleteOrThrow(held)
             return
         }
         val batch = read(held)
         if (batch == null || count == 1L) {
             // as it was written; one that cannot be read is refused at its send, as any such file
-            if (!held.renameTo(sealed)) throw IOException("rename $held to $sealed")
+            renameOrThrow(held, sealed)
             return
         }
         val counted =
@@ -354,12 +419,13 @@ internal class LogQueue(private val dir: File, private val maxBatchBytes: Long) 
             sealed,
             OneRPCJson.encodeToString(serializer<SendRecords.Input>(), counted).toByteArray(),
         )
-        held.delete()
+        deleteOrThrow(held)
     }
 
     /**
      * Writes [report] in a batch of its own, with [context] where the launch is outside the sample;
-     * a context that would carry the batch past the cap is left out, as the problem is worth more.
+     * a context that would carry the batch past its limit is left out, as the problem is worth
+     * more.
      */
     private fun writeProblem(
         report: BatchRecord,
@@ -385,12 +451,12 @@ internal class LogQueue(private val dir: File, private val maxBatchBytes: Long) 
 
     /**
      * Writes a batch of [logs], a sampled launch's [operations], [reports] (records of a report's
-     * kind, a problem operation among them) and the launch's start under this launch, named for the
-     * time it was sealed, its count in this launch, the lines (its operations counted with them),
-     * reports and starts it holds, which [trim] orders and counts by, and its id; a batch past
-     * [maxBatchBytes] is never written, as vigil would never take it, and is counted for
-     * [takeTooLarge] where [countTooLarge] says so. A [held] batch is named so no send reads it
-     * until [release]. Returns the file written, or null.
+     * kind, a problem operation among them) and the launch's start under this launch, named for its
+     * number, which only grows, so [batches] is oldest first, whatever the device's clock was set
+     * to meanwhile, the lines (its operations counted with them), reports and starts it holds,
+     * which [trim] orders and counts by, and its id; a batch past its limit is never written, as
+     * vigil would never take it, and is counted for [takeTooLarge] where [countTooLarge] says so. A
+     * [held] batch is named so no send reads it until [release]. Returns the file written, or null.
      *
      * What vigil refuses of a launch's sampling is refused here first, as a 400 deletes the batch
      * and a problem with it: a sampled launch sends no line as context, and one outside the sample
@@ -428,14 +494,12 @@ internal class LogQueue(private val dir: File, private val maxBatchBytes: Long) 
         val body = OneRPCJson.encodeToString(serializer<SendRecords.Input>(), batch).toByteArray()
         // a held report's count, written 1, may grow to a Long's widest at its release, which
         // rewrites the batch: room is left for it here, so the release never carries it past the
-        // cap
+        // limit
         val countRoom = if (held) Long.MAX_VALUE.toString().length - 1 else 0
-        if (body.size + countRoom > maxBatchBytes) {
+        if (body.size + countRoom > limits.batch) {
             if (countTooLarge) tooLarge++
             return null
         }
-        // the count orders two batches sealed within one millisecond
-        sealedCount++
         // an operation is counted with the lines: what a trim drops of it is said as lines
         val kinds =
             Dropped(
@@ -446,11 +510,10 @@ internal class LogQueue(private val dir: File, private val maxBatchBytes: Long) 
         val file =
             File(
                 dir,
-                "%013d-%04d-%d-%d-%d-%s.batch"
+                "%0${NUMBER_DIGITS}d-%d-%d-%d-%s.batch"
                     .format(
                         Locale.ROOT,
-                        System.currentTimeMillis(),
-                        sealedCount,
+                        nextNumber++,
                         kinds.lines,
                         kinds.payloads,
                         kinds.starts,
@@ -466,17 +529,23 @@ internal class LogQueue(private val dir: File, private val maxBatchBytes: Long) 
      * Android returns its whole bounded history at every launch, so `exits_queued` keeps the
      * records of that history, by pid and time: a high-water time would hide every record after one
      * a wrong clock stamped in the future. Each record is a batch of its own: an ANR's trace is
-     * every thread's stack, and [trim] drops whole batches.
+     * every thread's stack, and [trim] drops whole batches. [complete] gives a record what else the
+     * SDK kept of its process, once its trace was read; it is written and let go before the next
+     * one's trace is read, as together they would fill a heap.
      *
      * The records are written after the batches: a process that dies between the two queues them
      * again at its next launch, and vigil stores a record once. A file that cannot be read (an
      * empty one, as was met for `install_id`) queues the whole history again for the same reason.
      */
-    fun appendExits(exits: List<AndroidExit>): Int {
+    fun appendExits(
+        records: List<ExitRecord>,
+        complete: (AndroidExit) -> AndroidExit = { it },
+    ): Int {
         val queued = queuedExits()
-        val fresh = exits.filter { ExitKey.of(it) !in queued }.sortedBy { atMsOf(it) }
+        val fresh = records.filter { ExitKey.of(it.exit) !in queued }.sortedBy { atMsOf(it.exit) }
         var sent = 0
-        for (exit in fresh) {
+        for (record in fresh) {
+            val exit = complete(record.exit.copy(traceBase64 = record.trace()))
             val under =
                 if (exit.pid == previousPid) {
                     underTheLaunchBefore()
@@ -495,7 +564,10 @@ internal class LogQueue(private val dir: File, private val maxBatchBytes: Long) 
         if (fresh.isNotEmpty()) {
             writeAtomically(
                 exitsQueued,
-                exits.map(ExitKey::of).joinToString("\n") { "${it.pid} ${it.atMs}" }.toByteArray(),
+                records
+                    .map { ExitKey.of(it.exit) }
+                    .joinToString("\n") { "${it.pid} ${it.atMs}" }
+                    .toByteArray(),
             )
         }
         return sent
@@ -528,13 +600,23 @@ internal class LogQueue(private val dir: File, private val maxBatchBytes: Long) 
             .toSet()
     }
 
-    /** Oldest first: a name starts with the time it was sealed, then its count in this launch. */
-    fun batches(): List<File> =
-        dir.listFiles { f -> f.name.endsWith(".batch") }.orEmpty().sortedBy { it.name }
+    /** Oldest first, by the number that a name begins with. */
+    fun batches(): List<File> = list(dir).filter { it.name.endsWith(".batch") }.sortedBy { it.name }
+
+    /**
+     * The oldest batch that the last listing has and this has not returned yet, for its caller to
+     * send: null once the folder has none. A folder is listed by each [trim], so once a tick, and
+     * here again as that listing is empty, where what was sealed since is found: listed for each
+     * batch, a queue of thousands would be read and ordered thousands of times.
+     */
+    fun takeOldest(): File? {
+        if (listed.isEmpty()) listed = ArrayDeque(batches())
+        return listed.removeFirstOrNull()
+    }
 
     /** The batch [batch] holds, or null for a file that holds none this SDK reads. */
     fun read(batch: File): SendRecords.Input? =
-        decodeOrNull(serializer<SendRecords.Input>(), batch.readText())
+        readOrNull(batch.readText(), serializer<SendRecords.Input>(), "the batch ${batch.name}")
 
     /** What batches held that were deleted unsent, by kind. */
     data class Dropped(val lines: Int = 0, val payloads: Int = 0, val starts: Int = 0) {
@@ -545,35 +627,43 @@ internal class LogQueue(private val dir: File, private val maxBatchBytes: Long) 
     }
 
     /**
-     * Deletes each batch past [maxBatchBytes], which vigil never takes (another SDK's), and returns
-     * what went.
+     * Deletes each batch past a batch's limit, which vigil never takes, and returns what went: an
+     * older SDK's, as this one writes none, so it is asked for at the start alone.
      */
-    fun dropPastCap(): Dropped {
+    fun dropTooLarge(): Dropped {
         var dropped = Dropped()
-        for (batch in batches().filter { it.length() > maxBatchBytes }) {
+        for (batch in batches().filter { it.length() > limits.batch }) {
             dropped += heldBy(batch)
-            batch.delete()
+            deleteOrThrow(batch)
         }
         return dropped
     }
 
     /**
-     * Deletes batches until the rest fit [maxBatchBytes]: the batches of lines oldest first, so a
+     * Deletes batches until the rest fit the queue's limit: the batches of lines oldest first, so a
      * phone that cannot reach vigil for weeks keeps its latest lines, and only then the others
-     * oldest first, as a launch's start or a crash is worth more than a line. Returns what went.
+     * oldest first, as a launch's start or a crash is worth more than a line. [beingSent], the file
+     * of a send under way, stays, and its bytes count: vigil may have the batch already, and its
+     * answer alone deletes it. What stays is what [takeOldest] returns next. Returns what went.
      */
-    fun trim(): Dropped {
+    fun trim(beingSent: File?): Dropped {
+        val files = batches()
+        listed = ArrayDeque(files.filter { it != beingSent })
+        var total = files.sumOf { it.length() }
+        // as at nearly every tick: what each holds is read only where one has to go
+        if (total <= limits.queue) return Dropped()
         var dropped = Dropped()
-        val all = batches()
-        var total = all.sumOf { it.length() }
         val (lines, others) =
-            all.partition { heldBy(it).let { held -> held.payloads + held.starts == 0 } }
+            listed.partition { heldBy(it).let { held -> held.payloads + held.starts == 0 } }
+        val gone = mutableSetOf<File>()
         for (batch in lines + others) {
-            if (total <= maxBatchBytes) break
+            if (total <= limits.queue) break
             total -= batch.length()
             dropped += heldBy(batch)
-            batch.delete()
+            deleteOrThrow(batch)
+            gone += batch
         }
+        listed.removeAll(gone)
         return dropped
     }
 
@@ -582,15 +672,27 @@ internal class LogQueue(private val dir: File, private val maxBatchBytes: Long) 
         val parts = batch.name.removeSuffix(".batch").split("-")
         if (parts.size != NAME_PARTS) return Dropped()
         return Dropped(
-            lines = parts[2].toIntOrNull() ?: 0,
-            payloads = parts[3].toIntOrNull() ?: 0,
-            starts = parts[4].toIntOrNull() ?: 0,
+            lines = parts[1].toIntOrNull() ?: 0,
+            payloads = parts[2].toIntOrNull() ?: 0,
+            starts = parts[3].toIntOrNull() ?: 0,
         )
     }
 
+    /**
+     * The number that the name of [file], a batch or a held one, begins with, or null for a name
+     * with none of [NUMBER_DIGITS].
+     */
+    private fun numberOf(file: File): Long? {
+        if (!file.name.removeSuffix(HELD).endsWith(".batch")) return null
+        return file.name.substringBefore("-").takeIf { it.length == NUMBER_DIGITS }?.toLongOrNull()
+    }
+
     private companion object {
-        /** The time, the count, the three kinds' counts and the UUID's five parts. */
-        const val NAME_PARTS = 10
+        /** The number, the three kinds' counts and the UUID's five parts. */
+        const val NAME_PARTS = 9
+
+        /** The digits of a batch's number in its name. */
+        const val NUMBER_DIGITS = 13
         const val CUT_WRITE_AGE_MS = 60_000L
 
         /** The lines a problem outside the sample is sent with: a guess, measured on no app. */
@@ -605,29 +707,29 @@ internal class LogQueue(private val dir: File, private val maxBatchBytes: Long) 
 
     private fun openCurrent() {
         out?.close()
-        current.delete()
+        // empties it: a line sealed and left in place would be sealed again under another batchID
+        out = FileOutputStream(current)
         pendingRecords = 0
         pendingBytes = 0
-        out = FileOutputStream(current, true)
     }
 }
 
 /**
- * [text] decoded, or null when it is not one: a line a crash cut, an older SDK's file that lacks a
- * field. kotlinx's SerializationException is an IllegalArgumentException.
+ * [text], which is [nameOfTheWhole] as this SDK or an older one wrote it, or null after saying on
+ * System.err why it does not read: it was cut, or lacks a field.
  */
-private fun <T> decodeOrNull(serializer: KSerializer<T>, text: String): T? =
+internal fun <T> readOrNull(text: String, serializer: KSerializer<T>, nameOfTheWhole: String): T? =
     try {
-        OneRPCJson.decodeFromString(serializer, text)
-    } catch (expected: IllegalArgumentException) {
+        oneRPCRead(text, serializer, nameOfTheWhole)
+    } catch (e: OneRPCUnreadableJson) {
+        System.err.println("vigil could not read $nameOfTheWhole: ${e.why.inWords()}")
         null
     }
 
-internal fun writeAtomically(file: File, bytes: ByteArray) {
-    val tmp = File(file.path + ".tmp")
-    tmp.writeBytes(bytes)
-    if (!tmp.renameTo(file)) throw IOException("rename $tmp to $file")
-}
+/**
+ * Where it is known, the field, and then what is wrong there; the whole is for its caller to name.
+ */
+private fun OneRPCMisfit.inWords() = listOfNotNull(place, problem).joinToString(": ")
 
 /** An exit record of Android's history: a pid Android gives out again dies at another time. */
 internal data class ExitKey(val pid: Long, val atMs: Long) {

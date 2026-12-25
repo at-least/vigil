@@ -279,9 +279,10 @@ import VigilWire
       let refusal = try errors(response.body)
       #expect(refusal.map(\.code) == ["PARAMETER_ERROR.INVALID"], "\(body)")
       #expect(refusal.map(\.source) == [parameter.map(ErrorItem.Source.init)], "\(body)")
+      let place = parameter.map { "\($0): " } ?? ""
       #expect(
-        refusal.first?.detail.hasPrefix("the body is not a batch: \(parameter ?? "the body"): ")
-          == true, "\(refusal.map(\.detail))")
+        refusal.first?.detail.hasPrefix("the body is not a batch: the body: \(place)") == true,
+        "\(refusal.map(\.detail))")
     }
     let asked = try await server.send(
       .post, "/" + API.GetSettings.path,

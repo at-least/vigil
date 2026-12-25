@@ -1,12 +1,17 @@
 package vigil.sdk
 
-import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.PrintStream
+import java.io.IOException
+import java.io.RandomAccessFile
 import java.util.UUID
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -20,11 +25,15 @@ class VigilTest {
     private val dir: File
         get() = folder.root
 
-    /** vigil refuses a launch that names an empty release: an app with no versionName throws. */
+    /**
+     * vigil refuses a launch that names an empty release or one past its bound in bytes: an app
+     * with such a versionName throws, and any other goes as it is, never cut.
+     */
     @Test
-    fun anEmptyVersionNameThrowsAtStart() {
-        assertEquals("2026.11.14", Vigil.versionOf("2026.11.14"))
-        for (none in listOf(null, "")) {
+    fun aVersionNameThatVigilRefusesThrowsAtStart() {
+        val longest = "é".repeat(Vigil.MAX_RELEASE_TEXT_BYTES / 2)
+        for (taken in listOf("2026.11.14", longest)) assertEquals(taken, Vigil.versionOf(taken))
+        for (none in listOf(null, "", longest + "1")) {
             assertThrows(IllegalStateException::class.java) { Vigil.versionOf(none) }
         }
     }
@@ -54,7 +63,7 @@ class VigilTest {
         // an id is written holding the lock, which another process waits on: held here, the write
         // meets it (in one JVM, as an overlap)
         val locked = File(dir, "locked").apply { mkdirs() }
-        java.io.RandomAccessFile(File(locked, "install_id.lock"), "rw").use { file ->
+        RandomAccessFile(File(locked, "install_id.lock"), "rw").use { file ->
             file.channel.lock().use {
                 assertThrows(java.nio.channels.OverlappingFileLockException::class.java) {
                     Vigil.storedInstallId(locked)
@@ -103,7 +112,7 @@ class VigilTest {
     fun anUnreadableInstallIdIsANewInstallAndSaysSo() {
         File(dir, "install_id/inside").mkdirs()
         val sent = mutableListOf<SendRecords.Input>()
-        val executor = java.util.concurrent.Executors.newSingleThreadScheduledExecutor()
+        val threads = LaunchThreads()
         val r =
             Vigil.open(
                 dir,
@@ -114,11 +123,12 @@ class VigilTest {
                 },
                 { 1_000L },
                 { 1_000L },
-                executor,
+                threads.writing,
+                threads.sending,
                 1,
             )
         r.tickNow()
-        endAll(listOf(executor))
+        threads.end()
         assertEquals(r.installId, File(dir, "install_id").readText())
         assertEquals(
             listOf("vigil.install status=unreadable_id action=new_install"),
@@ -126,25 +136,177 @@ class VigilTest {
         )
     }
 
+    /**
+     * An `install_id` that holds a good id and does not read now (a disk's error, no file
+     * descriptor left) stays: the launch is given the error, which stops its recording, and the
+     * next that reads it is of the same install. So another process leaves it too.
+     */
+    @Test
+    fun anInstallIdThatCannotBeReadNowStays() {
+        val kept = Vigil.storedInstallId(dir).id
+        val file = File(dir, "install_id")
+        file.setReadable(false)
+        for (read in listOf(Vigil::storedInstallId, Vigil::otherProcessInstallId)) {
+            assertThrows(IOException::class.java) { read(dir) }
+        }
+        file.setReadable(true)
+        assertEquals(kept, file.readText())
+        assertEquals(Vigil.StoredInstallId(kept, replaced = false), Vigil.storedInstallId(dir))
+    }
+
+    /**
+     * A start waits a moment for another process of the app that holds the install's lock, and no
+     * longer, as it waits on the app's main thread: past it the launch has an id of its own. The
+     * time given here begins once that process has the lock, however long it took to start.
+     */
+    @Test
+    fun aStartWaitsNoLongerThanAMomentForAnotherProcess() {
+        whileAnotherProcessHoldsTheLock {
+            val start = FutureTask {
+                assertThrows(IOException::class.java) { Vigil.storedInstallId(dir) }
+            }
+            thread { start.run() }
+            val e = start.get(10, TimeUnit.SECONDS)
+            assertEquals(
+                "another process of the app held $dir/install_id.lock for 500 ms",
+                e.message,
+            )
+            assertFalse("it wrote an id without the lock", File(dir, "install_id").exists())
+        }
+        assertEquals(false, Vigil.storedInstallId(dir).replaced)
+    }
+
+    /**
+     * An app may start the SDK on a thread that was interrupted: the wait for another process ends
+     * as one past its time does, never the app, and the thread is as interrupted as it was.
+     */
+    @Test
+    fun aStartOnAnInterruptedThreadEndsItsWaitAndNotTheApp() {
+        whileAnotherProcessHoldsTheLock {
+            Thread.currentThread().interrupt()
+            val e = assertThrows(IOException::class.java) { Vigil.storedInstallId(dir) }
+            assertTrue("the thread is still interrupted", Thread.interrupted())
+            assertEquals(
+                "the thread was interrupted while another process of the app held " +
+                    "$dir/install_id.lock",
+                e.message,
+            )
+        }
+    }
+
+    /** Runs [body] once another process holds `install_id.lock`, and waits until that one ended. */
+    private fun whileAnotherProcessHoldsTheLock(body: () -> Unit) {
+        val classPath =
+            listOf(InstallIdLockHolder::class.java, Unit::class.java).joinToString(":") {
+                checkNotNull(it.protectionDomain).codeSource.location.path
+            }
+        val holder =
+            ProcessBuilder(
+                    File("/proc/self/exe").canonicalPath,
+                    "-cp",
+                    classPath,
+                    InstallIdLockHolder::class.java.name,
+                    File(dir, "install_id.lock").path,
+                )
+                .start()
+        try {
+            assertEquals("held", holder.errorStream.bufferedReader().readLine())
+            body()
+        } finally {
+            holder.outputStream.close()
+            holder.waitFor()
+        }
+    }
+
+    /** An app may name its main process, `<application android:process>`: that one records. */
+    @Test
+    fun theMainProcessIsTheOneTheApplicationNames() {
+        assertTrue("it named none", Vigil.isMainProcess("com.shop", "com.shop"))
+        assertTrue("it named one", Vigil.isMainProcess("com.shop.main", "com.shop.main"))
+        for (other in listOf("com.shop:remote", "com.shop")) {
+            assertFalse(other, Vigil.isMainProcess(other, "com.shop.main"))
+        }
+    }
+
     @Test
     fun theInstallIdBeforeStartFails() {
-        val e = assertThrows(IllegalStateException::class.java) { Vigil.installId }
+        val e = assertThrows(IllegalStateException::class.java) { StartSlot().installId }
         assertEquals("Vigil.installId before Vigil.start", e.message)
     }
 
-    /** An app does not fail over its logging: a line before start is dropped, and said once. */
+    /**
+     * A second start throws before it opens anything: a second recorder on the queue would seal the
+     * first's lines and count a second session.
+     */
     @Test
-    fun aLogBeforeStartIsDroppedAndSaidOnce() {
-        val said = ByteArrayOutputStream()
-        val err = System.err
-        System.setErr(PrintStream(said, true))
-        try {
-            Vigil.log(Vigil.Severity.INFO, "op=app action=start")
-            Vigil.log(Vigil.Severity.INFO, "op=app action=start")
-        } finally {
-            System.setErr(err)
+    fun aSecondStartThrowsBeforeItOpensTheQueue() {
+        val slot = StartSlot()
+        slot.begin { Started.OtherProcess("com.shop:remote", "the first's id") }
+        var opened = false
+        val e =
+            assertThrows(IllegalStateException::class.java) {
+                slot.begin {
+                    opened = true
+                    Started.OtherProcess("com.shop:remote", "the second's id")
+                }
+            }
+        assertEquals("Vigil.start was called twice", e.message)
+        assertFalse("it opened the queue", opened)
+        assertEquals("the first's id", slot.installId)
+    }
+
+    /**
+     * Two threads that start together open one queue: the second is refused while the first is not
+     * done. A start that threw may be called again, as by an app that names its version late.
+     */
+    @Test
+    fun aStartWithinAnothersIsTheSecond() {
+        val slot = StartSlot()
+        var opened = false
+        slot.begin {
+            assertThrows(IllegalStateException::class.java) {
+                slot.begin {
+                    opened = true
+                    Started.OtherProcess("com.shop:remote", "the second's id")
+                }
+            }
+            Started.OtherProcess("com.shop:remote", "the first's id")
         }
-        assertEquals("vigil dropped a line logged before Vigil.start\n", said.toString())
+        assertFalse("it opened the queue", opened)
+        assertEquals("the first's id", slot.installId)
+
+        val again = StartSlot()
+        assertThrows(IOException::class.java) { again.begin { throw IOException("no version") } }
+        again.begin { Started.OtherProcess("com.shop:remote", "its id") }
+        assertEquals("its id", again.installId)
+    }
+
+    /** An app does not fail over its logging: a call before start is dropped, and said once. */
+    @Test
+    fun aCallBeforeStartIsDroppedAndSaidOnce() {
+        val slot = StartSlot()
+        val said = saidOnSystemErr {
+            assertNull(slot.recording("a line logged"))
+            assertNull(slot.recording("an operation begun"))
+        }
+        assertEquals("vigil dropped a line logged before Vigil.start\n", said)
+    }
+
+    /** Two processes on one queue would delete each other's files: the main one alone records. */
+    @Test
+    fun anotherProcessRecordsNothingAndSaysSoOnce() {
+        val slot = StartSlot()
+        slot.begin { Started.OtherProcess("com.shop:remote", "its id") }
+        val said = saidOnSystemErr {
+            assertNull(slot.recording("an operation begun"))
+            assertNull(slot.recording("a line logged"))
+        }
+        assertEquals(
+            "vigil dropped an operation begun in process com.shop:remote: lines and operations " +
+                "are recorded in the main process alone\n",
+            said,
+        )
+        assertEquals("its id", slot.installId)
     }
 
     /**
@@ -169,5 +331,22 @@ class VigilTest {
             listOf("info", "warn", "error", "fatal"),
             Vigil.Severity.entries.map { it.wire.rawValue },
         )
+    }
+}
+
+/**
+ * Another process that holds the lock of the file its argument names until its input ends: a lock
+ * of the test's own process is another thing to the system.
+ */
+internal object InstallIdLockHolder {
+    @JvmStatic
+    fun main(args: Array<String>) {
+        RandomAccessFile(args[0], "rw").use { file ->
+            file.channel.lock()
+            System.err.println("held")
+            while (System.`in`.read() >= 0) {
+                // nothing is sent: the end is all it waits for
+            }
+        }
     }
 }

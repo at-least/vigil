@@ -243,6 +243,7 @@
             "sdk/android",
             "sdk/swift",
             "sdk/swift-server",
+            "sdk/testdata",
             "e2e/android",
             "e2e/trace",
             "deploy/vigil.service",
@@ -428,7 +429,7 @@
         {
           "step": "unit",
           "swift-test": { "package": "sdk/swift" },
-          "reads": ["sdk/swift", "sdk/testdata"]
+          "reads": ["sdk/swift", "sdk/testdata", "sdk/swift-server/Tests/VigilServerTests/Listener.swift"]
         }
       ]
     }

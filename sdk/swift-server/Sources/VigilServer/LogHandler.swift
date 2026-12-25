@@ -38,7 +38,7 @@ struct VigilLogHandler: LogHandler {
     let line = LoggedLine(
       line: API.ServerLine(
         at: Date(), severity: severity(of: event.level),
-        message: cutBytes(event.message.description, to: maxMessageBytes),
+        message: bounded(event.message.description, to: maxMessageBytes),
         attributes: attributes(
           of: pairs.compactMap { key, value in
             sentValue(ofMetadata: value, under: key).map { (key, $0) }

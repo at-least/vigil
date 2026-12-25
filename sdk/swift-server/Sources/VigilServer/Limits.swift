@@ -99,6 +99,17 @@ func isName(_ text: String) -> Bool {
   return text.utf8.allSatisfy(nameRest.utf8.contains)
 }
 
+/// `text` in at most `limit` bytes of UTF-8: of a longer one its beginning and how many bytes were left out,
+/// `+N_bytes`, as vigil itself cuts one, which so cuts none of these again (`sdk/testdata/cuts.json`). A name is cut by
+/// `cutBytes`, with nothing after it.
+func bounded(_ text: String, to limit: Int) -> String {
+  let bytes = text.utf8.count
+  guard bytes > limit else { return text }
+  // no note is longer than the one of all its bytes
+  let kept = cutBytes(text, to: limit - "+\(bytes)_bytes".utf8.count)
+  return kept + "+\(bytes - kept.utf8.count)_bytes"
+}
+
 /// `text` cut to at most `limit` bytes of UTF-8, at a code point's start, as an app's SDK cuts.
 func cutBytes(_ text: String, to limit: Int) -> String {
   guard text.utf8.count > limit else { return text }
@@ -118,7 +129,7 @@ func attributes(of pairs: some Sequence<(key: String, value: String)>) -> [API.S
   pairs.sorted { $0.key.unicodeScalars.lexicographicallyPrecedes($1.key.unicodeScalars) }
     .prefix(maxAttributes).map {
       API.ServerAttribute(
-        key: cutBytes($0.key, to: maxNameBytes), value: cutBytes($0.value, to: maxValueBytes))
+        key: cutBytes($0.key, to: maxNameBytes), value: bounded($0.value, to: maxValueBytes))
     }
 }
 

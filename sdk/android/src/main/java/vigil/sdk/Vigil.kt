@@ -11,8 +11,10 @@ import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
 import java.util.UUID
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ThreadFactory
 import java.util.concurrent.atomic.AtomicBoolean
 import vigil.sdk.api.AndroidBuild
 import vigil.sdk.api.Environment
@@ -39,22 +41,14 @@ public object Vigil {
         FATAL(LogSeverity.fatal),
     }
 
-    @Volatile private var recorder: Recorder? = null
-
-    /** This process is another of the app's than its main one: it records no lines. */
-    @Volatile private var otherProcess: String? = null
+    private val slot = StartSlot()
 
     /**
      * The id `vigil logs --instance` reads this install's lines by; a crash's event is of the same
      * install.
      */
     public val installId: String
-        get() =
-            recorder?.installId
-                ?: checkNotNull(otherInstallId) { "Vigil.installId before Vigil.start" }
-
-    /** The install's id in another process than the main one, which keeps no recorder. */
-    @Volatile private var otherInstallId: String? = null
+        get() = slot.installId
 
     /**
      * Starts recording this launch for the vigil server at [url] (`https://vigil.example.com`),
@@ -62,16 +56,30 @@ public object Vigil {
      *
      * A disk that cannot be written does not fail the app: it is one line on System.err, [log]
      * drops its lines for the launch, and [installId] lasts for the launch. A second [start]
-     * throws, as [installId] before [start] does.
+     * throws, as does that of an app whose versionName is missing, empty or longer than vigil
+     * takes, which vigil would refuse every batch of; and so does [installId] before [start].
      *
-     * Only the app's main process records. In another (a `:remote` service, WorkManager's or
-     * LeakCanary's process, whose `Application.onCreate` runs this too) [start] plants the release
-     * and keeps an uncaught exception's stack for Android's record of that process, which the main
-     * process sends; its [log] lines are dropped, said once. Two processes on one queue would
-     * delete each other's files and count two sessions a launch.
+     * It works on the disk before it returns, on the caller's thread: it reads the install's id and
+     * the settings vigil answered last, and at the first launch writes the id, as [log] has to know
+     * from its first line which install this is and whether it is in the sample. Another process of
+     * the app that writes the id meanwhile is waited for a moment and no longer: past it the launch
+     * is as one on a disk that cannot be written. An app whose StrictMode refuses disk work on the
+     * main thread permits it for this call. The rest, the queue's files among it, is done on a
+     * thread of the SDK's own.
+     *
+     * Only the app's main process records, the one its manifest's `<application>` names. In another
+     * (a `:remote` service, WorkManager's or LeakCanary's process, whose `Application.onCreate`
+     * runs this too) [start] plants the release and keeps an uncaught exception's stack for
+     * Android's record of that process, which the main process sends; its [log] lines are dropped,
+     * said once. Two processes on one queue would delete each other's files and count two sessions
+     * a launch.
      */
     public fun start(context: Context, url: String, key: String) {
-        check(recorder == null && otherProcess == null) { "Vigil.start was called twice" }
+        slot.begin { startIn(context, url, key) }
+    }
+
+    /** [start], once nothing is found to have begun: what it began in this process. */
+    private fun startIn(context: Context, url: String, key: String): Started {
         val pkg = context.packageManager.getPackageInfo(context.packageName, 0)
         val debuggable = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
         val release =
@@ -97,9 +105,8 @@ public object Vigil {
         val exitRecords = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
         val am = context.getSystemService(ActivityManager::class.java)
         val process = processName()
-        if (process != null && process != context.packageName) {
-            startOtherProcess(process, dir, exitRecords, am, release)
-            return
+        if (process != null && !isMainProcess(process, context.applicationInfo.processName)) {
+            return startOtherProcess(process, dir, exitRecords, am, release)
         }
         val r =
             open(
@@ -108,35 +115,35 @@ public object Vigil {
                 HttpSender(url, key),
                 System::currentTimeMillis,
                 // since boot, deep sleep included: an operation the user waited on through it took
-                // that long
+                // that long, and a failed send's backoff passes in it
                 SystemClock::elapsedRealtime,
-                // a daemon thread that lives as long as the process: nothing shuts it down, and it
-                // keeps no process alive
-                Executors.newSingleThreadScheduledExecutor { run ->
-                    Thread(run, "vigil").apply { isDaemon = true }
-                },
+                Executors.newSingleThreadScheduledExecutor(daemon("vigil")),
+                Executors.newSingleThreadExecutor(daemon("vigil-send")),
                 Process.myPid().toLong(),
             )
-        recorder = r
         if (exitRecords) {
             // before anything else of the launch: a process that dies right after start is the
             // one whose release matters most
             plantRelease(am, release)
-            r.reportExits { queued -> readExits(am, queued) }
+            r.reportExits { readExits(am) }
         }
         Thread.setDefaultUncaughtExceptionHandler(
-            CrashHandler(Thread.getDefaultUncaughtExceptionHandler()) { thread, e ->
-                // without exit records (before Android 11) nothing would read the kept stack
-                if (exitRecords) r.keepCrash(Process.myPid().toLong(), e)
-                r.log(
-                    Severity.FATAL,
-                    "vigil.crash thread=${thread.name}",
-                    e,
-                    crashSiteOf(e, exitRecords),
-                )
-                r.drain(CRASH_DRAIN_MS)
-            },
+            mainProcessHandler(
+                r,
+                exitRecords,
+                { Process.myPid().toLong() },
+                Thread.getDefaultUncaughtExceptionHandler(),
+            ),
         )
+        return Started.MainProcess(r)
+    }
+
+    /**
+     * Makes a thread that lives as long as the process: nothing shuts it down, and it keeps no
+     * process alive.
+     */
+    private fun daemon(name: String) = ThreadFactory { run ->
+        Thread(run, name).apply { isDaemon = true }
     }
 
     /** [start] in another process than the app's main one, as [start] says. */
@@ -146,8 +153,8 @@ public object Vigil {
         exitRecords: Boolean,
         am: ActivityManager,
         release: PlantedRelease,
-    ) {
-        otherInstallId =
+    ): Started {
+        val installId =
             try {
                 otherProcessInstallId(dir)
                     ?: UUID.randomUUID().toString().also {
@@ -159,12 +166,11 @@ public object Vigil {
             } catch (e: IOException) {
                 UUID.randomUUID().toString().also {
                     System.err.println(
-                        "vigil could not write the install's id in process $process ($e): this " +
+                        "vigil could not read or write the install's id in process $process ($e): this " +
                             "process names itself $it",
                     )
                 }
             }
-        otherProcess = process
         if (exitRecords) plantRelease(am, release)
         Thread.setDefaultUncaughtExceptionHandler(
             otherProcessHandler(
@@ -175,7 +181,35 @@ public object Vigil {
                 Thread.getDefaultUncaughtExceptionHandler(),
             ),
         )
+        return Started.OtherProcess(process, installId)
     }
+
+    /**
+     * The main process's handler: it keeps the crash's stack for the exit record, says the crash in
+     * a line, and waits a moment for the disk.
+     */
+    internal fun mainProcessHandler(
+        r: Recorder,
+        exitRecords: Boolean,
+        pid: () -> Long,
+        previous: Thread.UncaughtExceptionHandler?,
+    ): CrashHandler =
+        CrashHandler(
+            previous,
+            listOf(
+                // without exit records (before Android 11) nothing would read the kept stack
+                { _, e -> if (exitRecords) r.keepCrash(pid(), e) },
+                { thread, e ->
+                    r.log(
+                        Severity.FATAL,
+                        "vigil.crash thread=${thread.name}",
+                        e,
+                        crashSiteOf(e, exitRecords),
+                    )
+                },
+                { _, _ -> r.drain(CRASH_DRAIN_MS) },
+            ),
+        )
 
     /**
      * Another process's handler: it keeps the crash's stack in the main process's directory, under
@@ -188,7 +222,17 @@ public object Vigil {
         now: () -> Long,
         previous: Thread.UncaughtExceptionHandler?,
     ): CrashHandler =
-        CrashHandler(previous) { _, e -> if (exitRecords) keepCrash(dir, pid(), now(), e) }
+        CrashHandler(
+            previous,
+            listOf { _, e -> if (exitRecords) keepCrash(dir, pid(), now(), e) },
+        )
+
+    /**
+     * Whether [process] is the app's main one, [applicationProcess]: the `android:process` of the
+     * manifest's `<application>`, and the package's name only where it names none.
+     */
+    internal fun isMainProcess(process: String, applicationProcess: String): Boolean =
+        process == applicationProcess
 
     /** This process's name, from the kernel: `Application.getProcessName` is API 28's. */
     private fun processName(): String? =
@@ -200,73 +244,64 @@ public object Vigil {
         }
 
     /**
-     * Records [message] at [severity], to be sent in a batch. Before [start] the line is dropped,
-     * and the first such line is said once on System.err: a line logged too early does not fail the
-     * app.
+     * Records [message] at [severity], to be sent in a batch, with [attributes] (the first ones by
+     * key, as many as vigil takes of one line, a key or a value cut where it is longer than vigil
+     * takes: a value says how many bytes went, as a message past its length does). Before [start]
+     * the line is dropped, and the first such line is said once on System.err: a line logged too
+     * early does not fail the app. A line is dropped too while the calls before it wait for the
+     * disk and fill the memory they may take, as in an app that logs faster than the disk writes: a
+     * `warn` line, `vigil.queue status=full`, then counts it among its `dropped_lines`.
      *
      * A line at or above the service's threshold (`ERROR` until vigil has answered, and as
      * `vigil-admin service set` changes it, from the first launch after vigil's next answer reaches
      * the install, within a day) is also an error vigil groups by where it was logged, the caller's
      * stack, and judges as it does a crash: the first one a launch logs at a site is sent as a
      * report of its own. Only these take the stack, which costs a Throwable.
+     *
+     * A null is written as "null", as Java's joining of strings writes it, so that a Java caller's
+     * `log(ERROR, e.getMessage())` ends no app: many an exception has no message.
      */
     // a Java app calls it without attributes too
     @JvmOverloads
     public fun log(
         severity: Severity,
-        message: String,
-        attributes: Map<String, String> = emptyMap(),
+        message: String?,
+        attributes: Map<String, String?>? = emptyMap(),
     ) {
-        val r = recording("a line logged") ?: return
+        val r = slot.recording("a line logged") ?: return
         r.log(severity, message, null, siteOf(severity, r.threshold), attributes)
     }
 
     /**
-     * Begins the operation [name] (a purchase, a sign-in, a sync: the app's own words, at most 128
-     * bytes; its first 32 attributes by key, a key at most 128 bytes, a value 1,024, each cut past
-     * it) and answers it. The app puts its [Operation.traceparent] and [Operation.tracestate] on
-     * each request the operation makes, so the server's side is the same trace, and calls
-     * [Operation.end] once it ends. A line logged while it runs, and no later one begun, carries
-     * its trace and span. One the launch never ends is sent by the next launch as `failed("not
-     * ended")`. One named "", or begun while 100 others run, is not recorded, said in a `warn`
-     * line.
+     * Begins the operation [name] (a purchase, a sign-in, a sync: the app's own words, cut where
+     * they are longer than vigil takes; its attributes are kept as a line's are) and answers it.
+     * The app puts its [Operation.traceparent] and [Operation.tracestate] on each request the
+     * operation makes, so the server's side is the same trace, and calls [Operation.end] once it
+     * ends. A line logged while it runs, and no later one begun, carries its trace and span. One
+     * the launch never ends is sent by the next launch as `failed("not ended")`. One named "" is
+     * not recorded, nor one begun while many others run, as in an app that never ends them: a
+     * `warn` line says so. One begun while too many calls wait for the disk is dropped as a line
+     * is, and counted in the same `warn` line. A null is written as "null", as [log] writes one.
      *
      * Before [start], and in a process other than the main one, the operation is dropped, said once
      * on System.err as a line is, and its headers name a trace no launch records.
      */
     @JvmOverloads
-    public fun operation(name: String, attributes: Map<String, String> = emptyMap()): Operation {
-        val r = recording("an operation begun") ?: return Operation.unrecorded()
+    public fun operation(
+        name: String?,
+        attributes: Map<String, String?>? = emptyMap(),
+    ): Operation {
+        val r = slot.recording("an operation begun") ?: return Operation.unrecorded()
         return r.begin(name, attributes)
     }
 
-    /** The recorder, or null after saying once on System.err that [what] was dropped. */
-    private fun recording(what: String): Recorder? {
-        val r = recorder
-        val other = otherProcess
-        if (other != null) {
-            if (!droppedBeforeStart.getAndSet(true)) {
-                System.err.println(
-                    "vigil dropped $what in process $other: lines and operations are recorded " +
-                        "in the main process alone",
-                )
-            }
-            return null
-        }
-        if (r == null) {
-            if (!droppedBeforeStart.getAndSet(true)) {
-                System.err.println("vigil dropped $what before Vigil.start")
-            }
-            return null
-        }
-        return r
-    }
-
-    /** How an operation ended: [Ok], or [Failed] with why, which the brief shows. */
+    /**
+     * How an operation ended: [Ok], or [Failed] with why, which the brief shows; a null as "null".
+     */
     public sealed interface Outcome {
         public data object Ok : Outcome
 
-        public data class Failed(public val reason: String) : Outcome
+        public data class Failed(public val reason: String?) : Outcome
     }
 
     /**
@@ -313,8 +348,6 @@ public object Vigil {
     internal fun siteOf(severity: Severity, threshold: LogSeverity): JVMSite? =
         if (severity.wire.rank() >= threshold.rank()) callerSite(Throwable().stackTrace) else null
 
-    private val droppedBeforeStart = AtomicBoolean(false)
-
     /**
      * Where the app logged an error: [stack], taken in [log], past this SDK's frames, innermost
      * first, at most [MAX_SITE_FRAMES] as the API takes. The SDK's frames are known by this class's
@@ -354,6 +387,7 @@ public object Vigil {
         now: () -> Long,
         elapsedMs: () -> Long,
         executor: ScheduledExecutorService,
+        sending: ExecutorService,
         pid: Long,
     ): Recorder {
         var diskFailure: IOException? = null
@@ -387,9 +421,11 @@ public object Vigil {
                 now,
                 elapsedMs,
                 executor,
+                sending,
                 pid,
                 kept,
                 sampling.budgets,
+                LogQueue.Limits.APP,
             )
         if (diskFailure == null) r.start() else r.stop(diskFailure)
         if (stored.replaced) {
@@ -403,16 +439,14 @@ public object Vigil {
         return r
     }
 
-    /** The install's id as `install_id` holds it, or null where it holds none: nothing written. */
+    /**
+     * The install's id as `install_id` holds it, or null where it holds none: nothing written. A
+     * file that is there and does not read now throws, as it may hold the id.
+     */
     internal fun readInstallId(dir: File): String? {
         val file = File(dir, "install_id")
-        val kept =
-            try {
-                if (file.isFile && file.length() <= UUID_CHARS) file.readText() else ""
-            } catch (expected: IOException) {
-                ""
-            }
-        return kept.takeIf { isInstallId(it) }
+        if (!file.isFile || file.length() > UUID_CHARS) return null
+        return file.readText().takeIf { isInstallId(it) }
     }
 
     /** The install's id, and whether a file that held none was replaced by it. */
@@ -421,8 +455,9 @@ public object Vigil {
     /**
      * The install's id, kept in `install_id`; a file that holds no lowercase UUID (empty, as was
      * met, cut, or a directory in its place) is replaced by a new id, as vigil refuses a batch
-     * whose launch names none: stopping instead would stop every later launch. Only a disk that
-     * cannot be written throws.
+     * whose launch names none: stopping instead would stop every later launch. A disk that cannot
+     * be written throws, and so does a file that cannot be read now, which stays: replaced, a good
+     * id would be lost to an error that a later launch does not meet, and the install be another.
      */
     internal fun storedInstallId(dir: File): StoredInstallId {
         // an id kept is read whole without the lock (it is renamed into place): the lock is taken
@@ -436,7 +471,9 @@ public object Vigil {
                 return@holdingInstallIdLock StoredInstallId(it, replaced = false)
             }
             val replaced = file.exists()
-            if (replaced) file.deleteRecursively()
+            // a file is replaced as the new one is renamed into place, so another process that
+            // reads meanwhile meets no gap
+            if (file.isDirectory) deleteOrThrow(file)
             StoredInstallId(writtenInstallId(file), replaced)
         }
     }
@@ -462,29 +499,54 @@ public object Vigil {
     /**
      * Runs [body] holding `install_id.lock`: the main process and another of the app's start
      * together, and two that each wrote an id would race on `install_id.tmp`, or keep two ids.
+     * [start] waits here on the app's thread, so past [INSTALL_ID_LOCK_MS] it throws, as a disk
+     * that cannot be written does. The system has no wait for a file's lock that ends.
      */
     private fun <T> holdingInstallIdLock(dir: File, body: () -> T): T {
-        dir.mkdirs()
+        makeFolder(dir)
         RandomAccessFile(File(dir, "install_id.lock"), "rw").use { file ->
-            val lock = file.channel.lock()
-            try {
-                return body()
-            } finally {
-                lock.release()
+            val deadline = System.nanoTime() + INSTALL_ID_LOCK_MS * 1_000_000
+            var lock = file.channel.tryLock()
+            while (lock == null) {
+                if (System.nanoTime() >= deadline) {
+                    throw IOException(
+                        "another process of the app held $dir/install_id.lock for " +
+                            "$INSTALL_ID_LOCK_MS ms",
+                    )
+                }
+                try {
+                    Thread.sleep(INSTALL_ID_LOCK_POLL_MS)
+                } catch (e: InterruptedException) {
+                    // the app's own word to its thread, which it still finds there
+                    Thread.currentThread().interrupt()
+                    throw IOException(
+                        "the thread was interrupted while another process of the app held " +
+                            "$dir/install_id.lock",
+                        e,
+                    )
+                }
+                lock = file.channel.tryLock()
             }
+            // closing the file gives the lock back
+            return body()
         }
     }
 
     /**
-     * The release's version, the app's `versionName`: one that is none, or empty, throws at
-     * [start], as vigil refuses a launch that names an empty release, every batch of it.
+     * The release's version, the app's `versionName` as it is: one that is none, or empty, or past
+     * [MAX_RELEASE_TEXT_BYTES], throws at [start], as vigil refuses every batch of a launch that
+     * names such a release, and one that was cut would name another than was registered.
      */
     internal fun versionOf(versionName: String?): String {
-        check(!versionName.isNullOrEmpty()) {
-            "Vigil.start: the app names no versionName, and vigil refuses a launch with an empty " +
-                "version; set versionName in the app's build.gradle defaultConfig"
+        check(
+            !versionName.isNullOrEmpty() &&
+                versionName.toByteArray().size <= MAX_RELEASE_TEXT_BYTES,
+        ) {
+            "Vigil.start: the app has no versionName, or an empty one, or one of more than " +
+                "$MAX_RELEASE_TEXT_BYTES bytes, which vigil refuses; set versionName in the app's " +
+                "build.gradle defaultConfig"
         }
-        return cut(versionName, MAX_FIELD_CHARS)
+        return versionName
     }
 
     /** PackageInfoCompat.getLongVersionCode without androidx: versionCodeMajor is from API 28 */
@@ -492,6 +554,15 @@ public object Vigil {
     private fun versionCode(pkg: PackageInfo): Long =
         if (Build.VERSION.SDK_INT >= 28) pkg.longVersionCode else pkg.versionCode.toLong()
 
+    /** How long [start] waits for another process that writes the install's id: a guess. */
+    private const val INSTALL_ID_LOCK_MS = 500L
+
+    private const val INSTALL_ID_LOCK_POLL_MS = 10L
+
+    /** The most bytes of a release's version that vigil takes. */
+    internal const val MAX_RELEASE_TEXT_BYTES = 1_024
+
+    /** The most characters of the device's model and of its system's version. */
     private const val MAX_FIELD_CHARS = 256
 
     private const val UUID_CHARS = 36
@@ -504,19 +575,77 @@ public object Vigil {
         }
 }
 
+/** What [Vigil.start] began in this process. */
+internal sealed interface Started {
+    val installId: String
+
+    class MainProcess(val recorder: Recorder) : Started {
+        override val installId: String
+            get() = recorder.installId
+    }
+
+    /** Another process of the app's than its main one: it records no lines. */
+    class OtherProcess(val process: String, override val installId: String) : Started
+}
+
 /**
- * The crash is a line, and its stack kept for the exit record, written before the process ends; the
- * handler before this one (the system's, which ends the process) runs after it whatever this one's
- * work throws: a crashed thread left without it neither ends the process nor leaves a record of the
- * crash. What the work threw goes on past it, where the JVM ignores it.
+ * What [Vigil.start] began, once, and what a call of the app's finds of it. Any thread reads it and
+ * none waits: what began is one value, set once, and whether a dropped call was said an atomic.
+ */
+internal class StartSlot {
+    @Volatile private var started: Started? = null
+
+    /** Set as a start begins, so that of two at once one is refused and neither waits. */
+    private val claimed = AtomicBoolean(false)
+
+    private val dropSaid = AtomicBoolean(false)
+
+    val installId: String
+        get() = checkNotNull(started) { "Vigil.installId before Vigil.start" }.installId
+
+    /**
+     * Keeps what [make] begins, run only where nothing began: a second start throws before it opens
+     * the queue, on which a second recorder would seal the first's lines and count a second
+     * session. One that threw began nothing, and start may be called again.
+     */
+    fun begin(make: () -> Started) {
+        check(claimed.compareAndSet(false, true)) { "Vigil.start was called twice" }
+        started = runCatching(make).onFailure { claimed.set(false) }.getOrThrow()
+    }
+
+    /** The recorder, or null after saying once on System.err that [what] was dropped. */
+    fun recording(what: String): Recorder? {
+        val why =
+            when (val found = started) {
+                is Started.MainProcess -> return found.recorder
+                is Started.OtherProcess ->
+                    "in process ${found.process}: lines and operations are recorded in the main " +
+                        "process alone"
+                null -> "before Vigil.start"
+            }
+        if (!dropSaid.getAndSet(true)) System.err.println("vigil dropped $what $why")
+        return null
+    }
+}
+
+/**
+ * Runs [steps], what this process does of a crash before it ends, each whatever the one before it
+ * threw, which is said on System.err: a crash's line is not lost with its kept stack. The handler
+ * before this one (the system's, which ends the process) runs after them whatever happens: a
+ * crashed thread left without it neither ends the process nor leaves a record of the crash.
  */
 internal class CrashHandler(
     private val previous: Thread.UncaughtExceptionHandler?,
-    private val work: (Thread, Throwable) -> Unit,
+    private val steps: List<(Thread, Throwable) -> Unit>,
 ) : Thread.UncaughtExceptionHandler {
     override fun uncaughtException(thread: Thread, e: Throwable) {
         try {
-            work(thread, e)
+            for (step in steps) {
+                runCatching { step(thread, e) }
+                    .onFailure {
+                        System.err.println("vigil's crash handler threw: ${nameOf(it)}")
+                    }
+            }
         } finally {
             previous?.uncaughtException(thread, e)
         }

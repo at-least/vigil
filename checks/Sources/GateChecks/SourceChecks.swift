@@ -174,6 +174,130 @@ func swiftSDKWaits(_ files: [RepositoryFile]) -> [Finding] {
   }
 }
 
+/// A text cut by a number of Characters in the Swift sources of the SDKs, as far as the constant's name tells it: one
+/// Character is a letter with any number of marks, so such a cut bounds no bytes.
+func cutsByCharacters(_ files: [RepositoryFile]) -> [Finding] {
+  files.filter {
+    ($0.path.hasPrefix(swiftSDKFolder) || $0.path.hasPrefix(serverSDKFolder))
+      && $0.fileExtension == ".swift"
+  }.flatMap {
+    let tree = Parser.parse(source: $0.text)
+    let cuts = CharacterCuts(path: $0.path, tree: tree)
+    cuts.walk(tree)
+    return cuts.findings
+  }
+}
+
+/// A read of the wall clock in the apps' SDKs but where their `start` hands it on: what stands in Vigil.swift's `start`,
+/// and the text `System::currentTimeMillis` in Vigil.kt. A class that reads one for itself has a time that no test can
+/// set, as a device's owner does. A read is known by the names below alone, and any other API passes: `gettimeofday`, a
+/// `Date` made by `.init()`, java.time's `Clock.systemUTC()`, a file's date.
+func wallClocksInTheSDKs(_ files: [RepositoryFile]) -> [Finding] {
+  let fix =
+    "reads the wall clock where no test can set it: take `now` as Recorder does, which start hands over; for a duration "
+    + "or a wait take elapsedMs, as a device's date may be set back meanwhile"
+  let swift = files.filter { $0.path.hasPrefix(swiftSDKFolder) && $0.fileExtension == ".swift" }
+    .flatMap { file in
+      let tree = Parser.parse(source: file.text)
+      let reads = WallClockReads(mayStandInStart: file.name == "Vigil.swift", tree: tree)
+      reads.walk(tree)
+      return reads.lines.map { finding(file.path, $0, fix) }
+    }
+  let read =
+    #/\bcurrentTimeMillis\b|\bClock\.System\b|\b(Instant|LocalDateTime)\.now\b|\bCalendar\.getInstance\b|\bDate\(\)/#
+    .wordBoundaryKind(.simple)
+  let kotlin = files.filter {
+    $0.path.hasPrefix(kotlinSDKFolder) && $0.fileExtension == ".kt"
+      && !$0.path.hasSuffix(".generated.kt")
+  }.flatMap { file in
+    numberedLines(kotlinCodeOf(file.text)).filter { line in
+      let handedOver = file.name == "Vigil.kt" ? "System::currentTimeMillis" : ""
+      return line.text.replacing(handedOver, with: "").contains(read)
+    }.map { finding(file.path, $0.number, fix) }
+  }
+  return swift + kotlin
+}
+
+private final class WallClockReads: SyntaxVisitor {
+  let mayStandInStart: Bool
+  let converter: SourceLocationConverter
+  var lines: [Int] = []
+
+  init(mayStandInStart: Bool, tree: SourceFileSyntax) {
+    self.mayStandInStart = mayStandInStart
+    converter = SourceLocationConverter(fileName: "", tree: tree)
+    super.init(viewMode: .all)
+  }
+
+  override func visit(_ node: FunctionCallExprSyntax) -> SyntaxVisitorContinueKind {
+    let called = withoutModule(node.calledExpression)
+    let first = node.arguments.first
+    let isRead =
+      switch called {
+      case "Date", "Date.init", "NSDate", "NSDate.init":
+        first == nil || first?.label?.text == "timeIntervalSinceNow"
+      case "CFAbsoluteTimeGetCurrent": true
+      case "time": first != nil && first?.label == nil
+      default: false
+      }
+    if isRead { refuse(node) }
+    return .visitChildren
+  }
+
+  /// `.now` with no type before it is a `Date`'s where it is no call: DispatchTime's is one, `.now()`.
+  override func visit(_ node: MemberAccessExprSyntax) -> SyntaxVisitorContinueKind {
+    let isCalled = node.parent?.as(FunctionCallExprSyntax.self)?.calledExpression.id == node.id
+    let reads = ["Date.now", "Date.timeIntervalSinceReferenceDate"]
+    if reads.contains(withoutModule(node)) || (node.trimmedDescription == ".now" && !isCalled) {
+      refuse(node)
+    }
+    return .visitChildren
+  }
+
+  override func visit(_ node: DeclReferenceExprSyntax) -> SyntaxVisitorContinueKind {
+    if node.baseName.text == "CLOCK_REALTIME" { refuse(node) }
+    return .visitChildren
+  }
+
+  private func withoutModule(_ node: some ExprSyntaxProtocol) -> String {
+    let text = node.trimmedDescription
+    return text.hasPrefix("Foundation.") ? String(text.dropFirst("Foundation.".count)) : text
+  }
+
+  private func refuse(_ node: some SyntaxProtocol) {
+    if mayStandInStart, functionAround(node) == "start" { return }
+    lines.append(node.startLocation(converter: converter).line)
+  }
+}
+
+private final class CharacterCuts: SyntaxVisitor {
+  let path: String
+  let converter: SourceLocationConverter
+  var findings: [Finding] = []
+
+  init(path: String, tree: SourceFileSyntax) {
+    self.path = path
+    converter = SourceLocationConverter(fileName: path, tree: tree)
+    super.init(viewMode: .all)
+  }
+
+  override func visit(_ node: FunctionCallExprSyntax) -> SyntaxVisitorContinueKind {
+    if let member = node.calledExpression.as(MemberAccessExprSyntax.self),
+      member.declName.baseName.text == "prefix",
+      let limit = node.arguments.first?.expression.trimmedDescription, limit.hasSuffix("Characters")
+    {
+      let location = member.declName.startLocation(converter: converter)
+      findings.append(
+        Finding(
+          place: "\(path):\(location.line):\(location.column)",
+          message:
+            "a text cut to \(limit) has no bound in bytes, as one Character is a letter with any number of marks: write "
+            + "cutBytes(text, to: a constant named …Bytes)"))
+    }
+    return .visitChildren
+  }
+}
+
 private final class BlockingCalls: SyntaxVisitor {
   let path: String
   let converter: SourceLocationConverter

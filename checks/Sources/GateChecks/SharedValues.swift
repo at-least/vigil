@@ -219,24 +219,27 @@ let sharedValues: [SharedValue] =
       constant(kotlin + "Operations.kt", "MAX_VALUE_BYTES"), "maxValueBytes"),
     SharedValue(
       what: "the bytes of a crash's Java stack",
-      why: "ingest cuts what the SDK sends past the server's number, and the frames there are lost",
+      why:
+        "ingest cuts what the SDK sends past the server's number, and the causes there, the root among them, are lost",
       places: [
-        constant(kotlin + "Recorder.kt", "MAX_STACK_BYTES"),
+        constant(kotlin + "JavaStack.kt", "MAX_STACK_BYTES"),
         constant(domain + "Report.swift", "maxStackBytes"),
       ]),
     SharedValue(
-      what:
-        "the bytes of an Android app's version, at four for each character it may have, the most that UTF-8 writes one in",
-      why: "vigil refuses every batch of an app whose version the SDK took and it finds too long",
+      what: "the causes of one exception",
+      why:
+        "a cause that vigil reads no more of would take the room of the others' frames in a stack that the SDK cuts, or one it reads would not be sent",
       places: [
-        constant(kotlin + "Vigil.kt", "MAX_FIELD_CHARS", unit: 4),
-        constant(bounds, "maxReleaseTextBytes"),
+        constant(kotlin + "JavaStack.kt", "MAX_CAUSES"),
+        constant("server/Sources/Reports/JavaStack.swift", "maxCauses"),
       ]),
     SharedValue(
-      what: "the bytes of a server's version and host",
-      why:
-        "the servers' SDK would start with one vigil refuses every batch of, or refuse one vigil takes",
+      what:
+        "the bytes of an app's version, of an iOS app's build, and of a server's version and host",
+      why: "an SDK would start with one vigil refuses every batch of, or refuse one vigil takes",
       places: [
+        constant(swift + "Operations.swift", "maxReleaseTextBytes"),
+        constant(kotlin + "Vigil.kt", "MAX_RELEASE_TEXT_BYTES"),
         constant(serverSDK, "maxSetUpBytes"), constant(bounds, "maxReleaseTextBytes"),
       ]),
     bothSDKs(
@@ -249,6 +252,10 @@ let sharedValues: [SharedValue] =
       constant(swift + "LogQueue.swift", "contextLines"),
       constant(serverSDK, "contextLines")),
     bothSDKs(
+      "the batches at their limit that a device keeps",
+      text(kotlin + "LogQueue.kt", #"QUEUE_LIMIT_BYTES = (\d+) \* BATCH_LIMIT_BYTES"#),
+      text(swift + "LogQueue.swift", #"queueLimitBytes = (\d+) \* batchLimitBytes"#)),
+    bothSDKs(
       "the reason of an operation a killed launch never ended",
       constant(kotlin + "LogQueue.kt", "NOT_ENDED"), constant(swift + "LogQueue.swift", "notEnded")),
     bothSDKs(
@@ -260,18 +267,32 @@ let sharedValues: [SharedValue] =
       constant(kotlin + "Recorder.kt", "MAX_RUNNING_OPERATIONS"),
       constant(swift + "Recorder.swift", "maxRunningOperations")),
     bothSDKs(
+      "the bytes of the app's calls that wait for the disk",
+      constant(kotlin + "Recorder.kt", "MAX_WAITING_BYTES"),
+      constant(swift + "Recorder.swift", "maxWaitingBytes")),
+    bothSDKs(
+      "the bytes a call that waits counts beside its texts",
+      constant(kotlin + "Recorder.kt", "CALL_BYTES"),
+      constant(swift + "Recorder.swift", "callBytes")),
+    bothSDKs(
       "the longest wait after a failed send",
       constant(kotlin + "Recorder.kt", "MAX_BACKOFF_MS"),
       constant(swift + "Recorder.swift", "maxBackoff", unit: 1_000)),
+    bothSDKs(
+      "how long a call may take", constant(kotlin + "Sender.kt", "CALL_TIMEOUT_MS"),
+      constant(swift + "Sender.swift", "callTimeout", unit: 1_000)),
     bothSDKs(
       "the doublings of the wait after a failed send",
       constant(kotlin + "Recorder.kt", "BACKOFF_STEPS"),
       constant(swift + "Recorder.swift", "backoffSteps")),
     everySDK(
-      "the length of a refusal's reason in a line, in bytes in the servers' SDK and in characters in the apps'",
-      constant(kotlin + "Sender.kt", "MAX_REASON_CHARS"),
-      constant(swift + "Sender.swift", "maxReasonCharacters"),
+      "the bytes of a refusal's reason in a line",
+      constant(kotlin + "Sender.kt", "MAX_REASON_BYTES"),
+      constant(swift + "Sender.swift", "maxReasonBytes"),
       constant(serverSDK, "maxReasonBytes")),
+    bothSDKs(
+      "the bytes that are read of an answer", constant(kotlin + "Sender.kt", "MAX_ANSWER_BYTES"),
+      constant(swift + "Sender.swift", "maxAnswerBytes")),
     SharedValue(
       what: "the platforms of the Swift SDK",
       why:

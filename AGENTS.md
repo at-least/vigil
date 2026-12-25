@@ -8,8 +8,8 @@ the maintainer's machines that this file names: on others, read Linux and macOS.
 
 README.md (Running it) says what runs the gate, when and where. What failed on GitHub's machine (Linux), with the run's
 address, is a note on the commit: `git fetch origin '+refs/notes/*:refs/notes/*' && git notes --ref=gate-failed show <commit>`;
-`gh run view <id> --log-failed` has the rest. What failed on macOS the mini's `one-gate test-main` tells this
-repository's session. A change that needs the Mac's word before it is on main has it from
+`gh run view <id> --log-failed` has the rest. macOS's `one-gate test --all` runs on main's tip in the night of whole gates on
+the maintainer's machines, whose message tells the maintainer what failed. A change that needs the Mac's word before it is on main has it from
 `on-mini one-gate test`, run from the checkout on boss.
 
 ## On macOS

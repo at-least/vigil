@@ -25,6 +25,55 @@ import VigilWire
   #expect(Set(batches.map(\.batchID)).count == 2)
 }
 
+/// A launch killed after it wrote a batch and before it emptied the current files leaves the same lines in both: the next
+/// launch seals them no second time, as vigil would store both batches. So it is where the kill came between the two files.
+@Test(.ownFolder, arguments: [["current.items", "current.operations"], ["current.items"]])
+func linesThatAKilledLaunchHadSealedAreSealedNoSecondTime(left: [String]) throws {
+  let dir = try temporaryDirectory()
+  let first = LogQueue(dir: dir)
+  _ = try first.open(launch: launch("2.1"))
+  _ = try first.append(line("a"))
+  _ = try first.append(line("b"))
+  _ = try first.append(
+    Begun(
+      name: "sync", traceID: String(repeating: "1", count: 32),
+      spanID: String(repeating: "2", count: 16), startMs: 5, attributes: []
+    ).record(.ok, durationMs: 1, count: 1))
+  let before = try left.map {
+    let file = dir.appendingPathComponent($0)
+    return (file, try Data(contentsOf: file))
+  }
+  _ = try first.seal()
+  for (file, bytes) in before {
+    try bytes.write(to: file)
+  }
+
+  let second = LogQueue(dir: dir)
+  _ = try second.open(launch: launch("2.2"))
+  // of the launch that runs, and the same text again
+  _ = try second.append(line("b"))
+  _ = try second.seal()
+  #expect(try sealed(second).map(\.messages) == [["a", "b"], ["b"]])
+}
+
+/// An operation that a killed launch began and whose line cannot be read is left out, and counted with the lines that cannot
+/// be.
+@Test(.ownFolder) func aRunningOperationThatCannotBeReadIsCounted() throws {
+  let dir = try temporaryDirectory()
+  let killed = LogQueue(dir: dir)
+  _ = try killed.open(launch: launch("2.1"))
+  try killed.begin(
+    Begun(
+      name: "sync", traceID: String(repeating: "1", count: 32),
+      spanID: String(repeating: "2", count: 16), startMs: 5, attributes: []))
+  let running = dir.appending(path: "operations.running")
+  try (Data(contentsOf: running) + Data(#"{"name":"check"#.utf8)).write(to: running)
+  try cutLineAtTheEnd(of: dir, Array(#"{"at"#.utf8))
+  let next = LogQueue(dir: dir)
+  #expect(try next.open(launch: launch("2.2")).unreadable == 2)
+  #expect(try sealed(next).flatMap(\.operations).map(\.name) == ["sync"])
+}
+
 /// ü is two bytes: a cut between them is no line either.
 @Test(.ownFolder) func aTailCutInsideACharacterIsLeftOutAndCounted() throws {
   let dir = try temporaryDirectory()
@@ -87,9 +136,8 @@ import VigilWire
   #expect(try sealed(queue).map(\.messages) == [[long, "after"]])
 }
 
-/// Batches are sent in this order: twenty sealed as fast as the disk allows share a millisecond, and a later launch
-/// counts from one again.
-@Test(.ownFolder) func batchesAreOldestFirstWithinAMillisecondAndAcrossLaunches() throws {
+/// Batches are sent in this order, a later launch's after those the launches before left.
+@Test(.ownFolder) func batchesAreOldestFirstAcrossLaunches() throws {
   let dir = try temporaryDirectory()
   let first = LogQueue(dir: dir)
   _ = try first.open(launch: launch("2.1"))
@@ -97,12 +145,80 @@ import VigilWire
     _ = try first.append(line("\(n)"))
     _ = try first.seal()
   }
-  Thread.sleep(forTimeInterval: 0.002)
   let second = LogQueue(dir: dir)
   _ = try second.open(launch: launch("2.2"))
   _ = try second.append(line("20"))
   _ = try second.seal()
   #expect(try sealed(second).map(\.messages) == (0...20).map { ["\($0)"] })
+}
+
+/// A phone back after weeks has thousands of batches: the folder is listed once as the tick trims and once more as those
+/// are gone, which finds what was sealed meanwhile, and not for each batch.
+@Test(.ownFolder) func aThousandBatchesAreTakenByTwoListings() throws {
+  let dir = try temporaryDirectory()
+  var listings = 0
+  let queue = LogQueue(dir: dir) {
+    listings += 1
+    return try FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil)
+  }
+  _ = try queue.open(launch: launch("2.1"))
+  for n in 0..<1_000 {
+    _ = try queue.append(line("\(n)"))
+    _ = try queue.seal()
+  }
+  listings = 0
+  _ = try queue.trim(beingSent: nil)
+  _ = try queue.append(line("sealed after the tick"))
+  _ = try queue.seal()
+  var taken: [String] = []
+  while taken.count < 1_001, let file = try queue.takeOldest() {
+    taken += try #require(try queue.read(file)).messages
+    try FileManager.default.removeItem(at: file)
+  }
+  #expect(taken == (0..<1_000).map { "\($0)" } + ["sealed after the tick"])
+  #expect(listings == 2)
+}
+
+/// What a tick lists for the sends after it has neither the batch that is being sent, whose answer deletes it, nor one that
+/// the trim deleted.
+@Test(.ownFolder) func whatATickListsIsNeitherBeingSentNorGone() throws {
+  let dir = try temporaryDirectory()
+  let queue = LogQueue(dir: dir)
+  _ = try queue.open(launch: launch("2.1"))
+  for n in 0..<4 {
+    _ = try queue.append(line("\(n)"))
+    _ = try queue.seal()
+  }
+  let files = try queue.batches()
+  let size = try Data(contentsOf: files[0]).count
+  let keepingThree = LogQueue(
+    dir: dir, limits: LogQueue.Limits(batch: batchLimitBytes, queue: 3 * size))
+  #expect(try keepingThree.trim(beingSent: files[0]).lines == 1)
+  #expect(try keepingThree.takeOldest() == files[2])
+}
+
+/// The device's clock was years ahead as a batch was named by it, and is set right: what is sealed after it still goes after
+/// it, and a trim keeps the newer.
+@Test(.ownFolder) func whatIsSealedLaterIsLaterWhateverAClockSaid() throws {
+  let dir = try temporaryDirectory()
+  let ahead = LogQueue(dir: dir)
+  _ = try ahead.open(launch: launch("2.1"))
+  _ = try ahead.append(line("older"))
+  _ = try ahead.seal()
+  let named = try #require(try ahead.batches().first)
+  try FileManager.default.moveItem(
+    at: named,
+    to: dir.appending(path: "9000000000000" + named.lastPathComponent.dropFirst(13)))
+  let next = LogQueue(dir: dir)
+  _ = try next.open(launch: launch("2.2"))
+  _ = try next.append(line("newer"))
+  _ = try next.seal()
+  #expect(try sealed(next).map(\.messages) == [["older"], ["newer"]])
+  let newest = try Data(contentsOf: try #require(try next.batches().last)).count
+  let keepingOne = LogQueue(
+    dir: dir, limits: LogQueue.Limits(batch: batchLimitBytes, queue: newest))
+  #expect(try keepingOne.trim(beingSent: nil).lines == 1)
+  #expect(try sealed(keepingOne).map(\.messages) == [["newer"]])
 }
 
 /// Past the queue's limit, lines go before a launch's start or a crash: log batches oldest first, then the others oldest first,
@@ -136,7 +252,7 @@ import VigilWire
 /// The queue an app runs with has a bound, of several batches at their limit: a fifth such batch deletes the oldest.
 @Test(.ownFolder) func anAppsQueueKeepsFourBatchesAtTheirLimit() throws {
   let dir = try temporaryDirectory()
-  let names = (1...5).map { "176540000000\($0)-0001-1-0-0-\(UUID().uuidString.lowercased()).batch" }
+  let names = (1...5).map { "176540000000\($0)-1-0-0-\(UUID().uuidString.lowercased()).batch" }
   for name in names {
     let file = dir.appending(path: name)
     try Data().write(to: file)
@@ -154,7 +270,7 @@ import VigilWire
 @Test(.ownFolder) func aBatchNameThisQueueDidNotWriteIsTrimmedWithoutTrapping() throws {
   let dir = try temporaryDirectory()
   try Data("{}".utf8).write(
-    to: dir.appending(path: "1765400000000-0001-3-0f8e1234-6c1d-4e5f-9a7b-2c3d4e5f6a7b.batch"))
+    to: dir.appending(path: "1765400000000-3-0f8e1234-6c1d-4e5f-9a7b-2c3d4e5f6a7b.batch"))
   let queue = LogQueue(dir: dir, limits: LogQueue.Limits(batch: batchLimitBytes, queue: 0))
   #expect(try queue.trim(beingSent: nil) == LogQueue.Dropped(lines: 0, payloads: 0, starts: 0))
   #expect(try queue.batches() == [])

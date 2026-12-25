@@ -2,7 +2,7 @@ import Budget
 import Domain
 import Foundation
 
-/// The most causes read of one exception: the first of them and the last, which is the root of a stack that was sent whole.
+/// The most causes read of one exception: the first of them and the last, which is the root.
 let maxCauses = 64
 
 /// The most bytes of frames that the `... N more` lines of a trace copy, for each byte of the frame lines above them: each
@@ -25,12 +25,18 @@ let copiedBytesPerByte = 8
 /// than the exception before it has.
 /// Past `maxCauses` the cause before the newest gives way to it, so the last is read however long the chain is, and says how
 /// many causes are missing before it.
+/// The app's SDK cuts a longer stack than it sends, and writes a line in the place of what it left out (its JavaStack.kt): the
+/// frames of an exception past its first, which are counted as those past a bound here, and so it has not all its frames; and
+/// the causes before the root, which are counted on the root, whose `... N more` then stands for the frames of one not here.
 func readStackTrace(_ text: String, budget: inout WorkBudget) throws(TooMuchWork)
   -> [SentException]
 {
   // a module before the class ("java.base/") is left out
   let frameLine = /^\tat (?:[^\/(]+\/)?([^(]+)\.([^.(]+)\(([^)]*)\)$/
   let moreLine = /^\t\.\.\. ([0-9]+) more$/
+  // of nine digits at the most, so no sum of a stack's lines is past an Int
+  let framesCutLine = /^\t\.\.\. ([0-9]{1,9}) frames and [0-9]+ other lines left out$/
+  let causesCutLine = /^\t\.\.\. ([0-9]{1,9}) causes left out$/
   var chain: [SentException] = []
   var inFrames = false
   // only the first `... N more` of an exception is printStackTrace's: a second would copy the frames again
@@ -38,6 +44,8 @@ func readStackTrace(_ text: String, budget: inout WorkBudget) throws(TooMuchWork
   var mayCopy = 0
   // the place in the chain from which on each exception has all its frames
   var wholeFrom = 0
+  // the causes that the SDK left out before the next one here
+  var causesCut = 0
   for line in lines(text) {
     try budget.step(1 + line.utf8.count)
     if !chain.isEmpty, let match = line.wholeMatch(of: frameLine) {
@@ -66,7 +74,9 @@ func readStackTrace(_ text: String, budget: inout WorkBudget) throws(TooMuchWork
       }
       if left > 0 {
         wholeFrom = chain.count
-        if chain.count > 1 {
+        if chain[chain.count - 1].causesLeftOut > 0 {
+          chain[chain.count - 1].framesLeftOut += min(left, maxFramesPerException)
+        } else if chain.count > 1 {
           let before = chain[chain.count - 2]
           chain[chain.count - 1].framesLeftOut += min(
             left, before.frames.count + before.framesLeftOut)
@@ -75,9 +85,19 @@ func readStackTrace(_ text: String, budget: inout WorkBudget) throws(TooMuchWork
     } else if !chain.isEmpty, line.hasPrefix("\tat ") {
       chain[chain.count - 1].framesLeftOut += 1
       wholeFrom = chain.count
+    } else if !chain.isEmpty, let match = line.wholeMatch(of: framesCutLine),
+      let count = Int(match.1), count > 0
+    {
+      chain[chain.count - 1].framesLeftOut += count
+      wholeFrom = chain.count
+    } else if !chain.isEmpty, let match = line.wholeMatch(of: causesCutLine) {
+      causesCut += Int(match.1) ?? 0
+      wholeFrom = chain.count
     } else if line.hasPrefix("Caused by: ") {
       if chain.count == maxCauses + 2 { leaveOutTheLastBeforeTheRoot(of: &chain, &wholeFrom) }
       chain.append(header(String(line.dropFirst("Caused by: ".count))))
+      chain[chain.count - 1].causesLeftOut = causesCut
+      causesCut = 0
       inFrames = false
       tookMore = false
     } else if line.hasPrefix("\t") || line.isEmpty {
@@ -99,7 +119,7 @@ func readStackTrace(_ text: String, budget: inout WorkBudget) throws(TooMuchWork
 /// each has all its frames.
 private func leaveOutTheLastBeforeTheRoot(of chain: inout [SentException], _ wholeFrom: inout Int) {
   let place = chain.count - 2
-  chain[place + 1].causesLeftOut = chain[place].causesLeftOut + 1
+  chain[place + 1].causesLeftOut += chain[place].causesLeftOut + 1
   chain.remove(at: place)
   if wholeFrom > place { wholeFrom -= 1 }
 }

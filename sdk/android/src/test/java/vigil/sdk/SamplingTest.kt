@@ -5,11 +5,11 @@ package vigil.sdk
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.PrintStream
-import java.util.concurrent.Executors
-import java.util.concurrent.ScheduledExecutorService
+import kotlin.math.nextDown
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.double
+import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -50,7 +50,7 @@ class SamplingTest {
     @Volatile private var askAnswer: Sent = storedAtOne
 
     @Volatile private var nowMs = 1_765_400_000_000L
-    private val executors = mutableListOf<ScheduledExecutorService>()
+    private val launches = mutableListOf<Pair<Recorder, LaunchThreads>>()
 
     /** The calls in the order they were made: `ask` or `send`. */
     private val calls = mutableListOf<String>()
@@ -80,29 +80,39 @@ class SamplingTest {
 
     /** A launch of [version] in the process [pid], as `Vigil.start` opens it. */
     private fun launch(pid: Long, version: String = "219"): Recorder {
-        val executor = Executors.newSingleThreadScheduledExecutor()
-        executors += executor
+        val own = LaunchThreads()
         return Vigil.open(
-            dir,
-            { id, sampling ->
-                launchOf(version, installID = id)
-                    .copy(
-                        sampled = sampling.sampled,
-                        rate = sampling.rate,
-                        threshold = sampling.threshold,
-                    )
-            },
-            sender,
-            { nowMs },
-            { nowMs },
-            executor,
-            pid,
-        )
+                dir,
+                { id, sampling ->
+                    launchOf(version, installID = id)
+                        .copy(
+                            sampled = sampling.sampled,
+                            rate = sampling.rate,
+                            threshold = sampling.threshold,
+                        )
+                },
+                sender,
+                { nowMs },
+                { nowMs },
+                own.writing,
+                own.sending,
+                pid,
+            )
+            .also { launches += it to own }
     }
 
     @After
     fun endTheLaunches() {
-        endAll(executors)
+        launches.forEach { (_, threads) -> threads.end() }
+    }
+
+    /**
+     * Kills the last launch's process, once its threads did what they were given: it ticks no more.
+     */
+    private fun killTheLastLaunch() {
+        val (recorder, threads) = launches.last()
+        recorder.settle()
+        threads.end()
     }
 
     private fun sentNow() = synchronized(sent) { sent.toList() }
@@ -146,6 +156,18 @@ class SamplingTest {
                 assertEquals("$id: the text of $rate", text, Sampling.rateText(rate))
                 assertEquals("$id at $rate", sampled, Sampling.sampled(id, rate))
             }
+        }
+    }
+
+    /**
+     * Every install is in the sample at the rate 1, those too whose digest begins with the last
+     * prefixes, which a Double rounds up to 2^64: the first of them, and the last.
+     */
+    @Test
+    fun noDigestFallsOutsideASampleOfAll() {
+        for (lastBytes in listOf(byteArrayOf(-4, 0), byteArrayOf(-1, -1))) {
+            val digest = ByteArray(6) { -1 } + lastBytes + ByteArray(24)
+            assertEquals(1.0.nextDown(), Sampling.fractionOfDigest(digest), 0.0)
         }
     }
 
@@ -200,7 +222,7 @@ class SamplingTest {
         first.tickNow()
         // killed before its tick: the next launch seals it into the ring for the exit record
         first.log(Severity.INFO, "after the error", null, null)
-        first.drain(5_000)
+        first.settle()
         assertEquals(1, sentNow().size)
         val problem = sentNow().single()
         assertEquals(false, problem.launch.sampled)
@@ -217,7 +239,7 @@ class SamplingTest {
 
         val next = launch(pid = 2)
         next.reportExits {
-            listOf(
+            historyOf(
                 exitOf(1, nowMs, reason = 4),
                 exitOf(7, nowMs - 9, reason = 4),
                 // swiped away while in the background: no problem, and not sent outside the sample
@@ -226,7 +248,7 @@ class SamplingTest {
                 exitOf(9, nowMs - 7, reason = 10, traceBase64 = "ZHVtcA==").copy(importance = 400),
             )
         }
-        next.drain(5_000)
+        next.settle()
         val exits = sentNow().drop(1)
         assertEquals(listOf(7L, 9L, 1L), exits.flatMap { it.exits }.map { it.pid })
         assertEquals(emptyList<String>(), exits.first().logs.map { it.message })
@@ -312,7 +334,7 @@ class SamplingTest {
         answer = Sent.Stored(settingsOf(0.9))
         val second = launch(pid = 2)
         second.reportExits {
-            listOf(exitOf(1, nowMs, reason = 4), exitOf(9, nowMs - 9, reason = 4))
+            historyOf(exitOf(1, nowMs, reason = 4), exitOf(9, nowMs - 9, reason = 4))
         }
         second.tickNow()
         val crashes = sentNow().filter { it.exits.isNotEmpty() }
@@ -327,8 +349,8 @@ class SamplingTest {
 
         // the second launch was sampled at 1, the third at 0.9: the crash goes under the third
         val third = launch(pid = 3)
-        third.reportExits { listOf(exitOf(2, nowMs, reason = 4)) }
-        third.drain(5_000)
+        third.reportExits { historyOf(exitOf(2, nowMs, reason = 4)) }
+        third.settle()
         val last = sentNow().last { it.exits.isNotEmpty() }
         assertEquals(listOf(2L), last.exits.map { it.pid })
         assertEquals(true to 0.9, last.launch.sampled to last.launch.rate)
@@ -358,6 +380,36 @@ class SamplingTest {
         keep(rate = 1.0, answeredAtMs = nowMs - twoDays)
         launch(pid = 4).tickNow()
         assertEquals("settings of two days are still held", 1, sentNow().count { it.launchStart })
+    }
+
+    /**
+     * Kept settings that do not read are none, said on System.err with what is wrong in them, and
+     * end no app at its start: ones nested past what is read, and ones that a kill cut.
+     */
+    @Test
+    fun keptSettingsThatDoNotReadAreNoneAndSayWhy() {
+        keep(rate = 1.0)
+        val file = File(dir, "settings")
+        val nested = "[".repeat(65) + "]".repeat(65)
+        val unread =
+            listOf(
+                file.readText().dropLast(1) + ""","later":$nested}""" to "nested deeper than 64",
+                """{"answeredAtMs":"12""" to "not JSON: it ends too early",
+            )
+        val systemErr = System.err
+        for ((text, why) in unread) {
+            file.writeText(text)
+            val said = ByteArrayOutputStream()
+            System.setErr(PrintStream(said, true))
+            val kept =
+                try {
+                    KeptSettings.read(dir)
+                } finally {
+                    System.setErr(systemErr)
+                }
+            assertNull(kept)
+            assertEquals("vigil could not read the settings it kept: $why\n", said.toString())
+        }
     }
 
     /**
@@ -501,8 +553,7 @@ class SamplingTest {
         nowMs += 5_000
         first.log(Severity.INFO, "still paying", null, null)
         // killed: no tick, no drain, once its thread wrote what it was given
-        executors.last().submit {}.get()
-        executors.last().shutdownNow()
+        killTheLastLaunch()
 
         keep(rate = 1.0)
         val second = launch(pid = 2)
@@ -517,10 +568,9 @@ class SamplingTest {
 
         second.begin("pay", emptyMap())
         second.begin("sync", emptyMap())
-        executors.last().submit {}.get()
-        executors.last().shutdownNow()
+        killTheLastLaunch()
         launch(pid = 3).tickNow()
-        // a batch each: together they could pass the cap
+        // a batch each: together they could pass a batch's limit
         assertEquals(
             listOf(listOf("pay"), listOf("sync")),
             sentNow()
@@ -539,8 +589,7 @@ class SamplingTest {
         // the launch that began it sampled at 1, the next at 0.9, which vigil may hold alone: the
         // failure goes under the next
         launch(pid = 4).begin("upload", emptyMap())
-        executors.last().submit {}.get()
-        executors.last().shutdownNow()
+        killTheLastLaunch()
         keep(rate = 0.9)
         launch(pid = 5).tickNow()
         val moved = sentNow().last { it.operations.isNotEmpty() }
@@ -550,8 +599,7 @@ class SamplingTest {
         // the launch that began it sampled at 0.9, the next with settings three days old, so none
         // and outside the sample: vigil may not hold 0.9, so the failure goes under the next
         launch(pid = 6).begin("upload", emptyMap())
-        executors.last().submit {}.get()
-        executors.last().shutdownNow()
+        killTheLastLaunch()
         nowMs += 3 * SETTINGS_MAX_AGE_MS
         launch(pid = 7).tickNow()
         val stale = sentNow().last { it.operations.isNotEmpty() }
@@ -628,6 +676,26 @@ class SamplingTest {
     }
 
     /**
+     * What this SDK cuts of a text ends as what vigil cuts of one, to the byte: Python wrote the
+     * cuts apart from every SDK and from vigil, whose own test reads them too.
+     */
+    @Test
+    fun aCutTextSaysHowManyOfItsBytesWent() {
+        val cases =
+            Json.parseToJsonElement(File("../testdata/cuts.json").readText())
+                .jsonObject
+                .getValue("cases")
+                .jsonArray
+                .map { it.jsonObject }
+        assertTrue("${cases.size} cases", cases.size >= 9)
+        for (case in cases) {
+            val text = case.getValue("text").jsonPrimitive.content
+            val limit = case.getValue("limit").jsonPrimitive.int
+            assertEquals(case.getValue("cut").jsonPrimitive.content, bounded(text, limit))
+        }
+    }
+
+    /**
      * A launch stopped by its disk before its queue opened leaves the operations the launch before
      * never ended: the next launch records them.
      */
@@ -636,13 +704,12 @@ class SamplingTest {
         val first = launch(pid = 1)
         first.begin("checkout", emptyMap())
         first.log(Severity.INFO, "paying", null, null)
-        executors.last().submit {}.get()
-        executors.last().shutdownNow()
+        killTheLastLaunch()
         // the next open seals the line into the ring first, which a directory in its place refuses
         val ring = File(dir, "ring.lines")
         ring.delete()
         File(ring, "in the way").mkdirs()
-        launch(pid = 2).drain(5_000)
+        launch(pid = 2).settle()
         assertTrue("the ring's way cleared", ring.deleteRecursively())
         launch(pid = 3).tickNow()
         assertEquals(
@@ -661,7 +728,7 @@ class SamplingTest {
         keep(rate = 1.0)
         val r = launch(pid = 1)
         val busy = java.util.concurrent.CountDownLatch(1)
-        executors.last().submit { busy.await() }
+        launches.last().second.writing.submit { busy.await() }
         val attributes = mutableMapOf("cart" to "3 items")
         r.log(Severity.INFO, "opened the cart", null, null, attributes)
         attributes["cart"] = "9 items"
@@ -671,6 +738,30 @@ class SamplingTest {
             listOf(Attribute("cart", "3 items")),
             sentNow().flatMap { it.logs }.single { it.message == "opened the cart" }.attributes,
         )
+    }
+
+    /** A null that a Java caller gives is written as Java's joining of strings writes it. */
+    @Test
+    fun aNullIsWrittenAsTheWord() {
+        keep(rate = 1.0)
+        val r = launch(pid = 1)
+        val nulls = HashMap<String?, String?>()
+        nulls[null] = "a value"
+        nulls["reason"] = null
+        // Java's Map<String, String>, whose key Kotlin takes for no null
+        @Suppress("UNCHECKED_CAST") val attributes = nulls as Map<String, String?>
+        r.log(Severity.ERROR, null, null, null, attributes)
+        r.begin(null, null).end(Vigil.Outcome.Failed(null))
+        r.tickNow()
+        val line = sentNow().flatMap { it.logs }.single()
+        assertEquals("null", line.message)
+        assertEquals(
+            listOf(Attribute("null", "a value"), Attribute("reason", "null")),
+            line.attributes,
+        )
+        val operation = sentNow().flatMap { it.operations }.single()
+        assertEquals("null" to "null", operation.name to operation.reason)
+        assertEquals(emptyList<Attribute>(), operation.attributes)
     }
 
     /**
@@ -708,10 +799,10 @@ class SamplingTest {
             attributesOf(mapOf("f" to "a", "e\u0301" to "b")).map { it.key },
         )
         assertEquals(
-            setOf(128 to 1_024),
-            cut.attributes.map { it.key.length to it.value.length }.toSet(),
+            setOf(128 to "v".repeat(1_013) + "+987_bytes"),
+            cut.attributes.map { it.key.length to it.value }.toSet(),
         )
-        assertEquals(1_024, cut.reason?.length)
+        assertEquals("r".repeat(1_013) + "+987_bytes", cut.reason)
         assertEquals(
             listOf("vigil.operation status=refused reason=too_many_running running=100"),
             sentNow().flatMap { it.logs }.map { it.message },
@@ -824,8 +915,7 @@ class SamplingTest {
         val before = launch(pid = 1, version = "218")
         before.log(Severity.INFO, "opened the cart", null, null)
         // killed: its line is left, and its launch's start, to the next launch to send
-        executors.last().submit {}.get()
-        executors.last().shutdownNow()
+        killTheLastLaunch()
 
         // outside the sample, the launch of 219 sends no batch of its own whose answer is kept last
         keep(rate = 0.001, version = "218")

@@ -1,8 +1,17 @@
 package vigil.sdk
 
 import com.sun.net.httpserver.HttpServer
+import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.Base64
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.GZIPInputStream
+import kotlin.concurrent.thread
+import kotlin.random.Random
 import kotlinx.serialization.serializer
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -10,6 +19,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import vigil.sdk.api.GetSettings
+import vigil.sdk.api.Launch
 import vigil.sdk.api.LogSeverity
 import vigil.sdk.api.OneRPCJson
 import vigil.sdk.api.OperationBudget
@@ -24,6 +34,7 @@ class HttpSenderTest {
     private var storedBody =
         """{"batchID":"0b6f3a5e-6c1d-4e5f-9a7b-2c3d4e5f6a7b",""" +
             """"settings":{"rate":1,"threshold":"error","budgets":[]}}"""
+    private var location: String? = null
     private var path = ""
     private var got = ByteArray(0)
     private var auth = ""
@@ -45,6 +56,7 @@ class HttpSenderTest {
                 }
             val b = (if (status == 200) storedBody else errorBody).toByteArray()
             ex.responseHeaders.add("Content-Type", "application/json")
+            location?.let { ex.responseHeaders.add("Location", it) }
             ex.sendResponseHeaders(status, b.size.toLong())
             ex.responseBody.write(b)
             ex.close()
@@ -70,6 +82,15 @@ class HttpSenderTest {
         assertEquals("gzip", contentEncoding)
     }
 
+    private fun callOf(launch: Launch) =
+        GetSettings.Input(
+            installID = launch.installID,
+            version = launch.version,
+            build = launch.build,
+            environment = launch.environment,
+            platform = launch.platform,
+        )
+
     /**
      * A settings call names the install's release and is answered with the service's settings,
      * which the next launch samples by.
@@ -79,15 +100,7 @@ class HttpSenderTest {
         storedBody =
             """{"settings":{"rate":0.25,"threshold":"warn",""" +
                 """"budgets":[{"operation":"checkout","milliseconds":800}]}}"""
-        val launch = launchOf("219")
-        val call =
-            GetSettings.Input(
-                installID = launch.installID,
-                version = launch.version,
-                build = launch.build,
-                environment = launch.environment,
-                platform = launch.platform,
-            )
+        val call = callOf(launchOf("219"))
         assertEquals(
             Sent.Stored(
                 Settings(
@@ -165,25 +178,126 @@ class HttpSenderTest {
         assertEquals(Sent.Refused("no detail"), sender.send(batch))
     }
 
-    /** A 400 a proxy answered with its own page is refused too, its page said cut short. */
+    /**
+     * A 400 that does not read as vigil's error body is another's (a captive portal's page, a
+     * proxy's whose TLS or Host is set up wrong), which would empty the queue in one tick: the
+     * batch stays, and a settings call is no more refused by it.
+     */
     @Test
-    fun a400WithAProxysPageIsRefused() {
+    fun a400ThatIsNotVigilsIsLater() {
         status = 400
-        errorBody = "<html>Bad Request</html>" + " ".repeat(1_000)
-        assertEquals(
-            Sent.Refused("<html>Bad Request</html>" + " ".repeat(176)),
-            sender.send(batch),
-        )
+        for ((body, said) in
+            listOf(
+                "<html>Bad Request</html>" to "<html>Bad Request</html>",
+                "" to "an empty body",
+                """{"error":"bad request"}""" to """{"error":"bad request"}""",
+            )) {
+            errorBody = body
+            val later = Sent.Later("http 400: not vigil's answer: $said")
+            assertEquals(later, sender.send(batch))
+            assertEquals(later, sender.ask(callOf(launchOf("219"))))
+        }
     }
 
+    /** What is no answer of vigil's is said as it is, whatever its status, cut by its bytes. */
     @Test
     fun aProxysPageIsSaidAsItIsCutShort() {
         status = 502
         errorBody = "<html>Bad Gateway</html>" + " ".repeat(1_000_000)
         assertEquals(
-            Sent.Later("http 502: " + ("<html>Bad Gateway</html>" + " ".repeat(176))),
+            Sent.Later(
+                "http 502: not vigil's answer: <html>Bad Gateway</html>" + " ".repeat(176),
+            ),
             sender.send(batch),
         )
+        errorBody = "購".repeat(100)
+        assertEquals(
+            "200 bytes, not characters",
+            Sent.Later("http 502: not vigil's answer: " + "購".repeat(66)),
+            sender.send(batch),
+        )
+    }
+
+    /**
+     * What answers at vigil's address may name any other, whose answer is none of vigil's: a
+     * redirect is an answer like any that stored nothing, and the batch stays.
+     */
+    @Test
+    fun aRedirectIsNotFollowed() {
+        val asked = AtomicInteger()
+        val elsewhere = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        elsewhere.createContext("/") { ex ->
+            asked.incrementAndGet()
+            ex.sendResponseHeaders(400, -1)
+            ex.close()
+        }
+        elsewhere.start()
+        try {
+            location = "http://127.0.0.1:${elsewhere.address.port}/"
+            for (moved in listOf(301, 302, 303, 307, 308)) {
+                status = moved
+                assertEquals(
+                    Sent.Later("http $moved: not vigil's answer: an empty body"),
+                    sender.send(batch),
+                )
+            }
+            assertEquals("the other address was asked nothing", 0, asked.get())
+        } finally {
+            elsewhere.stop(0)
+        }
+    }
+
+    /**
+     * A call has one end, whatever it waits for: an answer that comes a byte at a time, in its head
+     * or in its body, and a body that the network does not take. Else it would hold up every send
+     * of the launch, and nothing would say so.
+     */
+    @Test(timeout = 30_000)
+    fun aHeadThatTricklesFailsItsSendAlone() =
+        failsItsSendAlone(batch) { it.trickle("HTTP/1.1 200 OK", "X-Slow: ") }
+
+    @Test(timeout = 30_000)
+    fun anAnswerThatTricklesFailsItsSendAlone() =
+        failsItsSendAlone(batch) {
+            it.trickle("HTTP/1.1 200 OK", "Content-Length: 1000000", "", "")
+        }
+
+    @Test(timeout = 30_000)
+    fun aBodyTheNetworkDoesNotTakeFailsItsSendAlone() {
+        // random, as gzip leaves little of any other: far more than a socket's buffers hold
+        val text = Base64.getEncoder().encodeToString(Random(1).nextBytes(32 shl 20))
+        failsItsSendAlone(batchOf(launchOf("219"), logs = listOf(lineOf(text)))) { sent ->
+            // the body is left unread until the sender is done with it
+            sent.done.get()
+        }
+    }
+
+    /** A connection a test answers byte for byte, and whether the sender is done with it. */
+    private class Raw(val socket: Socket, val done: CompletableFuture<Unit>) {
+        /** Writes [lines], then a byte every few milliseconds until the sender hangs up. */
+        fun trickle(vararg lines: String) {
+            socket.getOutputStream().write(lines.joinToString("\r\n").toByteArray())
+            while (!done.isDone) {
+                socket.getOutputStream().write('x'.code)
+                runCatching { done.get(5, TimeUnit.MILLISECONDS) }
+            }
+        }
+    }
+
+    private fun failsItsSendAlone(batch: SendRecords.Input, answer: (Raw) -> Unit) {
+        val done = CompletableFuture<Unit>()
+        ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { listener ->
+            thread { runCatching { listener.accept().use { answer(Raw(it, done)) } } }
+            val sender = HttpSender("http://127.0.0.1:${listener.localPort}/", "k", 500)
+            try {
+                assertEquals(
+                    Sent.Later("java.net.SocketTimeoutException: no whole answer in 500 ms"),
+                    sender.send(batch),
+                )
+            } finally {
+                done.complete(Unit)
+            }
+        }
     }
 
     /** A URL the app gave that is none fails no `start`: every send is later. */

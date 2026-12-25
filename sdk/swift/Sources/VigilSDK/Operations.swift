@@ -45,7 +45,7 @@ struct Begun: Codable, Equatable, Sendable {
     let reason: String? =
       switch outcome {
       case .ok: nil
-      case .failed(let reason): cutBytes(reason, to: maxValueBytes)
+      case .failed(let reason): bounded(reason, to: maxValueBytes)
       }
     return API.Operation(
       name: name, traceID: traceID, spanID: spanID,
@@ -72,8 +72,19 @@ func attributes(of pairs: [String: String]) -> [API.Attribute] {
   pairs.sorted { $0.key.unicodeScalars.lexicographicallyPrecedes($1.key.unicodeScalars) }
     .prefix(maxAttributes).map {
       API.Attribute(
-        key: cutBytes($0.key, to: maxNameBytes), value: cutBytes($0.value, to: maxValueBytes))
+        key: cutBytes($0.key, to: maxNameBytes), value: bounded($0.value, to: maxValueBytes))
     }
+}
+
+/// `text` in at most `limit` bytes of UTF-8: of a longer one its beginning and how many bytes were left out,
+/// `+N_bytes`, as vigil itself cuts one, which so cuts none of these again (`sdk/testdata/cuts.json`). A name is cut by
+/// `cutBytes`, with nothing after it.
+func bounded(_ text: String, to limit: Int) -> String {
+  let bytes = text.utf8.count
+  guard bytes > limit else { return text }
+  // no note is longer than the one of all its bytes
+  let kept = cutBytes(text, to: limit - "+\(bytes)_bytes".utf8.count)
+  return kept + "+\(bytes - kept.utf8.count)_bytes"
 }
 
 /// `text` cut to at most `limit` bytes of UTF-8, at a code point's start, as the Kotlin SDK cuts: a cut at a
@@ -102,3 +113,6 @@ let maxNameBytes = 128
 
 /// The most bytes of an attribute's value or a failure's reason: a guess, measured on no app.
 let maxValueBytes = 1_024
+
+/// The most bytes of the app's version and of its build, vigil's own limit.
+let maxReleaseTextBytes = 1_024

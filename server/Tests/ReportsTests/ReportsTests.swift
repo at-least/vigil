@@ -150,6 +150,66 @@ let stack = """
   }
 }
 
+/// sdk/testdata/cut-stack.txt is what the Android SDK makes of a chain of 70 that is past its bound, each of 7 frames of its own
+/// and 2 that all share; its own test holds it to the file. All that went is counted where it stood, no line of the SDK's is read as another thing, and
+/// the root is there with its first frame.
+@Test func aStackThatTheSDKCutIsReadWithItsRootAndWhatWentIsCounted() throws {
+  let cut = try String(
+    contentsOf: testdata.appending(path: "../../sdk/testdata/cut-stack.txt"), encoding: .utf8)
+  var budget = WorkBudget(reading: cut.utf8.count)
+  let read = try readStackTrace(cut, budget: &budget)
+  let places = Array(0..<64) + [69]
+  #expect(read.map(\.causesLeftOut) == Array(repeating: 0, count: 64) + [5])
+  #expect(read.map { $0.frames.count + $0.framesLeftOut } == places.map { _ in 9 })
+  for (thrown, place) in zip(read, places) {
+    #expect(thrown.type == "java.lang.IllegalStateException")
+    let message = try #require(thrown.message)
+    #expect(message.hasPrefix("cause \(place)"))
+    #expect(!message.contains("\n"))
+    let own = (0..<7).map { (n: Int) in java("app.shop.Step\(place)", "at\(n)", "S.kt", n) }
+    #expect(!thrown.frames.isEmpty)
+    #expect(thrown.frames == Array(own.prefix(thrown.frames.count)))
+  }
+}
+
+/// An exception that the SDK cut has not all its frames, so the cause after it copies none; one of which it left out the lines
+/// of suppressed exceptions alone has. The root of a chain that it cut copies none of a cause that did not stand before it.
+@Test func aCauseCopiesNoFrameOfAnExceptionThatTheSDKCut() throws {
+  let one = frameLines(3_000..<3_001)
+  let own = try framesRead(one, causes: [])[0]
+  let ofCut = try framesRead(
+    frameLines(0..<2) + "\t... 7 frames and 3 other lines left out\n",
+    causes: [one + "\t... 1 more\n"])
+  #expect(ofCut.map(\.count) == [2, 1])
+  #expect(ofCut[1] == own)
+  let ofWhole = try framesRead(
+    frameLines(0..<2) + "\t... 0 frames and 3 other lines left out\n",
+    causes: [one + "\t... 1 more\n"])
+  #expect(ofWhole.map(\.count) == [2, 2])
+  let trace =
+    "java.lang.Error\n" + frameLines(0..<3)
+    + "\t... 9 causes left out\nCaused by: java.lang.Error\n"
+    + one + "\t... 2 more\n"
+  var budget = WorkBudget(reading: trace.utf8.count)
+  let read = try readStackTrace(trace, budget: &budget)
+  #expect(read.map(\.causesLeftOut) == [0, 9])
+  #expect(read.map(\.framesLeftOut) == [0, 2])
+  #expect(read[1].frames == own)
+}
+
+/// Whoever has an app's key writes the numbers of these lines, which no sum of a stack's lines takes past an Int.
+@Test func theNumbersOfLinesLikeTheSDKsAreBounded() throws {
+  let most = "\t... 999999999 frames and 0 other lines left out\n"
+  let trace =
+    "java.lang.Error\n" + String(repeating: most, count: 2)
+    + "\t... 9223372036854775807 frames and 0 other lines left out\n"
+    + "\t... 9223372036854775807 causes left out\nCaused by: java.lang.Error\n"
+  var budget = WorkBudget(reading: trace.utf8.count)
+  let read = try readStackTrace(trace, budget: &budget)
+  #expect(read.map(\.framesLeftOut) == [1_999_999_998, 0])
+  #expect(read.map(\.causesLeftOut) == [0, 0])
+}
+
 /// Of the causes that are not kept one may lack its outermost frames, and the one after it have all of its own: the root copies
 /// from that one still.
 @Test func theRootCopiesItsFramesThoughACauseThatIsNotKeptLacksItsOwn() throws {

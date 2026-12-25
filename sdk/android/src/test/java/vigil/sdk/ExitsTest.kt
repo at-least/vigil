@@ -11,12 +11,32 @@ class ExitsTest {
         val said = java.io.ByteArrayOutputStream()
         val err = java.io.PrintStream(said, true)
         val most = ByteArray(MAX_TRACE_BYTES) { 'x'.code.toByte() }
-        assertEquals(MAX_TRACE_BYTES, traceOf(most.inputStream(), 4711, err)?.size)
-        assertEquals(null, traceOf((most + 'x'.code.toByte()).inputStream(), 4711, err))
-        assertEquals(null, traceOf(ByteArray(0).inputStream(), 4711, err))
-        assertEquals(null, traceOf(null, 4711, err))
+        assertEquals(MAX_TRACE_BYTES, traceOf({ most.inputStream() }, 4711, err)?.size)
+        assertEquals(null, traceOf({ (most + 'x'.code.toByte()).inputStream() }, 4711, err))
+        assertEquals(null, traceOf({ ByteArray(0).inputStream() }, 4711, err))
+        assertEquals(null, traceOf({ null }, 4711, err))
         assertEquals(
             "vigil left out the trace of pid 4711's exit record: past $MAX_TRACE_BYTES bytes\n",
+            said.toString(),
+        )
+    }
+
+    /**
+     * A trace that Android does not give leaves its record without one and says so, and stops
+     * neither the records after it nor the recorder.
+     */
+    @Test
+    fun aTraceThatCannotBeReadIsLeftOutAndSaysSo() {
+        val said = java.io.ByteArrayOutputStream()
+        val err = java.io.PrintStream(said, true)
+        for (thrown in listOf(java.io.IOException("cut"), IllegalStateException("no system"))) {
+            assertEquals(null, traceOf({ throw thrown }, 4711, err))
+        }
+        assertEquals(
+            "vigil could not read the trace of pid 4711's exit record: " +
+                "java.io.IOException: cut\n" +
+                "vigil could not read the trace of pid 4711's exit record: " +
+                "java.lang.IllegalStateException: no system\n",
             said.toString(),
         )
     }

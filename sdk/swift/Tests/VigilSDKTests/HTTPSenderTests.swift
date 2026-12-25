@@ -174,13 +174,60 @@ private final class StubProtocol: URLProtocol {
     }
   }
 
-  /// A 400 that is no error body is refused with its text, cut short, and one that names no error with no detail.
-  @Test func a400ThatNamesNoErrorIsRefused() async throws {
-    StubProtocol.answer = (400, "<html>" + String(repeating: "x", count: 300))
-    #expect(
-      try await sender().send(batch) == .refused("<html>" + String(repeating: "x", count: 194)))
+  /// A 400 that does not read as vigil's error body is another's (a captive portal's page, a proxy's whose TLS or Host is
+  /// set up wrong), which would empty the queue in one tick: the batch stays, and a settings call is no more refused by it.
+  @Test func a400ThatIsNotVigilsIsLater() async throws {
+    let named = launch("2.2")
+    let call = API.GetSettings.Input(
+      installID: named.installID, version: named.version, build: named.build,
+      environment: named.environment, platform: named.platform)
+    for (body, said) in [
+      ("<html>Bad Request</html>", "<html>Bad Request</html>"), ("", "an empty body"),
+      (#"{"error":"bad request"}"#, #"{"error":"bad request"}"#),
+      (
+        "<html>" + String(repeating: "x", count: 300), "<html>" + String(repeating: "x", count: 194)
+      ),
+    ] {
+      StubProtocol.answer = (400, body)
+      let later = Sent.later("http 400: not vigil's answer: \(said)")
+      #expect(try await sender().send(batch) == later)
+      #expect(try await sender().ask(call) == later)
+    }
+  }
+
+  @Test func a400OfVigilsThatNamesNoErrorIsRefused() async throws {
     StubProtocol.answer = (400, #"{"errors":[]}"#)
     #expect(try await sender().send(batch) == .refused("no detail"))
+  }
+
+  /// An answer's words are its writer's: a letter with 30,000 marks is one Character, and what a line carries of it is
+  /// bounded in bytes.
+  @Test func aReasonIsCutByItsBytes() async throws {
+    let marks = String(repeating: "\u{301}", count: 30_000)
+    StubProtocol.answer = (400, refusal(400, "e" + marks))
+    guard case .refused(let reason) = try await sender().send(batch) else {
+      Issue.record("a 400 is refused")
+      return
+    }
+    // by bytes, as == takes a Character of so many marks long
+    #expect(reason.utf8.count == 199)
+    #expect(reason.utf8.elementsEqual(("e" + String(repeating: "\u{301}", count: 99)).utf8))
+  }
+
+  /// Whatever answers at vigil's address would be held whole in the app's memory: one past the most that is read stored
+  /// nothing, a 400 too, which is not vigil's then.
+  @Test(arguments: [200, 400, 502]) func anAnswerPastTheMostIsReadNoFurtherAndIsLater(status: Int)
+    async throws
+  {
+    StubProtocol.answer = (status, String(repeating: "x", count: 64 << 10))
+    let kept = try await sender().send(batch)
+    #expect(
+      kept != .later("http \(status): not vigil's answer: past 65536 bytes"),
+      "one at the most is read")
+    StubProtocol.answer = (status, String(repeating: "x", count: 1 << 20))
+    #expect(
+      try await sender().send(batch)
+        == .later("http \(status): not vigil's answer: past 65536 bytes"))
   }
 
   /// No later try could write it either, so the recorder drops it, with a line that names the field.
@@ -189,12 +236,52 @@ private final class StubProtocol: URLProtocol {
     unwritable.records = [.line(line("nav login", at: Date(timeIntervalSince1970: .infinity)))]
     #expect(
       try await sender().send(unwritable)
-        == .refused("records[0].line.at: a time outside the years -9999 to 9999"))
+        == .refused("the body: records[0].line.at: a time outside the years -9999 to 9999"))
   }
 
   @Test func aProxysErrorPageIsLaterAndSaidAsItIs() async throws {
     StubProtocol.answer = (502, "<html>Bad Gateway</html>")
-    #expect(try await sender().send(batch) == .later("http 502: <html>Bad Gateway</html>"))
+    #expect(
+      try await sender().send(batch)
+        == .later("http 502: not vigil's answer: <html>Bad Gateway</html>"))
+  }
+
+  /// What answers at vigil's address may name any other: it is asked nothing, and the batch stays.
+  @Test func aRedirectIsNotFollowed() async throws {
+    let elsewhere = try Listener([.whole("400 Bad Request")])
+    defer { elsewhere.stop() }
+    let moved = try Listener([
+      .whole(
+        "307 Temporary Redirect", headers: ["Location: \(try elsewhere.url.absoluteString)/"])
+    ])
+    defer { moved.stop() }
+    let sender = HTTPSender(
+      url: try moved.url, key: "key-1", session: URLSession(configuration: .ephemeral))
+    #expect(await sender.send(batch) == .later("http 307: not vigil's answer: an empty body"))
+    #expect(moved.requests.count == 1)
+    #expect(
+      elsewhere.requests.isEmpty,
+      "a redirect followed carries the device's lines to an address the app did not name")
+  }
+
+  /// Else the call would hold up every send of the launch, and nothing would say so. URLSession's own limits are longer than
+  /// the test's, and the call's here is what a slow machine may need to write the answer's head.
+  @Test(.timeLimit(.minutes(1)), arguments: [Listener.Answer.After.isSilent, .trickles])
+  func anAnswerThatDoesNotEndFailsItsSendAlone(after head: Listener.Answer.After) async throws {
+    let listener = try Listener([
+      Listener.Answer(text: "HTTP/1.1 200 OK\r\nContent-Length: 1000000\r\n\r\n", after: head)
+    ])
+    defer { listener.stop() }
+    let sender = HTTPSender(
+      url: try listener.url, key: "key-1", session: HTTPSender.session(timeout: 5))
+    guard case .later = await sender.send(batch) else {
+      Issue.record("a batch whose answer never ends is kept for later")
+      return
+    }
+    #expect(listener.headsWritten == 1, "its answer's end was waited for, and not its head")
+    #expect(
+      HTTPSender.session().configuration.timeoutIntervalForResource == HTTPSender.callTimeout,
+      "the session an app sends by")
   }
 
   @Test func aRequestTheNetworkFailsIsLater() async throws {

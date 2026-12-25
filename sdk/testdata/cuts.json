@@ -1,0 +1,50 @@
+{
+  "made": "sdk/testdata/record-cuts.sh: the beginning of a text past its bound and how many bytes were left out, all within the bound, in bytes of UTF-8",
+  "cases": [
+    {
+      "text": "",
+      "limit": 30,
+      "cut": ""
+    },
+    {
+      "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "limit": 30,
+      "cut": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    },
+    {
+      "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "limit": 30,
+      "cut": "xxxxxxxxxxxxxxxxxxxxx+10_bytes"
+    },
+    {
+      "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "limit": 30,
+      "cut": "xxxxxxxxxxxxxxxxxxxx+85_bytes"
+    },
+    {
+      "text": "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9",
+      "limit": 30,
+      "cut": "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9+60_bytes"
+    },
+    {
+      "text": "\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc",
+      "limit": 30,
+      "cut": "\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc+282_bytes"
+    },
+    {
+      "text": "a\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00",
+      "limit": 30,
+      "cut": "a\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00+60_bytes"
+    },
+    {
+      "text": "e\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301",
+      "limit": 30,
+      "cut": "e\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301+60_bytes"
+    },
+    {
+      "text": "\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc+282_bytes",
+      "limit": 30,
+      "cut": "\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc\u8cfc+282_bytes"
+    }
+  ]
+}

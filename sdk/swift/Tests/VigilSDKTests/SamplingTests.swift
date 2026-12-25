@@ -560,8 +560,29 @@ private final class Install: Sendable {
     attributes(of: [String(repeating: "k", count: 200): String(repeating: "v", count: 2000)])
       == [
         API.Attribute(
-          key: String(repeating: "k", count: 128), value: String(repeating: "v", count: 1024))
+          key: String(repeating: "k", count: 128),
+          value: String(repeating: "v", count: 1013) + "+987_bytes")
       ])
+}
+
+/// What this SDK cuts of a text ends as what vigil cuts of one, to the byte: sdk/testdata/cuts.json, which Python wrote
+/// apart from every SDK and from vigil, whose own test reads it too.
+@Test func aCutTextSaysHowManyOfItsBytesWent() throws {
+  struct Vectors: Decodable {
+    struct Case: Decodable {
+      var text: String
+      var limit: Int
+      var cut: String
+    }
+    var cases: [Case]
+  }
+  let file = URL(filePath: #filePath).deletingLastPathComponent()
+    .appending(path: "../../../testdata/cuts.json")
+  let vectors = try JSONDecoder().decode(Vectors.self, from: Data(contentsOf: file))
+  #expect(vectors.cases.count >= 9)
+  for vector in vectors.cases {
+    #expect(Array(bounded(vector.text, to: vector.limit).utf8) == Array(vector.cut.utf8))
+  }
 }
 
 /// What an operation holds is cut to what vigil takes (a name and a key to 128 bytes, a value and a reason to 1,024,
@@ -597,8 +618,10 @@ private final class Install: Sendable {
   #expect(
     attributes(of: ["f": "a", "e\u{0301}": "b"]).map(\.key) == ["e\u{0301}", "f"],
     "unnormalized: e and a combining acute before f, as their scalars are, where é is after")
-  #expect(Set(cut.attributes.map { "\($0.key.utf8.count) \($0.value.utf8.count)" }) == ["128 1024"])
-  #expect(cut.reason?.utf8.count == 1_024)
+  #expect(Set(cut.attributes.map(\.key.utf8.count)) == [128])
+  #expect(
+    Set(cut.attributes.map(\.value)) == [String(repeating: "v", count: 1_013) + "+987_bytes"])
+  #expect(cut.reason == String(repeating: "r", count: 1_013) + "+987_bytes")
   #expect(
     device.sender.sent.flatMap(\.messages) == [
       "vigil.operation status=refused reason=too_many_running running=100"

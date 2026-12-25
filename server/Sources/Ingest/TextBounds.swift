@@ -2,8 +2,8 @@ public import Domain
 
 // The most UTF-8 bytes kept of each text of a caller, an app's batch and a server's alike: whoever has an app's key may write
 // any, and an SDK's bound holds only an honest app. Where an SDK bounds a text too, the bound here is that SDK's own or above
-// it (checks/' SharedValues holds them to one another), so what an SDK cut is not cut again. No SDK bounds a name of the
-// source, and the Swift SDK of an app neither its version nor its build, so an honest app's may be past the bound here. A text past its bound is cut (`bounded`), but what names a
+// it (checks/' SharedValues holds them to one another), so what an SDK cut, which ends as `bounded` ends a text, is not cut again. No SDK bounds a name of the
+// source, so an honest app's may be past the bound here. A text past its bound is cut (`bounded`), but what names a
 // release, which is refused. What a launch says of its device and its binaries is bounded in Plan.swift, and a body, which
 // is read a report at a time, by its batch alone.
 
@@ -43,9 +43,8 @@ public struct KeptReport: Equatable, Sendable {
   public var debugIDsLeftOut = 0
 }
 
-/// `read` in `maxReadReportBytes`: the type and the message of every exception, as the last cause is the root of a stack that was sent
-/// whole, then the
-/// innermost frame of each, then the next of each, until the room is spent. The types and the messages leave room for frames:
+/// `read` in `maxReadReportBytes`: the type and the message of every exception, as the last cause is the root,
+/// then the innermost frame of each, then the next of each, until the room is spent. The types and the messages leave room for frames:
 /// a chain is read of a Java stack alone, whose messages are in its `maxStackBytes`, and has some 60 types of `maxSourceNameBytes`
 /// at the most. It is grouped by all it was read with.
 public func kept(_ read: Resolved) -> KeptReport {

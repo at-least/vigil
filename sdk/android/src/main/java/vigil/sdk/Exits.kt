@@ -97,52 +97,59 @@ internal fun plantRelease(am: ActivityManager, release: PlantedRelease) {
 }
 
 /**
- * Every record Android still keeps for this app, newest first, its texts cut and its trace read
- * only for a record not among [queued]: the others are sent no more.
+ * A record of Android's history: [exit] without its trace, which [trace] reads and answers in
+ * base64. A trace is megabytes and Android keeps up to 16 records of an app
+ * (`config_app_exit_info_history_list_size`), so the queue reads one, writes it and lets it go
+ * before the next.
  */
+internal class ExitRecord(val exit: AndroidExit, val trace: () -> String?)
+
+/** Every record Android still keeps for this app, newest first, its texts cut. */
 @TargetApi(30)
-internal fun readExits(am: ActivityManager, queued: Set<ExitKey>): List<AndroidExit> =
+internal fun readExits(am: ActivityManager): List<ExitRecord> =
     am.getHistoricalProcessExitReasons(null, 0, 0).map { info ->
-        val release = releaseOf(info.processStateSummary)
-        AndroidExit(
-            releaseVersion = release?.version,
-            releaseBuild = release?.build,
-            reason = info.reason.toLong(),
-            status = info.status.toLong(),
-            importance = info.importance.toLong(),
-            pssKB = info.pss,
-            rssKB = info.rss,
-            at = Instant.fromEpochMilliseconds(info.timestamp),
-            description = info.description?.let { cutBytes(it, MAX_VALUE_BYTES) },
-            processName = cutBytes(info.processName, MAX_VALUE_BYTES),
-            pid = info.pid.toLong(),
-            traceBase64 =
-                if (ExitKey(info.pid.toLong(), info.timestamp) !in queued) {
-                    trace(info)?.let { Base64.encode(it) }
-                } else {
-                    null
-                },
-        )
+        ExitRecord(exitOf(info)) {
+            traceOf({ info.traceInputStream }, info.pid)?.let { Base64.encode(it) }
+        }
     }
+
+/** [info]'s record, but for its trace. */
+@TargetApi(30)
+private fun exitOf(info: ApplicationExitInfo): AndroidExit {
+    val release = releaseOf(info.processStateSummary)
+    return AndroidExit(
+        releaseVersion = release?.version,
+        releaseBuild = release?.build,
+        reason = info.reason.toLong(),
+        status = info.status.toLong(),
+        importance = info.importance.toLong(),
+        pssKB = info.pss,
+        rssKB = info.rss,
+        at = Instant.fromEpochMilliseconds(info.timestamp),
+        description = info.description?.let { bounded(it, MAX_VALUE_BYTES) },
+        processName = cutBytes(info.processName, MAX_VALUE_BYTES),
+        pid = info.pid.toLong(),
+    )
+}
 
 /**
- * A trace that cannot be read, or is past [MAX_TRACE_BYTES], leaves its record without one, said on
- * System.err; the record is still the death.
+ * The trace of [pid]'s exit record that [open] gives: none where it is empty. One that cannot be
+ * read (Android opens it across IPC, and throws a RuntimeException where that fails), or is past
+ * [MAX_TRACE_BYTES], leaves its record without one, said on [err]; the record is still the death.
  */
-@TargetApi(30)
-private fun trace(info: ApplicationExitInfo): ByteArray? =
-    try {
-        traceOf(info.traceInputStream, info.pid)
-    } catch (e: IOException) {
-        System.err.println(
-            "vigil could not read the trace of pid ${info.pid}'s exit record: $e",
-        )
-        null
-    }
-
-/** The trace [stream] holds of [pid]'s exit record: none where it is empty, or past the most. */
-internal fun traceOf(stream: InputStream?, pid: Int, err: PrintStream = System.err): ByteArray? {
-    val read = stream?.use { readAtMost(it, MAX_TRACE_BYTES + 1) } ?: return null
+internal fun traceOf(
+    open: () -> InputStream?,
+    pid: Int,
+    err: PrintStream = System.err,
+): ByteArray? {
+    val read =
+        try {
+            open()?.use { readAtMost(it, MAX_TRACE_BYTES + 1) }
+        } catch (e: IOException) {
+            unreadTrace(pid, e, err)
+        } catch (e: RuntimeException) {
+            unreadTrace(pid, e, err)
+        } ?: return null
     if (read.isEmpty()) return null
     if (read.size > MAX_TRACE_BYTES) {
         err.println(
@@ -151,6 +158,11 @@ internal fun traceOf(stream: InputStream?, pid: Int, err: PrintStream = System.e
         return null
     }
     return read
+}
+
+private fun unreadTrace(pid: Int, e: Exception, err: PrintStream): ByteArray? {
+    err.println("vigil could not read the trace of pid $pid's exit record: $e")
+    return null
 }
 
 /** At most [limit] bytes of [stream]: what is past them is never read. */

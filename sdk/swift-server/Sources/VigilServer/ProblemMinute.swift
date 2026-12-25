@@ -20,7 +20,8 @@ struct ProblemMinute: Sendable {
     var sentWhole = 0
     /// Those past the cap.
     var counted = 0
-    /// The first counted one's, cut: vigil makes a title of it.
+    /// The first counted one's, cut to `maxValueBytes`: vigil makes a title of it. What it says was left out is of the
+    /// message as its line has it, which may be a cut one.
     var message = ""
   }
 
@@ -54,7 +55,7 @@ struct ProblemMinute: Sendable {
   private mutating func count(_ problem: Problem) {
     var count = counts[problem.subject, default: Count()]
     if count.counted == 0 {
-      count.message = cutBytes(problem.message, to: maxValueBytes)
+      count.message = bounded(problem.message, to: maxValueBytes)
     }
     count.counted += 1
     counts[problem.subject] = count

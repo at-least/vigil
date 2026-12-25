@@ -4,6 +4,7 @@ import java.io.File
 import java.io.IOException
 import java.math.BigDecimal
 import java.security.MessageDigest
+import kotlin.math.nextDown
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.serializer
@@ -49,22 +50,21 @@ internal data class KeptSettings(
         fun forget(dir: File) {
             // a directory in its place goes too: the answer's settings are written there next
             val kept = file(dir)
-            if (kept.exists() && !kept.deleteRecursively()) throw IOException("delete $kept")
+            deleteOrThrow(kept)
         }
 
         /**
          * The kept settings, or null where none are: a file that cannot be read or decoded (cut by
-         * a kill, an older SDK's) is none, and the next answer replaces it.
+         * a kill, an older SDK's) is none, said on System.err, and the next answer replaces it.
          */
         fun read(dir: File): KeptSettings? {
             val file = file(dir)
             if (!file.isFile) return null
             return try {
-                OneRPCJson.decodeFromString(serializer<KeptSettings>(), file.readText())
-            } catch (expected: IllegalArgumentException) {
-                null
-            } catch (expected: IOException) {
+                readOrNull(file.readText(), serializer<KeptSettings>(), "the settings it kept")
+            } catch (e: IOException) {
                 // a file the disk cannot read is none either: the next answer is written anew
+                System.err.println("vigil could not read the settings it kept: $e")
                 null
             }
         }
@@ -131,14 +131,21 @@ internal data class Sampling(
          * apart from either SDK and both SDKs' tests read, so an install is sampled by both or by
          * neither.
          */
-        fun fractionOf(installId: String): Double {
-            val digest = MessageDigest.getInstance("SHA-256").digest(installId.toByteArray())
+        fun fractionOf(installId: String): Double =
+            fractionOfDigest(
+                MessageDigest.getInstance("SHA-256").digest(installId.toByteArray()),
+            )
+
+        /** Where the install whose id has this [digest] falls in [0, 1). */
+        fun fractionOfDigest(digest: ByteArray): Double {
             var prefix = 0uL
             for (i in 0 until PREFIX_BYTES) {
                 prefix = (prefix shl Byte.SIZE_BITS) or digest[i].toUByte().toULong()
             }
-            // ULong.toDouble rounds once, to the nearest, as Python's and Swift's conversions do
-            return prefix.toDouble() / TWO_TO_THE_64
+            // ULong.toDouble rounds once, to the nearest, as Python's and Swift's conversions do. A
+            // Double holds 53 of the 64 bits, and the last prefixes would round up to 1, outside a
+            // sample of all
+            return minOf(prefix.toDouble() / TWO_TO_THE_64, 1.0.nextDown())
         }
 
         private const val PREFIX_BYTES = 8
