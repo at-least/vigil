@@ -170,7 +170,7 @@ func aConnectionIsClosedOnlyWhereItDoesStillWhatWasSeen(hasAnotherRequest: Bool)
   try await channel.closeFuture.get()
 }
 
-/// More than the buffers of a connection hold, on this machine and on the mini.
+/// More than the buffers of a connection hold, on Linux and on macOS.
 private let largeAnswer = ByteBuffer(repeating: 7, count: 16 << 20)
 private let askForALargeOne = "GET /large HTTP/1.1\r\nHost: vigil\r\nConnection: close\r\n\r\n"
 /// The most connections of the tests' own server.
