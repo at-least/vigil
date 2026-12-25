@@ -6,6 +6,7 @@ import Journal
 import Logging
 import NIOCore
 import NIOHTTPTypes
+import Synchronization
 
 /// The places of `maxConnections` that vigil keeps free, by having connections give way: a call that comes is accepted at once,
 /// and the system's queue holds it only while more than these came together. A guess, measured on no server.
@@ -330,13 +331,40 @@ struct WatchedHTTP1: ServerChildChannel {
   let http: HTTP1Channel
   let connections: OpenConnections
 
-  func setup(channel: any Channel, logger: Logger) -> EventLoopFuture<HTTP1Channel.Value> {
-    http.setup(channel: channel, logger: logger)
+  func setup(channel: any Channel, logger: Logger) -> EventLoopFuture<AcceptedConnection> {
+    http.setup(channel: channel, logger: logger).map(AcceptedConnection.init)
   }
 
-  func handle(value: HTTP1Channel.Value, logger: Logger) async {
+  func handle(value: AcceptedConnection, logger: Logger) async {
     await connections.holding(value.channel) {
-      await http.handle(value: value, logger: logger)
+      await http.handle(value: value.takenUp(), logger: logger)
+    }
+  }
+}
+
+/// A connection that was accepted. One that nobody takes up is closed: Hummingbird drops those that it is handed as the server ends, and
+/// NIO ends the process, with the requests under way in it, where a connection's writer is dropped without its end.
+final class AcceptedConnection: ServerChildChannelValue {
+  private let connection: HTTP1Channel.Value
+  /// An atomic, as `deinit` reads it, which can wait for no owner.
+  private let isTakenUp = Atomic(false)
+
+  var channel: any Channel { connection.channel }
+
+  init(_ connection: HTTP1Channel.Value) {
+    self.connection = connection
+  }
+
+  func takenUp() -> HTTP1Channel.Value {
+    isTakenUp.store(true, ordering: .relaxed)
+    return connection
+  }
+
+  deinit {
+    guard !isTakenUp.load(ordering: .relaxed) else { return }
+    Task { [connection] in
+      // what it throws is that the connection was closed by then
+      try? await connection.executeThenClose { _, _ in }
     }
   }
 }

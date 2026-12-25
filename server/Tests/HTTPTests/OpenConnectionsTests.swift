@@ -155,6 +155,21 @@ func aConnectionIsClosedOnlyWhereItDoesStillWhatWasSeen(hasAnotherRequest: Bool)
   }
 }
 
+/// Hummingbird drops a connection that it is handed as the server ends, and NIO would end the process for it.
+@Test func aConnectionThatNobodyTakesUpIsClosed() async throws {
+  let channel = NIOAsyncTestingChannel()
+  func accept() async throws {
+    let accepted = try await channel.testingEventLoop.executeInContext {
+      AcceptedConnection(try NIOAsyncChannel(wrappingChannelSynchronously: channel))
+    }
+    // NIO holds the writer itself until then
+    try await channel.connect(to: SocketAddress(ipAddress: "127.0.0.1", port: 1))
+    #expect(accepted.channel.isActive)
+  }
+  try await accept()
+  try await channel.closeFuture.get()
+}
+
 /// More than the buffers of a connection hold, on this machine and on the mini.
 private let largeAnswer = ByteBuffer(repeating: 7, count: 16 << 20)
 private let askForALargeOne = "GET /large HTTP/1.1\r\nHost: vigil\r\nConnection: close\r\n\r\n"
@@ -193,10 +208,6 @@ private func withListener(
       var iterator = ports.makeAsyncIterator()
       let port = try #require(await iterator.next())
       try await body(port, key)
-      // once this one is answered, so were all that the system's queue held before it accepted: a connection that is accepted as
-      // the server's task is cancelled is dropped by Hummingbird unused, which NIO ends the process for
-      let last = try statusOfHealth(toPort: port)
-      try #require(last == 200)
       group.cancelAll()
     }
     await service.close()
