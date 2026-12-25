@@ -41,10 +41,10 @@ private func numbers(_ count: Int, of seen: [SeenConnection]) -> [Int] {
   #expect(numbers(1, of: all) == [6])
 }
 
-@Test func whatIsYoungOrWasSilentForAMomentGivesWayToNone() {
+@Test func anAnswerThatIsYoungOrAConnectionThatWasOpenedAMomentAgoGivesWayToNone() {
   let almost = stillFor - .milliseconds(1)
   let all = [
-    seen(1, .silent(since: start - almost)),
+    SeenConnection(number: 1, requests: 0, state: .silent(since: start - almost)),
     seen(2, answering(spansAgo: 0, lately: 0, takenAgo: .zero)),
   ]
   #expect(numbers(9, of: all).isEmpty)
@@ -120,6 +120,22 @@ func aConnectionIsClosedOnlyWhereItDoesStillWhatWasSeen(hasAnotherRequest: Bool)
   #expect(!isTheSameOnceTaken)
 }
 
+/// Callers that each ask for something every now and then are never silent for long.
+@Test func thoseThatWereAnsweredAMomentAgoGiveWayLastTheLongestSilentFirst() {
+  func seen(_ number: Int, _ requests: Int, _ state: ConnectionState) -> SeenConnection {
+    SeenConnection(number: number, requests: requests, state: state)
+  }
+  let all = [
+    seen(1, 3, .silent(since: start - .milliseconds(100))),
+    seen(2, 1, .silent(since: start - .milliseconds(1_900))),
+    // one that is open for a moment, and whose first request is on its way
+    seen(3, 0, .silent(since: start - .milliseconds(1_900))),
+    seen(4, 1, answering(spansAgo: 3, lately: 9_000, takenAgo: .milliseconds(10))),
+  ]
+  #expect(numbers(9, of: all) == [4, 2, 1])
+  #expect(numbers(1, of: all) == [4])
+}
+
 /// More than the buffers of a connection hold, on this machine and on the mini.
 private let largeAnswer = ByteBuffer(repeating: 7, count: 16 << 20)
 private let askForALargeOne = "GET /large HTTP/1.1\r\nHost: vigil\r\nConnection: close\r\n\r\n"
@@ -156,10 +172,26 @@ private func withListener(_ body: @escaping @Sendable (Int, String) async throws
       var iterator = ports.makeAsyncIterator()
       let port = try #require(await iterator.next())
       try await body(port, key)
+      // once this one is answered, so were all that the system's queue held before it accepted: a connection that is accepted as
+      // the server's task is cancelled is dropped by Hummingbird unused, which NIO ends the process for
+      let last = try statusOfHealth(toPort: port)
+      #expect(last == 200)
       group.cancelAll()
     }
     await service.close()
   }
+}
+
+private func statusOfABatch(toPort port: Int, key: String) throws -> Int {
+  let batch = aBatch(of: "")
+  return try status(
+    ofHead:
+      "POST \(sendRecordsPath) HTTP/1.1\r\nHost: vigil\r\nAuthorization: Bearer \(key)\r\n"
+      + "Content-Length: \(batch.utf8.count)\r\n\r\n\(batch)", toPort: port)
+}
+
+private func statusOfHealth(toPort port: Int) throws -> Int {
+  try status(ofHead: "GET /health HTTP/1.1\r\nHost: vigil\r\n\r\n", toPort: port)
 }
 
 /// As many more calls than there may be connections, of an answer that is not taken, or slowly: a batch is stored and
@@ -171,16 +203,28 @@ func aCallFindsAPlaceWhileAnswersAreNotTaken(bytesASecond: Int) async throws {
       toPort: port, ask: askForALargeOne, count: most + 50, bytesASecond: bytesASecond
     ) {
       let began = ContinuousClock.now
-      let batch = aBatch(of: "")
-      let stored = try status(
-        ofHead:
-          "POST \(sendRecordsPath) HTTP/1.1\r\nHost: vigil\r\nAuthorization: Bearer \(key)\r\n"
-          + "Content-Length: \(batch.utf8.count)\r\n\r\n\(batch)", toPort: port)
+      let stored = try statusOfABatch(toPort: port, key: key)
       #expect(stored == 200)
-      let health = try status(ofHead: "GET /health HTTP/1.1\r\nHost: vigil\r\n\r\n", toPort: port)
+      let health = try statusOfHealth(toPort: port)
       #expect(health == 200)
       let took = ContinuousClock.now - began
       #expect(took < .seconds(10))
+    }
+  }
+}
+
+/// As many more callers than there may be connections, each of which has an answer every second and so is never silent for
+/// `stillFor`: a batch is stored and `/health` answered while they all go on.
+@Test func aCallFindsAPlaceWhileConnectionsAskOften() async throws {
+  try await withListener { port, key in
+    try await whileConnectionsAsk(
+      toPort: port, "GET /none HTTP/1.1\r\nHost: vigil\r\n\r\n", count: most + 50,
+      every: .seconds(1)
+    ) {
+      let stored = try statusOfABatch(toPort: port, key: key)
+      #expect(stored == 200)
+      let health = try statusOfHealth(toPort: port)
+      #expect(health == 200)
     }
   }
 }

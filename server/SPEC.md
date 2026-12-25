@@ -1419,9 +1419,10 @@ none).
   fewer are, connections give way, as many as it takes (`OpenConnections`, whose `giveWay` says which; `serve: connection gave way`).
   - First is one that is silent for `stillFor`, no request on it, or each answered and every byte of the answers taken by the system, the longest
     silent first; then one of whose answer the system took nothing for as long; then the slowest of the answers that have gone on for
-    a `paceSpan`, by the pace that a body gives way by. One whose request is being read or answered gives way to none:
-    a body has its own rule, and a call may be at a write. So a call finds a place within a few seconds, `/health`'s too, whatever the
-    others do with their answers.
+    a `paceSpan`, by the pace that a body gives way by; and last one that was answered and is silent for less than `stillFor`, the
+    longest silent first. One whose request is being read or answered gives way to none: a body has its own rule, and a call may be at
+    a write. So a call finds a place within a few seconds, `/health`'s too, whatever the others do with their answers and however
+    often they ask.
   - While places are free none gives way: a caller that takes its answer slowly is given the whole, and one with no request on it, or with a head
     that does not end, is closed after `idleTimeout`, longer than Caddy keeps one open to vigil between two requests. Where places
     are wanted, a silent one that Caddy keeps may be closed as Caddy sends on it, which answers that call 502, and an SDK sends its batch again.
@@ -2685,7 +2686,7 @@ What the server or an SDK needs is taken in this order:
    `wholeBodiesThatWaitForTheWriterGiveWayToNone`,
    `slowBodiesOfTheGreatestDeclaredLengthLeaveABatchItsRoom`, `bodiesOfTheOldFormatInAnyNumberLeaveTheOthersTheirRoom`,
    `aBodyThatIsCutOffIsANoticeAndNoFailure`, `aStopEndsThoughBodiesStall`, `aCallFindsAPlaceWhileSilentConnectionsHoldThemAll`,
-   `aCallFindsAPlaceWhileAnswersAreNotTaken`, `aSlowCallerGetsItsWholeAnswerWhilePlacesAreFree`,
+   `aCallFindsAPlaceWhileAnswersAreNotTaken`, `aCallFindsAPlaceWhileConnectionsAskOften`, `aSlowCallerGetsItsWholeAnswerWhilePlacesAreFree`,
    `theMemoryOfAFloodOfBatchesIsItsShares`, `theWriterIsAskedOnceForAllTheCallsOfASecond`,
    `healthAnswers429WhileAsManyCallsAsMayWaitForTheWriter`,
    `strangersRefusalsAreALineASecond`, `cliMistakesAreAnsweredInTheirWords`, `aToolsCallThatIsRedirectedIsFollowedNowhere`,

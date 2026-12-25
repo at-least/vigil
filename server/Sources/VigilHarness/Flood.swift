@@ -141,6 +141,47 @@ public func whileAnswersAreUntaken<T>(
   }
 }
 
+/// Runs `body` while `count` connections, to the port of this machine, each send `ask` every so often and take what answers it. For
+/// each that the server closes another is opened at once. `body` runs once `ask` was sent on each.
+public func whileConnectionsAsk<T>(
+  toPort port: Int, _ ask: String, count: Int, every: Duration, _ body: () async throws -> T
+) async throws -> T {
+  let allSent = Mutex(false)
+  return try await whileAThreadRuns { isOver in
+    var connections: [Int32] = []
+    defer { for connection in connections { close(connection) } }
+    for _ in 0..<count {
+      let connection = try connected(toPort: port)
+      connections.append(connection)
+      sendWhatFits(Array(ask.utf8), on: connection)
+    }
+    allSent.withLock { $0 = true }
+    var asked = ContinuousClock.now
+    var answer = [UInt8](repeating: 0, count: 64 << 10)
+    while !isOver() {
+      if ContinuousClock.now - asked >= every {
+        asked = .now
+        for connection in connections { sendWhatFits(Array(ask.utf8), on: connection) }
+      }
+      var ready = connections.map { pollfd(fd: $0, events: Int16(POLLIN), revents: 0) }
+      guard unsafe poll(&ready, nfds_t(ready.count), 10) > 0 else { continue }
+      for (place, ready) in ready.enumerated() where ready.revents != 0 {
+        let taken = unsafe recv(ready.fd, &answer, answer.count, Int32(MSG_DONTWAIT))
+        if taken > 0 || (taken < 0 && errno == EAGAIN) { continue }
+        close(ready.fd)
+        connections[place] = try connected(toPort: port)
+        sendWhatFits(Array(ask.utf8), on: connections[place])
+      }
+    }
+  } _: {
+    guard try await becomesTrue({ allSent.withLock { $0 } }) else {
+      throw HarnessError(
+        description: "\(count) connections did not ask within \(waitedBeforeGivingUp)")
+    }
+    return try await body()
+  }
+}
+
 /// How many bytes answer `ask`, its head among them, where the caller takes `bytesASecond` for `slowly` and then all that is
 /// left, until the server closes the connection.
 public func bytesAnswered(

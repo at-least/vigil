@@ -169,17 +169,24 @@ struct SeenConnection {
 
 /// Those of `seen` that give way, `count` at the most: first those that are silent for `stillFor`, the longest silent first; then
 /// those of whose answer the system took nothing for as long, the longest so first; then the slowest of the answers that have
-/// gone on for a `paceSpan`, by the pace that a body gives way by.
+/// gone on for a `paceSpan`, by the pace that a body gives way by; and last those that had a request answered and are silent for
+/// less than `stillFor`, the longest silent first, as callers that each ask for something every now and then would else keep every
+/// place. One that is open for less than that and has sent no request is none of them: its first is on its way.
 func giveWay(
   _ count: Int, of seen: [SeenConnection], at now: ContinuousClock.Instant
 ) -> [SeenConnection] {
   var silent: [(connection: SeenConnection, since: ContinuousClock.Instant)] = []
   var untaken: [(connection: SeenConnection, since: ContinuousClock.Instant)] = []
   var slow: [(connection: SeenConnection, lately: Int)] = []
+  var justAnswered: [(connection: SeenConnection, since: ContinuousClock.Instant)] = []
   for connection in seen {
     switch connection.state {
     case .silent(let since):
-      if now - since >= stillFor { silent.append((connection, since)) }
+      if now - since >= stillFor {
+        silent.append((connection, since))
+      } else if connection.requests > 0 {
+        justAnswered.append((connection, since))
+      }
     case .answering(let takenAt, let pace):
       if now - takenAt >= stillFor {
         untaken.append((connection, takenAt))
@@ -191,7 +198,10 @@ func giveWay(
   silent.sort { $0.since < $1.since }
   untaken.sort { $0.since < $1.since }
   slow.sort { $0.lately < $1.lately }
-  let inTurn = silent.map(\.connection) + untaken.map(\.connection) + slow.map(\.connection)
+  justAnswered.sort { $0.since < $1.since }
+  let inTurn =
+    silent.map(\.connection) + untaken.map(\.connection) + slow.map(\.connection)
+    + justAnswered.map(\.connection)
   return Array(inTurn.prefix(count))
 }
 
