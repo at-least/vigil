@@ -4,6 +4,9 @@ import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
 import java.util.UUID
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -153,12 +156,17 @@ class VigilTest {
 
     /**
      * A start waits a moment for another process of the app that holds the install's lock, and no
-     * longer, as it waits on the app's main thread: past it the launch has an id of its own.
+     * longer, as it waits on the app's main thread: past it the launch has an id of its own. The
+     * time given here begins once that process has the lock, however long it took to start.
      */
-    @Test(timeout = 10_000)
+    @Test
     fun aStartWaitsNoLongerThanAMomentForAnotherProcess() {
         whileAnotherProcessHoldsTheLock {
-            val e = assertThrows(IOException::class.java) { Vigil.storedInstallId(dir) }
+            val start = FutureTask {
+                assertThrows(IOException::class.java) { Vigil.storedInstallId(dir) }
+            }
+            thread { start.run() }
+            val e = start.get(10, TimeUnit.SECONDS)
             assertEquals(
                 "another process of the app held $dir/install_id.lock for 500 ms",
                 e.message,

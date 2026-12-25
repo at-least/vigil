@@ -265,7 +265,7 @@ private final class StubProtocol: URLProtocol {
   }
 
   /// Else the call would hold up every send of the launch, and nothing would say so. URLSession's own limits are longer than
-  /// the test's.
+  /// the test's, and the call's here is what a slow machine may need to write the answer's head.
   @Test(.timeLimit(.minutes(1)), arguments: [Listener.Answer.After.isSilent, .trickles])
   func anAnswerThatDoesNotEndFailsItsSendAlone(after head: Listener.Answer.After) async throws {
     let listener = try Listener([
@@ -273,7 +273,7 @@ private final class StubProtocol: URLProtocol {
     ])
     defer { listener.stop() }
     let sender = HTTPSender(
-      url: try listener.url, key: "key-1", session: HTTPSender.session(timeout: 1))
+      url: try listener.url, key: "key-1", session: HTTPSender.session(timeout: 5))
     guard case .later = await sender.send(batch) else {
       Issue.record("a batch whose answer never ends is kept for later")
       return
