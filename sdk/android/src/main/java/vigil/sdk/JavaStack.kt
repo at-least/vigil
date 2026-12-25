@@ -27,6 +27,29 @@ private val MORE = Regex("""\t\.\.\. ([0-9]{1,9}) more""")
 private class Printed(val head: List<String>, val frames: List<String>)
 
 /**
+ * What `printStackTrace` writes of [throwable]. Where that throws, as an exception of the app's may
+ * from its own message and the JVM does with no memory or stack left, it is said on System.err, and
+ * the classes of its chain with their frames stand in its place, as many as vigil reads.
+ */
+internal fun stackOf(throwable: Throwable): String = runCatching {
+    throwable.stackTraceToString()
+}
+    .getOrElse { why ->
+        System.err.println("vigil could not write a crash's stack: ${nameOf(why)}")
+        generateSequence(throwable) { it.cause }
+            .take(MAX_CAUSES)
+            .joinToString(CAUSE) { one ->
+                one.stackTrace.joinToString("", "${one.javaClass.name}\n") { "\tat $it\n" }
+            }
+    }
+
+/** [thrown] as it names itself, or by its class where that throws. */
+internal fun nameOf(thrown: Throwable): String = runCatching {
+    thrown.toString()
+}
+    .getOrElse { thrown.javaClass.name }
+
+/**
  * [text], what `printStackTrace` writes, in at most [limit] bytes of UTF-8, with the root of its
  * chain whatever its length: the root is printed last, and a cut at the text's end would lose it.
  *

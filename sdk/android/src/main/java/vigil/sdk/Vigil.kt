@@ -128,17 +128,12 @@ public object Vigil {
             r.reportExits { readExits(am) }
         }
         Thread.setDefaultUncaughtExceptionHandler(
-            CrashHandler(Thread.getDefaultUncaughtExceptionHandler()) { thread, e ->
-                // without exit records (before Android 11) nothing would read the kept stack
-                if (exitRecords) r.keepCrash(Process.myPid().toLong(), e)
-                r.log(
-                    Severity.FATAL,
-                    "vigil.crash thread=${thread.name}",
-                    e,
-                    crashSiteOf(e, exitRecords),
-                )
-                r.drain(CRASH_DRAIN_MS)
-            },
+            mainProcessHandler(
+                r,
+                exitRecords,
+                { Process.myPid().toLong() },
+                Thread.getDefaultUncaughtExceptionHandler(),
+            ),
         )
         return Started.MainProcess(r)
     }
@@ -190,6 +185,33 @@ public object Vigil {
     }
 
     /**
+     * The main process's handler: it keeps the crash's stack for the exit record, says the crash in
+     * a line, and waits a moment for the disk.
+     */
+    internal fun mainProcessHandler(
+        r: Recorder,
+        exitRecords: Boolean,
+        pid: () -> Long,
+        previous: Thread.UncaughtExceptionHandler?,
+    ): CrashHandler =
+        CrashHandler(
+            previous,
+            listOf(
+                // without exit records (before Android 11) nothing would read the kept stack
+                { _, e -> if (exitRecords) r.keepCrash(pid(), e) },
+                { thread, e ->
+                    r.log(
+                        Severity.FATAL,
+                        "vigil.crash thread=${thread.name}",
+                        e,
+                        crashSiteOf(e, exitRecords),
+                    )
+                },
+                { _, _ -> r.drain(CRASH_DRAIN_MS) },
+            ),
+        )
+
+    /**
      * Another process's handler: it keeps the crash's stack in the main process's directory, under
      * its own pid, written whole, so the main process's next launch joins it to the record.
      */
@@ -200,7 +222,10 @@ public object Vigil {
         now: () -> Long,
         previous: Thread.UncaughtExceptionHandler?,
     ): CrashHandler =
-        CrashHandler(previous) { _, e -> if (exitRecords) keepCrash(dir, pid(), now(), e) }
+        CrashHandler(
+            previous,
+            listOf { _, e -> if (exitRecords) keepCrash(dir, pid(), now(), e) },
+        )
 
     /**
      * Whether [process] is the app's main one, [applicationProcess]: the `android:process` of the
@@ -598,18 +623,23 @@ internal class StartSlot {
 }
 
 /**
- * The crash is a line, and its stack kept for the exit record, written before the process ends; the
- * handler before this one (the system's, which ends the process) runs after it whatever this one's
- * work throws: a crashed thread left without it neither ends the process nor leaves a record of the
- * crash. What the work threw goes on past it, where the JVM ignores it.
+ * Runs [steps], what this process does of a crash before it ends, each whatever the one before it
+ * threw, which is said on System.err: a crash's line is not lost with its kept stack. The handler
+ * before this one (the system's, which ends the process) runs after them whatever happens: a
+ * crashed thread left without it neither ends the process nor leaves a record of the crash.
  */
 internal class CrashHandler(
     private val previous: Thread.UncaughtExceptionHandler?,
-    private val work: (Thread, Throwable) -> Unit,
+    private val steps: List<(Thread, Throwable) -> Unit>,
 ) : Thread.UncaughtExceptionHandler {
     override fun uncaughtException(thread: Thread, e: Throwable) {
         try {
-            work(thread, e)
+            for (step in steps) {
+                runCatching { step(thread, e) }
+                    .onFailure {
+                        System.err.println("vigil's crash handler threw: ${nameOf(it)}")
+                    }
+            }
         } finally {
             previous?.uncaughtException(thread, e)
         }

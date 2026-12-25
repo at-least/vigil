@@ -2,7 +2,9 @@
 
 package vigil.sdk
 
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.PrintStream
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -33,6 +35,19 @@ import vigil.sdk.api.Settings
  * it.
  */
 internal fun File.names(): List<String> = checkNotNull(list()) { "$this is no folder" }.toList()
+
+/** What is written on System.err while [body] runs, by any thread. */
+internal fun saidOnSystemErr(body: () -> Unit): String {
+    val said = ByteArrayOutputStream()
+    val err = System.err
+    System.setErr(PrintStream(said, true))
+    try {
+        body()
+    } finally {
+        System.setErr(err)
+    }
+    return said.toString()
+}
 
 /**
  * The two threads of a launch a test makes, as `Vigil.start` makes them. What [writing] is given

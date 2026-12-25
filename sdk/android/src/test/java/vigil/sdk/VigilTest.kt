@@ -1,9 +1,7 @@
 package vigil.sdk
 
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
-import java.io.PrintStream
 import java.io.RandomAccessFile
 import java.util.UUID
 import org.junit.Assert.assertEquals
@@ -275,18 +273,6 @@ class VigilTest {
             said,
         )
         assertEquals("its id", slot.installId)
-    }
-
-    private fun saidOnSystemErr(body: () -> Unit): String {
-        val said = ByteArrayOutputStream()
-        val err = System.err
-        System.setErr(PrintStream(said, true))
-        try {
-            body()
-        } finally {
-            System.setErr(err)
-        }
-        return said.toString()
     }
 
     /**

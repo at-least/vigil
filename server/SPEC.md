@@ -671,7 +671,9 @@ and sends each record it has not sent, at once, with the launch's `start` where 
 crashing at start never reaches the tick that seals and sends its lines; it plants `vigil\n<version>\n<build>` as the process state summary; it
 reads the R8 map id from a frame of its own code; its uncaught-exception handler keeps the `printStackTrace` text,
 and the launch that reads the record of that pid puts it in, waiting a day for the record, since Android writes it a
-moment after the process dies. Only an Android app's main process records, the one its manifest's `<application>` names (the package's name where it names none): another of its processes
+moment after the process dies. A crash whose text cannot be made (an exception that throws from its own message, no memory or
+stack left) is kept and said by the classes of its chain and their frames, and each step of the handler runs whatever
+the one before it threw. Only an Android app's main process records, the one its manifest's `<application>` names (the package's name where it names none): another of its processes
 (a `:remote` service, WorkManager's or LeakCanary's, whose `Application.onCreate` calls `start` too) plants its release
 and keeps an uncaught exception's stack in the main process's directory under its pid, which the main process's next
 launch joins to Android's record of it, and drops its lines with one line; two processes on one queue would delete

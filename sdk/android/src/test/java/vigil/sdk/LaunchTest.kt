@@ -9,7 +9,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
-import vigil.sdk.Vigil.Severity
 import vigil.sdk.api.SendRecords
 
 /** Launches over one directory, each of which may end before its recorder's first tick. */
@@ -121,27 +120,70 @@ class LaunchTest {
     }
 
     /**
-     * The crash handler passes the crash on to the handler before it (the system's, which ends the
-     * process) whatever its own work throws: a throwable whose toString throws, as an
-     * OutOfMemoryError while the stack is written would.
+     * Each step of a crash handler runs whatever the one before it threw, which is said, and the
+     * crash is passed on to the handler before it (the system's, which ends the process).
      */
     @Test
-    fun aCrashHandlerThatThrowsStillPassesTheCrashOn() {
-        val r = launch()
-        r.start()
-        val crash =
-            object : RuntimeException("x") {
-                override fun toString(): String = error("toString throws")
-            }
-        var passedOn: Throwable? = null
+    fun aStepOfACrashHandlerThatThrowsTakesNoOtherWithIt() {
+        val ran = mutableListOf<String>()
         val handler =
-            CrashHandler({ _, e -> passedOn = e }) { _, e ->
-                r.keepCrash(4711, e)
-                r.log(Severity.FATAL, "crash", e, null)
+            CrashHandler(
+                { _, _ -> ran += "the handler before" },
+                listOf(
+                    { _, _ -> throw OutOfMemoryError("no room") },
+                    { _, _ -> ran += "the second step" },
+                    { _, _ -> throw SilentError() },
+                    { _, _ -> ran += "the last step" },
+                ),
+            )
+        val said = saidOnSystemErr {
+            handler.uncaughtException(Thread.currentThread(), RuntimeException("x"))
+        }
+        assertEquals(listOf("the second step", "the last step", "the handler before"), ran)
+        assertEquals(
+            "vigil's crash handler threw: java.lang.OutOfMemoryError: no room\n" +
+                "vigil's crash handler threw: vigil.sdk.SilentError\n",
+            said,
+        )
+    }
+
+    /**
+     * A crash whose text cannot be made, as an exception of the app's throws from its own message,
+     * is reported by the classes of its chain and their frames: from Android 11 in the kept stack
+     * and its line, before it in the line and the logged error, all that is left of it there.
+     */
+    @Test
+    fun aCrashWhoseMessageThrowsIsReportedByItsClassesAndFrames() {
+        val crash = IllegalStateException(null as String?, SilentError())
+        for ((pid, exitRecords) in listOf(4711L to true, 4712L to false)) {
+            val r = launch()
+            r.start()
+            var passedOn: Throwable? = null
+            val said = saidOnSystemErr {
+                Vigil.mainProcessHandler(r, exitRecords, { pid }) { _, e -> passedOn = e }
+                    .uncaughtException(Thread.currentThread(), crash)
+                r.tickNow()
             }
-        val thrown = runCatching { handler.uncaughtException(Thread.currentThread(), crash) }
-        assertTrue("the crash reached the handler before", passedOn === crash)
-        assertTrue("the work's throw went on, for the JVM to ignore", thrown.isFailure)
+            assertTrue("the crash reached the handler before", passedOn === crash)
+            assertTrue(
+                said,
+                said.contains("could not write a crash's stack: vigil.sdk.SilentError"),
+            )
+            r.reportExits { historyOf(exitOf(pid, nowMs + 100, reason = 4)) }
+            r.settle()
+            val line = sent.flatMap { it.logs }.last().message
+            assertEquals("vigil.crash thread=${Thread.currentThread().name}", line.lines().first())
+            val kept = sent.flatMap { it.exits }.last().javaStackTrace
+            assertEquals(exitRecords, kept != null)
+            for (stack in listOfNotNull(line.substringAfter("\n"), kept)) {
+                val lines = stack.lines()
+                assertEquals("java.lang.IllegalStateException", lines[0])
+                assertEquals("\tat ${crash.stackTrace[0]}", lines[1])
+                val cause = lines.indexOf("Caused by: vigil.sdk.SilentError")
+                assertTrue(stack, cause > 1 && lines[cause + 1].startsWith("\tat vigil.sdk."))
+            }
+        }
+        assertEquals(1, sent.flatMap { it.loggedErrors }.size)
     }
 
     /**
@@ -173,4 +215,12 @@ class LaunchTest {
         )
         assertEquals(2, sent.count { it.launchStart })
     }
+}
+
+/**
+ * An exception that throws as its message is read, by which it can be neither printed nor named.
+ */
+private class SilentError : RuntimeException() {
+    override val message: String
+        get() = throw this
 }

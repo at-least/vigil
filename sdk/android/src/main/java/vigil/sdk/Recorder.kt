@@ -430,7 +430,7 @@ internal class Recorder(
             if (throwable == null) {
                 bounded(message, MAX_MESSAGE_BYTES)
             } else {
-                withStack(message, throwable.stackTraceToString(), MAX_MESSAGE_BYTES)
+                withStack(message, stackOf(throwable), MAX_MESSAGE_BYTES)
             }
         queue.append(
             LogLine(
@@ -741,7 +741,7 @@ internal fun keepCrash(dir: File, pid: Long, atMs: Long, throwable: Throwable) {
     try {
         writeAtomically(
             crashFile(dir, pid),
-            "$atMs\n${boundedStack(throwable.stackTraceToString(), MAX_STACK_BYTES)}".toByteArray(),
+            "$atMs\n${boundedStack(stackOf(throwable), MAX_STACK_BYTES)}".toByteArray(),
         )
     } catch (e: IOException) {
         System.err.println("vigil could not keep the crash's stack: $e")
