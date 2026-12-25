@@ -645,7 +645,7 @@ private func makeClient() -> HTTPClient {
 
 /// What `run` says of its one try to send to `base`, which fails by itself: a hang alone meets the time a request may take
 /// here, however slow the machine.
-private func failure(sendingTo base: URL, key: String = "k") async throws -> String {
+private func failure(sendingTo base: URL, key: String = aKey) async throws -> String {
   let client = makeClient()
   let said = Said()
   let sender = Sender(
@@ -679,18 +679,18 @@ private func failure(sendingTo base: URL, key: String = "k") async throws -> Str
 @Test(arguments: ["400 Bad Request", "502 Bad Gateway"])
 func aPageThatRepeatsTheKeyIsSaidWithoutIt(_ status: String) async throws {
   let listener = try Listener([
-    .whole(status, body: "GET /echo\nAuthorization: Bearer k3y-0f1e2d")
+    .whole(status, body: "GET /echo\nAuthorization: Bearer \(aKey)")
   ])
   defer { listener.stop() }
-  let said = try await failure(sendingTo: listener.url, key: "k3y-0f1e2d")
-  #expect(listener.requests.allSatisfy { $0.contains("Bearer k3y-0f1e2d") })
-  #expect(!said.contains("k3y"), "\(said)")
+  let said = try await failure(sendingTo: listener.url)
+  #expect(listener.requests.allSatisfy { $0.contains("Bearer \(aKey)") })
+  #expect(!said.contains(aKey), "\(said)")
   #expect(said.contains("Bearer \(keyNotShown)"), "\(said)")
 }
 
 /// An error body may repeat it too, and of a refusal the words go into a line that is sent to vigil.
 @Test func aRefusalThatRepeatsTheKeyIsSaidWithoutIt() async throws {
-  let body = refusal("no route takes Bearer k3y-0f1e2d")
+  let body = refusal("no route takes Bearer \(aKey)")
   let listener = try Listener([
     .whole("502 Bad Gateway", body: body), .whole("400 Bad Request", body: body),
     .whole("502 Bad Gateway", body: body),
@@ -702,19 +702,19 @@ func aPageThatRepeatsTheKeyIsSaidWithoutIt(_ status: String) async throws {
   let said = Said()
   let sender = Sender(
     recorder: recorder, process: process, address: "http://vigil.test",
-    transport: HTTPTransport(client: client, base: try listener.url, key: "k3y-0f1e2d"),
+    transport: HTTPTransport(client: client, base: try listener.url, key: aKey),
     say: { said.say($0) })
   await sender.round()
   clock.advance(by: sendInterval)
   await sender.round()
   try await client.shutdown()
-  #expect(listener.requests.allSatisfy { $0.contains("Bearer k3y-0f1e2d") })
+  #expect(listener.requests.allSatisfy { $0.contains("Bearer \(aKey)") })
   let sent = try #require(listener.bodies.last)
   #expect(sent.contains("vigil.settings status=refused"), "\(sent)")
   let failures = said.all.filter { $0 != "vigil answers again" }
   #expect(failures.count == 3, "a 502, a refusal, and the batch's 502: \(failures)")
   for text in failures + [sent] {
-    #expect(!text.contains("k3y"), "\(text)")
+    #expect(!text.contains(aKey), "\(text)")
     #expect(text.contains("Bearer \(keyNotShown)"), "\(text)")
   }
 }
@@ -753,7 +753,7 @@ private final class HurriedAtFirst: OneRPCSignedInTransport {
       defer { first = false }
       return first
     }
-    var transport = HTTPTransport(client: client, base: base, key: "k")
+    var transport = HTTPTransport(client: client, base: base, key: aKey)
     if isFirst { transport.limit = .seconds(5) }
     return try await transport.send(request)
   }

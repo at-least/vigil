@@ -31,7 +31,7 @@ private func runWithNoSocket<Result: Sendable>(
 ) async throws -> Result {
   let url = try #require(URL(string: "http://nohost.invalid"))
   let configuration = Vigil.Configuration(
-    url: url, key: "k", service: shop, version: "0c9e01", environment: .production, host: "web-1")
+    url: url, key: aKey, service: shop, version: "0c9e01", environment: .production, host: "web-1")
   return try await Vigil.run(configuration) { _ in try await body() }
 }
 

@@ -8,8 +8,8 @@ let batchLimitBytes = 5 << 20
 /// `maxSetUpBytes` at most, each byte of them six where JSON escapes it.
 let batchFieldsBytes = 16 << 10
 
-/// The most bytes of the key, the version and the host a server sets up. A commit's hash has 64 at most and a host's name
-/// 255, so one past this is another text, as a file read by mistake is. The version and the host go with every batch: a
+/// The most bytes of the version and the host a server sets up. A commit's hash has 64 at most and a host's name
+/// 255, so one past this is another text, as a file read by mistake is. Both go with every batch: a
 /// full one would then be past `batchLimitBytes`, and refused for good.
 let maxSetUpBytes = 1_024
 
@@ -83,6 +83,15 @@ let rateHeldFor: Duration = .seconds(2 * 24 * 60 * 60)
 /// The most bytes of an answer's words that a line of the SDK's own holds: a proxy's page is said as it is, cut short. Of
 /// bytes, as one Character may be a letter with any number of marks.
 let maxReasonBytes = 200
+
+/// How many characters a key has, each a lower-case hex digit: vigil's own `secretLength`.
+let keyLength = 64
+
+/// Whether `text` is of the form of a key: no answer's JSON holds one by chance, or writes one with an escape, so
+/// `HTTPTransport` finds the key in an answer by its bytes.
+func isKey(_ text: String) -> Bool {
+  text.utf8.count == keyLength && text.utf8.allSatisfy("0123456789abcdef".utf8.contains)
+}
 
 /// The most characters of a service's name, vigil's own limit.
 let maxNameLength = 64

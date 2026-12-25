@@ -38,7 +38,7 @@ extension Server {
       throw HarnessError(description: "port 1 makes no URL")
     }
     return try await serveTraced(
-      in: folder, sendingTo: nowhere, service: "shop-api", key: "k",
+      in: folder, sendingTo: nowhere, service: "shop-api", key: String(repeating: "0", count: 64),
       errors: errors == .fullDisk ? .file(URL(filePath: "/dev/full")) : .closedPipe, body
     ).end
   }

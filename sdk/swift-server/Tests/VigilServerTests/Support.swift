@@ -11,6 +11,9 @@ let callersTrace = "4bf92f3577b34da6a3ce929d0e0e4736"
 /// The service every test's process is of.
 let shop = "shop-api"
 
+/// A key as vigil-admin prints one.
+let aKey = String(repeating: "0f1e2d3c", count: 8)
+
 func settings(
   rate: Double = 0.5, threshold: API.ServerSeverity = .error, budgets: [API.ServerBudget] = [],
   origins: [API.OriginRates]? = nil

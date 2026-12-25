@@ -9,7 +9,7 @@ import VigilServerWire
 @testable import VigilServer
 
 private func configuration(
-  url: String = "http://127.0.0.1:1", key: String = "k", service: String = shop,
+  url: String = "http://127.0.0.1:1", key: String = aKey, service: String = shop,
   version: String = "0c9e01", host: String = "web-1"
 ) throws -> Vigil.Configuration {
   Vigil.Configuration(
@@ -34,15 +34,8 @@ private func configuration(
       .notAServersName(String(repeating: "a", count: maxNameLength + 1))
     ),
     (try configuration(key: ""), .empty(.key)),
-    (try configuration(key: "k3y\n"), .notAKey),
-    (try configuration(key: "k3y k3y"), .notAKey),
-    (try configuration(key: "k3yé"), .notAKey),
     (try configuration(version: ""), .empty(.version)),
     (try configuration(host: ""), .empty(.host)),
-    (
-      try configuration(key: String(repeating: "k3y", count: maxSetUpBytes)),
-      .tooLong(.key, bytes: maxSetUpBytes * 3, most: maxSetUpBytes)
-    ),
     (
       try configuration(version: String(repeating: "é", count: maxSetUpBytes / 2) + "a"),
       .tooLong(.version, bytes: maxSetUpBytes + 1, most: maxSetUpBytes)
@@ -63,6 +56,24 @@ private func configuration(
   }
 }
 
+/// Another text in the key's place is no key of vigil's, and whoever reads the refusal is shown nothing of it.
+@Test func aTextThatIsNoKeyIsRefusedAtTheStart() async throws {
+  for text in [
+    "k", "\"", aKey + "\n", aKey + " ", String(aKey.dropLast()), aKey + "0", aKey.uppercased(),
+    String(aKey.dropLast()) + "g", String(aKey.dropLast()) + "é", String(aKey.dropLast(2)) + "é",
+    String(repeating: aKey, count: 1_000),
+  ] {
+    let configuration = try configuration(key: text)
+    let served = Mutex(false)
+    await #expect(throws: SetUpRefusal.notAKey, "\(text.prefix(80))") {
+      try await Vigil.run(configuration) { _ in served.withLock { $0 = true } }
+    }
+    #expect(!served.withLock { $0 })
+  }
+  let said = SetUpRefusal.notAKey.description
+  #expect(said.contains("64 lower-case hex digits"), "\(said)")
+}
+
 /// A batch leaves this room beside its records, so none is past ingest's limit for what the server is set up with.
 @Test func aBatchsOwnFieldsFitTheirRoomWhateverIsSetUp() throws {
   // six bytes in JSON for one here, the most
@@ -79,11 +90,11 @@ private func configuration(
 
 /// Whoever holds the key can write the project's server records, and a server may log what it was set up with.
 @Test func aConfigurationsTextsHoldNoKey() throws {
-  let configuration = try configuration(key: "k3y")
+  let configuration = try configuration()
   var dumped = ""
   dump(configuration, to: &dumped)
   for text in [String(describing: configuration), String(reflecting: configuration), dumped] {
-    #expect(!text.contains("k3y"), "\(text)")
+    #expect(!text.contains(aKey), "\(text)")
     // the rest is what its reader looks for
     #expect(text.contains(shop), "\(text)")
   }
@@ -334,7 +345,7 @@ func aServerGoesOnWhenStandardErrorsReaderIsGone(url: String, madeASocketBefore:
     eventLoopGroup: HTTPClient.defaultEventLoopGroup, configuration: Vigil.clientConfiguration())
   // no header holds a line's end, which the client says with the value it refused
   let transport = HTTPTransport(
-    client: client, base: try #require(URL(string: "http://127.0.0.1:1")), key: "k3y\n")
+    client: client, base: try #require(URL(string: "http://127.0.0.1:1")), key: aKey + "\n")
   let process = try configuration().process()
   do throws(OneRPCCallError<HTTPTransport.Failure>) {
     let answer = try await transport.getServerSettings(
@@ -343,7 +354,7 @@ func aServerGoesOnWhenStandardErrorsReaderIsGone(url: String, madeASocketBefore:
   } catch {
     let said = "\(error)"
     #expect(said.contains("Invalid header field values"), "\(said)")
-    #expect(!said.contains("k3y"), "\(said)")
+    #expect(!said.contains(aKey), "\(said)")
   }
   try await client.shutdown()
 }

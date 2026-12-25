@@ -1111,10 +1111,11 @@ have changed vigil's. `Ingest.plan` refuses a batch with 400 (`IngestRefusal` li
 severity it does not know is skipped and counted, but a logged error of one refuses the batch, as a problem is never
 left out in silence; the logged errors past `maxErrorsPerServerBatch`, more than the SDK can put into one batch, are left
 out and counted there too. The 400 drops every request the batch holds, so the SDK sends nothing that earns it: its set-up
-refuses a service, a version or a host the plan would, before the server serves (and a key, a version or a host of more
-than `maxSetUpBytes`, as the last two go with every batch, and a full one would then be past ingest's limit; and a key
-that is no printable ASCII, as no header holds one that ends in a line's end; and a URL that holds a user or a password;
-nothing the SDK says holds the key, also where an answer repeats it, or a URL's user or password), a span a library named "" goes as
+refuses a service, a version or a host the plan would, before the server serves (and a version or a host of more
+than `maxSetUpBytes`, as both go with every batch, and a full one would then be past ingest's limit; and a text in the
+key's place that vigil makes no key of (`isKey`), as the key's bytes are replaced wherever an answer repeats them, and a
+short text's would be found in a good answer; and a URL that holds a user or a password;
+nothing the SDK says holds the key or a URL's user or password), a span a library named "" goes as
 `unnamed`, and a duration is read off a clock that never steps back. A rate or an origin vigil does not hold is no such reason, as a process cut off
 from vigil cannot know its rate was changed: what was sampled by it is stored as outside the sample, its problems
 counted whole and the rest as their context, its origin the server itself where the project has no service of the name.

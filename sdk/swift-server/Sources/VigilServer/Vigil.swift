@@ -194,7 +194,7 @@ private func sayOnStandardError(_ line: String) {
 /// Why `Vigil.run` does not start: vigil would refuse every batch of such a process, or a full one, as its version and its
 /// host go with each.
 public enum SetUpRefusal: Error, Equatable, CustomStringConvertible {
-  /// The settings refused when they are "", or longer than any real one.
+  /// The settings refused when they are "", and the version and the host when they are longer than any real one.
   public enum Setting: Sendable {
     case key, version, host
 
@@ -216,7 +216,7 @@ public enum SetUpRefusal: Error, Equatable, CustomStringConvertible {
   case empty(Setting)
   /// The setting has `bytes`, more than the `most` that vigil's SDK takes of one: a file read by mistake, as a rule.
   case tooLong(Setting, bytes: Int, most: Int)
-  /// The key holds a byte that is no printable ASCII, a space among them: it holds nothing of the key, as this is printed.
+  /// The key is another text than vigil makes: the refusal holds nothing of it, as this is printed.
   case notAKey
 
   public var description: String {
@@ -236,8 +236,9 @@ public enum SetUpRefusal: Error, Equatable, CustomStringConvertible {
       "vigil's \(setting) has \(bytes) bytes, of \(most) at most: give \(setting.wanted), and not the text of a file that "
         + "holds more"
     case .notAKey:
-      "vigil's key holds a space, a line's end or another character no key has: give the key alone, as one read from a "
-        + "file, or made with echo, ends in a line's end"
+      "vigil's key is no key of vigil's, and is not shown here: a key is \(keyLength) lower-case hex digits and nothing "
+        + "else, no space and no line's end, which one read from a file or made with echo has: give "
+        + SetUpRefusal.Setting.key.wanted
     }
   }
 }
@@ -263,15 +264,14 @@ extension Vigil.Configuration {
     guard !holdsAUser else { throw .namesAUser }
     guard isHTTPWithAHost else { throw .notAURL(url.absoluteString) }
     guard isServersName(service) else { throw .notAServersName(service) }
-    let texts: [(SetUpRefusal.Setting, String)] = [
-      (.key, key), (.version, version), (.host, host),
-    ]
+    if key.isEmpty { throw .empty(.key) }
+    guard isKey(key) else { throw .notAKey }
+    let texts: [(SetUpRefusal.Setting, String)] = [(.version, version), (.host, host)]
     for (setting, text) in texts {
       if text.isEmpty { throw .empty(setting) }
       let bytes = text.utf8.count
       if bytes > maxSetUpBytes { throw .tooLong(setting, bytes: bytes, most: maxSetUpBytes) }
     }
-    guard key.utf8.allSatisfy((0x21...0x7E).contains) else { throw .notAKey }
     return API.ServerProcess(
       service: service, version: version,
       environment: environment == .production ? .production : .debug,
