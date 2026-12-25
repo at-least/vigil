@@ -10,6 +10,10 @@ private struct NoStock: Error, CustomStringConvertible {
   var description: String { "3 of 7 left" }
 }
 
+private struct NoWords: Error, CustomStringConvertible {
+  var description: String { "" }
+}
+
 private func makeLogger(_ recorder: Recorder, level: Logger.Level = .trace) -> Logger {
   var logger = Logger(label: "shop") { _ in VigilLogHandler(recorder: recorder) }
   logger.logLevel = level
@@ -208,6 +212,21 @@ func aRequestsLoggedHeadersAreSentWithoutThoseThatSignAUserIn(_ header: String) 
       $0.setStatus(SpanStatus(code: .error, message: "no stock"))
     }.reason == "no stock")
   #expect(try ended { $0.setStatus(SpanStatus(code: .error)) }.reason == "no reason given")
+  // words that are none hide nothing that stands behind them
+  let noWords = SpanStatus(code: .error, message: "")
+  #expect(
+    try ended {
+      $0.recordError(NoStock())
+      $0.setStatus(noWords)
+    }.reason == "3 of 7 left")
+  #expect(
+    try ended {
+      $0.attributes["http.response.status_code"] = 503
+      $0.recordError(NoWords())
+      $0.setStatus(noWords)
+    }.reason == "http 503")
+  #expect(try ended { $0.setStatus(noWords) }.reason == "no reason given")
+  #expect(try ended { _ in throw NoWords() }.reason == "no reason given")
   #expect(try ended { $0.recordError(NoStock()) }.outcome == .ok, "an error the server handled")
   #expect(try answered(499).outcome == .ok)
   #expect(try answered(500).outcome == .failed)
@@ -247,22 +266,46 @@ func aRequestsLoggedHeadersAreSentWithoutThoseThatSignAUserIn(_ header: String) 
   // the machine's own time between the calls is in it
   #expect((1_499_000...1_600_000).contains(span.durationMicroseconds))
 
-  // a library may give the instants of work that ran before, and one before its start is no reason for a refused batch
-  let tracer = VigilTracer(recorder: recorder)
+  // a library may give the instants of work that ran before, and an end before its start is no reason for a refused batch
+  let start: UInt64 = 1_765_400_000_000_000_000
+  let hour: UInt64 = 3_600_000_000_000
+  let forward = try spanSent(start: start, end: start + hour)
+  #expect(forward.start == Date(timeIntervalSince1970: 1_765_400_000))
+  // an hour, but for what the machine takes between the calls: a minute at the most
+  #expect((3_540_000_000...3_660_000_000).contains(forward.durationMicroseconds))
+  #expect(try spanSent(start: start, end: start - hour).durationMicroseconds == 0)
+}
+
+/// A library gives any instant, and none ends the server it runs in.
+@Test func theFurthestInstantsGiveADuration() throws {
+  let nanoseconds: [UInt64] = [0, UInt64(Int64.max), .max]
+  for start in nanoseconds {
+    for end in nanoseconds {
+      let sent = try spanSent(start: start, end: end)
+      #expect(sent.start == Date(timeIntervalSince1970: Double(start) / 1_000_000_000))
+      let duration = sent.durationMicroseconds
+      if end <= start {
+        #expect(duration == 0, "\(start) to \(end)")
+      } else {
+        // a minute for what the machine takes between the calls
+        let given = Int64((end - start) / 1_000)
+        #expect((given - 60_000_000...given + 60_000_000).contains(duration), "\(start) to \(end)")
+      }
+    }
+  }
+}
+
+/// What is sent of a span whose start and end are given.
+private func spanSent(start: UInt64, end: UInt64) throws -> API.Span {
   struct Given: TracerInstant {
     var nanosecondsSinceEpoch: UInt64
     static func < (a: Given, b: Given) -> Bool { a.nanosecondsSinceEpoch < b.nanosecondsSinceEpoch }
   }
-  let start = Given(nanosecondsSinceEpoch: 1_765_400_000_000_000_000)
-  // an hour, and a minute for what the machine takes between the calls
-  for (after, expected) in [(UInt64(3_600_000_000_000), Int64(3_600_000_000)), (0, 0)] {
-    let past = tracer.startSpan("past", context: .topLevel, at: start)
-    past.end(at: Given(nanosecondsSinceEpoch: start.nanosecondsSinceEpoch + after))
-    let sent = try #require(recorder.sent().parts.first?.spans.first)
-    #expect(abs(sent.durationMicroseconds - expected) <= 60_000_000)
-    #expect(sent.durationMicroseconds >= 0)
-    #expect(sent.start == Date(timeIntervalSince1970: 1_765_400_000))
-  }
+  let recorder = makeRecorder(settings(rate: 1))
+  let span = VigilTracer(recorder: recorder).startSpan(
+    "past", context: .topLevel, at: Given(nanosecondsSinceEpoch: start))
+  span.end(at: Given(nanosecondsSinceEpoch: end))
+  return try #require(recorder.sent().parts.first?.spans.first)
 }
 
 @Test func aSpanIsRecordedOnceAsItWasAtItsEnd() throws {

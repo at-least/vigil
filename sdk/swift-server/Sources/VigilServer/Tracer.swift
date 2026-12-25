@@ -98,7 +98,7 @@ final class VigilSpan: Tracing.Span {
   private let startedAt: UInt64
   /// How long before `begun` the span began by the instant it was given: next to nothing, but for a span made of work
   /// that ran before it.
-  private let lead: Int64
+  private let lead: Duration
   private let begun: ContinuousClock.Instant
   private let state: Mutex<State>
 
@@ -113,7 +113,7 @@ final class VigilSpan: Tracing.Span {
     self.recorder = recorder
     self.startedAt = startedAt
     begun = recorder.now()
-    lead = nanoseconds(from: startedAt, to: DefaultTracerClock.now.nanosecondsSinceEpoch)
+    lead = duration(from: startedAt, to: DefaultTracerClock.now.nanosecondsSinceEpoch)
     state = Mutex(State(name: name))
   }
 
@@ -157,7 +157,7 @@ final class VigilSpan: Tracing.Span {
   /// machine's time at each call, which is next to nothing but for a span made of work that ran before.
   func end<Instant: TracerInstant>(at instant: @autoclosure () -> Instant) {
     let endedAt = instant().nanosecondsSinceEpoch
-    let lag = nanoseconds(from: endedAt, to: DefaultTracerClock.now.nanosecondsSinceEpoch)
+    let lag = VigilServer.duration(from: endedAt, to: DefaultTracerClock.now.nanosecondsSinceEpoch)
     let ran = recorder.now() - begun
     let ended: State? = state.withLock {
       guard !$0.isEnded else { return nil }
@@ -165,13 +165,13 @@ final class VigilSpan: Tracing.Span {
       return $0
     }
     guard let ended else { return }
-    let microseconds = ran.wholeMicroseconds + (lead - lag) / 1_000
+    let duration = ran + lead - lag
     let failure = failure(ended)
     let span = API.Span(
       spanID: place.spanID, parent: parent,
       // from here on the span's one name: the budget's, the cap's, the counts' and the stored one
       name: VigilServer.operationName(ended.name, ofKind: kind, ended.attributes),
-      start: date(nanoseconds: startedAt), durationMicroseconds: max(0, microseconds),
+      start: date(nanoseconds: startedAt), durationMicroseconds: max(0, duration.wholeMicroseconds),
       outcome: failure == nil ? .ok : .failed,
       reason: failure.map { bounded($0, to: maxValueBytes) },
       // the recorder's to say, as it holds the budgets
@@ -183,11 +183,12 @@ final class VigilSpan: Tracing.Span {
 
 extension VigilSpan {
   /// Why the span failed, nil when it did not: its status is an error, or it answered a 5xx, as a handler that returns one
-  /// sets no status. The status's words, else those of the error recorded, else the answer's status.
+  /// sets no status. The status's words, else those of the error recorded, else the answer's status; empty words are none.
   private func failure(_ ended: State) -> String? {
     let answer = httpStatus(ended.attributes).flatMap { $0 >= 500 ? "http \($0)" : nil }
     guard ended.status?.code == .error || answer != nil else { return nil }
-    return ended.status?.message ?? ended.error ?? answer ?? "no reason given"
+    return [ended.status?.message, ended.error, answer].compactMap(\.self).first { !$0.isEmpty }
+      ?? "no reason given"
   }
 }
 
@@ -199,8 +200,10 @@ private func httpStatus(_ attributes: SpanAttributes) -> Int64? {
   }
 }
 
-private func nanoseconds(from start: UInt64, to end: UInt64) -> Int64 {
-  Int64(clamping: end) - Int64(clamping: start)
+/// From one instant to another, however far apart, as a library gives any: a `Duration` holds thousands of millions of
+/// times the furthest, so no sum of a few overflows, as one of `Int64` nanoseconds may, which ends the server.
+private func duration(from start: UInt64, to end: UInt64) -> Duration {
+  .nanoseconds(end) - .nanoseconds(start)
 }
 
 extension Duration {
