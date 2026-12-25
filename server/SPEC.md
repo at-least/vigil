@@ -575,9 +575,8 @@ that names such a release with 400, every batch of it, which nobody at the app w
   key it does not know is ignored, so a later SDK's new field or list reaches an older server as nothing, never as a
   refusal. A batch without a field the schema does not write `T?`, or of a platform or a record of no known kind, is a
   400 too, OneRPC's, which names the field; the reports past `maxReportsPerBatch` are left out, with the lines sent as
-  their context, and counted as `unreadable`; a body that is wrong as a whole, or that holds a fraction or a number past
-  Int64 in an integer field, whose place Foundation's decoder does not give, has no field to name, and its answer no
-  `source`.
+  their context, and counted as `unreadable`; a field with a number that it cannot take, as an integer's with a fraction or a
+  number past Int64, is named so too; a body that is wrong as a whole has no field to name, and its answer no `source`.
 - **Every text of a caller has a length** (server/Sources/Ingest/TextBounds.swift), an app's as a server's, since whoever
   has a copy of an app has its key, and what is read later by a count of rows (a page of `logs`, a trace, the reports a
   setup brief searches) is only then of a bounded size. Where an SDK bounds a text too, the bound is that SDK's own or above it, which

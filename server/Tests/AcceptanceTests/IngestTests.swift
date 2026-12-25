@@ -252,8 +252,8 @@ import VigilWire
   }
 }
 
-/// A missing field is named as a refused one is. A body that is wrong as a whole has none to name, nor has one with a
-/// fraction in an integer field, whose place Foundation's decoder does not give: the answer then has no `source`.
+/// A missing field is named as a refused one is, and so is one whose number it cannot take, as a fraction in an integer field.
+/// A body that is wrong as a whole has none to name: the answer then has no `source`.
 @Test func aBodyThatIsNoBatchIsRefusedWithItsFieldWhereOneIsKnown() async throws {
   try await withServer { server in
     let key = try await createProject(server, "shop")
@@ -271,7 +271,8 @@ import VigilWire
       return without
     }
     for (body, parameter) in [
-      ("{}", "batchID"), ("{", nil), ("[]", nil), ("null", nil), (fraction, nil),
+      ("{}", "batchID"), ("{", nil), ("[]", nil), ("null", nil),
+      (fraction, "records[0].androidExit.rssKB"),
       (untimed[0], "records[0].line.at"), (untimed[1], "records[0].androidExit.at"),
     ] as [(String, String?)] {
       let response = try await sendRecords(server, key: key, Data(body.utf8))
@@ -284,6 +285,10 @@ import VigilWire
         refusal.first?.detail.hasPrefix("the body is not a batch: the body: \(place)") == true,
         "\(refusal.map(\.detail))")
     }
+    let refused = try await sendRecords(server, key: key, Data(fraction.utf8))
+    #expect(
+      try errors(refused.body).first?.detail.contains(
+        "rssKB: expected a whole number from -2^63 to 2^63 - 1, found another number") == true)
     let asked = try await server.send(
       .post, "/" + API.GetSettings.path,
       headers: [(name: "Authorization", value: "Bearer \(key)")], body: Data("{}".utf8))
