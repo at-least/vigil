@@ -1406,7 +1406,8 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
 }
 
 /// A brief's sample reads its instance's last lines in its window, oldest first, two of one millisecond in the order
-/// they came: none of another instance's, none before the window or after it.
+/// they came: none of another instance's, one of another service that has its name among them, none before the window or after
+/// it.
 @Test func anInstancesLastLinesAreReadInTheirWindowOldestFirst() async throws {
   try await withStore { store, _ in
     @Sendable func at(_ seconds: Int64) -> Timestamp { Timestamp(rawValue: seconds * 1_000_000) }
@@ -1433,6 +1434,12 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
         weight: Estimated(weight: 1),
         contextOf: nil, service: service, release: release, instance: "j", counts: true,
         receivedAt: now)
+      let another = try tx.ensureService(project: project, name: "android")
+      _ = try tx.insertLine(
+        Line(at: at(102), severity: .info, message: "another service's"),
+        weight: Estimated(weight: 1), contextOf: nil, service: another.id,
+        release: tx.ensureRelease(service: another.id, version: "1", build: "1", at: now),
+        instance: "i", counts: true, receivedAt: now)
       return try [3, 10].map {
         try tx.read.lastLines(
           service: service, instance: "i", from: at(100), to: at(110), limit: $0)
