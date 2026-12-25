@@ -1,4 +1,5 @@
 public import Blobs
+public import Budget
 import Crypto
 import Domain
 import Foundation
@@ -11,11 +12,16 @@ public struct Service: Sendable {
   let payloads = PayloadDecoder()
   /// READING_HELD_WHILE, the tests' lever: a path, and while a file is there each reading of a report that began waits.
   let readingHeldWhileFileAt: String?
+  /// The most that the one upload whose ids are read holds, its file and what is made of it together: a test's is small.
+  let uploadBytes: Int
 
-  public init(store: Store, blobs: Blobs, readingHeldWhileFileAt: String? = nil) {
+  public init(
+    store: Store, blobs: Blobs, readingHeldWhileFileAt: String? = nil, uploadBytes: Int = maxBytes
+  ) {
     self.store = store
     self.blobs = blobs
     self.readingHeldWhileFileAt = readingHeldWhileFileAt
+    self.uploadBytes = uploadBytes
   }
 
   /// Throws `DatabaseLost` where a file of the database was lost: before a stop closes it, which writes into its file, and
