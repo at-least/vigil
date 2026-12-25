@@ -37,7 +37,8 @@ public struct RepositoryFile: Sendable {
 /// sentence is, a symbol file has one name, every ported Swift file is in the notices, no fixture names an account,
 /// no build file takes anything of Sentry's, the SDKs and the gate take only their allowed dependencies, the servers' SDK
 /// is tested with the packages the server is built with, the two SDKs
-/// offer one surface, a value written in two files is one in both, no document gives a constant's value, texts point at
+/// offer one surface, a value written in two files is one in both, no document gives a constant's value, nor the doc comment
+/// of an SDK's public declaration a number, texts point at
 /// what exists, RUNBOOK.md lists the journal's lines and the settings as the server has them, the servers' SDK shows a
 /// server its set-up alone, an admin command is named as it is run, no key stands in a program's words, the SDKs cut a text by its bytes, the Android one passes over no failure of a file, the apps' read the wall clock as `start` gives it alone, a test makes nothing in the temporary folder but
 /// by its package's one way, a test that Linux leaves out is in a target that macOS runs, the iOS app's test says how the
@@ -46,7 +47,7 @@ public func check(_ files: [RepositoryFile]) async -> [Finding] {
   let checks: [@Sendable ([RepositoryFile]) -> [Finding]] = [
     ownerMarks, otherSymbolFileNames, unnoticedPorts, accountsInFixtures, sentryInBuildFiles,
     sdkDependencies, serverSDKPins, gateDependencies, sdkSurfaces, swiftLimits, sharedValueChecks,
-    constantsInDocuments, danglingPointers, runbook,
+    constantsInDocuments, numbersInPublicDocs, danglingPointers, runbook,
     { serverSDKSurface($0, setUp: serverSDKDeclarations) }, adminCommands,
     testFolders, swiftSDKWaits, cutsByCharacters, silentFileCalls, wallClocksInTheSDKs,
     hazardNumbers, keysInWords,

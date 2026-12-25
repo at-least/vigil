@@ -218,9 +218,11 @@ public object Vigil {
         }
 
     /**
-     * Records [message] at [severity], to be sent in a batch. Before [start] the line is dropped,
-     * and the first such line is said once on System.err: a line logged too early does not fail the
-     * app.
+     * Records [message] at [severity], to be sent in a batch, with [attributes] (the first ones by
+     * key, as many as vigil takes of one line, a key or a value cut where it is longer than vigil
+     * takes: a value says how many bytes went, as a message past its length does). Before [start]
+     * the line is dropped, and the first such line is said once on System.err: a line logged too
+     * early does not fail the app.
      *
      * A line at or above the service's threshold (`ERROR` until vigil has answered, and as
      * `vigil-admin service set` changes it, from the first launch after vigil's next answer reaches
@@ -243,14 +245,14 @@ public object Vigil {
     }
 
     /**
-     * Begins the operation [name] (a purchase, a sign-in, a sync: the app's own words, at most 128
-     * bytes; its first 32 attributes by key, a key at most 128 bytes, a value 1,024, each cut past
-     * it) and answers it. The app puts its [Operation.traceparent] and [Operation.tracestate] on
-     * each request the operation makes, so the server's side is the same trace, and calls
-     * [Operation.end] once it ends. A line logged while it runs, and no later one begun, carries
-     * its trace and span. One the launch never ends is sent by the next launch as `failed("not
-     * ended")`. One named "", or begun while 100 others run, is not recorded, said in a `warn`
-     * line. A null is written as "null", as [log] writes one.
+     * Begins the operation [name] (a purchase, a sign-in, a sync: the app's own words, cut where
+     * they are longer than vigil takes; its attributes are kept as a line's are) and answers it.
+     * The app puts its [Operation.traceparent] and [Operation.tracestate] on each request the
+     * operation makes, so the server's side is the same trace, and calls [Operation.end] once it
+     * ends. A line logged while it runs, and no later one begun, carries its trace and span. One
+     * the launch never ends is sent by the next launch as `failed("not ended")`. One named "" is
+     * not recorded, nor one begun while many others run, as in an app that never ends them: a
+     * `warn` line says so. A null is written as "null", as [log] writes one.
      *
      * Before [start], and in a process other than the main one, the operation is dropped, said once
      * on System.err as a line is, and its headers name a trace no launch records.

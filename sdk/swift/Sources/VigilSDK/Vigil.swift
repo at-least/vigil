@@ -218,13 +218,14 @@ public enum Vigil: Sendable {
     }
   }
 
-  /// Records a line, with `attributes` (each key cut at 128 bytes, each value at 1,024, sent ordered by key), in the
+  /// Records a line, with `attributes` (the first ones by key, as many as vigil takes of one line, a key or a value cut
+  /// where it is longer than vigil takes: a value says how many bytes went, as a message past its length does), in the
   /// operation begun last and not yet ended. A line at or above the service's threshold (`error` until vigil has
   /// answered, and as `vigil-admin service set` changes it, from the first launch after vigil's next answer reaches the
   /// install, within a day) is also an error vigil groups by where it was logged, `fileID` and `function`, and judges
-  /// as it does a crash: the first one a launch logs at a site is sent as a report of its own, at the next tick
-  /// (30 s), with the times the site logged meanwhile. A logger of the app's own that calls this forwards its caller's
-  /// `#fileID`, `#function` and `#line`, or every error is grouped as the logger's.
+  /// as it does a crash: the first one a launch logs at a site is sent as a report of its own, with the next batch, with
+  /// the times the site logged meanwhile. A logger of the app's own that calls this forwards its caller's `#fileID`,
+  /// `#function` and `#line`, or every error is grouped as the logger's.
   public static func log(
     _ severity: Severity, _ message: String, attributes: [String: String] = [:],
     fileID: String = #fileID, function: String = #function, line: Int = #line
@@ -242,12 +243,12 @@ public enum Vigil: Sendable {
     recorder.log(severity, message, attributes: attributes, site: site)
   }
 
-  /// Begins the operation `name` (a purchase, a sign-in, a sync: the app's own words, at most 128 bytes; an
-  /// attribute's key at most 128, its value 1,024, each cut past it) and answers it. The app puts its `traceparent` and
+  /// Begins the operation `name` (a purchase, a sign-in, a sync: the app's own words, cut where they are longer than
+  /// vigil takes; its attributes are kept as a line's are) and answers it. The app puts its `traceparent` and
   /// `tracestate` on each request the operation makes, so the server's side is the same trace, and calls `end` once
   /// it ends. A line logged while it runs, and no later one begun, carries its trace and span. An operation the
-  /// launch never ended is recorded at the next launch's start as `failed("not ended")`. While 100 others run, one
-  /// more is not recorded, said in a line; a line or an operation keeps its first 32 attributes by key.
+  /// launch never ended is recorded at the next launch's start as `failed("not ended")`. One named "" is not recorded,
+  /// nor one begun while many others run, as in an app that never ends them: a line says so.
   ///
   /// Before `start`, and in an app extension, the operation is dropped, said once as a line is, and its headers name a
   /// trace no launch records.
