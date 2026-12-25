@@ -188,9 +188,10 @@ func cutsByCharacters(_ files: [RepositoryFile]) -> [Finding] {
   }
 }
 
-/// A read of the wall clock in the apps' SDKs but where their `start` hands it on: `Date()` and `Date.now` in Vigil.swift's
-/// `start`, `System::currentTimeMillis` in Vigil.kt. A class that reads one for itself has a time that no test can set, as
-/// a device's owner does.
+/// A read of the wall clock in the apps' SDKs but where their `start` hands it on: what stands in Vigil.swift's `start`,
+/// and the text `System::currentTimeMillis` in Vigil.kt. A class that reads one for itself has a time that no test can
+/// set, as a device's owner does. A read is known by the names below alone, and any other API passes: `gettimeofday`, a
+/// `Date` made by `.init()`, java.time's `Clock.systemUTC()`, a file's date.
 func wallClocksInTheSDKs(_ files: [RepositoryFile]) -> [Finding] {
   let fix =
     "reads the wall clock where no test can set it: take `now` as Recorder does, which start hands over; for a duration "
@@ -202,16 +203,16 @@ func wallClocksInTheSDKs(_ files: [RepositoryFile]) -> [Finding] {
       reads.walk(tree)
       return reads.lines.map { finding(file.path, $0, fix) }
     }
-  let read = #/\bcurrentTimeMillis\b|\bClock\.System\b|\bInstant\.now\b|\bDate\(\)/#
+  let read =
+    #/\bcurrentTimeMillis\b|\bClock\.System\b|\b(Instant|LocalDateTime)\.now\b|\bCalendar\.getInstance\b|\bDate\(\)/#
     .wordBoundaryKind(.simple)
   let kotlin = files.filter {
     $0.path.hasPrefix(kotlinSDKFolder) && $0.fileExtension == ".kt"
       && !$0.path.hasSuffix(".generated.kt")
   }.flatMap { file in
     numberedLines(kotlinCodeOf(file.text)).filter { line in
-      let isHandedOver =
-        file.name == "Vigil.kt" && line.text.contains("System::currentTimeMillis")
-      return line.text.contains(read) && !isHandedOver
+      let handedOver = file.name == "Vigil.kt" ? "System::currentTimeMillis" : ""
+      return line.text.replacing(handedOver, with: "").contains(read)
     }.map { finding(file.path, $0.number, fix) }
   }
   return swift + kotlin
@@ -229,22 +230,38 @@ private final class WallClockReads: SyntaxVisitor {
   }
 
   override func visit(_ node: FunctionCallExprSyntax) -> SyntaxVisitorContinueKind {
-    let called = node.calledExpression.trimmedDescription
-    if ["Date", "Date.init"].contains(called), node.arguments.isEmpty || isSinceNow(node) {
-      refuse(node)
-    } else if called == "CFAbsoluteTimeGetCurrent" {
+    let called = withoutModule(node.calledExpression)
+    let first = node.arguments.first
+    let isRead =
+      switch called {
+      case "Date", "Date.init", "NSDate", "NSDate.init":
+        first == nil || first?.label?.text == "timeIntervalSinceNow"
+      case "CFAbsoluteTimeGetCurrent": true
+      case "time": first != nil && first?.label == nil
+      default: false
+      }
+    if isRead { refuse(node) }
+    return .visitChildren
+  }
+
+  /// `.now` with no type before it is a `Date`'s where it is no call: DispatchTime's is one, `.now()`.
+  override func visit(_ node: MemberAccessExprSyntax) -> SyntaxVisitorContinueKind {
+    let isCalled = node.parent?.as(FunctionCallExprSyntax.self)?.calledExpression.id == node.id
+    let reads = ["Date.now", "Date.timeIntervalSinceReferenceDate"]
+    if reads.contains(withoutModule(node)) || (node.trimmedDescription == ".now" && !isCalled) {
       refuse(node)
     }
     return .visitChildren
   }
 
-  override func visit(_ node: MemberAccessExprSyntax) -> SyntaxVisitorContinueKind {
-    if node.trimmedDescription == "Date.now" { refuse(node) }
+  override func visit(_ node: DeclReferenceExprSyntax) -> SyntaxVisitorContinueKind {
+    if node.baseName.text == "CLOCK_REALTIME" { refuse(node) }
     return .visitChildren
   }
 
-  private func isSinceNow(_ node: FunctionCallExprSyntax) -> Bool {
-    node.arguments.first?.label?.text == "timeIntervalSinceNow"
+  private func withoutModule(_ node: some ExprSyntaxProtocol) -> String {
+    let text = node.trimmedDescription
+    return text.hasPrefix("Foundation.") ? String(text.dropFirst("Foundation.".count)) : text
   }
 
   private func refuse(_ node: some SyntaxProtocol) {

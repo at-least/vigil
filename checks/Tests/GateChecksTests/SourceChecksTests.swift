@@ -507,24 +507,39 @@ func aJSONDecoderOfNoFunctionIsToBeMovedIntoOne(_ member: String) throws {
     func name() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
     let at = Date(timeIntervalSince1970: 5)
     let late = Date.now
+    append(at: .now)
+    let whole = Foundation.Date()
+    let old = NSDate()
+    let since = Date.timeIntervalSinceReferenceDate
+    let seconds = time(nil)
+    clock_gettime(CLOCK_REALTIME, &spec)
+    timer.schedule(deadline: .now() + 5)
+    let read = try c.time(forKey: .at)
+    let given = at.timeIntervalSinceReferenceDate + clock.now
     """
   let kotlin = """
     open(System::currentTimeMillis)
     // System.currentTimeMillis() in a comment reads none
     val name = System.currentTimeMillis()
+    open(System::currentTimeMillis, System.currentTimeMillis())
+    val day = Calendar.getInstance()
+    val local = LocalDateTime.now()
+    val at = Instant.fromEpochMilliseconds(5)
     """
   let swiftSDK = "sdk/swift/Sources/VigilSDK/"
   let kotlinSDK = "sdk/android/src/main/java/vigil/sdk/"
   #expect(
     await lines(swiftSDK + "Vigil.swift", swift)
-      == ["\(swiftSDK)Vigil.swift:2", "\(swiftSDK)Vigil.swift:4"])
+      == [2, 4, 5, 6, 7, 8, 9, 10].map { "\(swiftSDK)Vigil.swift:\($0)" })
   #expect(
     await lines(swiftSDK + "LogQueue.swift", swift)
-      == [1, 2, 4].map { "\(swiftSDK)LogQueue.swift:\($0)" })
-  #expect(await lines(kotlinSDK + "Vigil.kt", kotlin) == ["\(kotlinSDK)Vigil.kt:3"])
+      == [1, 2, 4, 5, 6, 7, 8, 9, 10].map { "\(swiftSDK)LogQueue.swift:\($0)" })
+  #expect(
+    await lines(kotlinSDK + "Vigil.kt", kotlin)
+      == [3, 4, 5, 6].map { "\(kotlinSDK)Vigil.kt:\($0)" })
   #expect(
     await lines(kotlinSDK + "LogQueue.kt", kotlin)
-      == ["\(kotlinSDK)LogQueue.kt:1", "\(kotlinSDK)LogQueue.kt:3"])
+      == [1, 3, 4, 5, 6].map { "\(kotlinSDK)LogQueue.kt:\($0)" })
 }
 
 /// The check is one of those the gate runs over the repository's files.
