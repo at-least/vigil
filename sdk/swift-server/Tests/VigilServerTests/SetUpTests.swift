@@ -189,20 +189,81 @@ private func said(_ result: ExitTest.Result?) -> String {
         + "StreamLogHandler.standardError"), "\(said)")
 }
 
-/// A server that makes handlers of its own for each label meets this one, and none of its lines.
-@Test func theLoggerThatLooksForABootstrapIsLabelledVigilAndLogsNothing() async {
+/// A server that makes handlers of its own for each label meets this one, and none of its lines, whether the first send
+/// was refused, which the SDK says, before the server ended or was not.
+@Test(arguments: [false, true])
+func theLoggerThatLooksForABootstrapIsLabelledVigilAndLogsNothing(
+  isASendRefusedBeforeTheEnd: Bool
+) async {
   let result = await #expect(
     processExitsWith: .success, observing: [\.standardErrorContent]
-  ) {
+  ) { [isASendRefusedBeforeTheEnd = isASendRefusedBeforeTheEnd as Bool] in
+    let held = isASendRefusedBeforeTheEnd ? try HeldStandardError() : nil
     try await Vigil.run(configuration()) { vigil in
       LoggingSystem.bootstrap { label in
         say("made for \(label)")
         return MultiplexLogHandler([StreamLogHandler.standardError(label: label), vigil.logHandler])
       }
       InstrumentationSystem.bootstrap(vigil.tracer)
+      try await held?.letGo(onceItHas: refusedSend)
     }
   }
-  #expect(said(result) == "made for vigil\n")
+  let lines = said(result).split(separator: "\n")
+  let ofTheSend = lines.filter { $0.hasPrefix(refusedSend) }
+  #expect(lines.filter { !$0.hasPrefix(refusedSend) } == ["made for vigil"], "\(lines)")
+  // of the other order nothing is known: the send may have been refused all the same
+  if isASendRefusedBeforeTheEnd { #expect(ofTheSend.count == 1, "\(lines)") }
+}
+
+/// What the line begins with by which the SDK says that vigil could not be reached.
+private let refusedSend = "vigil: could not send to "
+
+/// What this process writes on its standard error, held back in a pipe from here on: by it the body of an exit test knows
+/// that a line was written.
+private struct HeldStandardError {
+  /// The one the process began with.
+  private let before: Int32
+  private let reader: Int32
+
+  init() throws {
+    var ends: [Int32] = [0, 0]
+    before = dup(STDERR_FILENO)
+    guard before >= 0, unsafe pipe(&ends) == 0, fcntl(ends[0], F_SETFL, O_NONBLOCK) == 0,
+      dup2(ends[1], STDERR_FILENO) == STDERR_FILENO
+    else { throw ListenerError(call: "dup, pipe, fcntl or dup2") }
+    close(ends[1])
+    reader = ends[0]
+  }
+
+  /// Waits until `words` were written, then gives the process its standard error back with all that was held.
+  func letGo(onceItHas words: String) async throws {
+    var held = Data()
+    while !held.contains(Data(words.utf8)) {
+      if try read(into: &held) == .nothingYet { try await Task.sleep(for: .milliseconds(5)) }
+    }
+    guard dup2(before, STDERR_FILENO) == STDERR_FILENO else { throw ListenerError(call: "dup2") }
+    // the pipe has no writer left, so it ends
+    while try read(into: &held) != .end {}
+    try FileHandle.standardError.write(contentsOf: held)
+  }
+
+  private enum Read { case some, nothingYet, end }
+
+  private func read(into held: inout Data) throws -> Read {
+    var buffer = [UInt8](repeating: 0, count: 4_096)
+    let count = unsafe readDescriptor(reader, &buffer, buffer.count)
+    if count < 0 {
+      guard errno == EAGAIN else { throw ListenerError(call: "read") }
+      return .nothingYet
+    }
+    held += buffer[..<count]
+    return count == 0 ? .end : .some
+  }
+}
+
+// free: inside HeldStandardError, `read` is its own method and not the C library's function
+private func readDescriptor(_ file: Int32, _ buffer: UnsafeMutableRawPointer, _ count: Int) -> Int {
+  unsafe read(file, buffer, count)
 }
 
 /// Writes a line on the standard error of an exit test's process.
