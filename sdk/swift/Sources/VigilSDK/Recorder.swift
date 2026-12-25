@@ -29,6 +29,9 @@ final class Recorder: Sendable {
   private let launch: API.Launch
   private let budgets: [String: Int64]?
   private let tickInterval: TimeInterval
+  /// Called once the timer is cancelled and holds its handler, and by that this recorder, no more, for tests: libdispatch
+  /// lets a handler go some time after `cancel()` returned, by when the queue may have done other work.
+  private let timerIsCancelled: (@Sendable () -> Void)?
   private let now: @Sendable () -> Date
   private let elapsedMs: @Sendable () -> Int64
   /// `recording`'s executor, given the app's calls itself: tasks begun one for each would reach the actor in any order.
@@ -51,13 +54,15 @@ final class Recorder: Sendable {
     dir: URL, launch: API.Launch, sender: any Sender, now: @escaping @Sendable () -> Date,
     elapsedMs: @escaping @Sendable () -> Int64, say: @escaping @Sendable (String) -> Void,
     kept: KeptSettings?, budgets: [String: Int64]?,
-    limits: LogQueue.Limits = .app, tickInterval: TimeInterval = Recorder.tickInterval
+    limits: LogQueue.Limits = .app, tickInterval: TimeInterval = Recorder.tickInterval,
+    timerIsCancelled: (@Sendable () -> Void)? = nil
   ) {
     installID = launch.installID
     self.launch = launch
     self.sender = sender
     self.budgets = budgets
     self.tickInterval = tickInterval
+    self.timerIsCancelled = timerIsCancelled
     self.now = now
     self.elapsedMs = elapsedMs
     queue = DispatchSerialQueue(label: "vigil")
@@ -79,6 +84,7 @@ final class Recorder: Sendable {
         timer.schedule(
           deadline: .now() + self.tickInterval, repeating: self.tickInterval)
         timer.setEventHandler { self.run { try self.tick($0) } }
+        timer.setCancelHandler(handler: self.timerIsCancelled)
         timer.resume()
         $0.timer = timer
         let (unreadable, tooLarge) = try $0.items.open(launch: $0.launch)

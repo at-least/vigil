@@ -16,7 +16,7 @@ private struct Recording {
   func recorder(
     dir: URL? = nil, version: String = "2.2", limits: LogQueue.Limits = .app,
     tickInterval: TimeInterval = neverTicks, heldBy held: HeldSender? = nil,
-    uptime: Clock? = nil
+    uptime: Clock? = nil, timerIsCancelled: (@Sendable () -> Void)? = nil
   ) throws -> Recorder {
     let clock = clock
     let uptime = uptime ?? clock
@@ -27,7 +27,7 @@ private struct Recording {
         dir: try dir ?? temporaryDirectory(), launch: launch(version), sender: held ?? sender,
         now: { clock.now }, elapsedMs: { milliseconds(uptime.now) },
         say: { said.append($0) }, kept: nil, budgets: nil, limits: limits,
-        tickInterval: tickInterval))
+        tickInterval: tickInterval, timerIsCancelled: timerIsCancelled))
   }
 
   /// A launch as `Vigil.start` opens it, sampled by the settings the launches before it kept.
@@ -727,12 +727,13 @@ extension String {
 
 /// A stopped recorder cancels its timer: left, it would wake the queue every tick for the life of the process, its
 /// handler holding the recorder.
-@Test(.ownFolder) func aStoppedRecorderCancelsItsTimer() async throws {
+@Test(.ownFolder, .timeLimit(.minutes(1))) func aStoppedRecorderCancelsItsTimer() async throws {
   let recording = Recording()
   let sender = HeldSender()
+  let (timer, end) = AsyncStream.makeStream(of: Void.self)
   weak var gone: Recorder?
   do {
-    let recorder = try recording.recorder(heldBy: sender)
+    let recorder = try recording.recorder(heldBy: sender, timerIsCancelled: { end.finish() })
     recorder.start()
     // stopped while a send is under way, which `settle` then waits for: no Task holds the recorder after it
     let ask = try await sender.next()
@@ -742,6 +743,7 @@ extension String {
     await recorder.settle()
     gone = recorder
   }
+  for await _ in timer {}
   #expect(gone == nil, "the stopped recorder's timer still holds it")
 }
 
