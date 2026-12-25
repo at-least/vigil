@@ -95,6 +95,25 @@ func statusOfALongBody(
   }
 }
 
+/// An SDK drops a batch that is answered 400, and sends one answered 408 again: a slow network, or one that broke, loses none.
+/// The time of a body is real here, one `bodyStretch` in HTTP.
+@Test func aBodyThatComesTooSlowlyOrIsCutOffIsAnsweredToBeSentAgain() async throws {
+  try await withServer { server in
+    let key = try await createProject(server, "shop")
+    let head = "POST /v1/SendRecords HTTP/1.1\r\nHost: vigil\r\nAuthorization: Bearer \(key)\r\n"
+    for (rest, msg) in [
+      ("Transfer-Encoding: chunked\r\n\r\n9\r\n{12345678\r\nno chunk\r\n", "body: cut off"),
+      ("Content-Length: 1000\r\n\r\n{12345678", "body: too slow"),
+    ] {
+      let status = try await onThreadsOfItsOwn { try server.status(ofHead: head + rest) }
+      #expect(status == 408, "\(msg)")
+      #expect(
+        try bodyLines(server).last
+          == BodyLine(level: "notice", msg: msg, path: "/v1/SendRecords", bytes: 9, calls: 1))
+    }
+  }
+}
+
 /// A server's batch with one text of `bytes`.
 func serversBatch(textOf bytes: Int, isAnError: Bool = false) throws -> Data {
   typealias Wire = VigilServerWire.API
