@@ -18,6 +18,13 @@ import Testing
   }
 }
 
+/// A mark that combines with a `?` or a `#` makes another Character of it, and the query is one all the same.
+@Test func aURLsQueryGoesWhateverMarkFollowsWhatBeginsIt() {
+  for url in ["/logs?\u{301}text=a", "/logs#\u{301}a", "/logs?text=a", "/logs#a", "/logs"] {
+    #expect(withoutQuery(url) == "/logs", "\(url)")
+  }
+}
+
 /// The time of a call that is to end by itself, by an answer or a refusal: a hang alone meets it, however slow the machine.
 private let timeOfAHang = Duration.seconds(600)
 

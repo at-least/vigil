@@ -38,9 +38,9 @@ public struct OutboundResponse: Sendable {
 }
 
 /// A URL's text without its query, which holds a call's every argument, a text to search for too: what is said of an
-/// address names it alone.
+/// address names it alone. It is read by Unicode scalars, as a mark that combines with a `?` makes another Character.
 public func withoutQuery(_ url: String) -> String {
-  String(url.prefix { $0 != "?" && $0 != "#" })
+  String(url.unicodeScalars.prefix { $0 != "?" && $0 != "#" })
 }
 
 public enum OutboundError: Error, Sendable, CustomStringConvertible {
