@@ -1206,14 +1206,18 @@ private struct RunbookCommandsTests {
     }
   }
 
-  /// Files that were only moved are whole where no vigil runs, with what it wrote until its end.
+  /// Files that were only moved are whole where no vigil runs, with what it wrote until its end. The database's own file is the
+  /// last to go back: whatever starts before that is refused and leaves the log, which holds the last writes.
   @Test(arguments: [
-    ("mv vigil.db ../lost.db", "mv ../lost.db vigil.db"), ("mv vigil.db* ..", "mv ../vigil.db* ."),
+    ("mv vigil.db ../lost.db", ":", "mv ../lost.db vigil.db"),
+    ("mv vigil.db* ..", "mv ../vigil.db-* .", "mv ../vigil.db ."),
   ])
-  func whatWasOnlyMovedGoesBackWhereNoVigilRuns(_ moving: String, _ back: String) async throws {
+  func whatWasOnlyMovedGoesBackWhereNoVigilRuns(
+    _ moving: String, _ ofTheLog: String, _ ofTheFile: String
+  ) async throws {
     #expect(
       try words(of: "RUNBOOK.md").contains(
-        "all of them together. Then Restore's step 4's look, on /var/lib/vigil/vigil.db, "
+        "a sound database that lacks the last writes. Then Restore's step 4's look, on /var/lib/vigil/vigil.db, "
           + "and The way back's last command"))
     try await withBox { box, key in
       try await box.store(4, key: key)
@@ -1222,7 +1226,11 @@ private struct RunbookCommandsTests {
       let isTakenFromThePath = looked.allSatisfy { !$0.hasSuffix(" (deleted)") }
       #expect(isTakenFromThePath, "\(looked)")
       try box.run("kill -9 $(cat main); tail --pid=$(cat main) -s 0.05 -f /dev/null")
-      try box.run("cd var/lib/vigil && \(back)")
+      try box.run("cd var/lib/vigil && \(ofTheLog)")
+      let refused = try box.run("env $(cat settings) opt/vigil/bin/vigil token create claude")
+      #expect(refused.end == noDatabaseIsThere, "\(refused.text)")
+      #expect(refused.text.contains("vigil.db last"), "\(refused.text)")
+      try box.run("cd var/lib/vigil && \(ofTheFile)")
       let sound = try box.give("Restore", "integrity_check", ["vigil-ready-<time>": "vigil"])
       #expect(sound.hasPrefix("ok\n"), "\(sound)")
       try box.give("The way back", "reset-failed")
@@ -1342,14 +1350,17 @@ private struct RunbookCommandsTests {
       "Where vigil runs, it is not stopped, whatever backup there is, the box is not restarted, and nothing is moved, put at the path or opened",
       "A `database: copying` with no line after it is waited for while vigil runs",
       "that `fix` is done where it can be",
-      "nothing is ever copied over them, and where it was done neither of the two ways below is",
+      "nothing is ever copied over them, and where it was done neither of the two ways below is, nor is vigil asked for a copy",
+      "Before anything is renamed, moved or put back, `df /var/lib/vigil` has to name the disk that belongs there",
+      "Where it is not mounted, the database is whole on it",
       "**The copy goes back** where the journal's last `database:` line is `database: copied` with no `doubt`, no `serve: listening` stands after it, and no other file whose name begins with saved- lies in /var/lib/vigil: it has all that was answered 2xx",
       "It is brought to /root",
       "Then vigil is stopped: `\(stop)`",
       "A filled log or journal with no vigil.db, or one of 0 bytes, is renamed",
       "Then Restore from its step 3 on",
-      "**Files that were only moved go back** where no vigil runs, no saved-<time>.db lies there, they were moved within their disk or while none ran, nothing has opened the database since (a start that was refused has not, but for one whose open lost the log), and nothing was put in their place",
+      "**Files that were only moved go back** where no vigil runs, no saved-<time>.db lies there, they were moved within their disk or while none ran, nothing has opened the database since (a start that was refused has not, but for one whose open lost the log), and nothing was put in their place, a vigil.db-journal neither: all of them, vigil.db last",
       "A saved-<time>.db.unfinished there is a part of a copy, and is deleted before that start, but for one that a `database: not copied` names.",
+      "**Restore goes on from its step 1** where no vigil runs, the database was deleted or emptied, and no filled vigil.db-wal or -journal and no file whose name begins with saved- is there",
       "**In every other state nothing is stopped, started, moved, opened or deleted, and vigil's maintainer is asked** by an issue at https://github.com/at-least/vigil/issues, with what the look printed, and never with a file of the database, which holds users' data",
     ] {
       let found = try #require(

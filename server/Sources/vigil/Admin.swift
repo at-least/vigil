@@ -210,7 +210,8 @@ extension Settings {
       isOnlyMoved
       ? "Where none runs, files were only moved, within their disk or while no vigil ran, and nothing has opened the "
         + "database since (a start that was refused has not, but for one whose open lost the log), put every one of them "
-        + "back where it was, all together, \(file) among them. Else ask vigil's maintainer, as it says"
+        + "back where it was, \(file) last, as a start that finds it without its log opens it without the last writes. "
+        + "Else ask vigil's maintainer, as it says"
       : "Where none runs, ask vigil's maintainer, as it says"
     // `init` makes no database through a link
     let namingTheFile =

@@ -76,13 +76,18 @@ private func fix(of cause: DatabaseNotCopied.Cause) -> String {
     "pages of the database are gone, and vigil alone may still have the rows of them: \(askingTheMaintainer)"
   case .nameIsTaken:
     "do not stop vigil, and leave that file as it is, as it may be the copy begun in the same second. `\(askingForACopy)` "
-      + "given again has vigil make another, by the name of a later second"
+      + "given again has vigil make another, by the name of a later second. \(noCopyOfAFileWrittenOver)"
   case .other:
     "do not stop vigil, which alone has the rows: mend what the error names, as by making room on the disk; a folder "
       + "that was moved is moved back, as one made anew is read-only to this vigil. Then `\(askingForACopy)` has it "
-      + "make another copy"
+      + "make another copy. \(noCopyOfAFileWrittenOver)"
   }
 }
+
+/// Where a person asks for no copy though the last one failed: vigil itself sees such a file only once a read fails.
+private let noCopyOfAFileWrittenOver =
+  "Where something was written over the database or its log, do not ask for one, which can cost the rows that vigil's "
+  + "memory alone has, but ask vigil's maintainer"
 
 /// What is done where vigil has no copy that is surely whole.
 private let askingTheMaintainer =

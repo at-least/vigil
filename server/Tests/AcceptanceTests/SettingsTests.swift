@@ -7,7 +7,7 @@ import VigilServer
 
 /// What a command ends with whose DATABASE_PATH has no database file, an empty one or a log alone: deploy/vigil.service names it
 /// for systemd to make no other start.
-private let noDatabaseIsThere = ChildEnd.exited(66)
+let noDatabaseIsThere = ChildEnd.exited(66)
 
 @Test func aSettingServeCannotStartOnIsRefusedNamingItAndItsFix() async throws {
   try await withServer { server in
@@ -466,7 +466,7 @@ func initRefusesAPathWhereADatabaseLeftItsLogOrItsJournal(left: [String]) async 
     // file is now, which leaves DATABASE_PATH with no database
     for (part, isSaid) in [
       (
-        "put every one of them back where it was, all together, \(path) among them",
+        "put every one of them back where it was, \(path) last",
         left == ["-wal"]
       ),
       ("under its name", false),

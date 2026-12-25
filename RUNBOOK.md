@@ -501,7 +501,8 @@ makes it, vigil itself of a lost database where "A log without its database" say
 
 The journal says `database: lost` or `database: copy not restored`; or the look before a stop printed other than the three files
 at their paths; or no vigil runs, and a filled vigil.db-wal or -journal is left without its vigil.db; or a start or a command was
-refused as the log went while it opened the database, which the next one would open as if nothing was lost.
+refused as no vigil.db, or an empty one, is where a database was, or as the log went while it opened the database. None is given
+again before one of the ways below was gone to its end: one that goes through opens what is there as if nothing was lost.
 
 Where vigil runs, it is not stopped, whatever backup there is, the box is not restarted, and nothing is moved, put at the path or
 opened, not by `sqlite3` and not by `vigil-admin`: vigil may be the last to have what it stored, and saves that in one file beside
@@ -516,7 +517,13 @@ Where /health answers `ok` though a file is lost, it is given once more. A `data
 while vigil runs. After a `database: not copied` whose `fix` names `systemctl kill`, that `fix` is done where it can be.
 
 A file written over in its place (`cp`), a cut log, or an emptied file with bytes again is seen only once a read or a write fails
-of it: so nothing is ever copied over them, and where it was done neither of the two ways below is.
+of it: so nothing is ever copied over them, and where it was done neither of the two ways below is, nor is vigil asked for a
+copy: the connection that writes one first lets go of the rows in its memory, which may be the last.
+
+Before anything is renamed, moved or put back, `df /var/lib/vigil` has to name the disk that belongs there: that of the longest
+folder on the way to it in `findmnt --fstab --evaluate`, or, where that lists none but `/`, the one that who runs the box says.
+Where it is not mounted, the database is whole on it, and what is at the path is on another disk: none of the ways below is
+gone. Where no vigil runs and none has served since, it is mounted, and The way back's last command starts vigil.
 
 **The copy goes back** where the journal's last `database:` line is `database: copied` with no `doubt`, no `serve: listening`
 stands after it, and no other file whose name begins with saved- lies in /var/lib/vigil: it has all that was answered 2xx. It is
@@ -539,9 +546,13 @@ Then Restore from its step 3 on, with that copy as the backup and the blobs/ of 
 
 **Files that were only moved go back** where no vigil runs, no saved-<time>.db lies there, they were moved within their disk or
 while none ran, nothing has opened the database since (a start that was refused has not, but for one whose open lost the log), and nothing was
-put in their place, a vigil.db-journal neither: all of them together. Then Restore's step 4's look, on /var/lib/vigil/vigil.db, and The way back's last
-command. A saved-<time>.db.unfinished there is a part of a copy, and is deleted before that start, but for one that a
-`database: not copied` names.
+put in their place, a vigil.db-journal neither: all of them, vigil.db last. A start before that is refused, and in another order
+one could open vigil.db without its log, a sound database that lacks the last writes. Then Restore's step 4's look, on
+/var/lib/vigil/vigil.db, and The way back's last command. A saved-<time>.db.unfinished there is a part of a copy, and is
+deleted before that start, but for one that a `database: not copied` names.
+
+**Restore goes on from its step 1** where no vigil runs, the database was deleted or emptied, and no filled vigil.db-wal or -journal
+and no file whose name begins with saved- is there, nor any that was moved away: nothing on the box has more than the backup.
 
 **In every other state nothing is stopped, started, moved, opened or deleted, and vigil's maintainer is asked** by an issue at
 https://github.com/at-least/vigil/issues, with what the look printed, and never with a file of the database, which holds users'
