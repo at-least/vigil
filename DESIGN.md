@@ -51,8 +51,11 @@ An agent configuring an app follows this; `vigil-admin project create` prints th
 
 - Symbol files: `app/build/outputs/mapping/release/mapping.txt`, and each unstripped library under
   `app/build/intermediates/merged_native_libs/release/`, for an app that has any.
-- An app adds nothing to its build for vigil: R8 names each build itself (seen with R8 9.4.14). A uuid a Gradle
-  task writes into an asset was rejected for that. R8 rules with `-renamesourcefileattribute` remove the map id, and
+- An app adds nothing to its manifest for vigil: the SDK's own (sdk/android/src/main/AndroidManifest.xml) asks for the
+  permission `android.permission.INTERNET`, which the build merges into the app's. An app that made no request before
+  has that permission from then on.
+- An app adds nothing to its build for the map id its crashes are retraced by: R8 names each build itself (seen with R8
+  9.4.14). A uuid a Gradle task writes into an asset was rejected for that. R8 rules with `-renamesourcefileattribute` remove the map id, and
   the app's Java crashes then find no mapping.
 - A process has one state summary (`setProcessStateSummary`), where the SDK plants the release: an app that sets its
   own loses the release of its exit records.
