@@ -380,6 +380,15 @@ let sharedValues: [SharedValue] =
         text("server/Sources/vigil/Main.swift", #"umask\(0o0*(\d+)\)"#),
       ]),
     SharedValue(
+      what: "the exit status of a start that found no database",
+      why:
+        "systemd would start vigil again at a path whose database was lost, and that start could open what is there as "
+        + "if nothing was",
+      places: [
+        text("deploy/vigil.service", #"^RestartPreventExitStatus=(\d+)$"#),
+        text("server/Sources/vigil/Main.swift", #"let noDatabaseExitStatus: Int32 = (\d+)"#),
+      ]),
+    SharedValue(
       what: "the tag of swiftlang/swift the demangler's test names are taken from",
       why:
         "the notice beside the recorded names says where they come from as THIRD_PARTY_NOTICES.md does",

@@ -5,6 +5,10 @@ import VigilServer
 
 @testable import AcceptanceFixtures
 
+/// What a command ends with whose DATABASE_PATH has no database file, an empty one or a log alone: deploy/vigil.service names it
+/// for systemd to make no other start.
+private let noDatabaseIsThere = ChildEnd.exited(66)
+
 @Test func aSettingServeCannotStartOnIsRefusedNamingItAndItsFix() async throws {
   try await withServer { server in
     let folder = server.folder
@@ -106,7 +110,9 @@ import VigilServer
       (
         ["DATABASE_PATH=\(unmade.path)"],
         [
-          "DATABASE_PATH is \(unmade.path)", "not a database vigil made",
+          "DATABASE_PATH is \(unmade.path), an empty file and no database",
+          "Where a database was there, a vigil that still runs on it",
+          "is read. Else name vigil's own file",
           "with it the -wal and the -journal where they stand beside it, as they may hold a database's last writes",
         ]
       ),
@@ -216,9 +222,14 @@ import VigilServer
       (["READING_HELD_WHILE=relative"], ["READING_HELD_WHILE is relative, not an absolute"]),
       (["LOG_LEVEL=verbose"], ["LOG_LEVEL is verbose, not one of trace, debug"]),
     ]
+    let withNoDatabase = [
+      "\(empty.path)/vigil.db", "\(folder.path)/absent/vigil.db", unmade.path,
+      "\(noDatabase.path)/vigil.db", astray,
+    ].map { "DATABASE_PATH=\($0)" }
     for (settings, words) in cases {
       let run = try await server.run(["serve"], environment: settings)
-      #expect(run.end == .exited(2), "\(settings): \(run.stderr)")
+      let end = settings.contains(where: withNoDatabase.contains) ? noDatabaseIsThere : .exited(2)
+      #expect(run.end == end, "\(settings): \(run.stderr)")
       for part in words {
         #expect(run.stderr.contains(part), "\(settings) lacks \(part): \(run.stderr)")
       }
@@ -357,7 +368,7 @@ import VigilServer
     let wrong = folder.appending(path: "crashcrat.db").path
     for command in [["serve"], ["project", "create", "android"], ["token", "list"]] {
       let run = try await server.run(command, environment: ["DATABASE_PATH=\(wrong)"])
-      #expect(run.end == .exited(2), "\(command): \(run.stderr)")
+      #expect(run.end == noDatabaseIsThere, "\(command): \(run.stderr)")
       #expect(
         run.stderr.contains("DATABASE_PATH is \(wrong), where no database is"),
         "\(command): \(run.stderr)")
@@ -439,7 +450,7 @@ func initRefusesAPathWhereADatabaseLeftItsLogOrItsJournal(left: [String]) async 
     }
     let settings = ["DATABASE_PATH=\(path)", "BLOB_DIR="]
     let refused = try await server.run(["init"], environment: settings)
-    #expect(refused.end == .exited(2), "\(refused.stderr)")
+    #expect(refused.end == noDatabaseIsThere, "\(refused.stderr)")
     let paths = left.map { path + $0 }
     let names = left.map { "vigil.db\($0)" }.sorted()
     for part in [
@@ -500,7 +511,7 @@ func initRefusesAFolderAtTheLogsOrTheJournalsPathBeforeItMakesAnything(_ ending:
       atPath: path + ending, withIntermediateDirectories: true)
     let refused = try await server.run(
       ["init"], environment: ["DATABASE_PATH=\(path)", "BLOB_DIR="])
-    #expect(refused.end == .exited(2), "\(refused.stderr)")
+    #expect(refused.end == noDatabaseIsThere, "\(refused.stderr)")
     #expect(refused.stderr.contains("beside it stands \(path)\(ending)"), "\(refused.stderr)")
     let there = try FileManager.default.contentsOfDirectory(atPath: folder.path)
     #expect(there == ["vigil.db\(ending)"])
@@ -563,7 +574,7 @@ func everyCommandRefusesALogWithoutItsDatabaseAndKeepsIt(
     for command in [["serve"], ["project", "create", "android"], ["token", "list"]] {
       let refused = try await server.run(command, environment: settings)
       said = refused.stderr
-      #expect(refused.end == .exited(2), "\(command): \(said)")
+      #expect(refused.end == noDatabaseIsThere, "\(command): \(said)")
       let start = "vigil: DATABASE_PATH is \(path), " + (lost.isALink ? "a link to " : "where ")
       #expect(said.hasPrefix(start), "\(command): \(said)")
       for part in [
@@ -626,7 +637,7 @@ func everyCommandRefusesALogWithoutItsDatabaseAndKeepsIt(
       let refused = try await server.run(
         command, environment: ["DATABASE_PATH=\(path)", "BLOB_DIR="])
       let said = refused.stderr
-      #expect(refused.end == .exited(2), "\(command): \(said)")
+      #expect(refused.end == noDatabaseIsThere, "\(command): \(said)")
       #expect(said.contains("at \(path) stands a link to \(target)"), "\(command): \(said)")
       #expect(said.contains("is its disk mounted?"), "\(command): \(said)")
       #expect(!said.contains("the last writes"), "\(command): \(said)")
@@ -660,7 +671,9 @@ func everyCommandRefusesALogWithoutItsDatabaseAndKeepsIt(
       ("\(missing)/vigil.db", "install -d -o <user> -g <group> -m 0750 '\(missing)'"),
     ] {
       let refused = try await server.run(["init"], environment: ["DATABASE_PATH=\(path)"])
-      #expect(refused.end == .exited(2), "\(path): \(refused.stderr)")
+      #expect(
+        refused.end == (path == astray ? noDatabaseIsThere : .exited(2)),
+        "\(path): \(refused.stderr)")
       #expect(refused.stderr.contains("`\(command)`"), "lacks \(command): \(refused.stderr)")
     }
     for (link, command) in [
@@ -749,9 +762,13 @@ func everyCommandRefusesALogWithoutItsDatabaseAndKeepsIt(
         "\(shut)/vigil.db", ["give a path in a directory the user vigil runs as owns"], "install -d"
       ),
     ]
+    let withNoFile = [
+      "\(file)/vigil.db", "\(file)/deep/vigil.db", astray, "\(astray)/vigil.db", through,
+    ]
     for (path, words, wrongFix) in cases {
       let run = try await server.run(["init"], environment: ["DATABASE_PATH=\(path)"])
-      #expect(run.end == .exited(2), "\(path): \(run.stderr)")
+      let end = withNoFile.contains(path) ? noDatabaseIsThere : .exited(2)
+      #expect(run.end == end, "\(path): \(run.stderr)")
       #expect(run.stderr.hasPrefix("vigil: DATABASE_PATH is \(path)"), "\(run.stderr)")
       for part in words {
         #expect(run.stderr.contains(part), "\(path) lacks \(part): \(run.stderr)")

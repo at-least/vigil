@@ -2210,7 +2210,7 @@ func aLogWithoutItsDatabaseIsRefusedAndKept(_ left: LeftOfADatabase) async throw
   try await withFolder { folder in
     let path = folder.appending(path: "vigil.db").path
     try Data().write(to: URL(filePath: path))
-    await #expect(throws: StoreError.notADatabase(path: path)) { _ = try await Store(path: path) }
+    await #expect(throws: StoreError.emptyFile(path: path)) { _ = try await Store(path: path) }
     #expect(try Data(contentsOf: URL(filePath: path)).isEmpty)
   }
 }

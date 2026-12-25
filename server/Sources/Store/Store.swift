@@ -35,7 +35,7 @@ public final class Store: Sendable {
     } catch .logWithoutDatabase(_, let log) {
       throw StoreError.logWithoutDatabase(path: path, log: log)
     } catch .emptyFile {
-      throw StoreError.notADatabase(path: path)
+      throw StoreError.emptyFile(path: path)
     } catch .cannotOpen(let opened, let log, let failure) {
       if failure.isNotADatabase { throw StoreError.notADatabase(path: path) }
       if let lost = failure.lostLog {

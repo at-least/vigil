@@ -23,8 +23,8 @@ extension Settings {
           "DATABASE_PATH is \(path), where no database is"
           + (try ofASavedCopy(beside: path)
             ?? ": `vigil-admin init` makes one, at install or to start a new database; no other command makes one, so a path "
-            + "written wrong is not taken for an empty database")
-      )
+            + "written wrong is not taken for an empty database. \(whereOneWasThere)"),
+        exitStatus: noDatabaseExitStatus)
     }
     guard files.isWritableFile(atPath: path) else {
       throw Mistake(
@@ -113,9 +113,13 @@ extension Settings {
     guard !path.hasSuffix("/") else { throw isADirectory }
     var found = stat()
     guard unsafe stat(path, &found) == 0 else {
+      // no file is there, as by a link to nothing, or it could not be looked at
+      let isMissing = [ENOENT, ENOTDIR].contains(errno)
       try await refuseWhatADatabaseLeft(at: path)
       if let obstacle = obstacle(at: path) {
-        throw Mistake(words: "DATABASE_PATH is \(path): \(obstacle)")
+        throw Mistake(
+          words: "DATABASE_PATH is \(path): \(obstacle)",
+          exitStatus: isMissing ? noDatabaseExitStatus : 2)
       }
       return
     }
@@ -222,8 +226,8 @@ extension Settings {
         + (try ofASavedCopy(beside: path)
           ?? ". \(movingBack). For a new database, \(namingTheFile)"
           + "move \(putAway.joined(separator: " and ")) to another folder, as the user vigil runs as and not as "
-          + "root, which would write through a path that this user could have made a link of, and then run `vigil-admin init`")
-    )
+          + "root, which would write through a path that this user could have made a link of, and then run `vigil-admin init`"),
+      exitStatus: noDatabaseExitStatus)
   }
 
   /// What is said where the log beside the database's file went while this command opened the two. The next open finds no
@@ -238,7 +242,8 @@ extension Settings {
         + "place: \(writes.words). The next start would open the database as if nothing was lost, so none is made, no vigil "
         + "that runs on it (`pgrep -af 'vigil serve'`) is stopped, nothing is moved and nothing is given to sqlite3, before "
         + "RUNBOOK.md's \"A log without its database\" is read"
-        + (try ofASavedCopy(beside: path) ?? ""))
+        + (try ofASavedCopy(beside: path) ?? ""),
+      exitStatus: noDatabaseExitStatus)
   }
 
   /// Whether more than an empty file is at `file`: a log or a journal of no bytes holds no write, and a folder there keeps
@@ -391,6 +396,12 @@ extension Settings {
       + "database's last writes, then run `vigil-admin init`"
   }
 
+  /// What comes before anything else is done at a path where no file is or an empty one.
+  private var whereOneWasThere: String {
+    "Where a database was there, a vigil that still runs on it (`pgrep -af 'vigil serve'`) may have it whole: none is "
+      + "stopped or started, and RUNBOOK.md's \"A log without its database\" is read"
+  }
+
   /// Opens the database at `path`, and keeps it from others' reading.
   private func openStore(at path: String, whenLost: @escaping @Sendable () -> Void) async throws
     -> Store
@@ -416,6 +427,13 @@ extension Settings {
       throw try leftByADatabase(at: path, log: log)
     } catch StoreError.logLostInTheOpen(_, let log, let writes) {
       throw try logLostInTheOpen(of: path, log: log, writes)
+    } catch StoreError.emptyFile {
+      throw Mistake(
+        words:
+          "DATABASE_PATH is \(path), an empty file and no database"
+          + (try ofASavedCopy(beside: path)
+            ?? ". \(whereOneWasThere). Else name vigil's own file, or, to start on an empty one, \(startingANewOne)"),
+        exitStatus: noDatabaseExitStatus)
     } catch StoreError.notADatabase {
       throw Mistake(
         words:

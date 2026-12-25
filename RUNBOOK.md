@@ -162,7 +162,10 @@ PUBLIC_URL=https://vigil.example.com
 - Never `CLOCK_FILE`, `WORKER_OFF`, `DATABASE_FAILS_WHILE` or `READING_HELD_WHILE`: they are the tests' levers,
   and serve writes `serve: test levers set` (warning) when one is set.
 - A setting vigil cannot work with stops the start with one line on stderr, exit 2:
-  `journalctl -u vigil | grep 'vigil: '` names the setting, its value and the fix.
+  `journalctl -u vigil | grep 'vigil: '` names the setting, its value and the fix. systemd starts vigil again after it, until it
+  gives up. Where `DATABASE_PATH` has no database file, an empty one or a log alone, or the log went as the start opened the
+  database, the start ends with the status that `RestartPreventExitStatus=` of deploy/vigil.service names, and systemd makes no
+  other: the next one could open what is there as if nothing was lost. Such a line is read before vigil is started again.
 
 ### 5. Start
 
@@ -179,7 +182,7 @@ inside it, made by hand before each `init` with the user, the group and the mode
 `ReadWritePaths=` in step 3's drop-in name it, and /var/lib/vigil is still made and stays empty. `init` makes the SQLite file in
 vigil's folder (0640), its schema, and blobs/. No other command makes them: every command that opens the database refuses a
 `DATABASE_PATH` where no database is, or a `BLOB_DIR` that does not exist, so a path written wrong in vigil.env never starts an
-empty database. Every command that opens the database, and `init`, refuses a path where the database's file is missing and its -wal
+empty database. systemd starts no other vigil after a start that was refused for the missing database. Every command that opens the database, and `init`, refuses a path where the database's file is missing and its -wal
 or -journal, with bytes in it, is still there. Every such command but `init` refuses an emptied file beside such a -wal in the same
 words, and `init` refuses any path that holds a file. Nothing is changed, and the refusal says what is done; where
 a vigil still runs, "A log without its database" comes first. The journal of a first start, each line one JSON object:

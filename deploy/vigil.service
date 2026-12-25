@@ -38,6 +38,9 @@ LimitSTACK=8M
 ExecStart=/opt/vigil/bin/vigil serve
 Restart=always
 RestartSec=2s
+# but not after a start that found no database at DATABASE_PATH, an emptied one or its log alone, or that lost the log as it
+# opened it: the next could open what is there as if nothing was lost, so a person looks first, by the refusal's words
+RestartPreventExitStatus=66
 TimeoutStopSec=45s
 NoNewPrivileges=true
 ProtectSystem=strict

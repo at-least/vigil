@@ -48,4 +48,5 @@ func aStartWhoseOpenLostTheLogSaysWhatBecameOfItsWrites(
       + "another in its place: \(became). The next start would open the database as if nothing was lost, so none is made, no "
       + "vigil that runs on it (`pgrep -af 'vigil serve'`) is stopped, nothing is moved and nothing is given to sqlite3, before "
       + "RUNBOOK.md's \"A log without its database\" is read")
+  #expect(refusal.exitStatus == noDatabaseExitStatus)
 }

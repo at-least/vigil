@@ -22,8 +22,10 @@ public enum StoreError: Error, Equatable, Sendable, CustomStringConvertible {
   case logLostInTheOpen(path: String, log: String, writes: LostLogsWrites)
   /// Something is at the path a new database is made at.
   case fileExists(path: String)
-  /// The file at the path is not SQLite's, or is empty with no log beside it.
+  /// The file at the path is not SQLite's.
   case notADatabase(path: String)
+  /// The file at the path is empty, with no log beside it: a database's that was emptied, or one that no database was made in.
+  case emptyFile(path: String)
   /// The database is of another schema than this code's: 0 of a file vigil did not make.
   case otherSchema(path: String, version: Int)
   /// A report of a batch that is stored once has a dedupe key that is stored already: the batch is not stored.
@@ -87,7 +89,10 @@ public enum StoreError: Error, Equatable, Sendable, CustomStringConvertible {
     case .fileExists(let path):
       "a database was to be made at \(path), and something is there, which is not touched: give another path, or move it away"
     case .notADatabase(let path):
-      "the file at \(path) is no SQLite database, or is empty: give the path of the one vigil made, or put its file back"
+      "the file at \(path) is no SQLite database: give the path of the one vigil made, or put its file back"
+    case .emptyFile(let path):
+      "the file at \(path) is empty: where a database was in it, open it no more, and end no program that has it open, before "
+        + "RUNBOOK.md's \"A log without its database\" was read; else give the path of the one vigil made"
     case .otherSchema(let path, let version):
       "the database at \(path) is of schema \(version), 0 where vigil did not make it, and this vigil reads \(schemaVersion) "
         + "alone: run the vigil that made it"

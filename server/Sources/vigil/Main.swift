@@ -75,7 +75,7 @@ struct Main {
       }
     } catch let refusal as Mistake {
       FileHandle.standardError.write(Data("vigil: \(refusal.words)\n".utf8))
-      exit(2)
+      exit(refusal.exitStatus)
     } catch {
       let code = root.exitCode(for: error)
       let message = root.fullMessage(for: error)
@@ -148,7 +148,14 @@ struct Settings: Sendable {
 /// A mistake in what a command was given, worded for the person or agent who ran them.
 struct Mistake: Error {
   var words: String
+  /// What the command ends with.
+  var exitStatus: Int32 = 2
 }
+
+/// What a command ends with where DATABASE_PATH has no database file, an empty one or a log alone, or where the open lost the
+/// log: a start after it could open or meet something else there, so a person looks first, and deploy/vigil.service names it for
+/// systemd to start no other. It is EX_NOINPUT of sysexits.h, which systemd's journal writes as `66/NOINPUT`.
+let noDatabaseExitStatus: Int32 = 66
 
 struct Vigil: AsyncParsableCommand {
   static let configuration = CommandConfiguration(

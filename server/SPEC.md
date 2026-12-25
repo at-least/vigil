@@ -1271,7 +1271,7 @@ and ingest samples by, 6.3: no tool sets them, as they change what every later r
 `serve` journals `service: set` with the old and the new values), `tool-calls`, `version` (the commit the binary was built from, `-dirty` after it when the checkout had changes; the
 manifest hands the build's `VIGIL_VERSION` to the one C target, `CVersion`, as a macro, and any other build says `dev`), `help`.
 Built with swift-argument-parser; a mistake is answered in the command's own words with exit 2, and an unknown project
-is named. A setting a command cannot work with is refused before it does anything, exit 2, in words that name the
+is named. A setting a command cannot work with is refused before it does anything, in words that name the
 setting, its value and the fix, never a library's error alone: a `DATABASE_PATH` whose directory does not exist or
 cannot be written, that is a directory (as one that ends in `/` is), a device, a pipe or a socket, a link that leads to
 nothing or round in a circle, a path through something that is no directory or through a directory the user may not
@@ -1282,7 +1282,10 @@ spoken of, as the database may be whole on a disk that is not mounted), and by t
 an emptied file too, as they may hold a database's last writes: OneSQLite refuses the log and leaves it, SQLite would
 delete the journal with a new database, and `leftByADatabase` alone says of both what they are and how they are put back
 or away, and names RUNBOOK.md's "A log without its database"; a log that went while the command opened the database, with what
-became of its writes (`logLostInTheOpen`), as the next open finds nothing amiss; where a vigil saved a copy there, it says that in place of the ways back
+became of its writes (`logLostInTheOpen`), as the next open finds nothing amiss; where a path has no database file, an empty
+one or a log alone, or the log went so, the command ends with `noDatabaseExitStatus`, and with 2 for every other setting: the unit
+names it in `RestartPreventExitStatus=`, so systemd makes no start after it, which could open what is there by then, or without
+what was in the log, as if nothing was lost; where a vigil saved a copy there, it says that in place of the ways back
 or away; a `BLOB_DIR` that does not exist
 (but for `init`, which makes it with a new database) or takes no file (every command writes and deletes one file there,
 so a batch never meets it first as a 500), or that `serve` cannot lock or another `serve` holds; a `LISTEN_ADDR` that is
