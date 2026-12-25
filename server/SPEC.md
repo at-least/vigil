@@ -2262,9 +2262,9 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     answer keeps what the app does meanwhile in memory, for as long as the network takes: an app that dies then loses
     its last lines, its logged errors, the operations it began and a MetricKit payload, which Apple hands over once, and
     the next launch cannot know that anything is missing. A launch sends first thing, so an app that crashes at its
-    start is the likeliest to meet it. In the Swift SDK `Sender`'s calls are `async` and the recorder's queue runs
-    synchronous closures alone, so an `await` of an answer on it does not compile; a Task beside the queue awaits it. A
-    wait that blocks the queue's thread does compile (a semaphore a Task signals, the hazard's own form): a swift-syntax
+    start is the likeliest to meet it. In the Swift SDK `Sender`'s calls are `async`, and the recorder's queue runs
+    synchronous closures and the synchronous methods of the actor whose executor it is, where an `await` of an answer
+    does not compile; a Task of the actor's awaits it, which leaves the queue to what else it is given. A wait that blocks the queue's thread does compile (a semaphore a Task signals, the hazard's own form): a swift-syntax
     check refuses, anywhere in the Swift SDK's sources, a queue's `sync` or `asyncAndWait`, either of which would hold
     the app's own thread through a trim and never end on the recorder's queue, and a call of hazard 3's, but for
     `Task.sleep`, which blocks no thread. It goes by those names: another call that blocks (`pthread_cond_wait`, a lock,
@@ -2495,7 +2495,8 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     `sharedValues` of checks/Sources/GateChecks/SharedValues.swift names each with what breaks when one differs. The
     lines an SDK writes of its own (`vigil.queue status=full`) have the same words in both of the apps', and each of the
     servers' SDK's is one of theirs.
-  - No document gives the value of a constant of the server or the SDKs beside its name: the code alone says it.
+  - No document gives the value of a constant of the server or the SDKs beside its name: the code alone says it. Nor does the doc comment
+    of what an app or a server calls in an SDK give a number, but a version after its system's or tool's name or in code.
   - RUNBOOK.md lists each journal line with its level and fields as the `JournalEvent` types have them, and the
     settings, the port and the unit's values as the binary and deploy/vigil.service do.
   - The hazards of section 7 are numbered from 1, each number once and in order, as the sources and one-gate.json name a
