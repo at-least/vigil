@@ -47,8 +47,9 @@ private enum Text: CaseIterable {
 /// 29. A head 1, and 161 where the server compares it as a String. The letters take 0.25 s or more, of which the system
 /// counts hundredths.
 ///
-/// Two ways take no longer uncut, and are held by what is answered: a body's name, which OneRPC refuses with such a run, and a
-/// URL's value, which is 24,000 bytes at the most and which nothing hashes (`aQueryValueOfMarkRunsIsSaidBackCut`).
+/// Two ways take no longer uncut, and are held by what is answered alone: a body's name, which OneRPC refuses with such a run
+/// (`aToolsNameOfMarkRunsIsToldTheNamesItTakes`, `aMethodsBodyWithRunsInAKeyAndAValueIsStored`), and a URL's value, which is
+/// 24,000 bytes at the most and which nothing hashes (`aQueryValueOfMarkRunsIsSaidBackCut`).
 private let mostTimesTheLetters = 2.5
 
 /// The processor's time that a server took for the same calls, with letters and then with marks.
@@ -206,48 +207,45 @@ private func serversBatch(of text: Text, service: String) throws -> Data {
   }
 }
 
-/// A tool's call by each way its arguments come in, a name and a value of a body's each. A value of the URL's writes a mark
-/// in six bytes, so it holds a sixth of a request's head at the most.
+/// A tool's call whose value of a body holds a run.
 @Test func aToolsCallOfMarkRunsTakesWhatItsSizeDoes() async throws {
   try await withServer { server in
-    _ = try await createProject(server, "shop")
     let token = try await createToken(server, "daily-agent")
-    let authorization =
-      "Host: 127.0.0.1\r\nAuthorization: Bearer \(token)\r\nContent-Length: 0\r\n\r\n"
-    // each way against its own time for letters: a long way would hide what a short one takes
-    for (body, words) in [
-      ({ #"{"id":"\#($0.run)","text":"x"}"# }, "no finding"),
-      ({ #"{"\#(escaped($0.run))":"x"}"# }, "it takes id, text"),
-    ] as [((Text) -> String, String)] {
-      let times = try await Times(server) { text in
-        let body = body(text)
-        for _ in 0..<8 {
-          let answer = try await server.send(
-            .post, "/api/v1/findings/note",
-            headers: [(name: "Authorization", value: "Bearer \(token)")],
-            body: Data(body.utf8))
-          let said = String(decoding: answer.body, as: UTF8.self)
-          #expect(said.contains(words), "\(said.prefix(400))")
-        }
-        let called = try await mcpCall(
-          server, token: token, #"{"name":"note","arguments":\#(body)}"#)
-        #expect(called.isError)
-        #expect(called.text.contains(words), "\(called.text.prefix(400))")
-      }
-      #expect(times.areOfTheSize, "\(times)")
-    }
     let times = try await Times(server) { text in
-      let written = text.of(12_000).utf8.map { "%" + String($0, radix: 16) }.joined()
-      for _ in 0..<100 {
-        let status = try server.status(
-          ofHead:
-            "GET /api/v1/groups?project=\(written)&service=\(written.prefix(3_000)) HTTP/1.1\r\n"
-            + authorization)
-        #expect(status == 404)
+      let body = #"{"id":"\#(text.run)","text":"x"}"#
+      for _ in 0..<8 {
+        for said in try await refusals(server, token: token, ofNote: body) {
+          #expect(said.contains("no finding"), "\(said.prefix(400))")
+        }
       }
     }
     #expect(times.areOfTheSize, "\(times)")
   }
+}
+
+/// A name of a tool's body is cut before OneRPC reads it, which refuses a body with such a run in one: so the answer says which
+/// names the tool takes.
+@Test func aToolsNameOfMarkRunsIsToldTheNamesItTakes() async throws {
+  try await withServer { server in
+    let token = try await createToken(server, "daily-agent")
+    let body = #"{"\#(escaped(Text.marked.run))":"x"}"#
+    for said in try await refusals(server, token: token, ofNote: body) {
+      #expect(said.contains("it takes id, text"), "\(said.prefix(400))")
+    }
+  }
+}
+
+/// What the tool `note` answers `body` by its route and by MCP, which is a refusal by each.
+private func refusals(_ server: Server, token: String, ofNote body: String) async throws
+  -> [String]
+{
+  let answer = try await server.send(
+    .post, "/api/v1/findings/note",
+    headers: [(name: "Authorization", value: "Bearer \(token)")], body: Data(body.utf8))
+  let called = try await mcpCall(server, token: token, #"{"name":"note","arguments":\#(body)}"#)
+  try #require(answer.status >= 400)
+  try #require(called.isError)
+  return [String(decoding: answer.body, as: UTF8.self), called.text]
 }
 
 /// A request's head, as long as one may be: the path and `Authorization`, read before any key is known, and a batch's
