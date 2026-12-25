@@ -585,6 +585,43 @@ func aServerThatForgotABootstrapIsToldAfterAMinute(_ made: Set<Bootstrap>, recor
     ])
 }
 
+/// The answer to the send in flight may come as the stop's time ends: what was recorded meanwhile is lost, and said.
+@Test func aStopBeginsNoSendOnceItsTimeIsOver() async {
+  /// A vigil that stores each batch, and answers once its caller's time is over.
+  struct LateVigil: OneRPCSignedInTransport {
+    let vigil: ScriptedVigil
+    let recorder: Recorder
+    let sendBegan: AsyncStream<Void>.Continuation
+    func send(_ request: OneRPCRequest) async throws(ScriptedVigil.Unreachable) -> OneRPCResponse {
+      if vigil.batches.isEmpty {
+        recorder.request("meanwhile")
+      }
+      sendBegan.finish()
+      // a stream nobody ends: a cancel alone ends the wait for it
+      let (never, held) = AsyncStream<Void>.makeStream()
+      for await _ in never {}
+      withExtendedLifetime(held) {}
+      return try await vigil.send(request)
+    }
+  }
+  let recorder = makeRecorder(settings(rate: 1))
+  let vigil = ScriptedVigil(settings: settings(rate: 1))
+  let said = Said()
+  let (whileNoSendBegan, sendBegan) = AsyncStream<Void>.makeStream()
+  let sender = Sender(
+    recorder: recorder, process: process, address: "http://vigil.test",
+    transport: LateVigil(vigil: vigil, recorder: recorder, sendBegan: sendBegan),
+    say: { said.say($0) })
+  recorder.request("before")
+  // the time is over once a send is in flight
+  await sender.finish { for await _ in whileNoSendBegan {} }
+  #expect(vigil.batches.map { $0.records.parts.flatMap(\.spans).map(\.name) } == [["before"]])
+  #expect(
+    said.all == [
+      "stopped with 1 lines and spans and 0 problems not sent, which are lost: the stop's time was over"
+    ])
+}
+
 /// Under ingest's limit on a body, with as much in it as it holds.
 @Test func aBatchIsUnderIngestsLimit() async throws {
   let recorder = makeRecorder(settings(rate: 1))
