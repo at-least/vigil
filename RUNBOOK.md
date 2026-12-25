@@ -745,7 +745,7 @@ in the next line of that kind, however much later that comes, and by none where 
   that kind (`key`, `app` or `server`). A second's first is written, the rest of that second are not.
 - `ingest: old format refused` (`path`, `status`, `answered`): installed builds of an SDK from before `SendRecords`
   are sending to `/v1/batches`; each is answered 400 so the build drops the batch and stops. Where vigil closes the
-  connection while the build still writes, as behind a body that stalls or that a stop meets, the answer does not reach it, and
+  connection while the build still writes, as behind a body that stalls, that gave way or that a stop meets, the answer does not reach it, and
   it sends the batch again. At most one line a
   second, `answered` the calls since the line before. Expected for months after an app moved to `SendRecords`, and
   nothing to fix on the box.
@@ -757,18 +757,25 @@ in the next line of that kind, however much later that comes, and by none where 
   answered 408 and its connection closed. An SDK sends its batch again; a release step ends with the answer printed and is
   run again, where the file took the whole of `wholeUploadTime`, from a faster line, as the same line ends so again. One line a
   second at most.
-- `body: no room` (`path`, `bytes`, `share`, `project_at_its_half`, `project`?, `token`?, `calls`): the bodies of that
+- `body: gave way` (`path`, `bytes`, `share`, `project_at_its_half`, `project`?, `token`?, `calls`): the bodies of that
   `share` (`apps`: the apps' keys; `keyed`: a server's key, or a token of an agent's or CI's; `old_format`: `/v1/batches`)
-  took all the room there is for them, and one that asked for `bytes` more was answered 429. `project` and `token` say whose
-  call was refused, not who holds the room; but with `project_at_its_half` true the share has room, and the apps of that same
-  project hold as much of it as one project's may. An SDK sends its batch again; a release step ends with
+  took all the room there is for them as another came, and this one, the slowest of those that still came, `bytes` of it read, was
+  answered 408 and its connection closed. With `project_at_its_half` true the share has room, and the apps of `project` held as
+  much of it as one project's may. An SDK sends its batch again; a release step ends with the answer printed and is run
+  again. Many of these for long mean many calls whose bodies come slowly: `project` names whose key the newest came with, and
+  the proxy, where they came from. The calls that bring their bodies are taken meanwhile. One line a second at most for each
+  `share`.
+- `body: no room` (`path`, `bytes`, `share`, `project_at_its_half`, `project`?, `token`?, `calls`): bodies that are whole, whose
+  calls are being answered, took all the room of that `share`, or of `project`'s half of it, as in `body: gave way`, and one that asked for
+  `bytes` more was answered 429. `project` and `token` say whose
+  call was refused, not who holds the room. An SDK sends its batch again; a release step ends with
   the answer printed and is run again. Many of these for long, with `ingest: stored` lines beside them, are more than the
   box takes. With none of those, look first at the database's writer, as a batch keeps its room while it waits for a write that is
   long, or, `queryTimeLimit` (server/Sources/Service/Queries.swift) at the most, for a reader that is free, as each write is begun
   by a look at the database's files: `serve: pass running long` names a pass that is long, and `/health` waits or answers 429.
-  Where `/health` answers `ok`, somebody holds bodies open. One line a second at most for each `share`.
+  One line a second at most for each `share`.
 
-  Of these three, a body of `/v1/batches` was answered 400 whatever ended it, as that route answers all.
+  Of these four, a body of `/v1/batches` was answered 400 whatever ended it, as that route answers all.
 - `api: refused` (`method`, `path`, `status`, `code`, `detail`, `project`?, `token`?, `calls`?): an agent's or CI's call
   refused, or one of nobody's; `token` once it was read, `project` when the request named one. With `calls`, one with no
   token vigil knows (401) or for what vigil has not (404 of a path, 405 of a method): of those one line a second at most

@@ -79,12 +79,13 @@ extension Server {
   /// one's status: they are all under way at once, however fast the server is, where `send`'s client takes a few connections
   /// at a time. The bodies go in turns of a part each, so none is silent while another's is sent whole, as the server ends a
   /// body that brings nothing. Each has the next of
-  /// `headers`, whose first comes after its last. `beforeTheLastBytes` runs once the rest of each body is sent.
+  /// `headers`, whose first comes after its last. One whose connection the server closed before its answer was read has nil.
+  /// `beforeTheLastBytes` runs once the rest of each body is sent.
   public func statuses(
     ofPostsAtOnce count: Int, _ path: String, headers: [[(name: String, value: String)]],
     body: Data,
     beforeTheLastBytes: () async throws -> Void = {}
-  ) async throws -> [Int] {
+  ) async throws -> [Int?] {
     let heads = headers.map { headers in
       "POST \(path) HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: \(body.count)\r\n"
         + headers.map { "\($0.name): \($0.value)\r\n" }.joined() + "\r\n"
@@ -102,13 +103,16 @@ extension Server {
     }
     let (most, last) = (Array(body.dropLast()), Array(body.suffix(1)))
     let turn = 1 << 20
+    // one that the server closed takes no more, and its answer, where that came, is read below
     for sent in stride(from: 0, to: most.count, by: turn) {
       let part = Array(most[sent...].prefix(turn))
-      for connection in connections { try sendWhole(part, on: connection) }
+      for connection in connections { _ = try unlessClosed { try sendWhole(part, on: connection) } }
     }
     try await beforeTheLastBytes()
-    for connection in connections { try sendWhole(last, on: connection) }
-    return try connections.map { try statusAnswered(toHead: [], on: $0) }
+    for connection in connections { _ = try unlessClosed { try sendWhole(last, on: connection) } }
+    return try connections.map { connection in
+      try unlessClosed { try statusAnswered(toHead: [], on: connection) }
+    }
   }
 
   /// Runs `body` with `count` connections open to the server that each sent `beginning`, nothing where it is left out, and
@@ -145,7 +149,7 @@ extension Server {
     try sendWhole(Array(beginning.utf8), on: connection)
   }
 
-  private var port: Int {
+  var port: Int {
     get throws {
       guard let port = url.port else {
         throw HarnessError(description: "\(url.absoluteString) names no port")
@@ -209,8 +213,28 @@ private final class HeldPosts: Sendable {
   }
 }
 
+/// The server closed the connection before all was sent, or before an answer came.
+struct ServerClosed: Error, CustomStringConvertible {
+  var description: String
+}
+
+/// What `body` answers, nil where the server closed its connection.
+private func unlessClosed<T>(_ body: () throws -> T) throws -> T? {
+  do {
+    return try body()
+  } catch is ServerClosed {
+    return nil
+  }
+}
+
+/// `ServerClosed` of a call on a socket that failed so, else the harness's own error.
+private func failure(_ description: String) -> any Error {
+  [EPIPE, ECONNRESET].contains(errno)
+    ? ServerClosed(description: description) : HarnessError(description: description)
+}
+
 /// A connection to the port of this machine, which the caller closes.
-private func connected(toPort port: Int) throws -> Int32 {
+func connected(toPort port: Int) throws -> Int32 {
   #if canImport(Glibc)
     let stream = Int32(SOCK_STREAM.rawValue)
   #else
@@ -241,7 +265,7 @@ private func connected(toPort port: Int) throws -> Int32 {
 }
 
 // a free function: inside Server, `send` is its own method and not the C library's
-private func sendWhole(_ bytes: [UInt8], on connection: Int32) throws {
+func sendWhole(_ bytes: [UInt8], on connection: Int32) throws {
   var sent = 0
   while sent < bytes.count {
     let count = bytes.withUnsafeBytes { all in
@@ -249,15 +273,14 @@ private func sendWhole(_ bytes: [UInt8], on connection: Int32) throws {
       return unsafe send(connection, rest.baseAddress, rest.count, Int32(MSG_NOSIGNAL))
     }
     guard count > 0 else {
-      throw HarnessError(
-        description:
-          unsafe "\(sent) of \(bytes.count) bytes were sent: \(String(cString: strerror(errno)))")
+      throw failure(
+        unsafe "\(sent) of \(bytes.count) bytes were sent: \(String(cString: strerror(errno)))")
     }
     sent += count
   }
 }
 
-private func statusAnswered(toHead head: [UInt8], on connection: Int32) throws -> Int {
+func statusAnswered(toHead head: [UInt8], on connection: Int32) throws -> Int {
   let asked = String(decoding: head.prefix(80), as: UTF8.self)
   try sendWhole(head, on: connection)
   var received: [UInt8] = []
@@ -265,13 +288,12 @@ private func statusAnswered(toHead head: [UInt8], on connection: Int32) throws -
   while !received.contains(UInt8(ascii: "\n")) {
     let count = unsafe recv(connection, &buffer, buffer.count, 0)
     guard count >= 0 else {
-      throw HarnessError(
-        description:
-          unsafe "no answer to the head \(asked) within \(hangLimit), or its read failed: \(String(cString: strerror(errno)))"
+      throw failure(
+        unsafe "no answer to the head \(asked) within \(hangLimit), or its read failed: \(String(cString: strerror(errno)))"
       )
     }
     guard count > 0 else {
-      throw HarnessError(description: "the connection ended before an answer to the head \(asked)")
+      throw ServerClosed(description: "the connection ended before an answer to the head \(asked)")
     }
     received += buffer[..<count]
   }

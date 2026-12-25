@@ -11,7 +11,7 @@ import Tools
 let registrationLimitBytes = 4 << 20
 
 extension Routes {
-  func register(_ request: Request) async throws -> Response {
+  func register(_ request: Request, on connection: CallersConnection) async throws -> Response {
     func required(_ name: String) throws(APIError) -> String {
       guard let value = request.parameter(name), !value.isEmpty else {
         throw .parameter(
@@ -58,7 +58,7 @@ extension Routes {
       build = ""
     }
     let registered = try await withBody(
-      of: request, upTo: registrationLimitBytes, owner: .keyed,
+      of: request, on: connection, upTo: registrationLimitBytes, owner: .keyed,
       pastLimit:
         "the body is past the \(registrationLimitBytes) bytes a registration holds: send \(gitLogOfARelease), the newest first"
     ) { body in

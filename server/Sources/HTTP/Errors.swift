@@ -41,7 +41,7 @@ struct APIError: Error {
   /// A failure of the server's own, never sent: the one `api: unexpected` line the route that answers it writes, with
   /// its method and path, which no `words` that makes the refusal knows.
   var cause: String?
-  /// Why the request's body was not read whole, which has a line of the journal's of its own (`BodyNotRead` or `BodyNoRoom`).
+  /// Why the request's body was not read whole, which has a line of the journal's of its own (`BodyNotRead`, `BodyGaveWay` or `BodyNoRoom`).
   var bodyEnd: BodyEnd?
   /// Whether the caller may be anybody: it sent no key or token that vigil knows, or a key of the other kind, or it asked for
   /// `/health`, or for a path or a method that vigil has not, for which none is read.

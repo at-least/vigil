@@ -37,11 +37,11 @@ enum ServerBatchFailure: OneRPCFailure {
 
 extension Routes {
   /// A server's batch or settings call.
-  func ingestServer(_ request: Request) async throws -> Response {
+  func ingestServer(_ request: Request, on connection: CallersConnection) async throws -> Response {
     let time = clock()
     let project = try await admitCaller(request, kind: .server, at: time)
     return try await naming(project: project.slug) {
-      try await withBatch(of: request, owner: .keyed) { body in
+      try await withBatch(of: request, on: connection, owner: .keyed) { body in
         let answer = await oneRPCAnswer(
           verb: request.method.rawValue, path: request.uri.path, body: body,
           signedOut: NoSignedOutServerMethod(),

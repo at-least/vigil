@@ -32,6 +32,7 @@ actor StrangersCalls {
     /// A batch sent to `oldFormatPath`.
     case oldFormat
     case body(BodyNotRead.Message)
+    case gaveWay(BodyShare)
     case noRoom(BodyShare)
     /// `path` is one of vigil's own, nil of what is none of them, and `project` the one the caller's key is of, never one
     /// that the request names: whoever likes makes no kind more. None hides the refusal of another route, nor a 403 that
@@ -60,11 +61,11 @@ extension Routes {
   /// The route an installed build of an SDK before `SendRecords` still sends to. Such an SDK drops a batch on 400 alone
   /// and sends it again for good on any other answer, a 401 or a 404 among them, so the 400 comes before the key is
   /// read.
-  func refuseOldFormat(_ request: Request) async -> Response {
+  func refuseOldFormat(_ request: Request, on connection: CallersConnection) async -> Response {
     // the body is read to its end, each part dropped as it comes: HttpURLConnection, still writing a queue of megabytes
     // when the answer closes the connection, throws, which that SDK takes as a failed send and tries again
     do {
-      try await bodies.dropping(request, upTo: batchLimitBytes, of: .oldFormat)
+      try await bodies.dropping(request, on: connection, upTo: batchLimitBytes, of: .oldFormat)
     } catch {
       // the answer is the same, and the journal says how the body ended, which is all that `dropping` throws
       if let end = error as? BodyEnd {
@@ -131,11 +132,11 @@ extension Routes {
   }
 
   /// An app's batch or settings call.
-  func ingest(_ request: Request) async throws -> Response {
+  func ingest(_ request: Request, on connection: CallersConnection) async throws -> Response {
     let time = clock()
     let project = try await admitCaller(request, kind: .app, at: time)
     return try await naming(project: project.slug) {
-      try await withBatch(of: request, owner: .app(of: project.id)) { body in
+      try await withBatch(of: request, on: connection, owner: .app(of: project.id)) { body in
         let answer = await oneRPCAnswer(
           verb: request.method.rawValue, path: request.uri.path, body: body,
           signedOut: NoSignedOutMethod(), signedIn: IngestHandler(routes: self, time: time)
@@ -165,7 +166,8 @@ extension Routes {
   /// Answers a batch or a settings call by its body's JSON, inflated when gzipped, at most `batchLimitBytes` either way.
   /// What it inflates to takes its room too, by the size its gzip says, before a byte of it is made.
   func withBatch(
-    of request: Request, owner: BodyOwner, _ answer: (Data) async throws -> Response
+    of request: Request, on connection: CallersConnection, owner: BodyOwner,
+    _ answer: (Data) async throws -> Response
   ) async throws -> Response {
     let isGzip: Bool
     switch request.headers[.contentEncoding] {
@@ -180,7 +182,7 @@ extension Routes {
     let pastLimit =
       "the batch is past the \(batchLimitBytes)-byte limit, which every SDK holds a batch to: drop it"
     return try await withBody(
-      of: request, upTo: batchLimitBytes, owner: owner, pastLimit: pastLimit
+      of: request, on: connection, upTo: batchLimitBytes, owner: owner, pastLimit: pastLimit
     ) { body in
       guard isGzip else { return try await answer(try decodableJSON(body, .batchAsSent)) }
       let size: Int

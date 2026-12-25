@@ -13,6 +13,7 @@ private final class Reader: ChannelInboundHandler {
   typealias InboundIn = HTTPRequestPart
   var ends = 0
   var tooSlow = 0
+  var gaveWay = 0
 
   func channelRead(context: ChannelHandlerContext, data: NIOAny) {
     if case .end = unwrapInboundIn(data) {
@@ -23,6 +24,9 @@ private final class Reader: ChannelInboundHandler {
   func errorCaught(context: ChannelHandlerContext, error: any Error) {
     if error is BodyTooSlow {
       tooSlow += 1
+    }
+    if error is BodyGivesWay {
+      gaveWay += 1
     }
   }
 }
@@ -83,6 +87,33 @@ func aBodyThatBringsTooLittleInAStretchIsEndedAndItsConnectionClosesBehindTheAns
   connection.pass(aMoment)
   #expect(connection.reader.tooSlow == 1)
   // still open: whoever read the body answers it
+  #expect(connection.channel.isActive)
+  try connection.answer()
+  #expect(!connection.channel.isActive)
+}
+
+@Test func aBodyThatGivesWayIsEndedAndItsConnectionClosesBehindTheAnswer() throws {
+  let connection = try Connection()
+  try connection.head()
+  try connection.body(1)
+  CallersConnection(channel: connection.channel).endTheBody()
+  #expect(connection.reader.gaveWay == 1)
+  #expect(connection.channel.isActive)
+  connection.pass(wholeBodyTime)
+  #expect(connection.reader.tooSlow == 0)
+  try connection.answer()
+  #expect(!connection.channel.isActive)
+}
+
+/// What ends a body comes from another thread, and may meet the next request's: that one's is not ended, and the connection closes
+/// behind the answer of the one meant.
+@Test func whatEndsABodyThatIsWholeByNowEndsNoneOfTheNextRequest() throws {
+  let connection = try Connection()
+  try connection.head()
+  try connection.end()
+  try connection.head()
+  CallersConnection(channel: connection.channel).endTheBody()
+  #expect(connection.reader.gaveWay == 0)
   #expect(connection.channel.isActive)
   try connection.answer()
   #expect(!connection.channel.isActive)

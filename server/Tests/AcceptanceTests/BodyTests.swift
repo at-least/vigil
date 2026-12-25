@@ -9,13 +9,13 @@ import VigilWire
 // server/SPEC.md 6.1 says what bounds the bodies of requests, and RUNBOOK.md what each line says.
 
 /// The most bytes of the bodies of one kind of key held at once (`appBytesHeld` and `keyedBytesHeld` in HTTP).
-private let bytesHeld = 32 << 20
+let bytesHeld = 32 << 20
 
-private func bearer(_ secret: String) -> [(name: String, value: String)] {
+func bearer(_ secret: String) -> [(name: String, value: String)] {
   [(name: "Authorization", value: "Bearer \(secret)")]
 }
 
-private struct BodyLine: Decodable, Equatable {
+struct BodyLine: Decodable, Equatable {
   var level: String
   var msg: String
   var path: String
@@ -31,13 +31,13 @@ private struct BodyLine: Decodable, Equatable {
   }
 }
 
-private func bodyLines(_ server: Server) throws -> [BodyLine] {
+func bodyLines(_ server: Server) throws -> [BodyLine] {
   try server.journal().filter { $0.contains(#""msg":"body: "#) }
     .map { try JSONDecoder().decode(BodyLine.self, from: Data($0.utf8)) }
 }
 
 /// A batch of one long text, `batchLimitBytes` in all.
-private func batchAtTheLimit() throws -> Data {
+func batchAtTheLimit() throws -> Data {
   let empty = try makeBatch(logs: [log(runStartMilliseconds, .info, "")]).count
   return try makeBatch(logs: [
     log(runStartMilliseconds, .info, String(repeating: "a", count: batchLimitBytes - empty))
@@ -46,10 +46,10 @@ private func batchAtTheLimit() throws -> Data {
 
 /// Sends `body`, one past 4 MiB, and answers its status. The client that `send` uses hands such a one on from a job of the tasks'
 /// pool, for which it could wait longer than the server gives a body that brings nothing.
-private func statusOfALongBody(
+func statusOfALongBody(
   _ server: Server, _ path: String = "/v1/SendRecords", key: String, _ body: Data
 ) async throws -> Int? {
-  try await server.statuses(ofPostsAtOnce: 1, path, headers: [bearer(key)], body: body).first
+  try await server.statuses(ofPostsAtOnce: 1, path, headers: [bearer(key)], body: body)[0]
 }
 
 /// A caller that goes away in the midst of its body is no failure of the server's, whichever route it was sent to: the
@@ -134,131 +134,8 @@ func serversBatch(textOf bytes: Int, isAnError: Bool = false) throws -> Data {
   }
 }
 
-/// What the tests of a full share send: each body that comes slowly holds the least of a body, and one more than fits is
-/// sent, so the line of the one refused says that the others hold theirs. Each is fed until it has brought all that it holds, as it
-/// would take more room past that: it holds it for six of `bodyStretch` in HTTP, 90 s, which the calls between have beside it.
-private struct SlowApps {
-  let server: Server
-  static let least = 128 << 10
-  static let ofAProject = bytesHeld / 2 / least
-
-  func sending<T>(_ key: String, _ count: Int, _ body: () async throws -> T) async throws -> T {
-    try await server.whilePosting(
-      "/v1/SendRecords", declaringBytes: batchLimitBytes, headers: bearer(key),
-      sending: Data(repeating: UInt8(ascii: " "), count: 16 << 10), fedUpTo: Self.least,
-      count: count, body)
-  }
-
-  /// The lines that say there was no room, once there are `count`, the clock then a second on, so the next refusal has its
-  /// own.
-  func noRoom(_ count: Int) async throws -> [BodyLine] {
-    try await waitForJournal(server, #""msg":"body: no room""#, count: count)
-    try server.clock.advance(seconds: 1)
-    return try bodyLines(server).filter { $0.msg == "body: no room" }
-  }
-
-  func line(_ project: String, isProjectAtItsHalf: Bool) -> BodyLine {
-    BodyLine(
-      level: "notice", msg: "body: no room", path: "/v1/SendRecords", bytes: Self.least,
-      share: "apps", project: project, isProjectAtItsHalf: isProjectAtItsHalf, calls: 1)
-  }
-}
-
-/// The bodies of one project's apps take half of the apps' room at the most: one more is answered 429, with when to send it
-/// again, and another project's is stored. Once they are gone its own is.
-@Test func theAppsOfOneProjectFillTheirHalfOfTheRoomAndNoMore() async throws {
-  try await withServer { server in
-    let slow = SlowApps(server: server)
-    let shop = try await createProject(server, "shop")
-    let bank = try await createProject(server, "bank")
-    let (small, large) = (try makeBatch(start: true), try batchAtTheLimit())
-    try await slow.sending(shop, SlowApps.ofAProject + 1) {
-      #expect(try await slow.noRoom(1) == [slow.line("shop", isProjectAtItsHalf: true)])
-      let refused = try await sendRecords(server, key: shop, small)
-      #expect(refused.status == 429)
-      #expect(refused.header("Retry-After") == "1")
-      let refusal = try errors(refused.body)
-      #expect(refusal.map(\.code) == ["BUSY"])
-      #expect(refusal.first?.detail.contains("of one project's apps") == true, "\(refusal)")
-      #expect(refused.body.range(of: Data(#""retry_after_seconds":1"#.utf8)) != nil)
-      #expect(try await statusOfALongBody(server, key: bank, large) == 200)
-    }
-    let isStored = try await becomesTrue {
-      try await statusOfALongBody(server, key: shop, large) == 200
-    }
-    #expect(isStored)
-  }
-}
-
-/// The bodies of two projects' apps take all of the apps' room: a third's has none, while a server's batch, an agent's call
-/// and `/health` are answered as ever.
-@Test func theAppsOfTwoProjectsFillTheirShareAlone() async throws {
-  try await withServer { server in
-    let slow = SlowApps(server: server)
-    let shop = try await createProject(server, "shop")
-    let bank = try await createProject(server, "bank")
-    let news = try await createProject(server, "news")
-    let serverKey = try await createServerKey(server, "shop")
-    let agent = try await createToken(server, "daily-agent")
-    let (small, ofAServer) = (try makeBatch(start: true), try serversBatch(textOf: 4 << 20))
-    try await slow.sending(shop, SlowApps.ofAProject + 1) {
-      _ = try await slow.noRoom(1)
-      try await slow.sending(bank, SlowApps.ofAProject + 1) {
-        // the share is full, and not bank's half alone
-        #expect(try await slow.noRoom(2).last == slow.line("bank", isProjectAtItsHalf: false))
-        let ofAThird = try await sendRecords(server, key: news, small)
-        #expect(ofAThird.status == 429)
-        let detail = try errors(ofAThird.body).first?.detail ?? ""
-        #expect(!detail.contains("of one project's apps"), "\(detail)")
-        #expect(try await slow.noRoom(3).last == slow.line("news", isProjectAtItsHalf: false))
-        // one whose length no number holds is past the limit, and asks for none
-        let past = try server.status(
-          ofHead:
-            "POST /v1/SendRecords HTTP/1.1\r\nHost: vigil\r\nAuthorization: Bearer \(news)\r\n"
-            + "Content-Length: 9223372036854775808\r\n\r\n")
-        #expect(past == 400)
-        let stored = try await statusOfALongBody(
-          server, "/" + VigilServerWire.API.SendServerRecords.path, key: serverKey, ofAServer)
-        #expect(stored == 200)
-        #expect(try await !mcpCall(server, token: agent, #"{"name":"status"}"#).isError)
-        #expect(try await server.send(.get, "/health").status == 200)
-      }
-    }
-  }
-}
-
-/// A batch that has room for its beginning alone ends in its midst as it comes, and gzipped it asks for what it inflates to
-/// at once.
-@Test func aBatchThatFindsNoRoomInItsMidstIsSentAgainLater() async throws {
-  try await withServer { server in
-    let slow = SlowApps(server: server)
-    let shop = try await createProject(server, "shop")
-    let (small, large) = (try makeBatch(start: true), try batchAtTheLimit())
-    // those that stay leave less than a batch at the limit takes, and more than a small one does
-    let staying = SlowApps.ofAProject - batchLimitBytes / SlowApps.least + 2
-    try await slow.sending(shop, staying) {
-      try await slow.sending(shop, SlowApps.ofAProject - staying + 1) {
-        _ = try await slow.noRoom(1)
-      }
-      let isRoomGivenBack = try await becomesTrue {
-        try await sendRecords(server, key: shop, small).status == 200
-      }
-      #expect(isRoomGivenBack)
-      try server.clock.advance(seconds: 1)
-      let before = try bodyLines(server).count { $0.msg == "body: no room" }
-      #expect(try await sendRecords(server, key: shop, large, gzipped: true).status == 429)
-      let gzipped = try await slow.noRoom(before + 1).last
-      #expect(gzipped?.bytes == batchLimitBytes)
-      #expect(gzipped?.isProjectAtItsHalf == true)
-      #expect(try await statusOfALongBody(server, key: shop, large) == 429)
-      #expect(
-        try await slow.noRoom(before + 2).last == slow.line("shop", isProjectAtItsHalf: true))
-    }
-  }
-}
-
 /// The bodies of `/v1/batches`, which asks for no key, have a share of their own, however many come: an app's batch, a
-/// server's and an agent's call have their room, and one past that share is answered as each of them is, unread.
+/// server's and an agent's call have their room, and one past that share is read to its end, as another gives way to it.
 @Test func bodiesOfTheOldFormatInAnyNumberLeaveTheOthersTheirRoom() async throws {
   try await withServer { server in
     let key = try await createProject(server, "shop")
@@ -269,15 +146,14 @@ private struct SlowApps {
       "/v1/batches", declaringBytes: batchLimitBytes, headers: [], sending: Data("{".utf8),
       fedUpTo: batchLimitBytes - 1, count: 300
     ) {
-      try await waitForJournal(server, #""msg":"body: no room""#)
-      #expect(
-        try bodyLines(server) == [
-          BodyLine(
-            level: "notice", msg: "body: no room", path: "/v1/batches", bytes: 128 << 10,
-            share: "old_format", isProjectAtItsHalf: false, calls: 1)
-        ])
+      try await waitForJournal(server, #""msg":"body: gave way""#)
       let refused = try await server.send(.post, "/v1/batches", body: Data("{}".utf8))
       #expect(refused.status == 400)
+      let others = try bodyLines(server).filter {
+        $0.msg != "body: gave way" || $0.path != "/v1/batches" || $0.share != "old_format"
+          || $0.isProjectAtItsHalf != false || $0.project != nil
+      }
+      #expect(others.isEmpty, "\(others)")
       #expect(try await statusOfALongBody(server, key: key, large) == 200)
       let ofAServer = try await server.send(
         .post, "/" + VigilServerWire.API.SendServerRecords.path, headers: bearer(serverKey),
@@ -369,7 +245,7 @@ private struct SlowApps {
   }
 
   /// Many more bodies at once than there is room for, each at the limit, of two projects, which fill the apps' share: most
-  /// are to be sent again, and the memory is the room's, not theirs. It may be twice what the room's bytes take, as the
+  /// are to be sent again, as they gave way or found no room, and the memory is the room's, not theirs. It may be twice what the room's bytes take, as the
   /// allocator keeps some of those before, and all that are sent would take more.
   @Test(arguments: Flood.allCases)
   func theMemoryOfAFloodOfBatchesIsItsShares(flood: Flood) async throws {
@@ -392,7 +268,10 @@ private struct SlowApps {
         },
         body: body)
       let peak = try server.peakMemory()
-      let (stored, sentAgain) = (statuses.count { $0 == 200 }, statuses.count { $0 == 429 })
+      // one that gave way while its client still wrote may have its answer lost with the connection
+      let (stored, sentAgain) = (
+        statuses.count { $0 == 200 }, statuses.count { [429, 408, nil].contains($0) }
+      )
       #expect(stored + sentAgain == statuses.count, "\(statuses)")
       #expect(stored > 0)
       #expect(sentAgain > 0, "\(statuses)")

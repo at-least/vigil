@@ -36,7 +36,8 @@ extension Routes {
   /// a text is bounded by the tool table and never by what a URL carries. `answer` makes the call's answer of them, while
   /// the body's room is held.
   func withArguments(
-    of tool: Tool, in request: Request, _ answer: (Arguments) async -> ToolAnswer
+    of tool: Tool, in request: Request, on connection: CallersConnection,
+    _ answer: (Arguments) async -> ToolAnswer
   ) async throws -> ToolAnswer {
     let query = request.parameters.map { Arguments.Argument(name: $0.name, value: $0.value) }
     guard tool.method == .post else { return await answer(Arguments(query)) }
@@ -46,7 +47,7 @@ extension Routes {
         "POST \(tool.path) takes its parameters as the body's JSON object, not in the URL")
     }
     return try await withBody(
-      of: request, upTo: agentCallLimitBytes, owner: .keyed,
+      of: request, on: connection, upTo: agentCallLimitBytes, owner: .keyed,
       pastLimit:
         "the body is past \(agentCallLimitBytes) bytes, more than any \(tool.name.rawValue) holds"
     ) { sent in

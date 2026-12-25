@@ -127,10 +127,12 @@ struct ToolsCallParameters: Decodable {
 extension Routes {
   /// Streamable HTTP with one JSON answer per request; no SSE stream. A request refused for its body is answered in
   /// JSON-RPC, as a client may show its model no other answer, and is a line of the journal as every refusal is.
-  func mcp(_ request: Request, token: APIToken) async throws -> Response {
+  func mcp(_ request: Request, on connection: CallersConnection, token: APIToken) async throws
+    -> Response
+  {
     do {
       return try await withBody(
-        of: request, upTo: agentCallLimitBytes, owner: .keyed,
+        of: request, on: connection, upTo: agentCallLimitBytes, owner: .keyed,
         pastLimit: "an MCP request is at most \(agentCallLimitBytes) bytes"
       ) {
         try await answerRPC($0, token: token)

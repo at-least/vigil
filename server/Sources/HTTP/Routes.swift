@@ -29,43 +29,51 @@ struct Routes: Sendable {
 
   /// A HEAD is answered as the GET of its path without the body, so a probe that sends one reads the status a
   /// GET would and is no refusal in the journal.
-  func respond(to request: Request) async -> Response {
-    guard request.method == .head else { return await respondWithBody(to: request) }
+  func respond(to request: Request, on connection: CallersConnection) async -> Response {
+    guard request.method == .head else { return await respondWithBody(to: request, on: connection) }
     var head = request.head
     head.method = .get
     // of no route that a GET takes is the body read
-    return await respondWithBody(to: Request(head: head, body: RequestBody(buffer: ByteBuffer())))
-      .createHeadResponse()
+    return await respondWithBody(
+      to: Request(head: head, body: RequestBody(buffer: ByteBuffer())), on: connection
+    )
+    .createHeadResponse()
   }
 
-  private func respondWithBody(to request: Request) async -> Response {
+  private func respondWithBody(to request: Request, on connection: CallersConnection) async
+    -> Response
+  {
     let path = request.uri.path
     do {
       switch (request.method, path) {
       case (.get, "/health"):
         return try await health()
       case (.post, sendRecordsPath), (.post, getSettingsPath):
-        return try await ingest(request)
+        return try await ingest(request, on: connection)
       case (.post, sendServerRecordsPath), (.post, getServerSettingsPath):
-        return try await ingestServer(request)
+        return try await ingestServer(request, on: connection)
       case (.post, oldFormatPath):
-        return await refuseOldFormat(request)
+        return await refuseOldFormat(request, on: connection)
       case (.post, "/mcp"):
         let token = try await token(request, scope: .agent)
-        return try await naming(token: token) { try await mcp(request, token: token) }
+        return try await naming(token: token) {
+          try await mcp(request, on: connection, token: token)
+        }
       case (.post, symbolsPath):
         let token = try await token(request, scope: .ci)
         return try await naming(token: token) { try await uploadSymbolFile(request) }
       case (.post, "/api/v1/releases"):
         let token = try await token(request, scope: .ci)
-        return try await naming(token: token) { try await register(request) }
+        return try await naming(token: token) { try await register(request, on: connection) }
       default:
         if let tool = tools.first(where: { $0.path == path }),
           request.method.rawValue == tool.method.rawValue
         {
           let token = try await token(request, scope: .agent)
           let answer = try await naming(token: token) {
-            try await withArguments(of: tool, in: request) { await call(tool, $0, token: token) }
+            try await withArguments(of: tool, in: request, on: connection) {
+              await call(tool, $0, token: token)
+            }
           }
           return response(
             answer.status, contentType: answer.contentType, answer.body,
@@ -154,6 +162,12 @@ struct Routes: Sendable {
     case .tooSlow(let read):
       guard let calls = await strangersCalls.count(.body(.tooSlow), at: second) else { return }
       journal(BodyNotRead(msg: .tooSlow, path: path, bytes: read, calls: calls))
+    case .gaveWay(let read, let share, let isProjectAtItsHalf):
+      guard let calls = await strangersCalls.count(.gaveWay(share), at: second) else { return }
+      journal(
+        BodyGaveWay(
+          path: path, bytes: read, share: share, isProjectAtItsHalf: isProjectAtItsHalf,
+          project: project, token: token, calls: calls))
     case .noRoom(let asked, let share, let isProjectAtItsHalf):
       guard let calls = await strangersCalls.count(.noRoom(share), at: second) else { return }
       journal(

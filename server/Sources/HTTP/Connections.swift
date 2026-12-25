@@ -73,7 +73,7 @@ let leastBodyBytesPerSecond = 1 << 10
 let bodyStretch: TimeAmount = .seconds(15)
 
 /// The most time for a whole body, whatever it brings, so a slow one gives its room back. A guess, measured on no phone,
-/// between two costs. The longer it is, the less whoever holds a share has to send (`appBytesHeld`). The shorter, the more
+/// between two costs. The longer it is, the longer a slow body keeps its connection, and its room where no other asks for it. The shorter, the more
 /// phones it shuts out: a batch at its limit, which the Swift SDK sends plain, comes within it at 70 kbit/s. An SDK sends its
 /// oldest batch first and no other while that one fails, so a phone whose network never brings the oldest one in this time
 /// sends none of those behind it either, and past its queue's limit the SDK deletes some of them.
@@ -100,6 +100,20 @@ private func wholeTime(ofBodyTo path: String) -> TimeAmount? {
 /// What a request's body ends with where it did not come in its time.
 struct BodyTooSlow: Error {}
 
+/// What a request's body ends with where it gave way to another (`BodyRoom`).
+struct BodyGivesWay: Error {}
+
+/// The connection that a request came on.
+struct CallersConnection: Sendable {
+  let channel: any Channel
+
+  /// Ends the body of the request that is being answered, and has the connection close behind its answer: `BodyTime` does it.
+  /// It is done before anything that is written after this call.
+  func endTheBody() {
+    channel.pipeline.fireUserInboundEventTriggered(BodyGivesWay())
+  }
+}
+
 /// A connection's time of the bodies sent on it, owned by the connection and touched on its event loop alone. A body that brings
 /// fewer than `leastBodyBytesPerSecond` in a stretch, or is not whole within its route's time (`wholeTime`), is ended: whoever reads it is
 /// told `BodyTooSlow`, and the connection closes behind the answer. What still comes of a body once its request is answered, which Hummingbird reads on to its end,
@@ -119,8 +133,8 @@ final class BodyTime: ChannelDuplexHandler, RemovableChannelHandler {
   private var arrived = 0
   private var isLastStretch = false
   private var isStopping = false
-  /// Whether its reader was told that it is too slow.
-  private var isEnded = false
+  /// The answer behind which the connection closes, as the body of its request was ended: 1 for the first on the connection.
+  private var last: Int?
   private var stretch: Scheduled<Void>?
   /// The end of the newest body's whole time, where it has one.
   private var whole: Scheduled<Void>?
@@ -153,13 +167,13 @@ final class BodyTime: ChannelDuplexHandler, RemovableChannelHandler {
       return
     }
     answers += 1
-    guard answers == requests else {
-      context.write(data, promise: promise)
-      return
-    }
-    if isEnded {
+    if answers == last {
       context.writeAndFlush(data, promise: promise)
       context.close(promise: nil)
+      return
+    }
+    guard answers == requests else {
+      context.write(data, promise: promise)
       return
     }
     if isBodyComing {
@@ -171,6 +185,15 @@ final class BodyTime: ChannelDuplexHandler, RemovableChannelHandler {
   }
 
   func userInboundEventTriggered(context: ChannelHandlerContext, event: Any) {
+    if event is BodyGivesWay {
+      // the request that is being answered, which with pipelining may not be the newest
+      last = answers + 1
+      if last == requests, isBodyComing {
+        endTimes()
+        context.fireErrorCaught(BodyGivesWay())
+      }
+      return
+    }
     if event is ChannelShouldQuiesceEvent {
       isStopping = true
       if isBodyComing, !isLastStretch {
@@ -218,7 +241,7 @@ final class BodyTime: ChannelDuplexHandler, RemovableChannelHandler {
       context.close(promise: nil)
       return
     }
-    isEnded = true
+    last = requests
     context.fireErrorCaught(BodyTooSlow())
   }
 }

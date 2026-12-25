@@ -1,4 +1,6 @@
 import Domain
+import NIOEmbedded
+import Synchronization
 import Testing
 import VigilWire
 
@@ -12,6 +14,10 @@ private func refusal(_ room: BodyRoom, _ bytes: Int, _ owner: BodyOwner) async -
   } catch {
     return error as? BodyEnd
   }
+}
+
+private func aConnection() -> CallersConnection {
+  CallersConnection(channel: NIOAsyncTestingChannel())
 }
 
 private let shop = BodyOwner.app(of: ProjectID(rawValue: 1))
@@ -34,7 +40,7 @@ func aShareHoldsItsMostAndNoByteMoreAndTheOthersTheirOwn(owner: BodyOwner) async
   #expect(await refusal(room, most, owner) == nil)
 }
 
-/// Whoever has the key of one app shuts out that project's apps, and it takes two to shut out all.
+/// A project's half is looked at before the share, so what a project at its half asks for is of its own bodies.
 @Test func oneProjectsAppsHoldHalfOfTheirShareAndNoByteMore() async throws {
   let room = BodyRoom()
   try await room.holding(appBytesHeldOfAProject - 1, of: shop) { _ in
@@ -43,10 +49,10 @@ func aShareHoldsItsMostAndNoByteMoreAndTheOthersTheirOwn(owner: BodyOwner) async
       await refusal(room, 2, shop) == .noRoom(asked: 2, .apps, isProjectAtItsHalf: true))
     try await room.holding(appBytesHeldOfAProject, of: bank) { _ in
       #expect(await refusal(room, 1, news) == nil)
-      // the share is full: no project's apps have room, those of one at its half neither
-      for owner in [shop, bank, news] {
+      for (owner, isAtItsHalf) in [(shop, true), (bank, true), (news, false)] {
         #expect(
-          await refusal(room, 2, owner) == .noRoom(asked: 2, .apps, isProjectAtItsHalf: false))
+          await refusal(room, 2, owner) == .noRoom(asked: 2, .apps, isProjectAtItsHalf: isAtItsHalf)
+        )
       }
     }
   }
@@ -83,6 +89,84 @@ func aShareHoldsItsMostAndNoByteMoreAndTheOthersTheirOwn(owner: BodyOwner) async
       try await room.holding(most, of: owner) { _ in throw Failed() }
     }
     #expect(await refusal(room, most, owner) == nil, "room of \(owner.share.most)")
+  }
+}
+
+/// What is let go of is waited for, so the bodies in memory never pass the bound; and a body that gave way says so, whatever
+/// its reader threw.
+@Test func aBodyThatAsksWaitsUntilTheOneThatGaveWayIsGone() async throws {
+  struct ReaderEnded: Error {}
+  let room = BodyRoom()
+  let (began, begin) = AsyncStream.makeStream(of: Void.self)
+  let (gone, letGo) = AsyncStream.makeStream(of: Void.self)
+  let steps = Mutex<[String]>([])
+  let slow = Task {
+    try await room.holding(keyedBytesHeld, of: .keyed, comingOn: aConnection()) { held in
+      await held.brought(7)
+      begin.finish()
+      for await _ in gone {}
+      steps.withLock { $0.append("the slow one is gone") }
+      throw ReaderEnded()
+    }
+  }
+  for await _ in began {}
+  let asking = Task {
+    try await room.holding(leastBytesHeld, of: .keyed, comingOn: aConnection()) { _ in
+      steps.withLock { $0.append("the other has its room") }
+    }
+  }
+  // time for the other to have its room at once, were it given
+  try await Task.sleep(for: .milliseconds(200))
+  letGo.finish()
+  try await asking.value
+  #expect(steps.withLock { $0 } == ["the slow one is gone", "the other has its room"])
+  await #expect(throws: BodyEnd.gaveWay(read: 7, .keyed, isProjectAtItsHalf: false)) {
+    try await slow.value
+  }
+  #expect(await refusal(room, keyedBytesHeld, .keyed) == nil)
+}
+
+/// Where the bodies that still come would not make room enough, none of them ends for it.
+@Test func noBodyGivesWayWhereWhatIsWholeLeavesNoRoomEvenSo() async throws {
+  let room = BodyRoom()
+  try await room.holding(appBytesHeldOfAProject - leastBytesHeld, of: shop) { _ in
+    try await room.holding(leastBytesHeld, of: shop, comingOn: aConnection()) { held in
+      #expect(
+        await refusal(room, leastBytesHeld + 1, shop)
+          == .noRoom(asked: leastBytesHeld + 1, .apps, isProjectAtItsHalf: true))
+      try await held.isWhole()
+      #expect(await refusal(room, leastBytesHeld, shop) != nil)
+    }
+  }
+}
+
+/// Beside bodies that are whole alone, a body that asks for more has no room, and gives way to nobody.
+@Test func aBodyThatAsksBesideWholeOnesAloneIsToldThatThereIsNoRoom() async throws {
+  let room = BodyRoom()
+  try await room.holding(keyedBytesHeld - leastBytesHeld, of: .keyed) { _ in
+    _ = await #expect(
+      throws: BodyEnd.noRoom(asked: leastBytesHeld, .keyed, isProjectAtItsHalf: false)
+    ) {
+      try await room.holding(leastBytesHeld, of: .keyed, comingOn: aConnection()) { held in
+        try await held.grow(to: 2 * leastBytesHeld)
+      }
+    }
+  }
+}
+
+/// A body that asks for more is the one that gives way where it is the slowest.
+@Test func theBodyThatAsksGivesWayWhereItIsTheSlowest() async throws {
+  let room = BodyRoom()
+  await #expect(throws: BodyEnd.gaveWay(read: 1, .apps, isProjectAtItsHalf: true)) {
+    try await room.holding(leastBytesHeld, of: shop, comingOn: aConnection()) { slow in
+      await slow.brought(1)
+      try await room.holding(
+        appBytesHeldOfAProject - leastBytesHeld, of: shop, comingOn: aConnection()
+      ) { fast in
+        await fast.brought(1 << 20)
+        try await slow.grow(to: leastBytesHeld + 1)
+      }
+    }
   }
 }
 

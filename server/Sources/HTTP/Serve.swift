@@ -20,8 +20,8 @@ public func serve(
     service: service, version: version, reportsStored: reportsStored, clock: clock)
   let logger = Logger(label: "hummingbird")
   let application = Application(
-    responder: CallbackResponder { (request: Request, _: BasicRequestContext) in
-      await api.respond(to: request)
+    responder: CallbackResponder { (request: Request, context: CallersContext) in
+      await api.respond(to: request, on: context.connection)
     },
     server: .http1(configuration: channelConfiguration()),
     configuration: ApplicationConfiguration(
@@ -47,6 +47,17 @@ public func serve(
     throw ListenFailure.noSuchAddress("\(error)")
   } catch let error as IOError {
     throw ListenFailure.other("\(error)")
+  }
+}
+
+/// What Hummingbird hands on with each request.
+struct CallersContext: RequestContext {
+  var coreContext: CoreRequestContextStorage
+  let connection: CallersConnection
+
+  init(source: ApplicationRequestContextSource) {
+    coreContext = CoreRequestContextStorage(source: source)
+    connection = CallersConnection(channel: source.channel)
   }
 }
 

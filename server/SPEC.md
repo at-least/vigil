@@ -1322,7 +1322,7 @@ one line a second of each kind, as journald drops every line of the unit, verdic
 `msg`, the `status`, the path where it is one of vigil's own routes and the project where the key is one's, so a
 refusal of another route, and a 403 of another project, are never hidden. A 401 names nobody: on one route a stranger's may
 stand for a release step's or another app's. The kind of a body not read whole is its `msg` alone, and the
-share where there was no room. A line stands for all of its kind since the line
+share where the room was full. A line stands for all of its kind since the line
 before it (`calls`), however long ago that was, and says the newest's words; those that no line has said when vigil stops are
 said by none. A caller's
 version, build, path or project is cut in any line (`CallersText` in Journal), as the caller has a line written for each call. A
@@ -1369,18 +1369,26 @@ none).
 - 429 (`BUSY`) past `callsPerProjectPerSecond` requests a second per project and kind of key (a flood with the key any
   app binary holds shuts out no server), from an actor `serve` owns; the first refusal of a second is logged.
 - One type reads every request's body (`Bodies` in server/Sources/HTTP/Bodies.swift), up to the bound of its route, whose
-  words name it, and ends it in one of five ways: its bytes, past the bound (400), cut off, too slow, or no room for it.
+  words name it, and ends it in one of six ways: its bytes, past the bound (400), cut off, too slow, it gave way to another, or no
+  room for it.
   - The bytes held at once are bounded in three shares: `appBytesHeld` for the apps' keys, `keyedBytesHeld` for the calls
-    with a server's key or a token, and `oldFormatBytesHeld` for `/v1/batches`, which asks for no key. So a flood with the key any
-    app binary holds shuts out no server, agent or release step, and one of bodies sent with no key takes no room from anyone who has a key. The apps
-    of one project hold `appBytesHeldOfAProject` at the most, so the key of one app shuts out that project's apps alone.
+    with a server's key or a token, and `oldFormatBytesHeld` for `/v1/batches`, which asks for no key. The apps
+    of one project hold `appBytesHeldOfAProject` at the most. vigil bounds its bodies itself, and asks nothing of the proxy for it.
+  - Where a bound is met, a share's or a project's half of the apps', a body that is still being read gives way to the one that asks,
+    as many as it takes: the slowest of those that count to that bound (`BodyRoom`, which has the one count of the room and of the
+    paces; `givesWay`, which says who is the slowest). So no body ends for one of another share, nor for one of a project at its
+    half but that project's own. A pace is what a body brought in the `paceSpan` that runs and the one before it, and the slowest is
+    looked for among those that brought next to nothing, then among those and the new ones, then among all, by which of these holds half
+    of the room: new ones give way to each other while they are the greater half, and a batch at its limit that comes evenly within
+    `wholeBodyTime` outlasts, once it has gone on for a span, calls that bring nothing, that bring little and that are sent anew as they end. The one that asks has its room once those that
+    gave way have let go of theirs. A body that is whole gives way to none, as its call may be at a write.
   - A body takes its room as it comes and never by the length it declares, which costs its caller nothing to say:
     `leastBytesHeld` before it is read, and as much again each time it has brought more than it holds. A gzipped one takes
     what it says that it inflates to before a byte of that is made, which the stream says at its end alone. A body gives
-    its room back once its answer is made. One that finds none, in its midst too, is answered 429 (`BUSY`, `Retry-After` as
-    the rate limit's). The body of `/v1/batches` is dropped part by part and takes `leastBytesHeld` alone; that route answers
+    its room back once its answer is made. One that finds none, as bodies that are whole hold it, is answered 429 (`BUSY`, `Retry-After` as
+    the rate limit's), in its midst too. The body of `/v1/batches` is dropped part by part and takes `leastBytesHeld` alone; that route answers
     400 however its body ends, so a build which sends there drops the batch where the answer reaches it. Where vigil closes the
-    connection while the build still writes, as behind a body that stalls or that a stop meets, that build takes it for a
+    connection while the build still writes, as behind a body that stalls, that gave way or that a stop meets, that build takes it for a
     send that failed, and sends the batch again. A symbol file takes no room of any
     share, as one may be larger than all and goes to the disk as it comes: `symbolFileLimitBytes` bounds one, and `mostUploads` how many come at once (5.2).
   - A body brings `leastBodyBytesPerSecond` over each `bodyStretch` at the least, and is whole within `wholeBodyTime`, a symbol
@@ -1389,18 +1397,15 @@ none).
     send it for ever, and it takes no room from whoever has a key. What `wholeBodyTime` loses: the Swift SDK sends its JSON plain, up to a
     batch's limit, the oldest batch first, and goes on to no other while that one fails. So a phone whose network never brings
     the oldest within the time sends none of those behind it either, and past the queue's limit the SDK deletes some of them.
-    Both times are guesses, and the comment of each has the rate that it asks of a batch, or of a symbol file, at its limit. One that fails either, and one the caller
-    ends before its end, is answered 408 (`INCOMPLETE_BODY`), and the connection of the first is closed. A stop
+    Both times are guesses, and the comment of each has the rate that it asks of a batch, or of a symbol file, at its limit. One that fails either, one that gave way, and one the caller
+    ends before its end, is answered 408 (`INCOMPLETE_BODY`), and the connection of the first two is closed. A stop
     leaves a body one stretch more, a symbol file too, so it ends within the unit's `TimeoutStopSec`; what still comes of a
     body whose request is answered has as long.
-  - What a stranger can still do: with the key of one app, keep that project's apps out; with the keys of two projects'
-    apps, keep all apps out, by `appBytesHeld / leastBytesHeld` connections that each send a head and no body, all sent anew in
-    each `bodyStretch`, by fewer that together bring `appBytesHeld` in each `wholeBodyTime`, which is far more to send, or by gzipped bodies that
-    inflate to much (the comment on `appBytesHeld` has the sums); with no key, by `maxConnections` connections that ask for nothing or read no answer, keep every
-    caller out; with no key, by `oldFormatBytesHeld / leastBytesHeld` connections that each send a head to `/v1/batches` and no body,
-    all sent anew in each `bodyStretch`, fill the `old_format` share, so an old build's batch is answered 400 unread, and one that still writes it a `bodyStretch` later
-    finds its connection closed and sends it again; and with no key, by `mostWaitingForHealth` calls of `/health` while a write runs,
-    have the box's own check answered 429, and whoever has an app's key can make such writes (RUNBOOK.md, of `/health`, says how that is told from a
+  - What a stranger can still do: hold room by bodies that are whole, gzipped ones that inflate to much among them, for as long as their
+    answers take to make; use up what `callsPerProjectPerSecond` leaves the apps of a project whose key they have; send, on many connections,
+    bodies that come faster than others' and so outlast them; with no key, by `maxConnections` connections that ask for nothing or read no answer, keep every
+    caller out; and with no key, by `mostWaitingForHealth` calls of `/health` while a write runs,
+    have the box's own check answered 429 (RUNBOOK.md, of `/health`, says how that is told from a
     writer that is stuck). What the bounds save is the server's memory, its other callers and what is stored; an address that sends
     too much is the proxy's to refuse.
   - An SDK drops a batch on 400 alone, so it keeps one answered 429 or 408 and sends it again by its backoff, but at a
@@ -1408,7 +1413,7 @@ none).
     standard error how much that was. A CI step's
     curl ends with the answer printed and does not send again: the step is run again. An agent reads the words and when to
     ask again in the error shape, over MCP as an HTTP status too, as none of it is an answer to a request of JSON-RPC's.
-  - Each of the last three ends is a notice of its own (`body: cut off`, `body: too slow`, `body: no room`), never an
+  - Each of the last four ends is a notice of its own (`body: cut off`, `body: too slow`, `body: gave way`, `body: no room`), never an
     `api: unexpected`: it is the caller's or the network's doing.
 - At most `maxConnections` connections are open at once, more than all shares' bodies, the uploads (`mostUploads`) and the calls of
   `/health` that wait hold, so `/health` answers the box's own check while those are all being read. Past them vigil accepts none: a caller, that check among them, waits
@@ -2666,8 +2671,9 @@ What the server or an SDK needs is taken in this order:
    `tool-calls`, and the first tool, `logs`. Also `VigilHarness` and `AcceptanceTests`. Depends on 8.
    Tests: `aBatchSentAgainIsStoredOnce` (its lines, read with `logs`), `aLineOfAnUnknownSeverityIsLeftOut`,
    `aBurstPastTheRateLimitIsAnswered429`, `anOldSDKsBatchIsAnswered400SoItsBuildDropsIt`,
-   `aBatchPastTheBodyLimitIsRefused`, `theAppsOfOneProjectFillTheirHalfOfTheRoomAndNoMore`,
-   `theAppsOfTwoProjectsFillTheirShareAlone`, `aBatchThatFindsNoRoomInItsMidstIsSentAgainLater`,
+   `aBatchPastTheBodyLimitIsRefused`, `aBatchIsStoredAtOnceWhileItsProjectsHalfOfTheRoomIsFull`,
+   `aThirdProjectsBatchIsStoredWhileTwoProjectsBodiesFillTheShare`, `aSteadyUploadOutlastsTheCallsThatFillTheRoom`,
+   `wholeBodiesThatWaitForTheWriterGiveWayToNone`,
    `slowBodiesOfTheGreatestDeclaredLengthLeaveABatchItsRoom`, `bodiesOfTheOldFormatInAnyNumberLeaveTheOthersTheirRoom`,
    `aBodyThatIsCutOffIsANoticeAndNoFailure`, `aStopEndsThoughBodiesStall`, `aConnectionPastTheMostWaitsForAnother`,
    `theMemoryOfAFloodOfBatchesIsItsShares`, `theWriterIsAskedOnceForAllTheCallsOfASecond`,

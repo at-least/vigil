@@ -6,6 +6,7 @@ import Foundation
 import HTTPTypes
 import HummingbirdCore
 import NIOCore
+import NIOEmbedded
 import Store
 import Synchronization
 import Testing
@@ -84,7 +85,8 @@ private func planned(_ id: String) -> IngestPlan {
     let isAnswered = Mutex(false)
     async let bringing = {
       let answer = await routes.respond(
-        to: call(#"{"metricKitDiagnostic":{"payloadJSON":"{}"}}"#, key: key))
+        to: call(#"{"metricKitDiagnostic":{"payloadJSON":"{}"}}"#, key: key),
+        on: CallersConnection(channel: NIOAsyncTestingChannel()))
       isAnswered.withLock { $0 = true }
       return answer.status
     }()
@@ -96,7 +98,10 @@ private func planned(_ id: String) -> IngestPlan {
       isCounted.withLock { $0 = true }
       return outcome
     }()
-    #expect(await routes.respond(to: call("", key: key)).status == .ok)
+    #expect(
+      await routes.respond(
+        to: call("", key: key), on: CallersConnection(channel: NIOAsyncTestingChannel())
+      ).status == .ok)
     // time for an answer that would come at once were its payload decoded beside the other
     try await Task.sleep(for: .milliseconds(200))
     let isAnsweredMeanwhile = isAnswered.withLock { $0 }

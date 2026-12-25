@@ -1,0 +1,228 @@
+import Domain
+
+/// One body as `BodyRoom` holds it, and as the choice of the one that gives way sees it.
+struct HeldBody {
+  /// Its number among all that the room held, in the order they came.
+  let number: Int
+  let owner: BodyOwner
+  /// The room it holds.
+  var bytes: Int
+  /// What it brought in all.
+  var read: Int
+  var pace: Pace
+  /// Whether it still comes. One that is whole gives way to none, as its call may be at a write.
+  var isBeingRead: Bool
+}
+
+/// The one of `bodies`, all being read, that gives way: the slowest of the first of three groups that holds at least half of
+/// what they all hold. The groups are those that lately brought next to nothing; those and the ones younger than a
+/// `paceSpan`; and all. So new ones, whatever they bring at once, give way to each other while they are the greater half, and
+/// a burst of them ends none that has gone on for a span; and where the old ones are the greater half, whoever came first does
+/// not keep the room by it. Paces are told apart by whole `headStart`s, and of two as slow the older gives way, so one whose head alone has come outlasts
+/// older ones that brought a few bytes. Nil of none.
+func givesWay(among bodies: [HeldBody], at now: ContinuousClock.Instant) -> HeldBody? {
+  let paced = bodies.map { (body: $0, lately: $0.pace.lately(at: now)) }
+  let half = (bodies.reduce(0) { $0 + $1.bytes } + 1) / 2
+  let stalled = paced.filter { $0.lately < headStart }
+  let stalledOrYoung = paced.filter {
+    $0.lately < headStart || $0.body.pace.isYoungerThanASpan(at: now)
+  }
+  let group = [stalled, stalledOrYoung, paced].first { group in
+    group.reduce(0) { $0 + $1.body.bytes } >= half
+  }
+  return group?.min {
+    ($0.lately / headStart, $0.body.number) < ($1.lately / headStart, $1.body.number)
+  }?.body
+}
+
+/// A bound of the room, and whose bodies count to it.
+enum RoomBound: Equatable {
+  case share(BodyShare)
+  /// The half of the apps' share that one project's have.
+  case half(of: ProjectID)
+
+  /// Those that a body of `owner` counts to. Its project's half is first: where that is full, what ends for it is of that project
+  /// alone, though the share be full too.
+  static func all(of owner: BodyOwner) -> [RoomBound] {
+    switch owner {
+    case .app(let project): [.half(of: project), .share(.apps)]
+    case .keyed, .oldFormat: [.share(owner.share)]
+    }
+  }
+
+  var most: Int {
+    switch self {
+    case .share(let share): share.most
+    case .half: appBytesHeldOfAProject
+    }
+  }
+
+  var share: BodyShare {
+    switch self {
+    case .share(let share): share
+    case .half: .apps
+    }
+  }
+
+  var isAProjectsHalf: Bool {
+    switch self {
+    case .share: false
+    case .half: true
+    }
+  }
+
+  func counts(_ owner: BodyOwner) -> Bool {
+    switch self {
+    case .share(let share): owner.share == share
+    case .half(let project): owner == .app(of: project)
+    }
+  }
+}
+
+/// The bodies held, their paces, and which of them gives way: `Bodies` owns the one value.
+actor BodyRoom {
+  /// A body that gave way, until its reader has let go of it. It counts to no bound, and those it gave way to wait until it is
+  /// gone, so what is in memory stays within the bounds.
+  private struct Leaving {
+    let end: BodyEnd
+    var waiting: [CheckedContinuation<Void, Never>] = []
+  }
+
+  private var made = 0
+  // lookup: a body and what ends it, found by its number; the bounds of the shares bound how many hold room
+  private var bodies: [Int: (held: HeldBody, connection: CallersConnection?)] = [:]
+  // lookup: a body that gave way, found by its number
+  private var leaving: [Int: Leaving] = [:]
+
+  /// Runs `work` with `bytes` held for a body of the owner's, and with what `work` has it take more, and gives them all back
+  /// once it returned or threw. Where the body still comes, on `connection`, it may give way to another that asks for room:
+  /// `work` is then ended and this throws `BodyEnd.gaveWay`, whatever `work` threw. With no `connection` the bytes are whole.
+  nonisolated func holding<Answer>(
+    _ bytes: Int, of owner: BodyOwner, comingOn connection: CallersConnection? = nil,
+    _ work: (inout HeldRoom) async throws -> Answer
+  ) async throws -> Answer {
+    var held = HeldRoom(number: await enter(owner, connection), in: self)
+    do {
+      try await held.grow(to: bytes, by: bytes)
+      let answer = try await work(&held)
+      _ = await leave(held.number)
+      return answer
+    } catch {
+      throw await leave(held.number) ?? error
+    }
+  }
+
+  private func enter(_ owner: BodyOwner, _ connection: CallersConnection?) -> Int {
+    made += 1
+    bodies[made] = (
+      HeldBody(
+        number: made, owner: owner, bytes: 0, read: 0, pace: Pace(began: .now),
+        isBeingRead: connection != nil), connection
+    )
+    return made
+  }
+
+  /// Gives back what the body held, and answers how it gave way, nil where it did not.
+  private func leave(_ number: Int) -> BodyEnd? {
+    bodies[number] = nil
+    guard let left = leaving.removeValue(forKey: number) else { return nil }
+    for asker in left.waiting { asker.resume() }
+    return left.end
+  }
+
+  /// Has the body hold `bytes` more. Where a bound that it counts to is met, as many bodies as it takes give way, by
+  /// `givesWay`, the body that asks among them. None does where those that are whole leave no room even so: that is said to the one
+  /// that asks. With every place of every share taken, 544 bodies, one that gives way to another takes 0.1 ms to choose and end, and
+  /// 40 for one that asks for 5 MiB take 1.2 ms: measured on the processor of a desktop, the code optimized.
+  fileprivate func take(_ bytes: Int, for number: Int) async throws(BodyEnd) {
+    guard let asking = bodies[number]?.held else { throw end(of: number) }
+    let now = ContinuousClock.now
+    var giving: [(body: HeldBody, bound: RoomBound)] = []
+    for bound in RoomBound.all(of: asking.owner) {
+      var counted = bodies.values.map(\.held).filter { held in
+        held.bytes > 0 && bound.counts(held.owner)
+          && !giving.contains { $0.body.number == held.number }
+      }
+      let staying = counted.filter { !$0.isBeingRead || $0.number == number }
+      guard staying.reduce(bytes, { $0 + $1.bytes }) <= bound.most else {
+        throw .noRoom(asked: bytes, bound.share, isProjectAtItsHalf: bound.isAProjectsHalf)
+      }
+      while counted.reduce(bytes, { $0 + $1.bytes }) > bound.most,
+        let slowest = givesWay(among: counted.filter(\.isBeingRead), at: now)
+      {
+        guard slowest.number != number else {
+          giveWay(asking, bound)
+          throw end(of: number)
+        }
+        giving.append((slowest, bound))
+        counted.removeAll { $0.number == slowest.number }
+      }
+    }
+    for (body, bound) in giving { giveWay(body, bound) }
+    bodies[number]?.held.bytes += bytes
+    // none waits for ever: each waits only for those that gave way before it did
+    for (body, _) in giving { await isGone(body.number) }
+    guard bodies[number] != nil else { throw end(of: number) }
+  }
+
+  private func giveWay(_ body: HeldBody, _ bound: RoomBound) {
+    let connection = bodies.removeValue(forKey: body.number)?.connection
+    leaving[body.number] = Leaving(
+      end: .gaveWay(
+        read: body.read, bound.share, isProjectAtItsHalf: bound.isAProjectsHalf))
+    connection?.endTheBody()
+  }
+
+  private func isGone(_ number: Int) async {
+    guard leaving[number] != nil else { return }
+    await withCheckedContinuation { leaving[number]?.waiting.append($0) }
+  }
+
+  fileprivate func count(_ bytes: Int, of number: Int) {
+    bodies[number]?.held.read += bytes
+    bodies[number]?.held.pace.count(bytes, at: .now)
+  }
+
+  fileprivate func isWhole(_ number: Int) throws(BodyEnd) {
+    guard bodies[number] != nil else { throw end(of: number) }
+    bodies[number]?.held.isBeingRead = false
+  }
+
+  /// How a body ended that `holding` still runs and that is in `bodies` no more.
+  private func end(of number: Int) -> BodyEnd {
+    guard let end = leaving[number]?.end else {
+      fatalError("body \(number) is neither held nor gave way")
+    }
+    return end
+  }
+}
+
+/// The room that one body holds: `BodyRoom.holding` makes it, and gives it back.
+struct HeldRoom: ~Copyable {
+  private let room: BodyRoom
+  fileprivate let number: Int
+  private(set) var bytes = 0
+
+  fileprivate init(number: Int, in room: BodyRoom) {
+    self.room = room
+    self.number = number
+  }
+
+  /// Has the body hold `wanted` bytes at the least, by steps of `step`.
+  mutating func grow(to wanted: Int, by step: Int = leastBytesHeld) async throws(BodyEnd) {
+    guard wanted > bytes else { return }
+    let steps = (wanted - bytes + step - 1) / step
+    try await room.take(steps * step, for: number)
+    bytes += steps * step
+  }
+
+  /// Counts what the body brought to its pace.
+  func brought(_ bytes: Int) async {
+    await room.count(bytes, of: number)
+  }
+
+  /// Says that the body came to its end: it gives way to none from now on.
+  func isWhole() async throws(BodyEnd) {
+    try await room.isWhole(number)
+  }
+}
