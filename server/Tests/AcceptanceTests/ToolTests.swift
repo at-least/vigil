@@ -707,6 +707,24 @@ private let howJSONIsWritten =
   }
 }
 
+/// A verb's parameters are its body's alone: one in the URL, which a proxy's log keeps, is refused and nothing is written.
+@Test func aVerbWithParametersInItsURLIsRefused() async throws {
+  try await withServer { server in
+    let agent = try await createToken(server, "daily-agent")
+    for body in ["", #"{"id":"F1","text":"x"}"#] {
+      let answer = try await server.send(
+        .post, "/api/v1/findings/note?id=F1&text=x",
+        headers: [(name: "Authorization", value: "Bearer \(agent)")], body: Data(body.utf8))
+      #expect(answer.status == 400)
+      let detail = try #require(try errors(answer.body).first?.detail)
+      #expect(
+        detail
+          == "POST /api/v1/findings/note takes its parameters as the body's JSON object, not in the URL"
+      )
+    }
+  }
+}
+
 /// A request that does not read is answered with JSON-RPC's code for its fault, its id when it had one, and where it
 /// went wrong in the request's own keys, never the server's types.
 @Test func anMCPRequestThatDoesNotReadIsAnsweredWhereItWentWrong() async throws {

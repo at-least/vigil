@@ -390,6 +390,9 @@
     ] {
       #expect(said.contains(words), "\(said)")
     }
+    let end = try #require(said.firstRange(of: "the emulator ended while the test ran"))
+    let own = try #require(said.firstRange(of: "What the test then failed with"))
+    #expect(end.lowerBound < own.lowerBound, "\(said)")
   }
 
   /// Only a server known to have ended says why the test failed: where it is slow, the emulator's end, which is known
