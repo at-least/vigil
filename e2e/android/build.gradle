@@ -10,7 +10,16 @@ plugins {
 // SDK's own build, where the gate counts the tests by their JUnit reports, and the trace's would lie among them.
 project(':vigil-sdk') {
     layout.buildDirectory = file("$rootDir/build/vigil-sdk")
+    // the folder that holds what the acceptance test gives TraceTest, of that run alone: -PtraceGiven=<folder>. The test
+    // reads it on its classpath, and Gradle copies it nowhere, as it would a folder of the source set's resources
+    def given = providers.gradleProperty('traceGiven')
     plugins.withId('com.android.library') {
         android.sourceSets.test.kotlin.srcDir "$rootDir/../trace"
+        // the Android plugin's own hook, which runs once it has set the classpath: `tasks.withType` runs before
+        android.testOptions.unitTests.all {
+            if (given.present) {
+                classpath += files(given.get())
+            }
+        }
     }
 }

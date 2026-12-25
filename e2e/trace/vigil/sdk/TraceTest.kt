@@ -22,9 +22,16 @@ class TraceTest {
 
     @Test
     fun anOperationsRequestsCarryItsTrace() {
-        val given = Properties().apply { File(GIVEN).reader().use { load(it) } }
-        val server = given.getProperty("server")
-        val http = HttpSender(given.getProperty("vigil"), given.getProperty("key"))
+        val file =
+            checkNotNull(TraceTest::class.java.getResource(GIVEN)) {
+                "no $GIVEN on the test's classpath: run Gradle with -PtraceGiven=<its folder>, as the acceptance test does"
+            }
+        val properties = Properties().apply { file.openStream().reader().use { load(it) } }
+        fun given(key: String): String =
+            checkNotNull(properties.getProperty(key)) { "$file gives no `$key`" }
+        val server = given("server")
+        val traceIDs = File(given("traces"))
+        val http = HttpSender(given("vigil"), given("key"))
         val answers = mutableListOf<Sent>()
         val sender =
             object : Sender {
@@ -63,7 +70,7 @@ class TraceTest {
             emptyList<Sent>(),
             answers.filter { it !is Sent.Stored },
         )
-        File(given.getProperty("traces")).writeText(traces.joinToString("\n") { it.first })
+        traceIDs.writeText(traces.joinToString("\n") { it.first })
     }
 
     /** A launch as `Vigil.start` opens it, in which [work] runs, and whose tick then sends. */
@@ -106,7 +113,7 @@ class TraceTest {
     }
 
     private companion object {
-        /** From sdk/android, where Gradle runs its tests. */
-        const val GIVEN = "../../e2e/android/build/trace/given.properties"
+        /** In the folder that e2e/android/build.gradle puts on the classpath. */
+        const val GIVEN = "/given.properties"
     }
 }

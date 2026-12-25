@@ -478,11 +478,13 @@ private func storedSpansAndLines(_ server: Server) throws -> StoredSpansAndLines
       #expect(set.end == .exited(0), "\(set.stderr)")
       try await makeService(server, key: key, "shop-api", rate: oneInAMillion)
 
+      // both in the test's own folder, so another run of it in this checkout reads neither
       let ids = server.folder.appending(path: "traces")
+      // alone in its folder, which Gradle puts on the classpath of the Kotlin test
+      let given = server.folder.appending(path: "given")
+      try FileManager.default.createDirectory(at: given, withIntermediateDirectories: false)
       try await server.withTracedServer(service: "shop-api", key: key) { address in
         let android = checkout.appending(path: "e2e/android")
-        let build = android.appending(path: "build/trace")
-        try FileManager.default.createDirectory(at: build, withIntermediateDirectories: true)
         try Data(
           """
           vigil=\(server.url.absoluteString)
@@ -490,12 +492,13 @@ private func storedSpansAndLines(_ server: Server) throws -> StoredSpansAndLines
           server=\(address.absoluteString)
           traces=\(ids.path)
           """.utf8
-        ).write(to: build.appending(path: "given.properties"))
+        ).write(to: given.appending(path: "given.properties"))
         try command(
           [
             // a cache of its own, as a run of every target has the e2e app's test build in this folder at the same time; abi
             // is that app's
-            "./gradlew", "-q", "-Pabi=x86_64", "--project-cache-dir", "build/trace/project-cache",
+            "./gradlew", "-q", "-Pabi=x86_64", "-PtraceGiven=\(given.path)", "--project-cache-dir",
+            "build/trace/project-cache",
             ":vigil-sdk:testDebugUnitTest", "--rerun", "--tests", "vigil.sdk.TraceTest",
           ], in: android)
       }
