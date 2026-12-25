@@ -21,14 +21,14 @@ extension StoredLine {
   }
 }
 
-/// The read of `ReadTx.lastLines`, newest first.
+/// The read of `ReadTx.lastLines`, newest first, as the index of a service's lines by their time gives them.
 func lastLinesQuery(
-  project: ProjectID, instance: String, from: Timestamp, to: Timestamp, limit: Int
+  service: ServiceID, instance: String, from: Timestamp, to: Timestamp, limit: Int
 ) -> SQL {
   """
   SELECT lines.at, lines.instance, releases.version, releases.build, lines.severity, lines.message
   FROM lines JOIN releases ON releases.id = lines.release_id
-  WHERE lines.service_id IN (\(sql: servicesOf(project))) AND lines.instance = \(instance)
+  WHERE lines.service_id = \(service.rawValue) AND lines.instance = \(instance)
   AND lines.at BETWEEN \(from.rawValue) AND \(to.rawValue)
   ORDER BY lines.at DESC, lines.id DESC LIMIT \(limit)
   """
@@ -43,12 +43,12 @@ extension ToolCallCount {
 }
 
 extension ReadTx {
-  /// An instance's last `limit` lines at [from, to], oldest first.
+  /// The last `limit` lines of an instance of the service at [from, to], oldest first.
   public func lastLines(
-    project: ProjectID, instance: String, from: Timestamp, to: Timestamp, limit: Int
+    service: ServiceID, instance: String, from: Timestamp, to: Timestamp, limit: Int
   ) throws -> [StoredLine] {
     try db.rows(
-      lastLinesQuery(project: project, instance: instance, from: from, to: to, limit: limit)
+      lastLinesQuery(service: service, instance: instance, from: from, to: to, limit: limit)
     ).map(StoredLine.init(row:)).reversed()
   }
 

@@ -1435,7 +1435,7 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
         receivedAt: now)
       return try [3, 10].map {
         try tx.read.lastLines(
-          project: project, instance: "i", from: at(100), to: at(110), limit: $0)
+          service: service, instance: "i", from: at(100), to: at(110), limit: $0)
       }
     }
     let messages = lines.map { $0.map(\.message) }
@@ -1532,14 +1532,18 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
 }
 
 /// A brief reads three of a group's reports, or a setup item's a few of a service's in no group, of what may be a million,
-/// each with its JSON: the index gives their order, and none is sorted.
+/// each with its JSON, and the last lines of an instance out of a minute's of its service: the index gives their order, and none is
+/// sorted.
 @Test func theReportsABriefReadsAreReadInTheirIndexsOrder() async throws {
   try await withStore { store, _ in
     let read = sampleReportsQueries(of: GroupID(rawValue: 1), newest: 2)
     let ungrouped = keptUngroupedReportsQuery(service: ServiceID(rawValue: 1), limit: 10)
     let unreadable = newestReportOfAnUnreadableFileQuery(
       service: ServiceID(rawValue: 1), since: 1)
-    for query in [read.first, read.newest, ungrouped, unreadable] {
+    let now = Timestamp(rawValue: 1_765_400_000_000_000)
+    let lines = lastLinesQuery(
+      service: ServiceID(rawValue: 1), instance: "i", from: now, to: now, limit: 10)
+    for query in [read.first, read.newest, ungrouped, unreadable, lines] {
       let plan = try await store.storedValues(["detail"], "EXPLAIN QUERY PLAN \(sql: query)")
         .flatMap { $0 }
       let sorts = plan.contains { $0.contains("TEMP B-TREE") }

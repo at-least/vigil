@@ -103,7 +103,7 @@ private func finding(_ id: FindingID, _ tx: ReadTx, now: Timestamp) throws -> Br
     }
     // one more than is shown says that more stand before them
     let lines = try tx.lastLines(
-      project: finding.projectID, instance: sample.instance,
+      service: finding.serviceID, instance: sample.instance,
       from: sample.linesUntil.adding(-sampleLinesWindow), to: sample.linesUntil,
       limit: sampleLines + 1
     ).map { SampleLine(at: $0.at, severity: $0.severity.rawValue, message: $0.message) }

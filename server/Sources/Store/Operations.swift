@@ -295,7 +295,9 @@ func operationReleasesQuery(service: ServiceID, name: String, limit: Int) -> SQL
   """
 }
 
-/// The reads of `ReadTx.sampleOperations`.
+/// The reads of `ReadTx.sampleOperations`. Problems alone are found by the index of those, whose order is that of their releases, so
+/// all that the name has of its entries are gone through, as `failureReasonsQuery` goes through their rows: a name that seldom
+/// fails has few, and beside its sound runs they could be reached by reading all of these.
 func sampleOperationsQueries(service: ServiceID, name: String, problemsAlone: Bool, newest: Int)
   -> (first: SQL, newest: SQL)
 {
@@ -304,13 +306,22 @@ func sampleOperationsQueries(service: ServiceID, name: String, problemsAlone: Bo
     operations.span_id, operations.started_at, operations.received_at, operations.duration_us, operations.outcome,
     operations.reason, operations.attributes, operations.problem, operations.sampled FROM operations
     JOIN releases ON releases.id = operations.release_id
-    WHERE operations.service_id = \(service.rawValue) AND operations.name = \(name) AND operations.counts
-    AND (operations.problem OR (\(!problemsAlone) AND operations.sampled))
+    WHERE
     """
-  return (
-    "\(sql: read) ORDER BY operations.id LIMIT 1",
-    "\(sql: read) ORDER BY operations.id DESC LIMIT \(newest)"
-  )
+  func first(_ limit: Int, by order: SQL) -> SQL {
+    guard problemsAlone else {
+      return """
+        \(sql: read) operations.service_id = \(service.rawValue) AND operations.name = \(name) AND operations.counts
+        AND (operations.problem OR operations.sampled) ORDER BY operations.\(sql: order) LIMIT \(limit)
+        """
+    }
+    return """
+      \(sql: read) operations.id IN (SELECT id FROM operations INDEXED BY operations_problems
+      WHERE service_id = \(service.rawValue) AND name = \(name) AND problem AND counts ORDER BY \(sql: order) LIMIT \(limit))
+      ORDER BY operations.\(sql: order)
+      """
+  }
+  return (first(1, by: "id"), first(newest, by: "id DESC"))
 }
 
 extension ReadTx {
