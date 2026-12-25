@@ -843,10 +843,10 @@ extension String {
       .isExcludedFromBackup == true)
 }
 
-/// The directory is there and the install id in it cannot be read: the launch is a new install under a new id, which
-/// the next launch reads, and a line says so.
+/// The directory is there and what stands for the install id in it is none, a lowercase UUID as the SDK writes and vigil
+/// takes: the launch is a new install under a new id, which the next launch reads, and a line says so.
 @Test(.ownFolder) func aStartThatCannotReadItsInstallIDIsANewInstallAndSaysSo() async throws {
-  for written in ["a directory", "no uuid"] {
+  for written in ["a directory", "install-1", installA.uppercased()] {
     let dir = try temporaryDirectory().appending(path: "vigil")
     let id = dir.appending(path: "install_id")
     if written == "a directory" {
@@ -854,7 +854,7 @@ extension String {
         at: id.appending(path: "inside"), withIntermediateDirectories: true)
     } else {
       try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-      try Data("install-1".utf8).write(to: id)
+      try Data(written.utf8).write(to: id)
     }
     let recording = Recording()
     let started = recording.open(dir, version: "2.2")
