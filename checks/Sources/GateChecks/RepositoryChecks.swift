@@ -596,7 +596,7 @@ func sdkDependencies(_ files: [RepositoryFile]) -> [Finding] {
 
 private let kotlinFileCalls = kotlinSDKFolder + "java/vigil/sdk/Files.kt"
 
-/// The calls of java.io.File that answer a failure by a false or a null, in the Android SDK's sources but the one file
+/// The calls of java.io.File that change files or list a folder and answer a failure by a false or a null, in the Android SDK's sources but the one file
 /// that reads what they answer: a call whose answer nobody reads takes a batch that stays for one that went, and a folder
 /// that does not list for an empty queue. Known by the name alone after a `.` or a `::`, so one inside `with(file)` passes.
 func silentFileCalls(_ files: [RepositoryFile]) -> [Finding] {

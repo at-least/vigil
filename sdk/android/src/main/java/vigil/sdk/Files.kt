@@ -4,10 +4,11 @@ import java.io.File
 import java.io.IOException
 
 /*
- * What of java.io.File answers a failure by a false or a null that a caller can pass over, each here throwing instead:
- * a batch left in place would be sent again at every tick, a folder that does not list would read as an empty queue.
- * The recorder stops at what is thrown, with its one line. checks/ refuses such a call in any other file of the SDK
- * (`silentFileCalls`).
+ * The calls of java.io.File that change files or list a folder, and answer a failure by a false or a null that a caller
+ * can pass over, each here throwing instead: a batch left in place would be sent again at every tick, a folder that does
+ * not list would read as an empty queue. The recorder stops at what is thrown, with its one line. checks/ refuses such a
+ * call in any other file of the SDK (`silentFileCalls`). It does not refuse a question, `exists`, `isFile`, `length` or
+ * `lastModified`, which stands wherever it is asked and answers a failure by false or 0, as for a file that is not there.
  */
 
 /** Deletes [file], a folder with all in it; one that is not there is deleted already. */

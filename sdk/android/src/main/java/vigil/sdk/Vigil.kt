@@ -248,7 +248,9 @@ public object Vigil {
      * key, as many as vigil takes of one line, a key or a value cut where it is longer than vigil
      * takes: a value says how many bytes went, as a message past its length does). Before [start]
      * the line is dropped, and the first such line is said once on System.err: a line logged too
-     * early does not fail the app.
+     * early does not fail the app. A line is dropped too while the calls before it wait for the
+     * disk and fill the memory they may take, as in an app that logs faster than the disk writes: a
+     * `warn` line, `vigil.queue status=full`, then counts it among its `dropped_lines`.
      *
      * A line at or above the service's threshold (`ERROR` until vigil has answered, and as
      * `vigil-admin service set` changes it, from the first launch after vigil's next answer reaches
@@ -278,7 +280,8 @@ public object Vigil {
      * ends. A line logged while it runs, and no later one begun, carries its trace and span. One
      * the launch never ends is sent by the next launch as `failed("not ended")`. One named "" is
      * not recorded, nor one begun while many others run, as in an app that never ends them: a
-     * `warn` line says so. A null is written as "null", as [log] writes one.
+     * `warn` line says so. One begun while too many calls wait for the disk is dropped as a line
+     * is, and counted in the same `warn` line. A null is written as "null", as [log] writes one.
      *
      * Before [start], and in a process other than the main one, the operation is dropped, said once
      * on System.err as a line is, and its headers name a trace no launch records.

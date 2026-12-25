@@ -226,6 +226,10 @@ public enum Vigil: Sendable {
   /// as it does a crash: the first one a launch logs at a site is sent as a report of its own, with the next batch, with
   /// the times the site logged meanwhile. A logger of the app's own that calls this forwards its caller's `#fileID`,
   /// `#function` and `#line`, or every error is grouped as the logger's.
+  ///
+  /// A line is dropped while the calls before it wait for the disk and fill the memory they may take, as in an app that
+  /// logs faster than the disk writes: a `warn` line, `vigil.queue status=full`, then counts it among its
+  /// `dropped_lines`.
   public static func log(
     _ severity: Severity, _ message: String, attributes: [String: String] = [:],
     fileID: String = #fileID, function: String = #function, line: Int = #line
@@ -248,7 +252,8 @@ public enum Vigil: Sendable {
   /// `tracestate` on each request the operation makes, so the server's side is the same trace, and calls `end` once
   /// it ends. A line logged while it runs, and no later one begun, carries its trace and span. An operation the
   /// launch never ended is recorded at the next launch's start as `failed("not ended")`. One named "" is not recorded,
-  /// nor one begun while many others run, as in an app that never ends them: a line says so.
+  /// nor one begun while many others run, as in an app that never ends them: a line says so. One begun while too many
+  /// calls wait for the disk is dropped as a line is, and counted in the same `warn` line.
   ///
   /// Before `start`, and in an app extension, the operation is dropped, said once as a line is, and its headers name a
   /// trace no launch records.

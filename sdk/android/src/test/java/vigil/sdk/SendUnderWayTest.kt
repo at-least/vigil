@@ -388,10 +388,11 @@ class SendUnderWayTest {
         val recorder = launch(pid = 2, limits = fourBatches)
         recorder.start()
         assertEquals("the settings call, which nothing has answered", null, held.next().batch)
-        // apart, as a batch's name has the millisecond it was sealed in, which may be one for both
-        val (starts, lines) = queued().partition { it.launchStart }
-        assertEquals("the launch's own start", 1, starts.size)
-        assertEquals((3..6).map { listOf("line $it") }, lines.map { it.lines() })
+        assertEquals(
+            "the latest lines, then the launch's own start, sealed after them",
+            (3..6).map { false to listOf("line $it") } + (true to emptyList()),
+            queued().map { it.launchStart to it.lines() },
+        )
         assertEquals(
             listOf("vigil.queue status=full dropped_lines=2 dropped_payloads=0 dropped_starts=0"),
             File(dir, "current.lines").readLines().map { line ->
