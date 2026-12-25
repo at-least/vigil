@@ -127,7 +127,7 @@ extension SymbolFile {
   package var isRelocatable: Bool { object.isRelocatable }
 
   package func symbolAddress(named name: String) -> UInt64? {
-    object.symbols.first { $0.name == name }?.address
+    object.symbols.first { $0.name.utf8.elementsEqual(name.utf8) }?.address
   }
 }
 

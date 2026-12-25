@@ -1,6 +1,7 @@
 import Budget
 import CraftedInputs
 import Testing
+import VigilHarness
 
 @testable import DebugInfo
 
@@ -338,6 +339,87 @@ func anEntryIsDrawnForItsStringsAndItsListAsTheyAreHeld(_ heavy: Heavy) throws {
   #expect(budget.bytesSpent >= 2 * length + path + table.map.held)
   // and little else: not the sections, nor what was made of them
   #expect(budget.bytesSpent < 4 * length)
+}
+
+/// Each of the 4 rows of each of 10 calls inlined into a function has its call site looked for by its whole location, the
+/// function's name in it, which costs what the name's bytes do, whatever they write: as much for letters with 30 marks each as for letters alone, and four
+/// times as much for four times the bytes.
+@Test func aCallSiteIsLookedForInTheTimeOfItsNamesBytes() throws {
+  func time(_ name: String) throws -> Duration {
+    let bytes = Crafted.elfInlinedCalls(10, into: name)
+    return try processorTime {
+      var budget = WorkBudget(reading: bytes.count)
+      let table = try SymbolTable(reading: bytes, debugID: "", budget: &budget)
+      var lookups = WorkBudget(reading: 0)
+      let last = try table.map.locations(at: 0x1000 + 8 * 9 + 4, budget: &lookups)
+      #expect(last.map(\.function.name) == [nil, name])
+    }
+  }
+  let (short, long) = (
+    try time(Crafted.lettersOfThirtyMarks(length: 64 << 10)),
+    try time(Crafted.lettersOfThirtyMarks(length: 256 << 10))
+  )
+  #expect(long < short * 8, "\(short), then \(long) for four times the bytes")
+  let ofLetters = try time(String(repeating: "a", count: 256 << 10))
+  #expect(long < ofLetters * 5, "\(long) with marks, \(ofLetters) with none")
+}
+
+/// Two inlined calls whose functions' names Unicode takes for one, `é` in one scalar and in two: what is inlined into each is
+/// shown in the one it is in.
+@Test func callSitesOfNamesOfOtherBytesStayApart() throws {
+  var budget = WorkBudget(reading: 1 << 20)
+  var function = FunctionBuilder(name: "f", language: .c, address: 0, size: 0x20)
+  let names = ["\u{e9}", "e\u{301}"]
+  for (i, name) in names.enumerated() {
+    let start = UInt64(0x10 * i)
+    for (depth, name, address) in [(0, name, start), (1, "inner", start + 4)] {
+      try function.addInlinee(
+        Inlinee(
+          depth: depth, name: name, language: .c, address: address, size: depth == 0 ? 0x10 : 4,
+          callFile: "/src/a.c", callLine: 7), budget: &budget)
+    }
+    try function.addLine(
+      LineInfo(address: start, size: 0x10, file: "/src/a.c", line: 3), budget: &budget)
+  }
+  let map = try locationMap(of: [function], budget: &budget)
+  for (i, name) in names.enumerated() {
+    let found = try map.locations(at: UInt64(0x10 * i + 4), budget: &budget)
+      .map { $0.function.name.map { Array($0.utf8) } }
+    #expect(found == ["inner", name, "f"].map { Array($0.utf8) })
+  }
+}
+
+/// Two units of one line program whose directories Unicode takes for one, `é` in one scalar and in two: the paths of each
+/// are in its own.
+@Test func unitsOfDirectoriesOfOtherBytesReadTheirOwnPaths() throws {
+  let directories = ["/\u{e9}", "/e\u{301}"]
+  var sections = DWARFSections()
+  // a unit has a line program and a directory, and a function an address and a length
+  sections.abbrev =
+    [1, 0x11, 1, 0x10, 0x17, 0x1b, 0x08, 0, 0] + [2, 0x2e, 0, 0x11, 0x01, 0x12, 0x06, 0, 0, 0]
+  sections.info = directories.enumerated().flatMap { i, directory in
+    let entries: [UInt8] =
+      [1, 0, 0, 0, 0] + Array(directory.utf8) + [0, 2] + littleEndian(UInt64(0x1000 + 2 * i))
+      + littleEndian(UInt32(2)) + [0]
+    return littleEndian(UInt32(7 + entries.count)) + [4, 0, 0, 0, 0, 0, 8] + entries
+  }
+  // one file "a.c" in the unit's directory, and two rows of 2 bytes
+  let header: [UInt8] =
+    [1, 1, 1, 0xfb, 14, 13] + [0, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1] + [0] + Array("a.c".utf8)
+    + [0, 0, 0, 0, 0]
+  let program: [UInt8] =
+    [0, 9, 2] + littleEndian(UInt64(0x1000)) + [1, 2, 2, 1, 2, 2, 0, 1, 1]
+  let line = [4, 0] + littleEndian(UInt32(header.count)) + header + program
+  sections.line = littleEndian(UInt32(line.count)) + line
+  var budget = WorkBudget(reading: 1 << 10)
+  var files: [[UInt8]?] = []
+  _ = try dwarfFunctions(
+    DWARF(sections, budget: &budget), symbols: [], loadAddress: 0, isRelocatable: true,
+    budget: &budget
+  ) { function, _ in
+    files += function.nodes[FunctionTree.root].lines.map { $0.file.map { Array($0.utf8) } }
+  }
+  #expect(files == directories.map { Array("\($0)/a.c".utf8) })
 }
 
 /// The addresses alone are sorted, so finishing a map holds the map and little beside it: 80 bytes an address, 68 of them

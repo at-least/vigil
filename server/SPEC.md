@@ -602,7 +602,10 @@ that names such a release with 400, every batch of it, which nobody at the app w
   registration's lines. A tombstone and a native symbol file are stored with what they hold, and each of their strings
   is cut every time it is read (Tombstone's `WireField.string`, DebugInfo's `string(decoding:budget:)`), as are a
   mapping's JSON headers, the names SwiftDemangle makes of punycode and the names CxxDemangle prints, whose arrays of
-  characters are numbers in the mangled name and marks in the demangled one. A URL holds none, as NIO's parser refuses
+  characters are numbers in the mangled name and marks in the demangled one. The cut bounds a run and not a text: a
+  text of a symbol file whose length nothing bounds is the key of a table or a set by its bytes (MarkRuns'
+  `TextByItsBytes`), as a mapping's names are (Retrace's `Names`), so a look for it costs what the steps drawn for its
+  bytes stand for, and two names of other bytes are two. A URL holds none, as NIO's parser refuses
   one that is not ASCII. Of a request's headers vigil reads three, each by its bytes: `Authorization`, before any key is
   known, and once the caller's is, a batch's `Content-Encoding` and a symbol file's `Content-Length`. **One header's run
   is not cut**: after each request Hummingbird compares `Connection` with `close` as a String, at whatever length a header

@@ -291,13 +291,14 @@ let package = Package(
       ],
       swiftSettings: strict),
     .target(
-      name: "Symbolicate", dependencies: ["Budget", "Domain", "DebugInfo", "Retrace", "Reports"],
+      name: "Symbolicate",
+      dependencies: ["Budget", "Domain", "DebugInfo", "MarkRuns", "Retrace", "Reports"],
       swiftSettings: strict),
     .testTarget(
       name: "SymbolicateTests",
       dependencies: [
         "DebugInfo", "Symbolicate", "Retrace", "Reports", "Domain", "Budget", "CraftedInputs",
-        .product(name: "VigilWire", package: "swift"),
+        "VigilHarness", .product(name: "VigilWire", package: "swift"),
       ],
       swiftSettings: strict),
     // inputs crafted to cost a reader more than their size, or to end its process, which the readers' tests, the acceptance
@@ -371,7 +372,9 @@ let package = Package(
       swiftSettings: strict),
     .testTarget(
       name: "DebugInfoTests",
-      dependencies: ["DebugInfo", "ToolAnswers", "Budget", "CraftedInputs"],
+      dependencies: [
+        "DebugInfo", "ToolAnswers", "Budget", "CraftedInputs", "MarkRuns", "VigilHarness",
+      ],
       swiftSettings: strict),
   ] + (namesTheMacsTarget ? ofTheMac : [])
 )

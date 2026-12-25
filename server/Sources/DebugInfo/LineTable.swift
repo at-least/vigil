@@ -2,6 +2,7 @@
 // Copyright (c) 2017 Sentry (https://sentry.io) and individual contributors; MIT (THIRD_PARTY_NOTICES.md).
 
 import Budget
+import MarkRuns
 
 struct AddressRange: Equatable {
   var begin: UInt64
@@ -36,7 +37,8 @@ struct LineTable {
   /// What a unit's line program is read with: units that share a program and these read the same table.
   struct Key: Hashable {
     let offset: UInt64
-    let compDir: String
+    /// Of any length: a look for the table reads its bytes, for each of which the read of the unit's root drew a step.
+    let compDir: TextByItsBytes
     let addressSize: Int
   }
 
@@ -49,7 +51,9 @@ struct LineTable {
   /// Nil for a unit with no line program.
   static func key(root: Entry, unit: Unit) -> Key? {
     root.sectionOffset(.stmtList).map {
-      Key(offset: $0, compDir: root.string(.compDir) ?? "", addressSize: unit.addressSize)
+      Key(
+        offset: $0, compDir: TextByItsBytes(root.string(.compDir) ?? ""),
+        addressSize: unit.addressSize)
     }
   }
 
@@ -64,7 +68,8 @@ struct LineTable {
     }
     var r = dwarf.cursor(over: section, name: "decoding dwarf section line", from: Int(key.offset))
     let header = try LineTableHeader.read(
-      &r, dwarf: dwarf, compDir: key.compDir, unitAddressSize: key.addressSize, budget: &budget)
+      &r, dwarf: dwarf, compDir: key.compDir.text, unitAddressSize: key.addressSize, budget: &budget
+    )
     let program = dwarf.cursor(
       over: section, name: "decoding dwarf section line", from: header.programStart,
       to: header.programEnd)

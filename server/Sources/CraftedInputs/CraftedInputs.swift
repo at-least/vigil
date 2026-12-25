@@ -49,6 +49,18 @@ public enum Crafted {
     "_T0ySi_" + String(repeating: "S2047i", count: runs) + "tcD"
   }
 
+  /// `length` bytes of combining marks in a row, U+0301 and U+0316 in turn, whose classes are out of order: Swift sorts such
+  /// a run to hash or compare the String it is in.
+  public static func oneMarkRun(length: Int) -> String {
+    String(repeating: "\u{301}\u{316}", count: length / 4)
+  }
+
+  /// Some `length` bytes of letters with 30 such marks each, the longest run that is not cut.
+  public static func lettersOfThirtyMarks(length: Int) -> String {
+    let letter = "a" + oneMarkRun(length: 60)
+    return String(repeating: letter, count: length / letter.utf8.count)
+  }
+
   /// The GNU build id of every ELF file made here.
   public static let elfBuildID = String(repeating: "eb", count: 20)
 
@@ -438,6 +450,22 @@ public enum Crafted {
       children: { _ in function + call + [0] },
       line: lineProgram(directory: [UInt8(ascii: "/")] + name("d"), rows: 0x10),
       symbols: [(name: "next", address: 0x2000)])
+  }
+
+  /// An ELF library of a function named `name` into which `calls` calls are inlined one after another, each of 4 bytes and
+  /// with a line row of its function's before it.
+  public static func elfInlinedCalls(_ calls: Int, into name: String) -> [UInt8] {
+    let place: [UInt8] = [0x11, 0x01, 0x12, 0x06]
+    let function: [UInt8] =
+      [2] + le64(0x1000) + le32(8 * calls) + Array(name.utf8) + [0]
+    let inlined = (0..<calls).flatMap { (call: Int) -> [UInt8] in
+      [3] + le64(0x1000 + 8 * call + 4) + le32(4)
+    }
+    return elfOfOneUnit(
+      rootAttributes: (specs: [0x10, 0x17], values: le32(0)),
+      abbreviations: [[0x2e, 1] + place + [0x03, 0x08], [0x1d, 0] + place],
+      children: { _ in function + inlined + [0] },
+      line: lineProgram(directory: Array("/src".utf8) + [0], rows: 8 * calls))
   }
 
   /// An ELF library of `count` functions of 4 bytes each, from 0x1000 on, which have a symbol and line rows and which its

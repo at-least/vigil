@@ -1,6 +1,7 @@
 public import Budget
 import DebugInfo
 public import Domain
+import MarkRuns
 public import Reports
 import Retrace
 
@@ -189,7 +190,7 @@ private struct ParsedFiles {
   private var refused: [DebugID: RefusedNames] = [:]
   /// The names counted in `refused`, by their file.
   // lookup: whether a name was counted already
-  private var counted: [DebugID: Set<String>] = [:]
+  private var counted: [DebugID: Set<TextByItsBytes>] = [:]
 
   var refusedNames: [RefusedNames] {
     refused.values.sorted { $0.file < $1.file }
@@ -286,9 +287,10 @@ private struct ParsedFiles {
     }
   }
 
-  /// Counts a name of the file that was refused, once. The look for it reads its bytes, for which the lookup drew steps.
+  /// Counts a name of the file that was refused, once. The look for it reads its bytes, for each of which the lookup that
+  /// found the name drew a step (`SymbolTable.locations`), and nothing bounds how many a name past the demanglers' has.
   mutating func count(refusedName name: String, why: String, in id: DebugID) {
-    guard counted[id, default: []].insert(name).inserted else {
+    guard counted[id, default: []].insert(TextByItsBytes(name)).inserted else {
       return
     }
     if refused[id] == nil {

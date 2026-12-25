@@ -6,6 +6,7 @@ import Foundation
 import Reports
 import Retrace
 import Testing
+import VigilHarness
 
 @testable import Symbolicate
 
@@ -22,18 +23,6 @@ let allThereIs = WorkBudget(bytes: maxBytes, steps: maxSteps)
   let mapping = Crafted.mappingOfOneName(count: 200_000, mapID: craftedID)
   let resolved = try resolve(report, files: [DebugID(kind: .r8Mapping, id: craftedID): mapping])
   #expect(resolved.exceptions.map(\.frames.count) == [maxFramesPerException])
-}
-
-/// The processor's time `body` takes of its thread, which neither the machine's other work nor a wait adds to.
-private func processorTime(_ body: () throws -> Void) rethrows -> Duration {
-  func now() -> Duration {
-    var time = timespec()
-    unsafe clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time)
-    return .seconds(time.tv_sec) + .nanoseconds(time.tv_nsec)
-  }
-  let start = now()
-  try body()
-  return now() - start
 }
 
 /// 64 causes name one mapping, whose parse is nearly all the work: a parse of it for each would take 65 times the one
@@ -165,6 +154,64 @@ private func javaCrash(frames: [String]) throws -> SentReport {
   #expect(refused.count == 2)
   #expect(refused.first == costly.prefix(maxQuotedBytes - 3) + "…")
   #expect(refused.why == "takes more work than a name's budget")
+}
+
+/// A name that begins as a C++ one's does.
+private func refusedName(ofMarks marks: String) -> String { "_Z" + marks }
+
+/// What a report of `frames` frames, all in the one function of `craftedLibrary`, which is named `name`, is read as.
+private func reading(_ frames: Int, of name: String) throws -> SymbolicatedReport {
+  let library = Crafted.elfFunctions(named: [name])
+  var budget = WorkBudget(reading: library.count)
+  return try symbolicate(
+    try crash(at: [Int](repeating: 0x10, count: frames)), files: [craftedLibrary: library],
+    budget: &budget, sharing: allThereIs)
+}
+
+/// One run of marks, of any length, is a name of 30 once it is read: its reading costs what its bytes do.
+@Test func aLibrarysNameOfOneMarkRunIsReadInTheTimeOfItsBytes() throws {
+  func time(_ length: Int) throws -> Duration {
+    let name = refusedName(ofMarks: Crafted.oneMarkRun(length: length))
+    return try processorTime {
+      let read = try reading(1, of: name)
+      #expect(read.refusedNames.isEmpty)
+      #expect(
+        nativeFrames(read.resolved).map(\.function) == [String(name.unicodeScalars.prefix(32))])
+    }
+  }
+  let (short, long) = (try time(64 << 10), try time(256 << 10))
+  #expect(long < short * 8, "\(short), then \(long) for four times the bytes")
+}
+
+/// Each frame looks whether its name was counted already, which costs what the name's bytes do, whatever they write: as much
+/// for letters with 30 marks each as for letters alone, and four times as much for four times the bytes.
+@Test func aRefusedNameIsLookedForInTheTimeOfItsBytes() throws {
+  func time(_ marks: String) throws -> Duration {
+    let name = refusedName(ofMarks: marks)
+    return try processorTime {
+      let read = try reading(50, of: name)
+      #expect(read.refusedNames.map(\.count) == [1])
+      #expect(read.refusedNames.map(\.why) == ["longer than 8192 bytes"])
+    }
+  }
+  let (short, long) = (
+    try time(Crafted.lettersOfThirtyMarks(length: 64 << 10)),
+    try time(Crafted.lettersOfThirtyMarks(length: 256 << 10))
+  )
+  #expect(long < short * 8, "\(short), then \(long) for four times the bytes")
+  let ofLetters = try time(String(repeating: "a", count: 256 << 10))
+  #expect(long < ofLetters * 5, "\(long) with marks, \(ofLetters) with none")
+}
+
+/// Two names that Unicode takes for one are two of the file's.
+@Test func namesOfOtherBytesAreCountedApart() throws {
+  let rest = String(repeating: "a", count: 8_192)
+  var budget = WorkBudget(reading: 0)
+  let read = try symbolicate(
+    try crash(at: [0x10, 0x20]),
+    files: [craftedLibrary: Crafted.elfFunctions(named: ["_Z\u{e9}" + rest, "_Ze\u{301}" + rest])],
+    budget: &budget, sharing: allThereIs)
+  #expect(read.refusedNames.map(\.count) == [2])
 }
 
 /// A symbol's name is a String that tables and sets hash, so its run of combining marks is cut as it is read (MarkRuns).

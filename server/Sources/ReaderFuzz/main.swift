@@ -114,11 +114,19 @@ func fixture(_ path: String) -> [UInt8] {
   return Array(data)
 }
 
-/// An exit record's body holding `javaStackTrace`, as ingest keeps a crash the SDK sent.
-func exitBody(javaStackTrace: String) -> Data? {
+/// A tombstone whose frames are where `Crafted.elfFunctions` has its first function and the libraries of one unit theirs.
+let crashInALibrary = Crafted.tombstone(
+  at: [Int](repeating: 0x10, count: 10) + [Int](repeating: 0x1000, count: 10),
+  buildID: Crafted.elfBuildID)
+
+/// An exit record's body holding a Java crash's `javaStackTrace` or a native one's `trace`, as ingest keeps a crash the
+/// SDK sent.
+func exitBody(javaStackTrace: String? = nil, trace: [UInt8]? = nil) -> Data? {
   let exit = AndroidExit(
-    releaseVersion: nil, releaseBuild: nil, reason: 4, status: 0, importance: 100, pssKB: 0,
-    rssKB: 0, atMilliseconds: 0, description: nil, processName: "app", pid: 1, trace: nil,
+    releaseVersion: nil, releaseBuild: nil, reason: trace == nil ? 4 : 5, status: 0,
+    importance: 100, pssKB: 0,
+    rssKB: 0, atMilliseconds: 0, description: nil, processName: "app", pid: 1,
+    trace: trace.map { Data($0) },
     javaStackTrace: javaStackTrace)
   return try? OneRPCWire.json(of: exit, nameOfTheWhole: "the exit record")
 }
@@ -140,6 +148,14 @@ func read(_ input: Input) {
       _ = try? table.locations(at: offset, budget: &lookups)
       _ = try? table.locations(ofCallReturningTo: offset, budget: &lookups)
     }
+    // a crash of 20 frames in the file's first function, symbolicated as the worker does
+    guard let body = exitBody(trace: crashInALibrary) else { return }
+    var report = WorkBudget(decodingJSON: body.count)
+    guard let sent = try? Reports.read(.androidExit, body: body, budget: &report) else { return }
+    // lookup: the file's bytes, found by the id the crash names
+    _ = try? symbolicate(
+      sent, files: [DebugID(kind: .elf, id: Crafted.elfBuildID): input.bytes], budget: &report,
+      sharing: WorkBudget(bytes: maxBytes, steps: maxSteps))
   case .mapping:
     _ = try? identify(input.bytes, sharing: maxBytes)
     var budget = WorkBudget(reading: input.bytes.count)
@@ -239,6 +255,15 @@ func crafted() -> [Input] {
     Input(
       kind: .symbolFile, name: "elf-inlined-calls-of-a-chain",
       bytes: Crafted.elfInlinedCallsOfAChain(calls: 100_000, hops: 32)),
+    Input(
+      kind: .symbolFile, name: "elf-name-of-one-mark-run",
+      bytes: Crafted.elfFunctions(named: ["_Z" + Crafted.oneMarkRun(length: 1_000_000)])),
+    Input(
+      kind: .symbolFile, name: "elf-name-of-thirty-marks-a-letter",
+      bytes: Crafted.elfFunctions(named: ["_Z" + Crafted.lettersOfThirtyMarks(length: 1_000_000)])),
+    Input(
+      kind: .symbolFile, name: "elf-inlined-calls-into-a-name-of-marks",
+      bytes: Crafted.elfInlinedCalls(1_000, into: Crafted.lettersOfThirtyMarks(length: 1_000_000))),
     Input(
       kind: .symbolFile, name: "elf-symbol-names-of-one-beginning",
       bytes: Crafted.elfSymbolNamesOfOneBeginning(count: 5_000)),

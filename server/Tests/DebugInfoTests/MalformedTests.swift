@@ -1,5 +1,6 @@
 import Budget
 import CraftedInputs
+import MarkRuns
 import Testing
 
 @testable import DebugInfo
@@ -149,7 +150,8 @@ private func lineTable(
   var budget = WorkBudget(reading: body.count)
   return try LineTable(
     DWARF(sections, budget: &budget),
-    key: LineTable.Key(offset: 0, compDir: "/src/app", addressSize: 8), isRelocatable: true,
+    key: LineTable.Key(offset: 0, compDir: TextByItsBytes("/src/app"), addressSize: 8),
+    isRelocatable: true,
     budget: &budget)
 }
 

@@ -1,17 +1,18 @@
 // Copyright (c) 2017 Sentry (https://sentry.io) and individual contributors; MIT (THIRD_PARTY_NOTICES.md).
 
 import Budget
+import MarkRuns
 
 // Which function wins an address where several overlap follows from the order of these steps.
 
-struct FunctionRecord: Hashable {
+struct FunctionRecord {
   var name: String?
   /// Nil for an inlined call.
   var entryAddress: UInt32?
   var language: Language
 }
 
-struct SourceLocation: Hashable {
+struct SourceLocation {
   var file: String?
   /// Nil where no line row covers the address: a function's or a symbol's start alone.
   var line: UInt32?
@@ -25,6 +26,25 @@ struct SourceLocation: Hashable {
     }
     let path = cleanPath(file)
     return path.isEmpty ? nil : path
+  }
+}
+
+/// All of a call site's location, its two texts by their bytes, which nothing bounds: a look for it draws a step for each.
+private struct CallSiteKey: Hashable {
+  let file: TextByItsBytes?
+  let line: UInt32?
+  let function: TextByItsBytes?
+  let entryAddress: UInt32?
+  let language: Language
+  let inlinedInto: Int?
+
+  init(_ location: SourceLocation) {
+    file = location.file.map(TextByItsBytes.init)
+    line = location.line
+    function = location.function.name.map(TextByItsBytes.init)
+    entryAddress = location.function.entryAddress
+    language = location.function.language
+    inlinedInto = location.inlinedInto
   }
 }
 
@@ -95,7 +115,7 @@ struct LocationMap {
   struct Writer {
     fileprivate var callLocations: [SourceLocation] = []
     // lookup: read by location
-    private var callLocationIndex: [SourceLocation: Int] = [:]
+    private var callLocationIndex: [CallSiteKey: Int] = [:]
     // lookup: read by address, and its addresses sorted before it is kept
     fileprivate var slots: [UInt32: Slot] = [:]
     /// What the names of the functions added hold, a name that is a symbol's among them.
@@ -123,13 +143,17 @@ struct LocationMap {
     private mutating func indexOfCallLocation(
       _ location: SourceLocation, budget: inout WorkBudget
     ) throws(ParseError) -> Int {
-      if let i = callLocationIndex[location] {
+      // drawn here for the look and, where it is new, for its place in the table
+      let key = CallSiteKey(location)
+      try budget.draw(
+        steps: 1 + (location.function.name?.utf8.count ?? 0) + (location.file?.utf8.count ?? 0))
+      if let i = callLocationIndex[key] {
         return i
       }
       try budget.draw(
-        bytes: inArray(SourceLocation.self) + inTable(SourceLocation.self, Int.self))
+        bytes: inArray(SourceLocation.self) + inTable(CallSiteKey.self, Int.self))
       callLocations.append(location)
-      callLocationIndex[location] = callLocations.count - 1
+      callLocationIndex[key] = callLocations.count - 1
       return callLocations.count - 1
     }
 
@@ -189,10 +213,6 @@ struct LocationMap {
               try set(.location(location), at: address, budget: &budget)
             }
             if inlineeIndex < inlineeRanges.count, inlineeRanges[inlineeIndex].start < end {
-              // a call site is found by its whole location, hashed with its function's name and file
-              try budget.draw(
-                steps: 1 + (location.function.name?.utf8.count ?? 0)
-                  + (location.file?.utf8.count ?? 0))
               try budget.draw(bytes: inArray(CallSite.self))
               held += inArray(CallSite.self)
               callees.append(

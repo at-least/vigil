@@ -1,6 +1,7 @@
 // Copyright (c) 2017 Sentry (https://sentry.io) and individual contributors; MIT (THIRD_PARTY_NOTICES.md).
 
 import Budget
+import MarkRuns
 
 /// How many DW_AT_abstract_origin or DW_AT_specification references are followed for a function's name or language;
 /// a longer chain, which no compiler writes, refuses the file as a missing entry does.
@@ -64,7 +65,7 @@ func dwarfFunctions(
         }
         if let lines {
           try budget.draw(
-            bytes: inTable(LineTable.Key.self, Int.self) + inString(key.compDir.utf8.count)
+            bytes: inTable(LineTable.Key.self, Int.self) + inString(key.compDir.text.utf8.count)
               + inArray((lines: LineTable, language: Language).self))
           tableIndex[key] = tables.count
           tables.append((lines, language))
