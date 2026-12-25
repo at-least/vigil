@@ -354,6 +354,25 @@
     }
   }
 
+  /// adb writes its key into the folder that one of these names, before it looks at HOME.
+  @Test(.enabled(if: isAdbThere, "ANDROID_HOME names no Android SDK with adb"))
+  func theRunsAdbIsToldOfNoFolderTheAccountHasMovedItsFilesTo() async throws {
+    try await withAdb(
+      standIns: #"""
+        *getprop*) echo 1 ;;
+          *version) env >"$CALLS.env" ;;
+        """#, first: "version",
+      environment: ["ANDROID_USER_HOME", "ANDROID_SDK_HOME", "ANDROID_PREFS_ROOT"].map {
+        "\($0)=/moved/\($0)"
+      }
+    ) { _, calls in
+      let told = try String(contentsOfFile: calls.path + ".env", encoding: .utf8)
+      #expect(told.contains("ANDROID_ADB_SERVER_PORT="), "\(told)")
+      let moved = told.split(separator: "\n").filter { $0.contains("/moved/") }
+      #expect(moved.isEmpty, "\(moved)")
+    }
+  }
+
   /// The refusal holds the emulator's end, the error the test threw and the file the adb server holds outside the run's
   /// folder: none of them hides another.
   @Test func anEmulatorThatEndsWhileTheTestRunsIsNamedBeforeTheTestsOwnError() async throws {

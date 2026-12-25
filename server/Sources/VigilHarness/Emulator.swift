@@ -82,7 +82,7 @@
     let adbPort = try freePort()
     let own = [
       ("ANDROID_HOME", sdk), ("ANDROID_ADB_SERVER_PORT", "\(adbPort)"), ("TMPDIR", folder.path),
-      // the adb server writes its key and a file named for its port there
+      // the adb server writes its key and a file named for its port there, where none of `leftOut` names another place
       ("HOME", folder.path),
       // adb looks for emulators from 5555 up to this port, and so at none: the run's own tells it of itself, and
       // another run's is no device of this one's
@@ -91,11 +91,13 @@
       ("ANDROID_ADB_SERVER_ADDRESS", clientsHost),
     ]
     // an adb command given no -H and no -P, as the emulator's own are, goes to the server this names before it reads the
-    // address and the port above
-    let leftOut = "ADB_SERVER_SOCKET"
+    // address and the port above; and it takes its key from the folder that one of the others names, before HOME's
+    let leftOut = [
+      "ADB_SERVER_SOCKET", "ANDROID_USER_HOME", "ANDROID_SDK_HOME", "ANDROID_PREFS_ROOT",
+    ]
     let variables =
       environment.filter { variable in
-        !(own.map(\.0) + [leftOut]).contains { variable.hasPrefix("\($0)=") }
+        !(own.map(\.0) + leftOut).contains { variable.hasPrefix("\($0)=") }
       }
       + own.map { "\($0.0)=\($0.1)" }
     let program = "\(sdk)/platform-tools/adb"
