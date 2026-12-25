@@ -36,9 +36,9 @@ check holds the binary to it), the server section what this runbook's commands u
 binary.
 
 Memory: 5 GiB free for vigil, beside what the box's other services take, read a crash and an upload at once whatever
-their sizes. A symbol file is read whole for each report that names it, and let go with it. A report with a mapping of
-65 MB takes some 200 MiB while it is read, the file itself counted, and one with a native file of 156 MB some 800 MiB.
-The most is `maxBytes` (server/Sources/Budget/WorkBudget.swift) for the files of the one report read at a time with what
+their sizes. A symbol file is read whole for each report that names it, and let go with it. What
+reading one took beside the file itself, for the sizes measured, stands beside `bytesPerByteRead`
+(server/Sources/Budget/WorkBudget.swift). The most is `maxBytes`, in the same file, for the files of the one report read at a time with what
 is made of them, and as much again for the one symbol file whose ids are read at a time, itself counted. An upload that is still
 coming, or waits for another's ids to be read, is on the disk alone, of which `mostUploads`
 (server/Sources/HTTP/Symbols.swift) take `symbolFileLimitBytes` each at the most, beside the files that are kept. The bodies of every other call are bounded together,
@@ -864,10 +864,9 @@ in the next line of that kind, however much later that comes, and by none where 
       number is `maxBytes` (server/Sources/Budget/WorkBudget.swift), which says beside it how large a file it lets be
       read. Where `the others hold` little of it, this file is too large by itself, and only a raised `maxBytes` lets
       it be read; where they hold much, the report's files are too large together, and each may be read in a report
-      that names it alone. A release build's files come to this bound before the steps: of those measured, four of 107 MB
-      did and three of 165 MB, and by the memory a native file was measured to take for its size, one alone does from
-      some 225 to 300 MB. Raising `maxBytes` costs as much memory for the worker's read, and as much again for an
-      upload's beside it.
+      that names it alone. A release build's files come to this bound before the steps: the
+      sizes measured, of one file and of several together, stand beside `maxBytes` and `maxSteps`. Raising `maxBytes`
+      costs as much memory for the worker's read, and as much again for an upload's beside it.
     - `passes the` number of `steps a report's symbol files share`: the file is right where the build wrote it, and `the
       others took` says how much of the steps was theirs. The number is what one file as large as all of them may take,
       `maxSteps` (beside `maxBytes`) at the most, and grows with the files where it is less. Where `the others took` much,

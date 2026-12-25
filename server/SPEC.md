@@ -1528,8 +1528,9 @@ none).
 - A logged error is read as one exception: its type is its severity, its message the instance's, its frames its site,
   a Swift site (an app's or a server's) one frame that needs no symbol file and a JVM site's frames retraced as a
   Java stack's (a missing mapping leaves it unsymbolicated, as a crash's).
-- A symbol file is parsed once for a report, with no cache between reports: a mapping of 65 MB, synthesized as R8 writes
-  one and no real app's, takes under a second in release. An obfuscated JVM
+- A symbol file is parsed once for a report, with no cache between reports: the mapping that was measured, synthesized
+  as R8 writes one and no real app's (its size stands beside `bytesPerByteRead`, server/Sources/Budget/WorkBudget.swift), takes under
+  a second in release. An obfuscated JVM
   stack is retraced by the map id its frames carry as their file name; an address in a Mach-O or ELF symbol file is
   named by DebugInfo; Swift and C++ names are demangled by SwiftDemangle and CxxDemangle; a tombstone is read by the
   Tombstone target's own reader of protobuf's wire format, which reads the fields it uses (the tid, the signal, the
