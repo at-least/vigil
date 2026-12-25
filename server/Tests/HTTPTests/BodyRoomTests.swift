@@ -93,11 +93,12 @@ func aShareHoldsItsMostAndNoByteMoreAndTheOthersTheirOwn(owner: BodyOwner) async
   }
 }
 
+private struct ReaderEnded: Error {}
+
 /// What gave way is in memory until its reader has let go of it, and counts so long: whoever asks for room that it holds waits,
 /// the one it gave way to and each that comes after, and one that has room beside it waits for nothing. And a body that gave way
 /// says so, whatever its reader threw.
 @Test func aBodyThatAsksWaitsUntilTheOneThatGaveWayIsGone() async throws {
-  struct ReaderEnded: Error {}
   let room = BodyRoom()
   let (began, begin) = AsyncStream.makeStream(of: Void.self)
   let (gone, letGo) = AsyncStream.makeStream(of: Void.self)
@@ -148,6 +149,52 @@ func aShareHoldsItsMostAndNoByteMoreAndTheOthersTheirOwn(owner: BodyOwner) async
       try await held.isWhole()
       #expect(await refusal(room, leastBytesHeld, shop) != nil)
     }
+  }
+}
+
+/// A gzipped body that is whole asks for the size that it says, which costs its caller nothing: bodies that brought next to nothing
+/// lately and those younger than a `paceSpan` give way to it where that makes room enough, and one that goes on never does.
+@Test func aWholeBodyThatAsksForMoreEndsNoBodyThatGoesOn() async throws {
+  let began = ContinuousClock.now
+  let time = Mutex(began)
+  let room = BodyRoom(now: { time.withLock { $0 } })
+  let (gone, letGo) = AsyncStream.makeStream(of: Void.self)
+  let held = appBytesHeldOfAProject - 3 * leastBytesHeld
+  try await room.holding(leastBytesHeld, of: shop, comingOn: aConnection()) { steady in
+    // one that brings `bytes` and then no more, whose reader ends at `letGo`
+    func aBody(_ bytes: Int) async -> Task<Void, any Error> {
+      let (isHeld, holds) = AsyncStream.makeStream(of: Void.self)
+      let body = Task {
+        try await room.holding(leastBytesHeld, of: shop, comingOn: aConnection()) { body in
+          await body.brought(bytes)
+          holds.finish()
+          for await _ in gone {}
+          throw ReaderEnded()
+        }
+      }
+      for await _ in isHeld {}
+      return body
+    }
+    let stalled = await aBody(0)
+    time.withLock { $0 = began + paceSpan * 2 }
+    await steady.brought(headStart)
+    let young = await aBody(1 << 20)
+    try await room.holding(held, of: shop) { _ in
+      let refused = await refusal(room, 2 * leastBytesHeld + 1, shop)
+      #expect(
+        refused == .noRoom(asked: 2 * leastBytesHeld + 1, .apps, isProjectAtItsHalf: true))
+      async let hasRoom = refusal(room, 2 * leastBytesHeld, shop)
+      let isWaiting = try await becomesTrue { await room.waiting == 1 }
+      #expect(isWaiting)
+      letGo.finish()
+      #expect(await hasRoom == nil)
+    }
+    for (body, read) in [(stalled, 0), (young, 1 << 20)] {
+      await #expect(throws: BodyEnd.gaveWay(read: read, .apps, isProjectAtItsHalf: true)) {
+        try await body.value
+      }
+    }
+    try await steady.isWhole()
   }
 }
 

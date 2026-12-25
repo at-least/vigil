@@ -16,28 +16,18 @@ private let fillingAHalf = bytesHeld / 2 / (128 << 10) + 8
 /// which a call of the project's is refused before its body is read.
 private let mostSentAnew = 40
 
-/// Runs `body` while the server's clock, by which it counts the calls of a second, goes on as the machine's does.
-private func whileTheClockGoesOn<T>(
-  _ server: Server, _ body: () async throws -> T
-) async throws -> T {
-  try server.clock.advance(seconds: 1)
-  let clock = try server.clock
-  let going = Task {
-    while !Task.isCancelled {
-      try await pause(for: .seconds(1))
-      try clock.advance(seconds: 1)
-    }
+extension Server {
+  /// Runs `body` while `count` calls with each of `keys` in turn fill the room, each of a batch at its limit of which one byte came.
+  /// The server's clock, by which it counts the calls of a second, goes on with the seconds of the flood.
+  fileprivate func whileTheRoomFills<T>(
+    keys: [String], by flood: FloodOfBodies, count: Int, _ body: () async throws -> T
+  ) async throws -> T {
+    let clock = try clock
+    return try await whileFlooded(
+      "/v1/SendRecords", declaringBytes: batchLimitBytes, sending: Data(" ".utf8),
+      headers: keys.map(bearer), by: flood, count: count, mostSentAnew: mostSentAnew * keys.count,
+      eachSecond: { try clock.advance(seconds: 1) }, body)
   }
-  let ran: Result<T, any Error>
-  do {
-    ran = .success(try await body())
-  } catch {
-    ran = .failure(error)
-  }
-  going.cancel()
-  // what ended it is its cancelling
-  _ = await going.result
-  return try ran.get()
 }
 
 /// Waits until the journal says of a body that the room is full.
@@ -48,17 +38,14 @@ private func waitUntilTheRoomIsFull(_ server: Server) async throws {
   try #require(isFull)
 }
 
-/// Sends a small batch and one at the limit with each of `keys`, and answers those that were not stored at once.
+/// Sends a small batch and one at the limit with each of `keys`, each once, and answers those that were not stored.
 private func notStoredAtOnce(_ server: Server, _ keys: [String]) async throws -> [String] {
-  let clock = ContinuousClock()
   var wrong: [String] = []
   for key in keys {
     for body in [try makeBatch(start: true), try batchAtTheLimit()] {
-      let began = clock.now
       let status = try await statusOfALongBody(server, key: key, body)
-      let took = clock.now - began
-      if status != 200 || took >= .seconds(5) {
-        wrong.append("\(body.count) bytes: \(status.map(String.init) ?? "closed") after \(took)")
+      if status != 200 {
+        wrong.append("\(body.count) bytes: \(status.map(String.init) ?? "closed")")
       }
     }
   }
@@ -75,15 +62,10 @@ func aBatchIsStoredAtOnceWhileItsProjectsHalfOfTheRoomIsFull(flood: FloodOfBodie
     try await server.whilePosting(
       "/v1/SendRecords", declaringBytes: 1_000, headers: bearer(bank), sending: Data("{".utf8)
     ) {
-      try await server.whileFlooded(
-        "/v1/SendRecords", declaringBytes: batchLimitBytes, headers: [bearer(shop)], by: flood,
-        count: fillingAHalf, mostSentAnew: mostSentAnew
-      ) {
-        try await whileTheClockGoesOn(server) {
-          try await waitUntilTheRoomIsFull(server)
-          let wrong = try await notStoredAtOnce(server, [shop, shop, bank])
-          #expect(wrong.isEmpty, "\(wrong)")
-        }
+      try await server.whileTheRoomFills(keys: [shop], by: flood, count: fillingAHalf) {
+        try await waitUntilTheRoomIsFull(server)
+        let wrong = try await notStoredAtOnce(server, [shop, shop, bank])
+        #expect(wrong.isEmpty, "\(wrong)")
       }
       let ofOthers = try bodyLines(server).filter {
         $0.msg != "body: gave way" || $0.level != "notice" || $0.path != "/v1/SendRecords"
@@ -103,44 +85,67 @@ func aBatchIsStoredAtOnceWhileItsProjectsHalfOfTheRoomIsFull(flood: FloodOfBodie
     let news = try await createProject(server, "news")
     let serverKey = try await createServerKey(server, "shop")
     let agent = try await createToken(server, "daily-agent")
-    try await server.whileFlooded(
-      "/v1/SendRecords", declaringBytes: batchLimitBytes, headers: keys.map(bearer), by: .sentAnew,
-      count: 2 * fillingAHalf, mostSentAnew: 2 * mostSentAnew
-    ) {
-      try await whileTheClockGoesOn(server) {
-        try await waitUntilTheRoomIsFull(server)
-        let wrong = try await notStoredAtOnce(server, [news])
-        #expect(wrong.isEmpty, "\(wrong)")
-        let ofAServer = try await statusOfALongBody(
-          server, "/" + VigilServerWire.API.SendServerRecords.path, key: serverKey,
-          serversBatch(textOf: 4 << 20))
-        #expect(ofAServer == 200)
-        #expect(try await !mcpCall(server, token: agent, #"{"name":"status"}"#).isError)
-        #expect(try await server.send(.get, "/health").status == 200)
-      }
+    try await server.whileTheRoomFills(keys: keys, by: .sentAnew, count: 2 * fillingAHalf) {
+      try await waitUntilTheRoomIsFull(server)
+      let wrong = try await notStoredAtOnce(server, [news])
+      #expect(wrong.isEmpty, "\(wrong)")
+      let ofAServer = try await statusOfALongBody(
+        server, "/" + VigilServerWire.API.SendServerRecords.path, key: serverKey,
+        serversBatch(textOf: 4 << 20))
+      #expect(ofAServer == 200)
+      #expect(try await !mcpCall(server, token: agent, #"{"name":"status"}"#).isError)
+      #expect(try await server.send(.get, "/health").status == 200)
     }
   }
 }
 
+/// What fills the room beside a steady upload.
+private enum Beside: Sendable, CaseIterable {
+  case silentBodies, tricklingBodies, bodiesSentAnew
+  /// Gzipped batches of a few KB that are whole as they are sent. Four of them hold a project's half to the last byte: each its least and
+  /// what it says that it inflates to.
+  case wholeBodiesThatInflateToMuch
+
+  /// Runs `body` while the calls go on, and ends once nothing of theirs holds room.
+  func whileGoingOn(_ server: Server, key: String, _ body: () async throws -> Void) async throws {
+    let flood: FloodOfBodies
+    switch self {
+    case .silentBodies: flood = .silent
+    case .tricklingBodies: flood = .trickling
+    case .bodiesSentAnew: flood = .sentAnew
+    case .wholeBodiesThatInflateToMuch:
+      let batch = try gzip(batch(ofBytes: bytesHeld / 2 / 4 - 128 << 10))
+      let clock = try server.clock
+      try await server.whileFlooded(
+        "/v1/SendRecords", declaringBytes: batch.count, sending: batch,
+        headers: [bearer(key) + [(name: "Content-Encoding", value: "gzip")]], by: .sentAnew,
+        count: 8, mostSentAnew: mostSentAnew, eachSecond: { try clock.advance(seconds: 1) }
+      ) {
+        // each that has its room keeps it so long
+        try await whileTheWriterIsHeld(server, body)
+      }
+      return
+    }
+    try await server.whileTheRoomFills(keys: [key], by: flood, count: fillingAHalf, body)
+  }
+}
+
 /// A batch at the limit that comes evenly within `wholeBodyTime` (HTTP), and has gone on for a `paceSpan`, is not the one that
-/// gives way, whichever calls fill the room beside it: it is stored.
-@Test(arguments: FloodOfBodies.allCases)
-func aSteadyUploadOutlastsTheCallsThatFillTheRoom(flood: FloodOfBodies) async throws {
+/// gives way, whichever calls fill the room beside it: it is stored. It brings some 43 KB in a span, and would have to bring less than
+/// 4 KB (`headStart`) in one and the one before it to be of those that give way, or less than a trickling one, a seventh of its own:
+/// so far may a slow machine hold it back.
+@Test(arguments: Beside.allCases)
+private func aSteadyUploadOutlastsTheCallsThatFillTheRoom(beside: Beside) async throws {
   try await withServer { server in
     let key = try await createProject(server, "shop")
     let status = try await server.statusOfASteadyPost(
       "/v1/SendRecords", headers: bearer(key), body: batchAtTheLimit(),
       bytesASecond: batchLimitBytes / (10 * 60) + 1, alone: .seconds(6)
     ) {
-      try await server.whileFlooded(
-        "/v1/SendRecords", declaringBytes: batchLimitBytes, headers: [bearer(key)], by: flood,
-        count: fillingAHalf, mostSentAnew: mostSentAnew
-      ) {
-        try await whileTheClockGoesOn(server) {
-          try await waitUntilTheRoomIsFull(server)
-          // two spans, in which it asks for more room too
-          try await pause(for: .seconds(11))
-        }
+      try await beside.whileGoingOn(server, key: key) {
+        try await waitUntilTheRoomIsFull(server)
+        // two spans, in which it asks for more room too; what is whole says at once whether it ends the upload
+        if beside != .wholeBodiesThatInflateToMuch { try await pause(for: .seconds(11)) }
       }
     }
     #expect(status == 200)

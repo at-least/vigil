@@ -1383,10 +1383,13 @@ none).
     `wholeBodyTime` outlasts, once it has gone on for a span, calls that bring nothing, that bring little and that are sent anew as they end. What a body that gave way
     held counts until its reader has let go of it: each that asks for room which only such bodies hold still, the one that they gave
     way to and any that comes after, has it once all are gone that had given way by then. A body that is whole gives way to none, as its call may be at a write.
+    A gzipped one that is whole and asks for what it says that it inflates to, which costs its caller nothing to say, ends only those
+    that brought next to nothing lately and the new ones; where these do not make room enough it finds none, and ends nobody. So a
+    batch at its limit that comes evenly outlasts such calls too.
   - A body takes its room as it comes and never by the length it declares, which costs its caller nothing to say:
     `leastBytesHeld` before it is read, and as much again each time it has brought more than it holds. A gzipped one takes
     what it says that it inflates to before a byte of that is made, which the stream says at its end alone. A body gives
-    its room back once its answer is made. One that finds none, as bodies that are whole hold it, is answered 429 (`BUSY`, `Retry-After` as
+    its room back once its answer is made. One that finds none, as bodies that give way to none hold it, is answered 429 (`BUSY`, `Retry-After` as
     the rate limit's), in its midst too. The body of `/v1/batches` is dropped part by part and takes `leastBytesHeld` alone; that route answers
     400 however its body ends, so a build which sends there drops the batch where the answer reaches it. Where vigil closes the
     connection while the build still writes, as behind a body that stalls, that gave way or that a stop meets, that build takes it for a
@@ -1403,7 +1406,7 @@ none).
     leaves a body one stretch more, a symbol file too, so it ends within the unit's `TimeoutStopSec`; what still comes of a
     body whose request is answered has as long.
   - What a stranger can still do: hold room by bodies that are whole, gzipped ones that inflate to much among them, for as long as their
-    answers take to make; use up `callsPerProjectPerSecond` of a project whose app's key they have; send, on many connections, bodies
+    answers take to make, so that a body which asks for more in that moment is answered 429; use up `callsPerProjectPerSecond` of a project whose app's key they have; send, on many connections, bodies
     that come faster than others' and so outlast them; and with no key, by `mostWaitingForHealth` calls of `/health` while a write runs,
     have the box's own check answered 429 (RUNBOOK.md, of `/health`, says how that is told from a writer that is stuck). What the bounds
     save is the server's memory, its other callers and what is stored; an address that sends too much is the proxy's to refuse.

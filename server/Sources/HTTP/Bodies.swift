@@ -74,7 +74,8 @@ enum BodyEnd: Error, Equatable {
   /// project's apps have.
   case gaveWay(read: Int, BodyShare, isProjectAtItsHalf: Bool)
   /// `asked` more bytes were wanted, for the body as it is sent or as it inflates, than its share has left, or than its
-  /// project may hold of it, and all that is held is of bodies that are whole.
+  /// project may hold of it, and what is held is of bodies that give way to none: whole ones and, where one that is whole itself
+  /// asks for what it inflates to, those that go on.
   case noRoom(asked: Int, BodyShare, isProjectAtItsHalf: Bool)
 }
 
@@ -254,7 +255,7 @@ struct BodyGaveWay: JournalEvent {
   }
 }
 
-/// A body there was no room for, as bodies that are whole hold it all. One line a second at most of each share.
+/// A body there was no room for, as bodies that give way to none hold it (`BodyEnd.noRoom`). One line a second at most of each share.
 struct BodyNoRoom: JournalEvent {
   var level: JournalLevel { .notice }
   var msg = "body: no room"

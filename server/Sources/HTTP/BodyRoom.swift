@@ -12,6 +12,16 @@ struct HeldBody {
   var pace: Pace
   /// Whether it still comes. One that is whole gives way to none, as its call may be at a write.
   var isBeingRead: Bool
+
+  /// Whether it brought next to nothing lately.
+  func isStalled(at now: ContinuousClock.Instant) -> Bool {
+    pace.lately(at: now) < headStart
+  }
+
+  /// Whether it is a body that goes on: it was begun a `paceSpan` ago or more, and it is not stalled.
+  func goesOn(at now: ContinuousClock.Instant) -> Bool {
+    !isStalled(at: now) && !pace.isYoungerThanASpan(at: now)
+  }
 }
 
 /// The one of `bodies`, all being read, that gives way: the slowest of the first of three groups that holds at least half of
@@ -21,18 +31,15 @@ struct HeldBody {
 /// not keep the room by it. Paces are told apart by whole `headStart`s, and of two as slow the older gives way, so one whose head alone has come outlasts
 /// older ones that brought a few bytes. Nil of none.
 func givesWay(among bodies: [HeldBody], at now: ContinuousClock.Instant) -> HeldBody? {
-  let paced = bodies.map { (body: $0, lately: $0.pace.lately(at: now)) }
   let half = (bodies.reduce(0) { $0 + $1.bytes } + 1) / 2
-  let stalled = paced.filter { $0.lately < headStart }
-  let stalledOrYoung = paced.filter {
-    $0.lately < headStart || $0.body.pace.isYoungerThanASpan(at: now)
-  }
-  let group = [stalled, stalledOrYoung, paced].first { group in
-    group.reduce(0) { $0 + $1.body.bytes } >= half
-  }
+  let groups = [
+    bodies.filter { $0.isStalled(at: now) }, bodies.filter { !$0.goesOn(at: now) }, bodies,
+  ]
+  let group = groups.first { group in group.reduce(0) { $0 + $1.bytes } >= half }
   return group?.min {
-    ($0.lately / headStart, $0.body.number) < ($1.lately / headStart, $1.body.number)
-  }?.body
+    ($0.pace.lately(at: now) / headStart, $0.number)
+      < ($1.pace.lately(at: now) / headStart, $1.number)
+  }
 }
 
 /// A bound of the room, and whose bodies count to it.
@@ -90,11 +97,17 @@ actor BodyRoom {
     var waiting: [CheckedContinuation<Void, Never>] = []
   }
 
+  private let now: @Sendable () -> ContinuousClock.Instant
   private var made = 0
   // lookup: a body and what ends it, found by its number; the bounds of the shares bound how many hold room
   private var bodies: [Int: (held: HeldBody, connection: CallersConnection?)] = [:]
   // lookup: a body that gave way, found by its number
   private var leaving: [Int: Leaving] = [:]
+
+  /// `now` is the time by which the paces are counted.
+  init(now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }) {
+    self.now = now
+  }
 
   /// Runs `work` with `bytes` held for a body of the owner's, and with what `work` has it take more, and gives them all back
   /// once it returned or threw. Where the body still comes, on `connection`, it may give way to another that asks for room:
@@ -118,7 +131,7 @@ actor BodyRoom {
     made += 1
     bodies[made] = (
       HeldBody(
-        number: made, owner: owner, bytes: 0, read: 0, pace: Pace(began: .now),
+        number: made, owner: owner, bytes: 0, read: 0, pace: Pace(began: now()),
         isBeingRead: connection != nil), connection
     )
     return made
@@ -133,24 +146,28 @@ actor BodyRoom {
   }
 
   /// Has the body hold `bytes` more. Where a bound that it counts to is met, as many bodies as it takes give way, by
-  /// `givesWay`, the body that asks among them. None does where those that are whole leave no room even so: that is said to the one
-  /// that asks. With every place of every share taken, 544 bodies, one that gives way to another takes 0.1 ms to choose and end, and
+  /// `givesWay`, the body that asks among them. None does where those that give way to none leave no room even so: that is said to
+  /// the one that asks. Those are the bodies that are whole and, where the one that asks is whole itself, each that goes on: it asks
+  /// for the size that its gzip says, which cost its caller nothing to say. With every place of every share taken, 544 bodies, one that gives way to another takes 0.1 ms to choose and end, and
   /// 40 for one that asks for 5 MiB take 1.2 ms: measured on the processor of a desktop, the code optimized.
   fileprivate func take(_ bytes: Int, for number: Int) async throws(BodyEnd) {
     guard let asking = bodies[number]?.held else { throw end(of: number) }
-    let now = ContinuousClock.now
+    let now = now()
     var giving: [(body: HeldBody, bound: RoomBound)] = []
     for bound in RoomBound.all(of: asking.owner) {
       var counted = bodies.values.map(\.held).filter { held in
         held.bytes > 0 && bound.counts(held.owner)
           && !giving.contains { $0.body.number == held.number }
       }
-      let staying = counted.filter { !$0.isBeingRead || $0.number == number }
+      let mayGiveWay = { (held: HeldBody) in
+        held.isBeingRead && (asking.isBeingRead || !held.goesOn(at: now))
+      }
+      let staying = counted.filter { !mayGiveWay($0) || $0.number == number }
       guard staying.reduce(bytes, { $0 + $1.bytes }) <= bound.most else {
         throw .noRoom(asked: bytes, bound.share, isProjectAtItsHalf: bound.isAProjectsHalf)
       }
       while counted.reduce(bytes, { $0 + $1.bytes }) > bound.most,
-        let slowest = givesWay(among: counted.filter(\.isBeingRead), at: now)
+        let slowest = givesWay(among: counted.filter(mayGiveWay), at: now)
       {
         guard slowest.number != number else {
           giveWay(asking, bound)
@@ -199,7 +216,7 @@ actor BodyRoom {
 
   fileprivate func count(_ bytes: Int, of number: Int) {
     bodies[number]?.held.read += bytes
-    bodies[number]?.held.pace.count(bytes, at: .now)
+    bodies[number]?.held.pace.count(bytes, at: now())
   }
 
   fileprivate func isWhole(_ number: Int) throws(BodyEnd) {

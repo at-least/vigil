@@ -8,32 +8,38 @@ import Synchronization
   import Darwin
 #endif
 
-/// How the calls of a flood go on once each has sent its head and the first byte of its body.
+/// How the calls of a flood go on once each has sent its head and what its body begins with.
 public enum FloodOfBodies: Sendable, CaseIterable {
   /// They send no more.
   case silent
   /// Each brings a quarter more than the 1 KiB a second that the server asks of a body at the least
   /// (`leastBodyBytesPerSecond` in server/Sources/HTTP/Connections.swift).
   case trickling
-  /// They send no more, and for each that the server ends or answers another is sent at once.
+  /// They send no more, and for each that the server ends or answers another is sent at once. Where what they began with is their
+  /// whole body, the flood ends once the server has answered the last of them.
   case sentAnew
 }
 
 extension Server {
-  /// Runs `body` while `count` POSTs, each with the next of `headers`, are in the midst of their bodies, as many as the server
-  /// does not end. It runs once each was sent. No more than `mostSentAnew` in a second are sent anew.
+  /// Runs `body` while `count` POSTs, each with the next of `headers`, go on, as many as the server does not end: each has sent
+  /// `beginning` of a body of `length` bytes. It runs once each was sent. No more than `mostSentAnew` in a second are sent anew, and
+  /// `eachSecond` runs before the first of a second's.
   public func whileFlooded<T>(
-    _ path: String, declaringBytes length: Int, headers: [[(name: String, value: String)]],
-    by flood: FloodOfBodies, count: Int, mostSentAnew: Int = .max, _ body: () async throws -> T
+    _ path: String, declaringBytes length: Int, sending beginning: Data,
+    headers: [[(name: String, value: String)]], by flood: FloodOfBodies, count: Int,
+    mostSentAnew: Int, eachSecond: @escaping @Sendable () throws -> Void,
+    _ body: () async throws -> T
   ) async throws -> T {
     let heads = headers.map { headers in
       Array(
         ("POST \(path) HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: \(length)\r\n"
-          + headers.map { "\($0.name): \($0.value)\r\n" }.joined() + "\r\n ").utf8)
+          + headers.map { "\($0.name): \($0.value)\r\n" }.joined() + "\r\n").utf8)
+        + beginning
     }
     let port = try port
     let allSent = Mutex(false)
     return try await whileAThreadRuns { isOver in
+      try eachSecond()
       var calls = try (0..<count).map { number in
         let connection = try connected(toPort: port)
         try sendWhole(heads[number % heads.count], on: connection)
@@ -44,6 +50,7 @@ extension Server {
       var (second, inThisSecond) = (ContinuousClock.now, 0)
       while !isOver() {
         if ContinuousClock.now - second >= .seconds(1) {
+          try eachSecond()
           (second, inThisSecond) = (.now, 0)
           if flood == .trickling {
             for call in calls {
@@ -69,6 +76,15 @@ extension Server {
           }
         }
         calls = going
+        // those that wait to be sent anew are ended: `poll` answers at once
+        if inThisSecond >= mostSentAnew { Thread.sleep(forTimeInterval: 0.01) }
+      }
+      guard beginning.count == length else { return }
+      for call in calls {
+        var first: UInt8 = 0
+        guard unsafe recv(call.connection, &first, 1, 0) > 0 else {
+          throw HarnessError(description: "a whole POST to \(path) was not answered")
+        }
       }
     } _: {
       guard try await becomesTrue({ allSent.withLock { $0 } }) else {

@@ -774,7 +774,7 @@ in the next line of that kind, however much later that comes, and by none where 
   `share`.
 - `body: no room` (`path`, `bytes`, `share`, `project_at_its_half`, `project`?, `token`?, `calls`): bodies that are whole, whose
   calls are being answered, took all the room of that `share`, or of `project`'s half of it, as in `body: gave way`, and one that asked for
-  `bytes` more was answered 429. `project` and `token` say whose
+  `bytes` more was answered 429; so is a gzipped one, whole itself, that asked for what it inflates to beside bodies that come well. `project` and `token` say whose
   call was refused, not who holds the room. An SDK sends its batch again; a release step ends with
   the answer printed and is run again. Many of these for long, with `ingest: stored` lines beside them, are more than the
   box takes. With none of those, look first at the database's writer, as a batch keeps its room while it waits for a write that is

@@ -36,11 +36,15 @@ func bodyLines(_ server: Server) throws -> [BodyLine] {
     .map { try JSONDecoder().decode(BodyLine.self, from: Data($0.utf8)) }
 }
 
-/// A batch of one long text, `batchLimitBytes` in all.
 func batchAtTheLimit() throws -> Data {
+  try batch(ofBytes: batchLimitBytes)
+}
+
+/// A batch of one long text, `bytes` in all.
+func batch(ofBytes bytes: Int) throws -> Data {
   let empty = try makeBatch(logs: [log(runStartMilliseconds, .info, "")]).count
   return try makeBatch(logs: [
-    log(runStartMilliseconds, .info, String(repeating: "a", count: batchLimitBytes - empty))
+    log(runStartMilliseconds, .info, String(repeating: "a", count: bytes - empty))
   ])
 }
 
