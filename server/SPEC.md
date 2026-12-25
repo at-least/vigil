@@ -1380,8 +1380,9 @@ none).
     half but that project's own. A pace is what a body brought in the `paceSpan` that runs and the one before it, and the slowest is
     looked for among those that brought next to nothing, then among those and the new ones, then among all, by which of these holds half
     of the room: new ones give way to each other while they are the greater half, and a batch at its limit that comes evenly within
-    `wholeBodyTime` outlasts, once it has gone on for a span, calls that bring nothing, that bring little and that are sent anew as they end. The one that asks has its room once those that
-    gave way have let go of theirs. A body that is whole gives way to none, as its call may be at a write.
+    `wholeBodyTime` outlasts, once it has gone on for a span, calls that bring nothing, that bring little and that are sent anew as they end. What a body that gave way
+    held counts until its reader has let go of it: each that asks for room which only such bodies hold still, the one that they gave
+    way to and any that comes after, has it once all are gone that had given way by then. A body that is whole gives way to none, as its call may be at a write.
   - A body takes its room as it comes and never by the length it declares, which costs its caller nothing to say:
     `leastBytesHeld` before it is read, and as much again each time it has brought more than it holds. A gzipped one takes
     what it says that it inflates to before a byte of that is made, which the stream says at its end alone. A body gives

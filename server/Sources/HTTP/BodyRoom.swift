@@ -81,9 +81,11 @@ enum RoomBound: Equatable {
 
 /// The bodies held, their paces, and which of them gives way: `Bodies` owns the one value.
 actor BodyRoom {
-  /// A body that gave way, until its reader has let go of it. It counts to no bound, and those it gave way to wait until it is
-  /// gone, so what is in memory stays within the bounds.
+  /// A body that gave way, until its reader has let go of it. Nobody is refused for it and none more gives way, as it ends at
+  /// once; but it is in memory still, so whoever asks for room that it holds waits until it is gone.
   private struct Leaving {
+    let owner: BodyOwner
+    let bytes: Int
     let end: BodyEnd
     var waiting: [CheckedContinuation<Void, Never>] = []
   }
@@ -160,18 +162,35 @@ actor BodyRoom {
     }
     for (body, bound) in giving { giveWay(body, bound) }
     bodies[number]?.held.bytes += bytes
-    // none waits for ever: each waits only for those that gave way before it did
-    for (body, _) in giving { await isGone(body.number) }
+    for left in leavingPastABound(of: asking.owner) { await isGone(left) }
     guard bodies[number] != nil else { throw end(of: number) }
+  }
+
+  /// Those that a body of `owner`, which has just been given its room, waits for: of each bound that is passed by what is held and
+  /// what leaves, all that leave it now. A body waits for those alone that gave way before it asked, and what these wait for themselves
+  /// gave way before they asked: the waits go back in time and form no ring.
+  private func leavingPastABound(of owner: BodyOwner) -> [Int] {
+    var past: [Int] = []
+    for bound in RoomBound.all(of: owner) {
+      let held = bodies.values.reduce(0) { bound.counts($1.held.owner) ? $0 + $1.held.bytes : $0 }
+      let left = leaving.filter { bound.counts($0.value.owner) }
+      guard left.values.reduce(held, { $0 + $1.bytes }) > bound.most else { continue }
+      past += left.keys
+    }
+    return past
   }
 
   private func giveWay(_ body: HeldBody, _ bound: RoomBound) {
     let connection = bodies.removeValue(forKey: body.number)?.connection
     leaving[body.number] = Leaving(
+      owner: body.owner, bytes: body.bytes,
       end: .gaveWay(
         read: body.read, bound.share, isProjectAtItsHalf: bound.isAProjectsHalf))
     connection?.endTheBody()
   }
+
+  /// How many wait now for one that gave way to be gone.
+  var waiting: Int { leaving.values.reduce(0) { $0 + $1.waiting.count } }
 
   private func isGone(_ number: Int) async {
     guard leaving[number] != nil else { return }

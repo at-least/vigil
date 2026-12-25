@@ -2,6 +2,7 @@ import Domain
 import NIOEmbedded
 import Synchronization
 import Testing
+import VigilHarness
 import VigilWire
 
 @testable import HTTP
@@ -92,8 +93,9 @@ func aShareHoldsItsMostAndNoByteMoreAndTheOthersTheirOwn(owner: BodyOwner) async
   }
 }
 
-/// What is let go of is waited for, so the bodies in memory never pass the bound; and a body that gave way says so, whatever
-/// its reader threw.
+/// What gave way is in memory until its reader has let go of it, and counts so long: whoever asks for room that it holds waits,
+/// the one it gave way to and each that comes after, and one that has room beside it waits for nothing. And a body that gave way
+/// says so, whatever its reader threw.
 @Test func aBodyThatAsksWaitsUntilTheOneThatGaveWayIsGone() async throws {
   struct ReaderEnded: Error {}
   let room = BodyRoom()
@@ -101,7 +103,7 @@ func aShareHoldsItsMostAndNoByteMoreAndTheOthersTheirOwn(owner: BodyOwner) async
   let (gone, letGo) = AsyncStream.makeStream(of: Void.self)
   let steps = Mutex<[String]>([])
   let slow = Task {
-    try await room.holding(keyedBytesHeld, of: .keyed, comingOn: aConnection()) { held in
+    try await room.holding(appBytesHeldOfAProject, of: shop, comingOn: aConnection()) { held in
       await held.brought(7)
       begin.finish()
       for await _ in gone {}
@@ -110,20 +112,29 @@ func aShareHoldsItsMostAndNoByteMoreAndTheOthersTheirOwn(owner: BodyOwner) async
     }
   }
   for await _ in began {}
-  let asking = Task {
-    try await room.holding(leastBytesHeld, of: .keyed, comingOn: aConnection()) { _ in
-      steps.withLock { $0.append("the other has its room") }
+  // each asks once the one before it has its room or waits for it
+  var asking: [Task<Void, any Error>] = []
+  for (number, owner) in [shop, shop, news].enumerated() {
+    asking.append(
+      Task {
+        try await room.holding(leastBytesHeld, of: owner, comingOn: aConnection()) { _ in
+          steps.withLock { $0.append(owner == shop ? "shop has room" : "news has room") }
+        }
+      })
+    let isSettled = try await becomesTrue {
+      await room.waiting + steps.withLock { $0.count } == number + 1
     }
+    #expect(isSettled)
   }
-  // time for the other to have its room at once, were it given
-  try await Task.sleep(for: .milliseconds(200))
   letGo.finish()
-  try await asking.value
-  #expect(steps.withLock { $0 } == ["the slow one is gone", "the other has its room"])
-  await #expect(throws: BodyEnd.gaveWay(read: 7, .keyed, isProjectAtItsHalf: false)) {
+  for asker in asking { try await asker.value }
+  #expect(
+    steps.withLock { $0 }
+      == ["news has room", "the slow one is gone", "shop has room", "shop has room"])
+  await #expect(throws: BodyEnd.gaveWay(read: 7, .apps, isProjectAtItsHalf: true)) {
     try await slow.value
   }
-  #expect(await refusal(room, keyedBytesHeld, .keyed) == nil)
+  #expect(await refusal(room, appBytesHeldOfAProject, shop) == nil)
 }
 
 /// Where the bodies that still come would not make room enough, none of them ends for it.
