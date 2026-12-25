@@ -15,23 +15,58 @@ private func marks(_ count: Int) -> String {
   String(repeating: "\u{301}", count: count / 2) + String(repeating: "\u{316}", count: count / 2)
 }
 
-/// Of one text of a batch or a call.
-private let run = "a" + marks(64_000)
+/// A text of a batch or a call: 64,000 of `marks` after a letter, or as many letters of 2 bytes, which no form of Unicode's
+/// writes otherwise.
+private enum Text: CaseIterable {
+  case unmarked, marked
 
-/// What stays of `run`.
-private let cut = "a" + String(repeating: "\u{301}", count: 30)
+  var run: String { "a" + of(64_000) }
 
-/// What a server may take for what a test sends it: each took it a second at the most with the runs cut, and 12 s or more
-/// with them left, on an Intel Core Ultra 7 270K Plus.
-private let mostProcessorTime: Duration = .seconds(5)
+  /// What stands for `run` in a version and in a host, which are refused where they are long and are cut before that: the
+  /// letters' bytes stand in a message instead, by `restOfNames`, so that either batch has as many and is stored.
+  var name: String { self == .marked ? run : "a" }
 
-/// The processor's time `server` takes for `body`.
-private func processorTime(_ server: Server, _ body: () async throws -> Void) async throws
-  -> Duration
-{
-  let before = try server.processorTime()
-  try await body()
-  return try server.processorTime() - before
+  /// What `count` names of `name` leave out of as many runs.
+  func restOfNames(_ count: Int) -> String {
+    String(repeating: String(run.dropFirst(name.count)), count: count)
+  }
+
+  /// What an answer shows of `run`: the letter with the marks that stay, or the first letters.
+  var shown: String {
+    self == .marked ? "a" + String(repeating: "\u{301}", count: 30) : String(run.prefix(20))
+  }
+
+  func of(_ count: Int) -> String {
+    self == .marked ? marks(count) : String(repeating: "\u{436}", count: count)
+  }
+}
+
+/// What a server may take for calls whose texts are marks, of what it takes for the same calls with letters just before, so how
+/// fast the machine is changes neither. Measured on an Intel Core Ultra 7 270K Plus, with the runs cut and with the cut taken
+/// out of the server: a server's batch 0.05 and 5.5 to 12, an app's 0.5 and 29, a mapping 0.6 and 289, a tool's value 0.08 and
+/// 29. A head 1, and 161 where the server compares it as a String. The letters take 0.25 s or more, of which the system
+/// counts hundredths.
+///
+/// Two ways take no longer uncut, and are held by what is answered: a body's name, which OneRPC refuses with such a run, and a
+/// URL's value, which is 24,000 bytes at the most and which nothing hashes (`aQueryValueOfMarkRunsIsSaidBackCut`).
+private let mostTimesTheLetters = 2.5
+
+/// The processor's time that a server took for the same calls, with letters and then with marks.
+private struct Times {
+  var ofLetters: Duration
+  var ofMarks: Duration
+
+  var areOfTheSize: Bool { ofMarks < ofLetters * mostTimesTheLetters }
+
+  init(_ server: Server, _ calls: (Text) async throws -> Void) async throws {
+    func time(_ text: Text) async throws -> Duration {
+      let before = try server.processorTime()
+      try await calls(text)
+      return try server.processorTime() - before
+    }
+    ofLetters = try await time(.unmarked)
+    ofMarks = try await time(.marked)
+  }
 }
 
 /// The marks of a text as a client that writes JSON in ASCII alone does.
@@ -44,30 +79,36 @@ private func escaped(_ text: String) -> String {
 /// are read, grouped and shown.
 @Test func anAppsBatchOfMarkRunsTakesWhatItsSizeDoes() async throws {
   try await withServer { server in
-    let key = try await createProject(server, "shop")
     let token = try await createToken(server, "daily-agent")
-    // the last abort message of a tombstone stands, so one is put after the recorded tombstone's fields
-    let message = Array(run.utf8)
-    let length = message.count
-    let tombstone =
-      try fixture("android/tombstone.pb")
-      + Data([
-        14 << 3 | 2, UInt8(length & 0x7F | 0x80), UInt8(length >> 7 & 0x7F | 0x80),
-        UInt8(length >> 14),
-      ]) + Data(message)
-    let threads = "Subject: \(run)\n\"main\" prio=5\n  at app.shop.\(run).load(Cart.kt:8)\n\n"
-    let payload = String(decoding: try fixture("ios/crash-diagnostic.json"), as: UTF8.self)
-      .replacingOccurrences(
-        of: #""binaryName" : "MXProbe""#, with: #""binaryName" : "\#(escaped(run))""#)
-    #expect(payload.contains(#"\u0316"#))
-    var stack = exitRecord(
-      reason: 4, pid: 1,
-      javaStackTrace: "app.shop.E\(run): \(run)\n\tat app.shop.\(run).load(Cart.kt:8)\n")
-    stack.releaseVersion = run
-    stack.releaseBuild = "9"
-    let time = try await processorTime(server) {
+    let times = try await Times(server) { text in
+      let project = "shop-\(text)"
+      let key = try await createProject(server, project)
+      let run = text.run
+      // the last abort message of a tombstone stands, so one is put after the recorded tombstone's fields
+      let message = Array(run.utf8)
+      let length = message.count
+      let tombstone =
+        try fixture("android/tombstone.pb")
+        + Data([
+          14 << 3 | 2, UInt8(length & 0x7F | 0x80), UInt8(length >> 7 & 0x7F | 0x80),
+          UInt8(length >> 14),
+        ]) + Data(message)
+      let threads = "Subject: \(run)\n\"main\" prio=5\n  at app.shop.\(run).load(Cart.kt:8)\n\n"
+      let payload = String(decoding: try fixture("ios/crash-diagnostic.json"), as: UTF8.self)
+        .replacingOccurrences(
+          of: #""binaryName" : "MXProbe""#, with: #""binaryName" : "\#(escaped(run))""#)
+      #expect(payload.contains(text == .marked ? #"\u0316"# : #"\u0436"#))
+      var stack = exitRecord(
+        reason: 4, pid: 1,
+        javaStackTrace: "app.shop.E\(run): \(run)\n\tat app.shop.\(run).load(Cart.kt:8)\n")
+      stack.releaseVersion = text.name
+      stack.releaseBuild = "9"
       let batch = try makeBatch(
-        logs: [log(runStartMilliseconds, .info, run, attributes: [.init(key: run, value: run)])],
+        logs: [
+          log(
+            runStartMilliseconds, .info, run + text.restOfNames(2),
+            attributes: [.init(key: run, value: run)])
+        ],
         operations: [operation(run, span: 1, outcome: .failed, reason: run)],
         exits: [
           stack, exitRecord(reason: 6, pid: 2, trace: Data(threads.utf8)),
@@ -77,78 +118,91 @@ private func escaped(_ text: String) -> String {
           API.LoggedError(
             at: at(runStartMilliseconds), severity: .error, message: run, count: 1,
             site: .swift(API.SwiftSite(fileID: run, function: run, line: 3)))
-        ], version: run)
+        ], version: text.name)
       #expect(batch.count > 2 << 20)
       #expect(try await sendRecords(server, key: key, batch, gzipped: true).status == 200)
       try await waitForTheWorker(server)
-      let groups = try await groups(server, token: token)
+      let groups = try await groups(server, token: token, project)
       // the native crash names a library no symbol file was uploaded for, and is in none
       #expect(groups.count == 4)
-      let isCut = groups.contains { $0.title.contains(cut) }
+      let isCut = groups.contains { $0.title.contains(text.shown) }
       #expect(isCut)
-      for report in Int64(1)...5 {
+      let first: Int64 = text == .unmarked ? 1 : 6
+      for report in first..<first + 5 {
         #expect(try await answeredReport(server, token: token, report).isRead)
       }
-      #expect(try await messages(server, token: token) == [cut])
+      let messages = try await messages(server, token: token, project)
+      let isShown = messages.count == 1 && messages[0].contains(text.shown)
+      #expect(isShown)
+      if text == .marked { #expect(messages == [text.shown]) }
     }
-    #expect(time < mostProcessorTime, "\(time)")
+    #expect(times.areOfTheSize, "\(times)")
   }
 }
 
-/// A server's batch whose every kind of record holds runs, refused and stored alike.
+/// A server's batch whose every kind of record holds runs.
+private func serversBatch(of text: Text, service: String) throws -> Data {
+  let run = text.run
+  typealias Wire = VigilServerWire.API
+  let site = Wire.ServerSite(fileID: run, function: run, line: 3)
+  func line(_ severity: Wire.ServerSeverity, _ rest: String = "") -> Wire.ServerLine {
+    Wire.ServerLine(
+      at: at(runStartMilliseconds), severity: severity, message: run + rest,
+      attributes: [Wire.ServerAttribute(key: run, value: run)])
+  }
+  let span = Wire.Span(
+    spanID: "00f067aa0ba902b7", name: run, start: at(runStartMilliseconds),
+    durationMicroseconds: 1_500, outcome: .failed, reason: run, isPastBudget: false,
+    attributes: [])
+  return try VigilServerWire.OneRPCWire.json(
+    of: Wire.SendServerRecords.Input(
+      batchID: UUID().uuidString.lowercased(),
+      process: Wire.ServerProcess(
+        service: service, version: text.name, environment: .production,
+        instance: UUID().uuidString.lowercased(), host: text.name),
+      records: [
+        .trace(
+          Wire.TracePart(
+            traceID: "4bf92f3577b34da6a3ce929d0e0e4736", origin: run, spans: [span], lines: []
+          )),
+        .line(Wire.LooseLine(line: line(.error), errorSite: site, before: [])),
+        .counted(
+          Wire.CountedProblems(
+            of: .loggedError(Wire.CountedError(site: site, severity: .error, message: run)),
+            count: 2)),
+        .counted(
+          Wire.CountedProblems(
+            of: .operation(Wire.CountedOperation(name: run, origin: run)), count: 2)),
+        .own(line(.warn, text.restOfNames(2))),
+      ]), nameOfTheWhole: "the batch")
+}
+
+/// Such a batch, stored, and one that is refused as its service's name is a run.
 @Test func aServersBatchOfMarkRunsTakesWhatItsSizeDoes() async throws {
   try await withServer { server in
+    let token = try await createToken(server, "daily-agent")
     _ = try await createProject(server, "shop")
     let key = try await createServerKey(server, "shop")
-    let token = try await createToken(server, "daily-agent")
-    typealias Wire = VigilServerWire.API
-    let site = Wire.ServerSite(fileID: run, function: run, line: 3)
-    func line(_ severity: Wire.ServerSeverity) -> Wire.ServerLine {
-      Wire.ServerLine(
-        at: at(runStartMilliseconds), severity: severity, message: run,
-        attributes: [Wire.ServerAttribute(key: run, value: run)])
+    func send(_ batch: Data) async throws -> Response {
+      try await server.send(
+        .post, "/" + VigilServerWire.API.SendServerRecords.path,
+        headers: [(name: "Authorization", value: "Bearer \(key)")], body: batch)
     }
-    let span = Wire.Span(
-      spanID: "00f067aa0ba902b7", name: run, start: at(runStartMilliseconds),
-      durationMicroseconds: 1_500, outcome: .failed, reason: run, isPastBudget: false,
-      attributes: [])
-    func batch(service: String) throws -> Data {
-      try VigilServerWire.OneRPCWire.json(
-        of: Wire.SendServerRecords.Input(
-          batchID: UUID().uuidString.lowercased(),
-          process: Wire.ServerProcess(
-            service: service, version: run, environment: .production,
-            instance: UUID().uuidString.lowercased(), host: run),
-          records: [
-            .trace(
-              Wire.TracePart(
-                traceID: "4bf92f3577b34da6a3ce929d0e0e4736", origin: run, spans: [span], lines: [])),
-            .line(Wire.LooseLine(line: line(.error), errorSite: site, before: [])),
-            .counted(
-              Wire.CountedProblems(
-                of: .loggedError(Wire.CountedError(site: site, severity: .error, message: run)),
-                count: 2)),
-            .counted(
-              Wire.CountedProblems(
-                of: .operation(Wire.CountedOperation(name: run, origin: run)), count: 2)),
-            .own(line(.warn)),
-          ]), nameOfTheWhole: "the batch")
-    }
-    let time = try await processorTime(server) {
-      for (service, status) in [("shop-api", 200), (run, 400)] {
-        let answer = try await server.send(
-          .post, "/" + Wire.SendServerRecords.path,
-          headers: [(name: "Authorization", value: "Bearer \(key)")],
-          body: try batch(service: service))
-        #expect(
-          answer.status == status, "\(String(decoding: answer.body.prefix(400), as: UTF8.self))")
-      }
+    let ofStored = try await Times(server) { text in
+      let service = "shop-\(text)"
+      let answer = try await send(try serversBatch(of: text, service: service))
+      #expect(answer.status == 200, "\(String(decoding: answer.body.prefix(400), as: UTF8.self))")
       try await waitForTheWorker(server)
-      let groups = try await groups(server, token: token, service: "shop-api")
-      let isCut = groups.contains { $0.title.contains(cut) }
-      #expect(isCut)
+      let groups = try await groups(server, token: token, service: service)
+      let isShown = groups.contains { $0.title.contains(text.shown) }
+      #expect(isShown)
     }
-    #expect(time < mostProcessorTime, "\(time)")
+    #expect(ofStored.areOfTheSize, "\(ofStored)")
+    let ofRefused = try await Times(server) { text in
+      let answer = try await send(try serversBatch(of: text, service: text.run))
+      #expect(answer.status == 400, "\(String(decoding: answer.body.prefix(400), as: UTF8.self))")
+    }
+    #expect(ofRefused.areOfTheSize, "\(ofRefused)")
   }
 }
 
@@ -158,14 +212,15 @@ private func escaped(_ text: String) -> String {
   try await withServer { server in
     _ = try await createProject(server, "shop")
     let token = try await createToken(server, "daily-agent")
-    let written = marks(12_000).utf8.map { "%" + String($0, radix: 16) }.joined()
     let authorization =
       "Host: 127.0.0.1\r\nAuthorization: Bearer \(token)\r\nContent-Length: 0\r\n\r\n"
-    let time = try await processorTime(server) {
-      for (body, words) in [
-        (#"{"id":"\#(run)","text":"x"}"#, "no finding"),
-        (#"{"\#(escaped(run))":"x"}"#, "it takes id, text"),
-      ] {
+    // each way against its own time for letters: a long way would hide what a short one takes
+    for (body, words) in [
+      ({ #"{"id":"\#($0.run)","text":"x"}"# }, "no finding"),
+      ({ #"{"\#(escaped($0.run))":"x"}"# }, "it takes id, text"),
+    ] as [((Text) -> String, String)] {
+      let times = try await Times(server) { text in
+        let body = body(text)
         for _ in 0..<8 {
           let answer = try await server.send(
             .post, "/api/v1/findings/note",
@@ -179,6 +234,10 @@ private func escaped(_ text: String) -> String {
         #expect(called.isError)
         #expect(called.text.contains(words), "\(called.text.prefix(400))")
       }
+      #expect(times.areOfTheSize, "\(times)")
+    }
+    let times = try await Times(server) { text in
+      let written = text.of(12_000).utf8.map { "%" + String($0, radix: 16) }.joined()
       for _ in 0..<100 {
         let status = try server.status(
           ofHead:
@@ -187,7 +246,7 @@ private func escaped(_ text: String) -> String {
         #expect(status == 404)
       }
     }
-    #expect(time < mostProcessorTime, "\(time)")
+    #expect(times.areOfTheSize, "\(times)")
   }
 }
 
@@ -197,8 +256,8 @@ private func escaped(_ text: String) -> String {
 @Test func aStrangersHeadOfMarkRunsTakesWhatItsSizeDoes() async throws {
   try await withServer { server in
     let key = try await createProject(server, "shop")
-    let long = marks(38_000)
-    let time = try await processorTime(server) {
+    let times = try await Times(server) { text in
+      let long = text.of(38_000)
       for _ in 0..<20 {
         for (head, status) in [
           // a URL that is not ASCII is none, and is answered so before any route is asked
@@ -217,23 +276,25 @@ private func escaped(_ text: String) -> String {
         }
       }
     }
-    #expect(time < mostProcessorTime, "\(time)")
+    #expect(times.areOfTheSize, "\(times)")
   }
 }
 
 /// A run in a mapping: in a class's name, and in a rewrite's header as an escape.
 @Test func aMappingOfMarkRunsTakesWhatItsSizeDoes() async throws {
   try await withServer { server in
-    let key = try await createProject(server, "shop")
     let ci = try await createToken(server, "release-step", scope: "ci")
     let token = try await createToken(server, "daily-agent")
-    let mapping = mappingNamed(
-      anrMapID,
-      "app.C\(run) -> a.b:\n    1:1:void load():42:42 -> c\n"
-        + #"# {"id":"com.android.tools.r8.outlineCallsite","positions":{"\#(escaped(run))":1,"\#(escaped(run))b":2}}"#
-        + "\n")
-    let time = try await processorTime(server) {
-      #expect(try await uploadSymbolFile(server, ci: ci, project: "shop", mapping).status == 200)
+    let times = try await Times(server) { text in
+      let project = "shop-\(text)"
+      let key = try await createProject(server, project)
+      let run = text.run
+      let mapping = mappingNamed(
+        anrMapID,
+        "app.C\(run) -> a.b:\n    1:1:void load():42:42 -> c\n"
+          + #"# {"id":"com.android.tools.r8.outlineCallsite","positions":{"\#(escaped(run))":1,"\#(escaped(run))b":2}}"#
+          + "\n")
+      #expect(try await uploadSymbolFile(server, ci: ci, project: project, mapping).status == 200)
       try await send(
         server, key: key,
         (Int32(1)...10).map {
@@ -241,10 +302,12 @@ private func escaped(_ text: String) -> String {
             reason: 4, pid: $0,
             javaStackTrace: "java.lang.Error: x\n\tat a.b.c(r8-map-id-\(anrMapID):1)\n")
         })
-      let named = try await answeredReport(server, token: token, 1).frames.first
-      #expect(named?.contains(cut) == true, "\(named ?? "-")")
+      let named = try await answeredReport(
+        server, token: token, text == .unmarked ? 1 : 11
+      ).frames.first
+      #expect(named?.contains(text.shown) == true, "\(named ?? "-")")
     }
-    #expect(time < mostProcessorTime, "\(time)")
+    #expect(times.areOfTheSize, "\(times)")
   }
 }
 
@@ -255,11 +318,11 @@ private func escaped(_ text: String) -> String {
     let ci = try await createToken(server, "deploy-step", scope: "ci")
     let answer = try await server.send(
       .post, "/api/v1/releases?project=shop&service=shop-api&version=1",
-      headers: [(name: "Authorization", value: "Bearer \(ci)")], body: Data(run.utf8))
+      headers: [(name: "Authorization", value: "Bearer \(ci)")], body: Data(Text.marked.run.utf8))
     #expect(answer.status == 400)
     let words = String(decoding: answer.body, as: UTF8.self)
     #expect(
-      words.contains("line 1 of the body, \\\"\(cut)\\\", is no commit's SHA"),
+      words.contains("line 1 of the body, \\\"\(Text.marked.shown)\\\", is no commit's SHA"),
       "\(words.prefix(400))")
   }
 }

@@ -259,12 +259,29 @@ private func settings(_ server: Server, key: String, process: API.ServerProcess)
   ])
 }
 
+/// The most a row counts.
+private let mostCounted = 1_000_000_000
+
 /// Every minute of a week and of a deploy's day holds the most a row does, trillions of problems together: a look that
-/// judges the fixes of both, a daily pass and each answer over them take the processor for a small part of the time a write
-/// may hold the database, where chances summed term by term take longer than that.
+/// judges the fixes of both, a daily pass and each answer over them take the processor for what they take over as many rows of
+/// small counts, where chances summed term by term take longer than a write may hold the database. The same machine is asked for
+/// both, so how fast it is changes neither. On an Intel Core Ultra 7 270K Plus each start took 0.1 s over either, and with
+/// the chances summed term by term, by `maxSummedVariance`, the second took 37 times that and the third 188 times.
 @Test func countsAtTheirBoundHoldNoLookPassOrAnswer() async throws {
+  let ofFew = try await timesOfLooksPassesAndAnswers(over: 1_000)
+  let ofMost = try await timesOfLooksPassesAndAnswers(over: mostCounted)
+  #expect(ofMost.count == 3)
+  for (few, most) in zip(ofFew, ofMost) {
+    #expect(most < few * 8, "of the processor: \(ofMost), and over small counts \(ofFew)")
+  }
+}
+
+/// The processor's time of a server's start with its passes and of each answer, an hour, three hours and 27 hours after the
+/// test's start, where every minute of a week and of a deploy's day holds `count` in each of its rows.
+private func timesOfLooksPassesAndAnswers(over count: Int) async throws -> [Duration] {
+  var times: [Duration] = []
   let credentials = Credentials()
-  /// The most a row holds, of each count of the release whose `version` it is, in each of the minutes `from` that many
+  /// `count` in each row, of each count of the release whose `version` it is, in each of the minutes `from` that many
   /// seconds after the test's start to `to`.
   func fill(_ server: Server, _ version: String, from: Int64, to: Int64) throws {
     let start = runStartMilliseconds / 1_000
@@ -278,12 +295,12 @@ private func settings(_ server: Server, key: String, process: API.ServerProcess)
       BEGIN IMMEDIATE;
       WITH RECURSIVE minutes(minute) AS (\(minutes))
       INSERT INTO error_minutes (group_id, release_id, minute, count)
-      SELECT 1, releases.id, minute, 1000000000 FROM minutes, releases WHERE version = '\(version)'
+      SELECT 1, releases.id, minute, \(count) FROM minutes, releases WHERE version = '\(version)'
       ON CONFLICT DO UPDATE SET count = excluded.count;
       WITH RECURSIVE minutes(minute) AS (\(minutes))
       INSERT INTO operation_minutes (service_id, name, minute, release_id, origin_service_id, count, failed,
       over_budget, durations, problems)
-      SELECT 1, 'GET /orders', minute, releases.id, 1, 0, 0, 0, '{}', 1000000000 FROM minutes, releases
+      SELECT 1, 'GET /orders', minute, releases.id, 1, 0, 0, 0, '{}', \(count) FROM minutes, releases
       WHERE version = '\(version)' ON CONFLICT DO UPDATE SET problems = excluded.problems;
       COMMIT;
       """,
@@ -298,9 +315,9 @@ private func settings(_ server: Server, key: String, process: API.ServerProcess)
     try await ran(server, key: await credentials.key, version, days)
     let sent = try await send(
       server, key: await credentials.key,
-      [.counted(API.CountedProblems(of: errors, count: 1_000_000_000))],
+      [.counted(API.CountedProblems(of: errors, count: count))],
       process: process(version: version))
-    #expect(sent.status == 200, "\(String(decoding: sent.body, as: UTF8.self))")
+    try #require(sent.status == 200, "\(String(decoding: sent.body, as: UTF8.self))")
   }
   /// The passes of a start at `offset`, then each answer.
   func answers(in folder: URL, at offset: Int64, then: (Server) async throws -> Void) async throws {
@@ -312,11 +329,10 @@ private func settings(_ server: Server, key: String, process: API.ServerProcess)
       ] {
         try await must(server, token: agent, asked)
       }
-      let took = try server.processorTime()
-      #expect(took < .seconds(3), "of the processor, \(offset) s after the start: \(took)")
+      times.append(try server.processorTime())
       for stopped in ["verify: failed", "verify: stopped", "daily: stopped"] {
         let isStopped = try server.journal().contains { $0.contains(#""msg":"\#(stopped)""#) }
-        #expect(!isStopped, "\(stopped)")
+        try #require(!isStopped, "\(stopped)")
       }
       try await then(server)
     }
@@ -334,7 +350,7 @@ private func settings(_ server: Server, key: String, process: API.ServerProcess)
     try await answers(in: folder, at: hourSeconds) { server in
       let agent = await credentials.agent
       let found = try await lines(server, token: agent, ["findings"])
-      #expect(try found.records("findings").values("rule") == ["untracked", "untracked"])
+      try #require(try found.records("findings").values("rule") == ["untracked", "untracked"])
       for id in ["1", "2"] {
         try await must(server, token: agent, ["fix", "--id", id, "--commit", c2])
       }
@@ -342,7 +358,7 @@ private func settings(_ server: Server, key: String, process: API.ServerProcess)
         .post, "/api/v1/releases?project=shop&service=shop-api&version=\(c2)",
         headers: [(name: "Authorization", value: "Bearer \(await credentials.ci)")],
         body: Data(c2.utf8))
-      #expect(registered.status == 200)
+      try #require(registered.status == 200)
       try await counted(server, c2)
       try fill(server, c2, from: hourSeconds, to: 27 * hourSeconds)
     }
@@ -350,11 +366,12 @@ private func settings(_ server: Server, key: String, process: API.ServerProcess)
     try await answers(in: folder, at: 3 * hourSeconds) { _ in }
     try await answers(in: folder, at: 27 * hourSeconds) { server in
       let judged = try server.journal().contains { $0.contains(#""msg":"verdict""#) }
-      #expect(judged)
+      try #require(judged)
       let brief = try await brief(server, token: await credentials.agent, "1")
-      #expect(brief.contains("at least "), "\(brief)")
+      try #require(brief.contains("at least ") == (count == mostCounted), "\(brief)")
     }
   }
+  return times
 }
 
 /// An app's failed request and what the server did for it, sent by each in a batch of its own, read back as one tree:
