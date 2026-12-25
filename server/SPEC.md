@@ -1152,7 +1152,8 @@ app's, as any app binary holds an app key and one forged record would make a ser
   is cut as a span's `url.path` is; and `hb.request.headers`, under which it writes the request's headers, those that
   the server has it write, a dictionary that `authorization`, `cookie` and `set-cookie` are taken out of, their names in
   any case, and that is sent with every other header as it is. A value there that is no dictionary has no names to go by
-  and is left out whole. A call at or above the threshold is also a logged error, its site the call's `file`, `function`
+  and is left out whole. A dictionary among the metadata, those headers' too, is written with its pairs in the order of
+  their names, as swift-log's own words for it have them in another order in each process. A call at or above the threshold is also a logged error, its site the call's `file`, `function`
   and `line`; a server's event is one occurrence, so `error_rate` reads occurrences over roots.
 - **A span** is an operation: its name, its outcome (failed when its status is an error or its
   `http.response.status_code` is 500 or more, as a handler that returns a 5xx answer sets no error status; else ok), the
@@ -2103,7 +2104,8 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
    written by `OneRPCWire.json`, whose encoder, in OneRPC's generated files, sets `.sortedKeys`, but a long line of the
    journal, which `withinALine` writes again by `JSONSerialization` with `.sortedKeys`. A `Set`'s order is
    seeded the same way. Held
-   by the gate (a swift-syntax check refuses a `Dictionary` type or an inferred dictionary literal under Sources/, and a
+   by the gate (a swift-syntax check refuses a `Dictionary` type or an inferred dictionary literal in the sources of the
+   server's targets, of the wires' and of VigilServer, the servers' SDK, and a
    `Set` type or a `Set(…)` not sorted where it is made (`Set(x).sorted()`, `Array(Set(x)).sorted()`), except a lookup
    marked `// lookup: <reason>` on the line before its declaration, and the name `JSONEncoder` outside the generated files) and by a test
    that produces each golden output (brief, answers, row ids) in two processes and compares them.
@@ -2130,7 +2132,10 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
    AsyncHTTPClient, Store, Blobs, Outbound or networking; no target but `HTTP`, and `TracedServer`, which stands for a
    user's server (section 8), imports Hummingbird, none but `Outbound` AsyncHTTPClient, none but `HTTP` and `Outbound`
    NIO, but for the NIOCore of `TracedServer`, and none but `TracedServer` and `AcceptanceTests` VigilServer and
-   swift-distributed-tracing, which are a user's server's. Held by the gate: its import check (a target imports one of
+   swift-distributed-tracing, which are a user's server's. The servers' SDK, VigilServer, is no target of the server's: it
+   runs in a user's server, is what swift-log and swift-distributed-tracing hand their records to, and sends by
+   AsyncHTTPClient, whose requests and answers are of NIO's types, so those four are its own to import and the rest stay
+   refused there (`Role.serversSDK`). Held by the gate: its import check (a target imports one of
    the package's targets, or a product server/Package.swift names, only as its own direct dependency; OneSQLite only in
    Store, Hummingbird only in HTTP and TracedServer, HTTPTypes only in HTTP, AsyncHTTPClient only in Outbound, NIO only
    in HTTP and Outbound, and NIOCore in TracedServer too, each also in its target's own tests; VigilServer and each

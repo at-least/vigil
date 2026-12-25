@@ -14,7 +14,9 @@ private enum Sending {
   case throughPath
 }
 
+// lookup: an attribute's by its name
 private let attributeSendings: [String: Sending] = {
+  // lookup: the same, as it is made
   var table: [String: Sending] = [
     "url.query": .leftOut, "url.fragment": .leftOut,
     "url.full": .throughPath, "url.original": .throughPath, "url.path": .throughPath,
@@ -176,18 +178,48 @@ func throughPath(_ url: String) -> String {
 /// What is sent of the headers a server logs of a request, by their names in any case: all but `signInHeaders`. Nil of a
 /// value that is no dictionary, as Hummingbird's is one and swift-log's own another: it has no names to go by.
 func loggedHeaders(_ value: Logger.Metadata.Value) -> String? {
-  func isSent(_ name: String) -> Bool { !signInHeaders.contains(name.lowercased()) }
+  let headers: [(name: String, value: String)]
+  // lookup: Hummingbird's dictionary, written in the order of its names below
   switch value {
-  case .dictionary(let headers):
-    return Logger.Metadata.Value.dictionary(headers.filter { isSent($0.key) }).description
-  case .stringConvertible(let headers as [String: String]):
-    return headers.filter { isSent($0.key) }.description
+  case .dictionary(let given): headers = given.map { ($0.key, elementWords(of: $0.value)) }
+  case .stringConvertible(let given as [String: String]):
+    headers = given.map { ($0.key, String(reflecting: $0.value)) }
   default: return nil
   }
+  return dictionaryWords(headers.filter { !signInHeaders.contains($0.name.lowercased()) })
+}
+
+/// A value of a line's metadata, in swift-log's own words for it (its `description`), but for the order of a
+/// dictionary's pairs, which is another in each process there: here it is that of their names.
+func words(of value: Logger.Metadata.Value) -> String {
+  switch value {
+  case .dictionary(let pairs): dictionaryWords(pairs.map { ($0.key, elementWords(of: $0.value)) })
+  case .array(let values): "[\(values.map(elementWords).joined(separator: ", "))]"
+  case .string, .stringConvertible: value.description
+  }
+}
+
+/// The words of a value inside another: a text's are quoted there.
+private func elementWords(of value: Logger.Metadata.Value) -> String {
+  switch value {
+  case .string, .stringConvertible: String(reflecting: value.description)
+  case .array, .dictionary: words(of: value)
+  }
+}
+
+/// As Swift writes a dictionary of the pairs, whose names differ, in the order of the names. Each value is given as it is
+/// to stand.
+private func dictionaryWords(_ pairs: [(name: String, value: String)]) -> String {
+  guard !pairs.isEmpty else { return "[:]" }
+  let written = pairs.sorted { $0.name < $1.name }.map {
+    "\(String(reflecting: $0.name)): \($0.value)"
+  }
+  return "[\(written.joined(separator: ", "))]"
 }
 
 /// The methods a request's name may begin with: those IANA registers for HTTP, but `PRI`, which no request has. Any other
 /// may be a caller's own word, of which each would make a name.
+// lookup: a method is asked for by itself, and the longest is one length whatever the order
 private let registeredMethods: Set<String> = [
   "ACL", "BASELINE-CONTROL", "BIND", "CHECKIN", "CHECKOUT", "CONNECT", "COPY", "DELETE", "GET",
   "HEAD", "LABEL", "LINK", "LOCK", "MERGE", "MKACTIVITY", "MKCALENDAR", "MKCOL", "MKREDIRECTREF",

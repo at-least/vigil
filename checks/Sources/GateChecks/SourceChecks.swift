@@ -423,9 +423,9 @@ private final class Checker: SyntaxVisitor {
   var isDecision: Bool { isSource && Role.decisionTargets.contains(file.target) }
   /// swift-log is the libraries' (Hummingbird's, NIO's): Journal writes their records, HTTP hands Hummingbird its
   /// Logger, and the executable's entry bootstraps it; TracedServer is a user's server, which logs through it; the
-  /// server's own lines are journal(_:)'s typed events.
+  /// servers' SDK is a handler of its records, in a user's server; the server's own lines are journal(_:)'s typed events.
   var mayLog: Bool {
-    file.isTest || [Role.http, Role.tracedServer, "Journal"].contains(file.target)
+    file.isTest || [Role.http, Role.tracedServer, Role.serversSDK, "Journal"].contains(file.target)
       || (file.target == "vigil" && file.path.hasSuffix("/Main.swift"))
   }
   var loggingWords: String {

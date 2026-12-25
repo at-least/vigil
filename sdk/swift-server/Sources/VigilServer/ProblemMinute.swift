@@ -46,6 +46,7 @@ struct ProblemMinute: Sendable {
       }
       return false
     }
+    // lookup: each subject is counted once, in any order
     for subject in Set(problems.map(\.subject)) {
       counts[subject, default: Count()].sentWhole += 1
     }

@@ -158,6 +158,7 @@ extension Vigil.Configuration: CustomStringConvertible, CustomDebugStringConvert
   public var debugDescription: String { description }
 
   /// What `dump` prints.
+  // lookup: a Mirror takes KeyValuePairs, which keep the order they are written in
   public var customMirror: Mirror {
     Mirror(
       self,

@@ -26,6 +26,7 @@ struct Recording: Sendable {
   /// Whether a line or a span was recorded since the start, sent or not.
   private(set) var hasRecorded = false
   /// What the server asked its `Vigil` for, by the call it is for.
+  // lookup: each call is asked for by itself
   private(set) var given: Set<Bootstrap> = []
   /// The last send is over, as `Vigil.run` is about to return: a record of a server that runs on is dropped, which else
   /// would wait for a send that never comes.

@@ -104,7 +104,7 @@ private func sent(
 }
 
 /// As `LogRequestsMiddleware` writes the headers it is told to, their names in lower case, as another writer may spell them,
-/// and as swift-log's own dictionary. One other header is beside them, as a dictionary writes its keys in no order.
+/// and as swift-log's own dictionary.
 @Test(arguments: [
   "authorization", "cookie", "set-cookie", "Authorization", "Cookie", "Set-Cookie", "COOKIE",
 ])
@@ -123,6 +123,40 @@ func aRequestsLoggedHeadersAreSentWithoutThoseThatSignAUserIn(_ header: String) 
           "\(line): \(given)")
       }
     }
+  }
+}
+
+/// A dictionary's own order is another in each process, by which two lines of one request's headers would differ.
+@Test func aRequestsLoggedHeadersAreSentInTheOrderOfTheirNames() throws {
+  let names = (0..<20).map { "x-\(100 + $0)" }
+  let headers = Dictionary(uniqueKeysWithValues: names.map { ($0, "a \"b\"") })
+  let wanted = "[" + names.map { #""\#($0)": "a \"b\"""# }.joined(separator: ", ") + "]"
+  for given in [
+    Logger.MetadataValue.stringConvertible(headers),
+    .dictionary(headers.mapValues { .string($0) }),
+  ] {
+    for (line, attributes) in try sent("hb.request.headers", given, beside: [:]) {
+      #expect(attributes == ["hb.request.headers": wanted], "\(line)")
+    }
+  }
+  #expect(loggedHeaders(.dictionary([:])) == "[:]")
+}
+
+/// A dictionary a server logs under a key of its own, one inside another and in a list among them.
+@Test func aLoggedDictionaryIsSentInTheOrderOfItsNames() throws {
+  let names = (0..<20).map { "x\(100 + $0)" }
+  let pairs = Dictionary(
+    uniqueKeysWithValues: names.map { ($0, Logger.MetadataValue.string("a \"b\"")) })
+  let wanted = "[" + names.map { #""\#($0)": "a \"b\"""# }.joined(separator: ", ") + "]"
+  let sentWords = try sent("cart", .dictionary(pairs), beside: [:]).map(\.attributes)
+  #expect(sentWords == Array(repeating: ["cart": wanted], count: 3))
+  #expect(words(of: .dictionary(["cart": .dictionary(pairs)])) == "[\"cart\": \(wanted)]")
+  #expect(words(of: .array([.dictionary(pairs), "7"])) == "[\(wanted), \"7\"]")
+  // the words are swift-log's own where no order is another's
+  for value: Logger.MetadataValue in [
+    "a\nb", ["1", ["2", []]], [:], ["a": ["b": ["c"]]], .stringConvertible(7),
+  ] {
+    #expect(words(of: value) == value.description)
   }
 }
 

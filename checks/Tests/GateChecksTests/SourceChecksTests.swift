@@ -270,6 +270,36 @@ func aJSONDecoderOfNoFunctionIsToBeMovedIntoOne(_ member: String) throws {
     ])
 }
 
+/// The servers' SDK runs in a user's server: it is what swift-log and swift-distributed-tracing hand their records to, and
+/// sends by a client of its own. Every other rule holds there as in vigil's server.
+@Test func theServersSDKTakesWhatItIsCalledAndSendsByAndKeepsEveryOtherRule() {
+  let sdk = Manifest(targets: [
+    Target(
+      name: "VigilServer", type: .regular,
+      dependencies: [
+        .byName("VigilServerTrait"), .product("VigilServerWire"), .product("Logging"),
+        .product("Tracing"), .product("AsyncHTTPClient"), .product("NIOCore"),
+        .product("NIOHTTP1"),
+      ])
+  ])
+  func places(_ text: String) -> [String] {
+    let file = SourceFile(
+      path: "sdk/swift-server/Sources/VigilServer/F.swift", target: "VigilServer", isTest: false,
+      text: text)
+    return check(file, in: sdk, at: "sdk/swift-server/Package.swift").map {
+      String($0.place.split(separator: "F.swift:")[1])
+    }
+  }
+  #expect(places("import Logging\nlet logger = Logger(label: \"shop\")") == [])
+  #expect(
+    places("import AsyncHTTPClient\nimport NIOCore\nimport NIOHTTP1\nimport Tracing") == [])
+  #expect(places("import Hummingbird") == ["1:1"])
+  #expect(places("import OneSQLite") == ["1:1"])
+  #expect(places("import VigilServerWireServer") == ["1:1"])
+  #expect(places("import FoundationNetworking") == ["1:1"])
+  #expect(places("let names = Set(words)\nlet rates: [String: Double]") == ["1:13", "2:12"])
+}
+
 /// Another target is told to call the owner's functions, or to depend on the module, and the manifest's check refuses
 /// TracedServer both.
 @Test func whatTheTracedServerMayNotImportIsRefusedByItsOwnRule() {

@@ -31,7 +31,8 @@
             "VigilWire=sdk/swift",
             "VigilWireServer=sdk/swift",
             "VigilServerWire=sdk/swift",
-            "VigilServerWireServer=sdk/swift"
+            "VigilServerWireServer=sdk/swift",
+            "VigilServer=sdk/swift-server"
           ],
           "tested-by": ["checks-tests"],
           "only-on": "linux",
