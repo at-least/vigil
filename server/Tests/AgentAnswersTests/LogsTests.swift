@@ -140,3 +140,10 @@ private func shownTime(_ milliseconds: Int64) -> String {
       " \"" + String(repeating: "\\\"", count: maxLoneLineBytes) + "\"+\(maxLoneLineBytes)_bytes "),
     "\(answer.prefix(600))")
 }
+
+/// Those skipped are stored lines, so an answer past the last of them does not say that none is.
+@Test func aPageOfLinesPastTheLastSaysSoAndNotThatNoneIsStored() {
+  let past = logs([], skipped: 3)
+  #expect(past.contains("; no data past the lines skipped"), "\(past)")
+  #expect(!past.contains("no such line is stored"), "\(past)")
+}

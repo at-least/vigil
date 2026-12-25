@@ -59,7 +59,9 @@ public struct LogsAnswer: Sendable {
       "a line is kept \(keptDays) days from its arrival, so one at a time before \(shown($0)) is here only where its "
         + "instance's clock was behind"
     }
-    if lines.isEmpty {
+    if lines.isEmpty, skipped > 0 {
+      answer.remark("no data past the lines skipped")
+    } else if lines.isEmpty {
       answer.remark(
         "no data: no such line is stored at a time of the window by its instance's clock: none was sent, "
           + whyNotStored(fullDays))
