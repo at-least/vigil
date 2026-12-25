@@ -368,3 +368,16 @@ private func sentName(
         of: .operation(API.CountedOperation(name: "POST /orders", origin: shop)), count: 2)
     ])
 }
+
+/// A key that is longer than every name that is looked for is none of them. One hash of a String of marks takes the square of
+/// their number, so to look for it would hold the request that made the span.
+@Test func anAttributesKeyLongerThanAnyNameLookedForIsNotLookedFor() {
+  let key = marked("K")
+  var attributes = SpanAttributes()
+  attributes[key] = "v"
+  let ofAHash = processorTime { _ = key.hashValue }
+  var sent: [(key: String, value: String)] = []
+  let ofTheSend = processorTime { sent = attributes.sentPairs(ofKind: .server) }
+  #expect(sent.map(\.value) == ["v"])
+  #expect(ofTheSend * 4 < ofAHash, "\(ofTheSend) for the send, and \(ofAHash) for one hash")
+}

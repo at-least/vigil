@@ -62,6 +62,10 @@ private let attributeSendings: [String: Sending] = {
   return table
 }()
 
+/// The bytes of the longest name in it. A longer key is none of them, and is not hashed to find that out, as one hash of a
+/// String with a run of combining marks takes the square of its length.
+private let longestAttributeName = attributeSendings.keys.reduce(0) { max($0, $1.utf8.count) }
+
 /// The headers that may hold what signs a server's user in. The SDK never sends them, whatever a server records: the table
 /// above leaves them out of a span, and `loggedHeaders` out of a line's `hb.request.headers`.
 private let signInHeaders = ["authorization", "cookie", "set-cookie"]
@@ -133,6 +137,7 @@ extension SpanAttributes {
     // a consumer's other end is the broker, as the conventions have a messaging span's
     let isOfACallMade = kind == .client || kind == .producer || kind == .consumer
     return pairs.compactMap { key, value in
+      guard key.utf8.count <= longestAttributeName else { return (key, words(of: value)) }
       // the conventions' names have no capital, so next to no key is copied
       let hasCapital = key.utf8.contains { UInt8(ascii: "A")...UInt8(ascii: "Z") ~= $0 }
       switch attributeSendings[hasCapital ? key.lowercased() : key] {
