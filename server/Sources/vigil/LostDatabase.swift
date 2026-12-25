@@ -35,7 +35,7 @@ func saveTheLostDatabase(_ service: Service, asks: AsyncStream<Void>, notifier: 
       journal(
         DatabaseNotCopiedLine(
           error:
-            "no file of the database was found lost, as vigil looks before each write and at /health",
+            "no file of the database was found lost, as vigil looks at each write and at /health",
           fix:
             "where one is lost, ask /health; a whole database is copied by RUNBOOK.md's \"Backup\"",
           durationMs: 0))

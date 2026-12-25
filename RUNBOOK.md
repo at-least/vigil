@@ -716,7 +716,7 @@ in the next line of that kind, however much later that comes, and by none where 
   at once.
 - `serve: pass running long` (`pass`, `started_at_ms`): a pass of the tick (daily or verify) has run past `passRunsLongAfter`. When
   systemd then writes `Watchdog timeout` (after 180 s without a tick or a step of the daily pass) and kills serve, this line names
-  the pass that did not return. Each write of a pass waits for a reader that is free too, where four agents' reads run,
+  the pass that did not return. Each read of a pass waits for a reader that is free, where four agents' reads run,
   `queryTimeLimit` at the most. A daily pass after a long stop may run as long with nothing wrong: its `sweep` line then says how
   long, and that no step was near that time.
 - `serve: connections full` (`connections`, `times`): as many connections are open as vigil takes (`maxConnections`), so a
@@ -780,8 +780,8 @@ in the next line of that kind, however much later that comes, and by none where 
   call was refused, not who holds the room. An SDK sends its batch again; a release step ends with
   the answer printed and is run again. Many of these for long, with `ingest: stored` lines beside them, are more than the
   box takes. With none of those, look first at the database's writer, as a batch keeps its room while it waits for a write that is
-  long, or, `queryTimeLimit` (server/Sources/Service/Queries.swift) at the most, for a reader that is free, as each write is begun
-  by a look at the database's files: `serve: pass running long` names a pass that is long, and `/health` waits or answers 429.
+  long, or, `queryTimeLimit` (server/Sources/Service/Queries.swift) at the most, for a reader that is free, as the look at the
+  database's files before its bodies are written is a reader's: `serve: pass running long` names a pass that is long, and `/health` waits or answers 429.
   One line a second at most for each `share`.
 
   Of these four, a body of `/v1/batches` was answered 400 whatever ended it, as that route answers all.
@@ -789,7 +789,7 @@ in the next line of that kind, however much later that comes, and by none where 
   refused, or one of nobody's; `token` once it was read, `project` when the request named one. With `calls`, one with no
   token vigil knows (401) or for what vigil has not (404 of a path, 405 of a method): of those one line a second at most
   for each `status` and `path`, and one for all the paths that vigil has not. A 429 of `/health` is such a line too: as many calls as may
-  (`mostWaitingForHealth`, server/Sources/HTTP/Health.swift) waited for the database's writer, or for a reader. So is a 429 of `/api/v1/symbols`: as many uploads as may be (`mostUploads`,
+  (`mostWaitingForHealth`, server/Sources/HTTP/Health.swift) waited for the database's writer. So is a 429 of `/api/v1/symbols`: as many uploads as may be (`mostUploads`,
   server/Sources/HTTP/Symbols.swift) were under way, or vigil stopped while this one waited for others' ids to be read, and nothing of it is stored: its
   release step is run again. Such a 429 that goes on for longer than a release step takes to upload its files means that uploads that come
   slowly hold the places: as root, `find /var/lib/vigil/blobs/symbols -type f -mmin -1 -ls` lists the files
@@ -934,9 +934,8 @@ An admin command leaves no line of vigil's: `journalctl -g 'Started \[systemd-ru
 names each run, outside `-u vigil`, for as long as the journal is kept.
 
 `/health` answers `ok, N reports waiting` (and `, M failed` when reads failed): near 0 is healthy. `vigil status` has a
-`reportsWaiting` line once reports wait longer than `backlogStaleAfter`. `/health` asks the database's writer, and first, as each
-write does, a reader for the look at the database's files. So it waits while a long write runs, and while four agents' reads hold
-every reader, `queryTimeLimit` at the most, and once `mostWaitingForHealth` calls wait the next is answered 429 at once: vigil
+`reportsWaiting` line once reports wait longer than `backlogStaleAfter`. `/health` asks the database's writer, so it
+waits while a long write runs, and once `mostWaitingForHealth` calls wait the next is answered 429 at once: vigil
 answers and its database is busy, so batches wait too, and the box's check fails (`curl -f` exits 22). It is no sign that vigil is
 down, and nothing to restart for. Who has no key can bring it about by many calls of `/health` while a write runs. Where the 429s
 last past a minute, the other lines tell which it is. While `ingest: stored` lines, or answers of `ok`, come between them the writer

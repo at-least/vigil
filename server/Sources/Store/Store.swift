@@ -3,9 +3,9 @@ import Foundation
 import OneSQLite
 import Synchronization
 
-/// The SQLite file, the one way to it: a write is one transaction (`write`), a read one snapshot (`read`). Each write first
-/// asks whether the files at the path are still those that are open here, and none is made from the first that finds one
-/// lost.
+/// The SQLite file, the one way to it: a write is one transaction (`write`), a read one snapshot (`read`). Each write asks
+/// last whether the files at the path are still those that are open here, and none is made from the first that finds one
+/// lost, that one's own neither.
 public final class Store: Sendable {
   private let database: SQLiteDatabase
   /// As it was opened.
@@ -106,11 +106,15 @@ public final class Store: Sendable {
     if let lost { throw lost }
   }
 
-  /// Asks the system whether the files at the path are those that are open here. It takes some microseconds, and waits where
-  /// every reader has a read under way, as it is one of them that is asked.
+  /// Asks the system whether the files at the path are those that are open here, for what comes before a write and is not to be
+  /// done where they are not: a write asks by itself. It takes some microseconds, and waits where every reader has a read under
+  /// way, as it is one of them that is asked.
   public func lookForItsFiles() async throws {
     try refuseALostOne()
-    let files = try await database.lostFiles()
+    try refuse(lost: try await database.lostFiles())
+  }
+
+  private func refuse(lost files: [SQLiteLostFile]) throws {
     guard files.isEmpty else {
       throw lose(DatabaseLost(files: files.map(DatabaseLost.LostFile.init), error: nil))
     }
@@ -195,12 +199,14 @@ public final class Store: Sendable {
   /// cancels a stop.
   public func writeAtAStop<T: Sendable>(_ body: @Sendable (WriteTx) throws -> T) async throws -> T {
     try failByLever(reading: false)
-    try await lookForItsFiles()
     return try await tellingALoss {
       try await database.write { tx in
-        // asked again on the writer's thread: the copy lacks a write that waited for those before it until it was begun
+        // on the writer's thread: the copy lacks a write that waited for those before it until it was begun
         try refuseALostOne()
-        return try body(WriteTx(db: tx))
+        let result = try body(WriteTx(db: tx))
+        // last, so that a loss that came while the body ran is seen, and nothing is written
+        try refuse(lost: try tx.lostFiles())
+        return result
       }
     }
   }

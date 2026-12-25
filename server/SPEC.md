@@ -173,10 +173,10 @@ with a migration. Every command closes the database before it ends (`Store.close
 itself and no `-wal` beside it.
 
 A file of the database may be deleted, moved, replaced or emptied while serve has it open, and SQLite then goes on in what
-nobody finds again. So each write asks first, by OneSQLite's `lostFiles`, whether the files at the paths are still those that
-are open (`Store.lookForItsFiles`), a batch before its bodies are written and an upload before its file is, as they would take
-the room of the disk that the copy below needs, `/health` by its own write, and a stop before it closes the database; nothing
-asks by a timer. What was written over in its place or cut has the same files: it is found where a read or a write fails of it, and
+nobody finds again. So each write asks last, by OneSQLite's `lostFiles`, whether the files at the paths are still those that
+are open, and stores nothing where one is not (`Store.writeAtAStop`), `/health` by its own write. A batch asks before its
+bodies are written too and an upload before its file is, as they would take the room of the disk that the copy below needs, and
+a stop before it closes the database (`Store.lookForItsFiles`); nothing asks by a timer. What was written over in its place or cut has the same files: it is found where a read or a write fails of it, and
 not before (RUNBOOK.md says what follows). The first loss found is the Store's alone (`lost`) and stands until the process
 ends, whatever comes back to the path, as that lacks what was written since. From then on:
 
@@ -1308,8 +1308,7 @@ line names), `PUBLIC_URL` (which `project create` prints the SDKs' and CI's call
 waits for too, so a stop waits for the copy). `/health` answers `ok` with the backlog (reports waiting, and failed reads), and
 503 with the reason in the journal when the database does not answer, or in its own words when it was lost (4): it reads the
 backlog in a write transaction that writes nothing, since a reader's snapshot answers beside a writer that fails, and ingest
-needs the writer; so it waits while a long write holds the writer, and before that, as every write does by its look at the
-files (4), while four agents' reads hold every reader, `queryTimeLimit` at the most. Anyone may call it, so the writer is
+needs the writer; so it waits while a long write holds the writer. Anyone may call it, so the writer is
 asked once a second at most: its answer, or its failure, stands for the calls of the second from when it was asked, and a call
 that comes while it is asked waits for that answer, `mostWaitingForHealth` of them at the most, as each holds a connection:
 one more is answered 429 (`BUSY`) at once, which says that vigil answers and its database is busy.

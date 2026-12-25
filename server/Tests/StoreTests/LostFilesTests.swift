@@ -55,3 +55,29 @@ private func whileAnotherWrites<T>(at path: String, _ body: () async throws -> T
     #expect(!hasBegun)
   }
 }
+
+/// The file may go while a body runs, and what that write stores would be in no file that the next start opens: so it is refused as
+/// it ends, once for all that come after it.
+@Test func aWriteDuringWhichTheFileGoesIsRefusedAndStoresNothing() async throws {
+  try await withFolder { folder in
+    let path = folder.appending(path: "vigil.db").path
+    try await Store.make(at: path)
+    let told = Mutex(0)
+    let store = try await Store(path: path, whenLost: { told.withLock { $0 += 1 } })
+    let lost = DatabaseLost(files: [.init(name: "vigil.db", loss: .missing)], error: nil)
+    await #expect(throws: lost) {
+      try await store.write { tx in
+        _ = try tx.insertProject(slug: "during")
+        try FileManager.default.moveItem(atPath: path, toPath: path + ".away")
+      }
+    }
+    await #expect(throws: lost) {
+      try await store.write { tx in _ = try tx.insertProject(slug: "after") }
+    }
+    let timesTold = told.withLock { $0 }
+    #expect(timesTold == 1)
+    let stored = try await store.read { tx in try tx.projects() }
+    #expect(stored == [])
+    await store.close()
+  }
+}
