@@ -602,7 +602,14 @@ private final class Checker: SyntaxVisitor {
     let base = node.base?.trimmedDescription ?? ""
     let isARequestsBody =
       name == "body" && (requestNames.contains(base) || base.hasSuffix(".request"))
-    if isSource, file.target == Role.http, isARequestsBody || name == "collect",
+    // Hummingbird's own reads of a request's body: `collectBody(upTo:)`, and `decode(as:context:)`, which no decoder has
+    let isHummingbirdsRead =
+      name == "collectBody"
+      || (name == "decode"
+        && node.parent?.as(FunctionCallExprSyntax.self)?.arguments.compactMap(\.label?.text)
+          == ["as", "context"])
+    if isSource, file.target == Role.http,
+      isARequestsBody || name == "collect" || isHummingbirdsRead,
       !file.path.hasSuffix("/\(bodiesFile)")
     {
       refuse(

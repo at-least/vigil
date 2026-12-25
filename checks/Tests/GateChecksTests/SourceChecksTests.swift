@@ -620,6 +620,13 @@ func aJSONDecoderOfNoFunctionIsToBeMovedIntoOne(_ member: String) throws {
   #expect(places(readings, path: "Sources/HTTP/Symbols.swift", target: "HTTP") == ["1:23", "2:21"])
   #expect(places(readings, path: "Sources/HTTP/Bodies.swift", target: "HTTP") == [])
   #expect(places(readings, path: "Tests/HTTPTests/A.swift", target: "HTTP", isTest: true) == [])
+  // Hummingbird's own two, by which a Request reads its body
+  let own =
+    "let all = try await request.collectBody(upTo: 5)\n"
+    + "let read = try await call.decode(as: Batch.self, context: context)"
+  #expect(places(own, path: "Sources/HTTP/A.swift", target: "HTTP") == ["1:21", "2:22"])
+  let decoded = "let read = try decoder.decode(Batch.self, from: sent)"
+  #expect(places(decoded, path: "Sources/HTTP/A.swift", target: "HTTP") == [])
   let renamed = "func f(of call: Request) {\n  g(call.body)\n}\nlet all = context.request.body"
   #expect(places(renamed, path: "Sources/HTTP/A.swift", target: "HTTP") == ["2:5", "4:11"])
   // an answer's
