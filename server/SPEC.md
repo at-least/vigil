@@ -1427,6 +1427,10 @@ none).
     longest silent first. One whose request is being read or answered gives way to none: a body has its own rule, and a call may be at
     a write. So a call finds a place within a few seconds, `/health`'s too, whatever the others do with their answers and however
     often they ask.
+  - They are looked over every `roundEvery` at the most, whose comment says what a round costs and how many callers have a place in a
+    second by it: whoever opens connection after connection has the others wait behind theirs in the system's queue, and has not the
+    server at that alone. A caller that the queue has no place for (Hummingbird's `backlog`) is heard as its system tries again, after
+    1 second, 3 and 7.
   - While places are free none gives way: a caller that takes its answer slowly is given the whole, and one with no request on it, or with a head
     that does not end, is closed after `idleTimeout`, longer than Caddy keeps one open to vigil between two requests. Where places
     are wanted, a silent one that Caddy keeps may be closed as Caddy sends on it, which answers that call 502, and an SDK sends its batch again.

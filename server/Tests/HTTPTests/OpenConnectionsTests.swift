@@ -4,6 +4,7 @@ import Foundation
 import HTTPTypes
 import HummingbirdCore
 import NIOCore
+import NIOEmbedded
 import Store
 import Testing
 import VigilHarness
@@ -134,6 +135,24 @@ func aConnectionIsClosedOnlyWhereItDoesStillWhatWasSeen(hasAnotherRequest: Bool)
   ]
   #expect(numbers(9, of: all) == [4, 2, 1])
   #expect(numbers(1, of: all) == [4])
+}
+
+/// However the connections come and go, and though none may give way: here is one, of the kept places' last, whose request is being
+/// answered. A round that comes late is one less, so no machine is too slow for it.
+@Test func theConnectionsAreLookedOverNoOftenerThanEveryRound() async throws {
+  let connections = OpenConnections(most: placesKept, clock: { Timestamp(rawValue: 0) })
+  let channel = NIOAsyncTestingChannel()
+  await connections.holding(channel) {
+    let began = ContinuousClock.now
+    let keeping = Task { await connections.keepPlaces() }
+    let goesOn = (try? await becomesTrue { await connections.rounds >= 10 }) ?? false
+    #expect(goesOn)
+    let rounds = await connections.rounds
+    let most = (ContinuousClock.now - began) / roundEvery + 1
+    #expect(Double(rounds) <= most)
+    keeping.cancel()
+    await keeping.value
+  }
 }
 
 /// More than the buffers of a connection hold, on this machine and on the mini.

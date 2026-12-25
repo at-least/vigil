@@ -15,9 +15,15 @@ let placesKept = 32
 /// of its answer. A guess, of what a caller that takes its answer never pauses for.
 let stillFor: Duration = .seconds(2)
 
-/// How long until a connection is looked for again where none may give way yet, and how often one whose answer is under way counts
-/// what was taken of it.
+/// How often a connection whose answer is under way counts what was taken of it.
 let lookAgain: TimeAmount = .seconds(1)
+
+/// How long the server waits after each round in which it asked the open connections what they do and had some give way
+/// (`OpenConnections.keepPlaces`), so that whoever opens connection after connection cannot keep it at that. A round with all
+/// `maxConnections` open takes 2 to 9 ms, 0.3 of them the choice, and frees `placesKept` places and those that came meanwhile: so some 1,000 callers
+/// have a place in a second, whoever opens as many takes under half of a processor, and with no wait it was 5,000 and one and a
+/// half: measured on a desktop of 24 processors, the code optimized, by callers that each ask for an unknown path every second.
+let roundEvery: Duration = .milliseconds(20)
 
 /// What an open connection does, but for one whose request is being read or being answered, which gives way to none.
 enum ConnectionState: Equatable {
@@ -215,6 +221,8 @@ actor OpenConnections {
   // lookup: a connection found by its number, but for those that gave way: `most` bounds how many there are
   private var channels: [Int: any Channel] = [:]
   private var said = RefusalTally()
+  /// How many rounds of `keepPlaces` have begun.
+  private(set) var rounds = 0
   /// Has a value where a connection was opened and fewer than `placesKept` places are free.
   private let isCrowded: AsyncStream<Void>
   private let crowded: AsyncStream<Void>.Continuation
@@ -247,36 +255,36 @@ actor OpenConnections {
   private var missing: Int { channels.count - (most - placesKept) }
 
   /// Has connections give way for as long as the task runs, as many as it takes for `placesKept` places to be free: each that closes
-  /// has the listening socket take the next caller of the system's queue at once. Where none may give way yet it looks again after
-  /// `lookAgain`.
+  /// has the listening socket take the next caller of the system's queue at once. It looks again after `roundEvery`, whether any
+  /// gave way or none may yet.
   func keepPlaces() async {
     for await _ in isCrowded {
       while missing > 0, !Task.isCancelled {
+        rounds += 1
         let now = ContinuousClock.now
-        var gaveWay = 0
         for connection in giveWay(missing, of: await seen(), at: now)
         where await close(connection) {
-          gaveWay += 1
           say(connection.state)
         }
-        if gaveWay == 0 {
-          // a stop ends the wait, and then the loop
-          try? await Task.sleep(for: .nanoseconds(lookAgain.nanoseconds))
-        }
+        // a stop ends the wait, and then the loop
+        try? await Task.sleep(for: roundEvery)
       }
     }
   }
 
   /// What each connection does now that may give way.
   private func seen() async -> [SeenConnection] {
-    // all are asked, then each answer is waited for
-    let asked = channels.map { number, channel in
-      channel.eventLoop.submit { AnswerWatch.seen(channel, as: number) }
+    // each event loop is asked once for all of its own, which takes a tenth of the time of a question for each; then each answer
+    // is waited for
+    // lookup: the connections of one event loop, found by it: `giveWay` puts what they answer in order
+    let ofEachLoop = Dictionary(grouping: channels) { ObjectIdentifier($0.value.eventLoop) }
+    let asked = ofEachLoop.values.compactMap { ofOne in
+      ofOne.first?.value.eventLoop.submit {
+        ofOne.compactMap { number, channel in AnswerWatch.seen(channel, as: number) }
+      }
     }
     var seen: [SeenConnection] = []
-    for answer in asked {
-      if let connection = try? await answer.get() { seen.append(connection) }
-    }
+    for answer in asked { seen += (try? await answer.get()) ?? [] }
     return seen
   }
 
