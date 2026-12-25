@@ -279,6 +279,9 @@ let sharedValues: [SharedValue] =
       constant(kotlin + "Recorder.kt", "MAX_BACKOFF_MS"),
       constant(swift + "Recorder.swift", "maxBackoff", unit: 1_000)),
     bothSDKs(
+      "how long a call may take", constant(kotlin + "Sender.kt", "CALL_TIMEOUT_MS"),
+      constant(swift + "Sender.swift", "callTimeout", unit: 1_000)),
+    bothSDKs(
       "the doublings of the wait after a failed send",
       constant(kotlin + "Recorder.kt", "BACKOFF_STEPS"),
       constant(swift + "Recorder.swift", "backoffSteps")),

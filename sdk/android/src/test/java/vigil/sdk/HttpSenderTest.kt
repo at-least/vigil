@@ -1,11 +1,17 @@
 package vigil.sdk
 
 import com.sun.net.httpserver.HttpServer
+import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.Base64
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.GZIPInputStream
+import kotlin.concurrent.thread
+import kotlin.random.Random
 import kotlinx.serialization.serializer
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -60,7 +66,7 @@ class HttpSenderTest {
 
     @After fun stop() = server.stop(0)
 
-    private val sender = HttpSender("http://127.0.0.1:${server.address.port}/", "key-1") { 0 }
+    private val sender = HttpSender("http://127.0.0.1:${server.address.port}/", "key-1")
     private val batch = batchOf(launchOf("219"))
 
     @Test
@@ -242,45 +248,55 @@ class HttpSenderTest {
     }
 
     /**
-     * An answer that comes a byte at a time and never ends fails its send once its time is over,
-     * whatever each read took: else it would hold up every send of the launch, and nothing would
-     * say so.
+     * A call has one end, whatever it waits for: an answer that comes a byte at a time, in its head
+     * or in its body, and a body that the network does not take. Else it would hold up every send
+     * of the launch, and nothing would say so.
      */
-    @Test
-    fun anAnswerThatTricklesFailsItsSendAlone() {
-        val hungUp = CompletableFuture<Boolean>()
-        val slow = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        slow.createContext("/") { ex ->
-            ex.requestBody.readBytes()
-            ex.sendResponseHeaders(200, 0)
-            // until the sender hangs up, which fails a write; far more than it reads at most
-            val written = runCatching {
-                repeat(10_000_000) {
-                    ex.responseBody.write('x'.code)
-                    ex.responseBody.flush()
-                }
-            }
-            ex.close()
-            hungUp.complete(written.isFailure)
+    @Test(timeout = 30_000)
+    fun aHeadThatTricklesFailsItsSendAlone() =
+        failsItsSendAlone(batch) { it.trickle("HTTP/1.1 200 OK", "X-Slow: ") }
+
+    @Test(timeout = 30_000)
+    fun anAnswerThatTricklesFailsItsSendAlone() =
+        failsItsSendAlone(batch) {
+            it.trickle("HTTP/1.1 200 OK", "Content-Length: 1000000", "", "")
         }
-        slow.start()
-        try {
-            // each look at the clock is a second on, as each byte may take
-            var nowMs = 0L
-            val sender =
-                HttpSender("http://127.0.0.1:${slow.address.port}/", "k") {
-                    nowMs += 1_000
-                    nowMs
-                }
-            assertEquals(
-                Sent.Later(
-                    "java.net.SocketTimeoutException: no whole answer in 60000 ms",
-                ),
-                sender.send(batch),
-            )
-            assertTrue("the connection is let go", hungUp.get(60, TimeUnit.SECONDS))
-        } finally {
-            slow.stop(0)
+
+    @Test(timeout = 30_000)
+    fun aBodyTheNetworkDoesNotTakeFailsItsSendAlone() {
+        // random, as gzip leaves little of any other: far more than a socket's buffers hold
+        val text = Base64.getEncoder().encodeToString(Random(1).nextBytes(32 shl 20))
+        failsItsSendAlone(batchOf(launchOf("219"), logs = listOf(lineOf(text)))) { sent ->
+            // the body is left unread until the sender is done with it
+            sent.done.get()
+        }
+    }
+
+    /** A connection a test answers byte for byte, and whether the sender is done with it. */
+    private class Raw(val socket: Socket, val done: CompletableFuture<Unit>) {
+        /** Writes [lines], then a byte every few milliseconds until the sender hangs up. */
+        fun trickle(vararg lines: String) {
+            socket.getOutputStream().write(lines.joinToString("\r\n").toByteArray())
+            while (!done.isDone) {
+                socket.getOutputStream().write('x'.code)
+                runCatching { done.get(5, TimeUnit.MILLISECONDS) }
+            }
+        }
+    }
+
+    private fun failsItsSendAlone(batch: SendRecords.Input, answer: (Raw) -> Unit) {
+        val done = CompletableFuture<Unit>()
+        ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { listener ->
+            thread { runCatching { listener.accept().use { answer(Raw(it, done)) } } }
+            val sender = HttpSender("http://127.0.0.1:${listener.localPort}/", "k", 500)
+            try {
+                assertEquals(
+                    Sent.Later("java.net.SocketTimeoutException: no whole answer in 500 ms"),
+                    sender.send(batch),
+                )
+            } finally {
+                done.complete(Unit)
+            }
         }
     }
 
@@ -289,7 +305,7 @@ class HttpSenderTest {
     fun noUrlIsLater() {
         assertEquals(
             Sent.Later("vigil.example is not a URL"),
-            HttpSender("vigil.example", "k") { 0 }.send(batch),
+            HttpSender("vigil.example", "k").send(batch),
         )
     }
 
@@ -297,7 +313,7 @@ class HttpSenderTest {
     @Test
     fun aURLOfAnotherSchemeIsLater() {
         for (url in listOf("ftp://example.com", "file:///tmp/vigil", "jar:file:/x!/y")) {
-            val sent = HttpSender(url, "k") { 0 }.send(batch)
+            val sent = HttpSender(url, "k").send(batch)
             assertTrue("$url: $sent", sent is Sent.Later)
         }
     }
@@ -307,8 +323,7 @@ class HttpSenderTest {
      */
     @Test
     fun aRefusedHeaderIsLater() {
-        val sent =
-            HttpSender("http://127.0.0.1:${server.address.port}/", "key\r\nX: y") { 0 }.send(batch)
+        val sent = HttpSender("http://127.0.0.1:${server.address.port}/", "key\r\nX: y").send(batch)
         assertTrue("$sent", sent is Sent.Later)
     }
 

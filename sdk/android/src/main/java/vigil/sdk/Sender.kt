@@ -6,6 +6,8 @@ import java.net.HttpURLConnection
 import java.net.MalformedURLException
 import java.net.SocketTimeoutException
 import java.net.URL
+import java.util.Timer
+import java.util.TimerTask
 import java.util.zip.GZIPOutputStream
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.EmptyCoroutineContext
@@ -22,6 +24,12 @@ import vigil.sdk.api.SendRecords
 import vigil.sdk.api.Settings
 import vigil.sdk.api.getSettings
 import vigil.sdk.api.sendRecords
+
+/**
+ * How long a call may take, its answer's last byte among it: a guess, measured on no app, which
+ * leaves a batch at its limit the time a slow network needs.
+ */
+internal const val CALL_TIMEOUT_MS = 5 * 60 * 1000L
 
 /** What vigil said to a batch, or to a call for the settings. */
 internal sealed interface Sent {
@@ -57,12 +65,12 @@ internal interface Sender {
  * Sends a batch with the API's `sendRecords`, and asks for the settings with its `getSettings`,
  * over an [OneRPCSignedInTransport] that POSTs its body gzipped (java.util.zip) on the platform's
  * HttpURLConnection: the SDK brings no HTTP library into the app, so it cannot meet another version
- * of one there. [elapsedMs] is a monotonic clock, which an answer's time is read by.
+ * of one there. A call may take [callTimeoutMs], its answer's last byte among it.
  */
 internal class HttpSender(
     private val url: String,
     private val key: String,
-    private val elapsedMs: () -> Long,
+    private val callTimeoutMs: Long = CALL_TIMEOUT_MS,
 ) : Sender {
     /**
      * What a request's path is appended to, or null for a URL the app gave that is none, or of
@@ -127,9 +135,10 @@ internal class HttpSender(
     }
 
     /**
-     * One request, its body gzipped; the answer's body is read up to [MAX_ANSWER_BYTES] and for
-     * [ANSWER_TIMEOUT_MS] once the request is written: HttpURLConnection's own timeout begins anew
-     * at each byte, so an answer that trickles would hold up every send of the launch.
+     * One request, its body gzipped; the answer's body is read up to [MAX_ANSWER_BYTES]. The whole
+     * call is ended past [callTimeoutMs], from a thread of its own: HttpURLConnection has no
+     * timeout for what the network does not take of a body, and its own for reading begins anew at
+     * each byte, an answer's head among it, so either would hold up every send of the launch.
      */
     private fun post(base: String, request: OneRPCRequest): OneRPCResponse {
         val zipped =
@@ -138,49 +147,69 @@ internal class HttpSender(
                     GZIPOutputStream(out).use { it.write(request.body.orEmpty().toByteArray()) }
                 }
                 .toByteArray()
-        var opened: HttpURLConnection? = null
-        try {
-            // inside the try: opening throws an IOException when the URL's handler cannot
-            val c = URL(base + request.path).openConnection() as HttpURLConnection
-            opened = c
-            c.requestMethod = request.verb.name
-            c.doOutput = true
-            // what answers at vigil's address may name any other: left to follow it, Android would
-            // ask that one by a GET, which stores nothing, and tell it the key
-            c.instanceFollowRedirects = false
-            c.connectTimeout = TIMEOUT_MS
-            c.readTimeout = TIMEOUT_MS
-            c.setFixedLengthStreamingMode(zipped.size)
-            c.setRequestProperty("Content-Type", "application/json")
-            c.setRequestProperty("Content-Encoding", "gzip")
-            c.setRequestProperty("Authorization", "Bearer $key")
-            c.outputStream.use { it.write(zipped) }
-            val writtenAtMs = elapsedMs()
-            val status = c.responseCode
-            val body = (if (status < 400) c.inputStream else c.errorStream)
-            val read = body?.use {
-                readAtMost(it, MAX_ANSWER_BYTES) {
-                    if (elapsedMs() - writtenAtMs > ANSWER_TIMEOUT_MS) {
-                        throw SocketTimeoutException("no whole answer in $ANSWER_TIMEOUT_MS ms")
-                    }
-                }
+        val c = URL(base + request.path).openConnection() as HttpURLConnection
+        val timer = Timer("vigil-call-timeout", true)
+        val end = Disconnect(c)
+        // again each second: one that is ended as it writes may connect anew to read an answer
+        timer.schedule(end, callTimeoutMs, 1_000)
+        val answer = runCatching { exchange(c, request, zipped) }
+        timer.cancel()
+        c.disconnect()
+        // what the closed connection threw, or gave as the end of a body, is no answer
+        if (end.hasRun) {
+            throw SocketTimeoutException("no whole answer in $callTimeoutMs ms").apply {
+                initCause(answer.exceptionOrNull())
             }
-            val text = read?.toString(Charsets.UTF_8).orEmpty()
-            return OneRPCResponse(status, text)
-        } finally {
-            opened?.disconnect()
         }
+        return answer.getOrThrow()
+    }
+
+    /** Sends [request] by [c], its body [zipped], and reads the answer. */
+    private fun exchange(
+        c: HttpURLConnection,
+        request: OneRPCRequest,
+        zipped: ByteArray,
+    ): OneRPCResponse {
+        c.requestMethod = request.verb.name
+        c.doOutput = true
+        // what answers at vigil's address may name any other: left to follow it, Android would ask
+        // that one by a GET, which stores nothing, and tell it the key
+        c.instanceFollowRedirects = false
+        c.connectTimeout = TIMEOUT_MS
+        c.readTimeout = TIMEOUT_MS
+        c.setFixedLengthStreamingMode(zipped.size)
+        c.setRequestProperty("Content-Type", "application/json")
+        c.setRequestProperty("Content-Encoding", "gzip")
+        c.setRequestProperty("Authorization", "Bearer $key")
+        c.outputStream.use { it.write(zipped) }
+        val status = c.responseCode
+        val body = (if (status < 400) c.inputStream else c.errorStream)
+        val read = body?.use { readAtMost(it, MAX_ANSWER_BYTES) }
+        return OneRPCResponse(status, read?.toString(Charsets.UTF_8).orEmpty())
     }
 
     private companion object {
         /** To connect, and for each read of the answer. */
         const val TIMEOUT_MS = 30_000
 
-        /** For the whole answer: a guess, measured on no app. */
-        const val ANSWER_TIMEOUT_MS = 60_000L
         val HTTP_SCHEMES = setOf("http", "https")
         const val MAX_ANSWER_BYTES = 64 * 1024
         const val MAX_REASON_BYTES = 200
+    }
+}
+
+/** Ends [connection], whatever its call waits for. */
+private class Disconnect(private val connection: HttpURLConnection) : TimerTask() {
+    // set by the timer's thread and read by the call's, which waits in the network and hears none
+    @Volatile var hasRun = false
+
+    override fun run() {
+        hasRun = true
+        // an exception that leaves the thread ends the app
+        runCatching { connection.disconnect() }
+            .onFailure {
+                System.err.println("vigil could not end a call past its time: $it")
+            }
     }
 }
 

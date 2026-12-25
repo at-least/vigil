@@ -24,10 +24,7 @@ class TraceTest {
     fun anOperationsRequestsCarryItsTrace() {
         val given = Properties().apply { File(GIVEN).reader().use { load(it) } }
         val server = given.getProperty("server")
-        val http =
-            HttpSender(given.getProperty("vigil"), given.getProperty("key")) {
-                System.nanoTime() / 1_000_000
-            }
+        val http = HttpSender(given.getProperty("vigil"), given.getProperty("key"))
         val answers = mutableListOf<Sent>()
         val sender =
             object : Sender {
