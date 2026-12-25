@@ -196,7 +196,7 @@ private func withListener(
       // once this one is answered, so were all that the system's queue held before it accepted: a connection that is accepted as
       // the server's task is cancelled is dropped by Hummingbird unused, which NIO ends the process for
       let last = try statusOfHealth(toPort: port)
-      #expect(last == 200)
+      try #require(last == 200)
       group.cancelAll()
     }
     await service.close()

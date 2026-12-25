@@ -101,9 +101,8 @@ extension Blobs {
 /// The folders that are flushed while `work` runs, in order, each by its path under `root`.
 private func flushed(under root: URL, by work: () throws -> Void) throws -> [String] {
   let flushed = Mutex<[String]>([])
-  try $folderFlushed.withValue({ folder in flushed.withLock { $0.append(folder) } }) {
-    try work()
-  }
+  let isFlushed = { @Sendable (folder: String) in flushed.withLock { $0.append(folder) } }
+  try $folderFlushed.withValue(isFlushed) { try work() }
   return flushed.withLock { $0 }.map { String($0.dropFirst(root.path.count)) }
 }
 

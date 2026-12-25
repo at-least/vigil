@@ -116,10 +116,11 @@ private enum Beside: Sendable, CaseIterable {
     case .wholeBodiesThatInflateToMuch:
       let batch = try gzip(batch(ofBytes: bytesHeld / 2 / 4 - 128 << 10))
       let clock = try server.clock
+      let aSecondLater = { @Sendable in try clock.advance(seconds: 1) }
       try await server.whileFlooded(
         "/v1/SendRecords", declaringBytes: batch.count, sending: batch,
         headers: [bearer(key) + [(name: "Content-Encoding", value: "gzip")]], by: .sentAnew,
-        count: 8, mostSentAnew: mostSentAnew, eachSecond: { try clock.advance(seconds: 1) }
+        count: 8, mostSentAnew: mostSentAnew, eachSecond: aSecondLater
       ) {
         // each that has its room keeps it so long
         try await whileTheWriterIsHeld(server, body)
