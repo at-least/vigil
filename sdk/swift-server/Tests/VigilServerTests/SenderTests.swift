@@ -225,6 +225,67 @@ func aServerThatForgotABootstrapIsToldAfterAMinute(_ made: Set<Bootstrap>, recor
     ])
 }
 
+/// A page of a proxy's, or JSON of some other shape, is no word of vigil's on a batch or on the settings, whatever its
+/// status: dropped for it, one batch after another would empty the queue while such a proxy stands.
+@Test(arguments: [
+  ("<html>Bad Request</html>", "<html>Bad Request</html>"), ("", "an empty body"),
+  (#"{"error":"bad host"}"#, #"{"error":"bad host"}"#),
+]) func a400ThatIsNotVigilsIsLater(_ body: String, said words: String) async {
+  let clock = Clock()
+  let recorder = makeRecorder(nil, clock: clock)
+  let vigil = ScriptedVigil(
+    toBatches: [.status(400, body: body)], toSettings: [.status(400, body: body)],
+    settings: settings(rate: 1))
+  let said = Said()
+  let sender = makeSender(recorder, vigil, said)
+  recorder.request(failed: true)
+  for _ in 0..<3 {
+    await sender.round()
+    clock.advance(by: maxBackoff)
+  }
+  #expect(vigil.settingsCalls == 2, "asked again after a failure's wait, and not a day later")
+  #expect(vigil.batches.count == 2, "the batch, and the same again")
+  #expect(vigil.batches.last == vigil.batches.first)
+  #expect(vigil.records.own.isEmpty, "\(vigil.records.own)")
+  let failure =
+    "could not send to http://vigil.test, will try again: http 400: not vigil's answer: "
+  #expect(
+    said.all == [
+      failure + words, "vigil answers again", failure + words, "vigil answers again",
+    ])
+}
+
+/// What answers "later" for good costs a server no more memory than the queue's bound, the batch that is sent again and
+/// again among it: the oldest that waits goes, and is counted once vigil answers.
+@Test func aQueueThatNeverGoesIsHeldToItsBound() async {
+  let clock = Clock()
+  let limit = 10_000
+  let recorder = makeRecorder(settings(rate: 1), clock: clock, limit: limit)
+  let page = ScriptedVigil.Answer.status(400, body: "<html>Bad Request</html>")
+  let vigil = ScriptedVigil(
+    toBatches: Array(repeating: page, count: 50), settings: settings(rate: 1))
+  let sender = makeSender(recorder, vigil)
+  var most = 0
+  for number in 0..<50 {
+    recorder.log("\(number) " + String(repeating: "x", count: 1_000))
+    await sender.round()
+    most = max(most, recorder.with { recording, _ in recording.bytes })
+    clock.advance(by: maxBackoff)
+  }
+  #expect(vigil.batches.count == 50)
+  #expect(vigil.batches.allSatisfy { $0 == vigil.batches[0] })
+  #expect(most <= limit)
+  #expect(most > limit / 2)
+  await sender.round()
+  let kept = vigil.batches.dropFirst(51).flatMap(\.records)
+  #expect(kept.loose.last?.line.message.hasPrefix("49 ") == true, "the newest are kept")
+  let dropped = 49 - kept.loose.count
+  #expect(
+    vigil.records.own == [
+      "vigil.queue status=full dropped_lines=\(dropped) dropped_payloads=0 dropped_starts=0"
+    ])
+}
+
 /// vigil answered in between, if only to refuse, so the second failure is news, and waits as a first one does.
 @Test func aFailureAfterAnAnswerIsAStreakOfItsOwn() async {
   let clock = Clock()
@@ -314,7 +375,7 @@ func aServerThatForgotABootstrapIsToldAfterAMinute(_ made: Set<Bootstrap>, recor
       API.SendServerRecords.Output(batchID: marks, settings: settings(rate: 1))), as: UTF8.self)
   for (answer, start) in [
     (.status(500, body: refusal(marks)), "will try again: http 500: a"),
-    (.status(502, body: marks), "will try again: http 502: a"),
+    (.status(502, body: marks), "will try again: http 502: not vigil's answer: a"),
     (.status(200, body: named), "not vigil's answer: it names the batch \"a"),
     (.status(400, body: refusal(marks)), "vigil refused a batch, which is dropped: a"),
   ] as [(ScriptedVigil.Answer, String)] {
@@ -547,12 +608,12 @@ private func makeClient() -> HTTPClient {
 
 /// What `run` says of its one try to send to `base`, which fails by itself: a hang alone meets the time a request may take
 /// here, however slow the machine.
-private func failure(sendingTo base: URL) async throws -> String {
+private func failure(sendingTo base: URL, key: String = "k") async throws -> String {
   let client = makeClient()
   let said = Said()
   let sender = Sender(
     recorder: makeRecorder(nil), process: process, address: "http://vigil.test",
-    transport: HTTPTransport(client: client, base: base, key: "k", limit: .seconds(600)),
+    transport: HTTPTransport(client: client, base: base, key: key, limit: .seconds(600)),
     say: { said.say($0) })
   await sender.round()
   try await client.shutdown()
@@ -577,10 +638,22 @@ private func failure(sendingTo base: URL) async throws -> String {
 }
 
 /// What answers at vigil's address may send a request's headers back, the key among them, and the sender says what an answer
-/// holds that is none of vigil's: on standard error, and of a refusal in a line that goes to vigil.
-@Test(arguments: [
-  "GET /echo\nAuthorization: Bearer k3y-0f1e2d", refusal("no route takes Bearer k3y-0f1e2d"),
-]) func anAnswerThatRepeatsTheKeyIsSaidWithoutIt(_ body: String) async throws {
+/// holds that is none of vigil's on standard error.
+@Test(arguments: ["400 Bad Request", "502 Bad Gateway"])
+func aPageThatRepeatsTheKeyIsSaidWithoutIt(_ status: String) async throws {
+  let listener = try Listener([
+    .whole(status, body: "GET /echo\nAuthorization: Bearer k3y-0f1e2d")
+  ])
+  defer { listener.stop() }
+  let said = try await failure(sendingTo: listener.url, key: "k3y-0f1e2d")
+  #expect(listener.requests.allSatisfy { $0.contains("Bearer k3y-0f1e2d") })
+  #expect(!said.contains("k3y"), "\(said)")
+  #expect(said.contains("Bearer \(keyNotShown)"), "\(said)")
+}
+
+/// An error body may repeat it too, and of a refusal the words go into a line that is sent to vigil.
+@Test func aRefusalThatRepeatsTheKeyIsSaidWithoutIt() async throws {
+  let body = refusal("no route takes Bearer k3y-0f1e2d")
   let listener = try Listener([
     .whole("502 Bad Gateway", body: body), .whole("400 Bad Request", body: body),
     .whole("502 Bad Gateway", body: body),

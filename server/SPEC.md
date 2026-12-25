@@ -497,10 +497,10 @@ has answered once.
 
 Every batch goes to `POST /v1/SendRecords`, and the settings come from `POST /v1/GetSettings`, both with the project's `app`
 ingest key as `Authorization: Bearer`, answered 200 and the batch's `batchID` with the settings, or a status and the error
-shape, where a 400 alone tells the SDK to drop the batch, and an app's SDK a 400 that reads as the error shape alone, as
-each of the server's own to a batch does (the 400 its HTTP library gives a head that is no HTTP has none, and is no word on a
+shape, where a 400 that reads as the error shape alone tells each of the three SDKs to drop the batch, as each of the server's
+own to a batch does (the 400 its HTTP library gives a head that is no HTTP has none, and is no word on a
 batch). An answer that does not read is not vigil's, whatever its status: a captive portal's page,
-or that of a proxy whose TLS or `Host` is set up wrong, whose 400 taken for vigil's would empty the queue in one tick, crashes too. The
+or that of a proxy whose TLS or `Host` is set up wrong, whose 400 taken for vigil's would empty the queue, crashes too. The
 batch goes again by its backoff, as behind a 5xx, so while such a proxy stands nothing behind the oldest batch goes
 either. None of the SDKs follows a redirect, as what answers at vigil's
 address may name any other, which would be sent the device's lines and the project's key: it is an answer that
@@ -1113,7 +1113,8 @@ What is outside the sample with no problem is not stored, whoever said it was; t
 are changed without a deploy; until it has them it sends its problems alone. Its queue is in memory, sent each
 `sendInterval` and at a graceful stop, for `stopTimeout` at most: a process that dies loses the records of its last
 seconds, as a server's own crash is not vigil's to see (9). A batch vigil did not answer as stored, its whole answer
-within `requestTimeout`, is sent again as it was, under its own id, after a wait that doubles to `maxBackoff`; one it refused is dropped. The queue and
+within `requestTimeout`, is sent again as it was, under its own id, after a wait that doubles to `maxBackoff`; one it refused, by a 400 with its error shape and by no other answer
+(5.1), is dropped, and a call for the settings it refused so is made again a day later. The queue and
 the traces held (below) have at most `maxRecorderBytes` together (a guess, measured on no server), the batch on its way
 among them, each record counted at no less than the bytes it is sent as. Past it the larger of the two gives way. Where
 that is the held traces, those held longest are released (below), one after another, until the two are under the limit or
