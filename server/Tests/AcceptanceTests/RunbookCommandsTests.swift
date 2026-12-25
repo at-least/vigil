@@ -990,6 +990,8 @@ private struct RunbookCommandsTests {
       let section = "A log without its database"
       #expect(try box.give(section, "echo brought", ["saved-<time>.db": name]) == "brought\n")
       try box.give("A stop", "systemctl stop")
+      let stopped = try box.lookAtALoss()
+      #expect(stopped.copyThatGoesBack == look.copyThatGoesBack, "\(stopped)")
 
       let atTheStop = try box.sums(in: box.state)
       try box.give(section, "mv -v")
@@ -1006,6 +1008,28 @@ private struct RunbookCommandsTests {
       #expect(!atTheStop.isEmpty)
       #expect(try box.sums(in: aside) == atTheStop)
       try await box.store(1, key: key)
+    }
+  }
+
+  /// A read can fail between the look that finds the copy and the stop, as on a file that was written over before it was moved: the
+  /// first copy may lack rows then, and the look after the stop shows it.
+  @Test func aCopyDoesNotGoBackWhereAReadFailedBeforeTheStop() async throws {
+    try await withBox { box, key in
+      try await box.store(4, key: key)
+      // or vigil has in its memory what it reads here
+      try box.run("systemctl restart vigil")
+      try box.run("cd var/lib/vigil && mv vigil.db ../lost.db")
+      let look = try await box.whatVigilDid()
+      #expect(look.copyThatGoesBack != nil, "\(look)")
+      try box.run(
+        "cd var/lib && head -c $(stat -c %s lost.db) /dev/urandom > noise && cp noise lost.db")
+      let read = try box.run(
+        "curl -sS -X POST -H @<(printf 'Authorization: Bearer %s' \(key)) http://127.0.0.1:9003/v1/SendRecords"
+      )
+      #expect(read.text.contains("whose file was written over or cut"), "\(read.text)")
+      try box.give("A stop", "systemctl stop")
+      let stopped = try box.lookAtALoss()
+      #expect(stopped.copyThatGoesBack == nil, "\(stopped)")
     }
   }
 
@@ -1366,13 +1390,15 @@ private struct RunbookCommandsTests {
       "nothing is ever copied over them, and where it was done neither of the two ways below is, nor is vigil asked for a copy",
       "vigil makes none by itself then either, says so by a `database: not copied`, and runs on. Its maintainer says when it is asked for one, once the rows were read, by `systemctl kill --signal=SIGUSR1 vigil`",
       "Before anything is renamed, moved or put back, `df /var/lib/vigil` has to name the disk that belongs there",
+      "Where /var/lib/vigil itself is missing, `df` is given the nearest folder above it that is there",
       "Where it is not mounted, the database is whole on it",
       "**The copy goes back** where the journal's last `database:` line is `database: copied` with no `doubt`, no `serve: listening` stands after it, and no other file whose name begins with saved- lies in /var/lib/vigil: it has all that was answered 2xx",
       "It is brought to /root",
       "Then vigil is stopped: `\(stop)`",
+      "the look above is given again, whose `curl` finds no vigil any more, and the page goes on only where the last `database:` line is still that same `database: copied` with no `doubt`, and no other file whose name begins with saved- lies there",
       "A filled log or journal with no vigil.db, or one of 0 bytes, is renamed",
       "Then Restore from its step 3 on",
-      "**Files that were only moved go back** where no vigil runs, no saved-<time>.db lies there, they were moved within their disk or while none ran, nothing has opened the database since (a start that was refused has not, but for one whose open lost the log), and nothing was put in their place, a vigil.db-journal neither: all of them, vigil.db last",
+      "**Files that were only moved go back** where no vigil runs, no saved-<time>.db lies there, they were moved within their disk or while none ran, nothing has opened the database since (a start that was refused has not, but for one that lost a file as it opened it), and nothing was put in their place, a vigil.db-journal neither: all of them, vigil.db last",
       "A saved-<time>.db.unfinished there is a part of a copy, and is deleted before that start, but for one that a `database: not copied` names.",
       "**Restore goes on from its step 1** where no vigil runs, the database was deleted or emptied, and no filled vigil.db-wal or -journal and no file whose name begins with saved- is there",
       "**In every other state nothing is stopped, started, moved, opened or deleted, and vigil's maintainer is asked** by an issue at https://github.com/at-least/vigil/issues, with what the look printed, and never with a file of the database, which holds users' data",

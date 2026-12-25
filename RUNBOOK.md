@@ -525,6 +525,7 @@ read, by `systemctl kill --signal=SIGUSR1 vigil`.
 
 Before anything is renamed, moved or put back, `df /var/lib/vigil` has to name the disk that belongs there: that of the longest
 folder on the way to it in `findmnt --fstab --evaluate`, or, where that lists none but `/`, the one that who runs the box says.
+Where /var/lib/vigil itself is missing, `df` is given the nearest folder above it that is there.
 Where it is not mounted, the database is whole on it, and what is at the path is on another disk: none of the ways below is
 gone. Where no vigil runs and none has served since, it is mounted, and The way back's last command starts vigil.
 
@@ -537,8 +538,12 @@ runuser -u vigil -- test -s /var/lib/vigil/saved-<time>.db &&
   runuser -u vigil -- cat /var/lib/vigil/saved-<time>.db > /root/saved-<time>.db && sync && echo brought
 ```
 
-Then vigil is stopped: `systemctl stop vigil; systemctl show --property=ActiveState,MainPID vigil`. A filled log or journal with
-no vigil.db, or one of 0 bytes, is renamed, which this prints:
+Then vigil is stopped: `systemctl stop vigil; systemctl show --property=ActiveState,MainPID vigil`. Where a read failed before the
+stop, vigil makes a second copy as it ends, and the first may lack rows. So the look above is given again, whose `curl` finds no
+vigil any more, and the page goes on only where the last `database:` line is still that same `database: copied` with no `doubt`,
+and no other file whose name begins with saved- lies there. Else it is one of the other states below.
+
+A filled log or journal with no vigil.db, or one of 0 bytes, is renamed, which this prints:
 
 ```
 runuser -u vigil -- sh -c 'cd /var/lib/vigil || exit; test -s vigil.db || for log in wal journal; do
