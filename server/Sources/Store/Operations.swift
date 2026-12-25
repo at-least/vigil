@@ -295,9 +295,9 @@ func operationReleasesQuery(service: ServiceID, name: String, limit: Int) -> SQL
   """
 }
 
-/// The reads of `ReadTx.sampleOperations`. Problems alone are found by the index of those, whose order is that of their releases, so
-/// all that the name has of its entries are gone through, as `failureReasonsQuery` goes through their rows: a name that seldom
-/// fails has few, and beside its sound runs they could be reached by reading all of these.
+/// The reads of `ReadTx.sampleOperations`. Problems alone are found by the index that holds nothing else, `operations_problems`:
+/// by the index of every run, a name that seldom fails is read whole before its few are met. It has a name's problems release by
+/// release, so all of its entries are gone through for the first and the newest, and the rows of these alone are read.
 func sampleOperationsQueries(service: ServiceID, name: String, problemsAlone: Bool, newest: Int)
   -> (first: SQL, newest: SQL)
 {

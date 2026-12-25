@@ -472,6 +472,38 @@ let launch = ReportLaunch(
   }
 }
 
+/// A brief samples the first run of an operation and the newest: of a rule on problems, among these alone, in whichever release
+/// each ran, as the index that they are read by has them release by release.
+@Test func anOperationsSamplesAreTheFirstAndTheNewestInTheOrderTheyCame() async throws {
+  try await withStore { store, _ in
+    let samples = try await store.write { tx in
+      _ = try tx.insertProject(slug: "a")
+      _ = try tx.ensureService(project: project, name: "ios")
+      let releases = try ["1", "2"].map {
+        try tx.ensureRelease(service: service, version: $0, build: "1", at: now)
+      }
+      for (index, (release, isProblem)) in [
+        (0, false), (1, true), (0, true), (1, true), (0, true), (1, false),
+      ].enumerated() {
+        _ = try tx.insertOperation(
+          StoredOperationInput(
+            name: "checkout", span: SpanRef(traceID: "t\(index)", spanID: "s"), parentSpanID: nil,
+            startedAt: now, durationMicroseconds: 1, outcome: isProblem ? .failed : .ok,
+            reason: nil,
+            attributes: [], count: 1, weight: Estimated(weight: 1), sampled: true, origin: service,
+            isRoot: true, counts: true, isProblem: isProblem),
+          service: service, release: releases[release], instance: "i", receivedAt: now)
+      }
+      return try [true, false].map {
+        try tx.read.sampleOperations(
+          service: service, name: "checkout", problemsAlone: $0, newest: 2
+        ).map(\.traceID)
+      }
+    }
+    #expect(samples == [["t1", "t3", "t4"], ["t0", "t4", "t5"]])
+  }
+}
+
 /// A problem's context lines go with the row of their problem, whatever deletes it: a report or an operation
 /// deleted by the sweep or with its project takes the lines sent as its context.
 @Test func aContextLineGoesWithItsProblemsRow() async throws {
