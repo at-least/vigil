@@ -171,6 +171,8 @@ private let probe = API.Platform.ios(
       diagnostics: [253, 254].map { Crafted.metricKitPayload(frames: $0) }, platform: probe)
     #expect(try await sendRecords(server, key: key, batch).status == 200)
     try await waitForTheWorker(server)
+    // the last one read is the payload one frame too deep
+    try await waitForJournal(server, #""reason":"notAMetricKitPayload""#)
     let said = try server.journal().filter { $0.contains(#""msg":"worker: "#) }
     #expect(said.count == 2, "\(said)")
     #expect(said.first?.contains(#""msg":"worker: symbolicated""#) == true, "\(said)")
