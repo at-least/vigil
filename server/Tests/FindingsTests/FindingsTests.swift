@@ -779,6 +779,15 @@ private func week(_ group: Int64, events: Int, installs: Int) -> Untracked {
       + "where none will, vigil dismiss closes the finding.")
 }
 
+@Test func theWordsOfAFixWithNoWholeDaySayWhatCutIt() {
+  let unsettled = [3, 5].map { UnsettledFix(deploy: DeployID(rawValue: $0), why: .noWholeDay) }
+  #expect(
+    unsettledFixWords(unsettled, project: "shop", naming: maxListedNumbers)
+      == "Deploys 3 and 5 held the commit, but served no whole day, which a fix of a fall in runs is judged on alone: "
+      + "the next deploy, or a share of the runs answered by another release, came within it. A later deploy that holds "
+      + "the commit can settle it; where none will, vigil dismiss closes the finding.")
+}
+
 /// Nothing that comes verifies a fix whose window holds an unsymbolicated error, or that its deploy's own look found
 /// missing, so neither holds a verdict back.
 @Test func aVerdictWaitsForNoFixItCannotVerify() {
@@ -848,7 +857,8 @@ func judged(_ found: Regression, _ window: [OriginSeen], holdsAWholeDay: Bool = 
   return judgeFix(
     fixRule(of: opened(found), outcome: nil),
     seen: Evidence(
-      service: .app, lookedAt: now, before: Exposure(units: .whole(0), crashed: .whole(0)),
+      service: .server(holdsAWholeDay ? .wholeDay : .underADay), lookedAt: now,
+      before: Exposure(units: .whole(0), crashed: .whole(0)),
       after: Exposure(units: .whole(2_000), crashed: .whole(0)), unitsToDecide: minSessions,
       unsymbolicated: .none, pendingReports: 0),
     subject: SubjectSeen(

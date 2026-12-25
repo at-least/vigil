@@ -337,8 +337,9 @@ func aServerGoesOnWhenStandardErrorsReaderIsGone(url: String, madeASocketBefore:
     client: client, base: try #require(URL(string: "http://127.0.0.1:1")), key: "k3y\n")
   let process = try configuration().process()
   do throws(OneRPCCallError<HTTPTransport.Failure>) {
-    _ = try await transport.getServerSettings(API.GetServerSettings.Input(process: process))
-    Issue.record("a key that ends in a line's end was sent")
+    let answer = try await transport.getServerSettings(
+      API.GetServerSettings.Input(process: process))
+    Issue.record("a key that ends in a line's end was sent, and answered: \(answer)")
   } catch {
     let said = "\(error)"
     #expect(said.contains("Invalid header field values"), "\(said)")

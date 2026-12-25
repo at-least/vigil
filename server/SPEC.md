@@ -101,7 +101,7 @@ One name per concept, in code, SQL, CLI and JSON alike.
 | release | (service, version, build): what an app's SDK reads from the build and its release step registers; a server's version, the commit its SDK is configured with, with no build |
 | registration | CI's or a deploy step's record of a release's commits; a deploy of an app's release that is live already, never of one that is not |
 | instance | one running copy of a service: an app's **install** (one copy on one device, a random UUID the SDK keeps; never an account) or a server's process (a random UUID its SDK makes at the process's start) |
-| session | one start of an instance: an app's launch with the SDK started in it, a server's process start |
+| session | one start of an app's instance: a launch with the SDK started in it; a server has none, as what its rates are over is its root operations (exposure) |
 | line | one log line an instance wrote: time, severity, message, attributes, and the trace and span it was written in |
 | operation | one named piece of work with its outcome (`ok` or `failed`, with a reason), its duration and attributes, in a trace: an app's `Vigil.operation` and a server's span are both one; a **root** operation is one that began in its own process: every operation of an app, and a server's span with no parent or a remote one (its parent in another process, as the wire says of it); a server's span is a root whether or not an app's operation is its parent |
 | trace | the operations and lines of one trace id, across an app and the servers its requests reached |
