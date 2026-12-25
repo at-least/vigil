@@ -158,7 +158,8 @@ extension Service {
         }
         let blobs = self.blobs
         began = clock.now
-        deletion.foldersLeft = try await store.write { tx in
+        // the bodies are gone whatever becomes of the write, while the copy of a lost database keeps their rows
+        deletion.foldersLeft = try await store.write(lookingFirst: true) { tx in
           // and those that came since: a batch writes its bodies before its transaction, and one whose transaction comes after
           // this one finds its project gone, fails and discards them
           let left = try blobs.deleteDatedBodies(of: project.id)

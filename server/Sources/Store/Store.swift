@@ -207,10 +207,16 @@ public final class Store: Sendable {
   }
 
   /// Runs `body` in one write transaction, committed when it returns and rolled back when it throws. Its closure is
-  /// synchronous, so nothing in it waits on the network while it holds the writer.
-  public func write<T: Sendable>(_ body: @Sendable (WriteTx) throws -> T) async throws -> T {
+  /// synchronous, so nothing in it waits on the network while it holds the writer. `lookingFirst` is for a body that does what no
+  /// rollback takes back: the database's files are looked for before it too, once the writer is its own.
+  public func write<T: Sendable>(
+    lookingFirst: Bool = false, _ body: @Sendable (WriteTx) throws -> T
+  ) async throws -> T {
     try await waitWhileHeld()
-    return try await writeAtAStop(body)
+    return try await writeAtAStop { tx in
+      if lookingFirst { try refuse(lost: try tx.db.lostFiles()) }
+      return try body(tx)
+    }
   }
 
   /// `write` for what a stop stores once it has cancelled the passes: the lever's `held` holds it not, as nothing

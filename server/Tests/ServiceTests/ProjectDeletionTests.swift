@@ -1,6 +1,7 @@
 import Blobs
 import Domain
 import Foundation
+import Synchronization
 import Testing
 import VigilHarness
 
@@ -210,5 +211,32 @@ private func reportBodies(_ service: Service) throws -> [String] {
     }
     #expect(try reportBodies(service).count == 1)
     #expect(try symbolFiles(service).count == 1)
+  }
+}
+
+/// The last write of a deletion deletes the bodies that came since the first pass, which no rollback brings back: where the file
+/// was lost by then it deletes none, as the copy of the vigil that runs on has their rows.
+@Test func aDeletionWhoseLastWriteFindsTheDatabaseLostDeletesNoBody() async throws {
+  try await withService { service, _, _ in
+    let root = service.blobs.root
+    let held = root.appending(path: "database-fails")
+    // the rows go by the first, and the second finds none
+    try Data("held 2".utf8).write(to: held)
+    let path = service.databasePath
+    let command = Service(
+      store: try await Store(path: path, failingWhileFileAt: held.path), blobs: service.blobs)
+    let deletion = Task { try await command.deleteProject(slug: "shop") }
+    let isAtTheLast = try await becomesTrue { command.store.writesBegun.withLock { $0 } == 3 }
+    #expect(isAtTheLast)
+    #expect(try await service.store.storedRows("services", ["name"]).isEmpty)
+    let body = BlobKey.dated(.reports, project: shop, at: now, name: "body")
+    try await service.blobs.write(unnamed: [(key: body, bytes: Data())], by: .app)
+    try FileManager.default.moveItem(atPath: path, toPath: path + ".away")
+    try FileManager.default.removeItem(at: held)
+    let lost = DatabaseLost(files: [.init(name: "vigil.db", loss: .missing)], error: nil)
+    await #expect(throws: AdminRefusal.databaseLost(lost, deleting: "shop")) {
+      try await deletion.value
+    }
+    #expect(try reportBodies(service).count == 1)
   }
 }
