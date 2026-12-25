@@ -142,4 +142,5 @@ server/Sources/TracedServer/Main.swift is a whole one, with Hummingbird, which v
 - A request's operation is named by its method and its route's pattern, `GET /items/{id}`: the SDK puts the method
   before the name the framework gives, unless that says it already. Each method that IANA registers for HTTP makes an
   operation of its own of a route; any other is `HTTP` there, as a caller can make one up (`PURGE /x` is `HTTP /x`). A
-  time budget names the operation whole: `vigil-admin service set <project> <service> --budget "GET /items/{id}=200"`.
+  time budget names the operation whole: `vigil-admin service set <project> <service> --budget "GET /items/{id}=200"`, and
+  `--no-budget "GET /items/{id}"` takes it away again.

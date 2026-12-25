@@ -592,10 +592,23 @@ func words(_ refusal: AdminRefusal) -> Mistake {
       words:
         "\(project) has no service named \(name): a service is made by the first batch, settings call or "
         + "registration that names it, and vigil-admin service list \(project) names those it has")
+  case .tooManyBudgets(let project, let service, let count, let jsonBytes):
+    Mistake(
+      words:
+        "nothing was set: \(service) of \(project) would have \(count) time budgets, which take \(jsonBytes) bytes of every "
+        + "answer to its SDK, and a service has \(maxOperationNames) of them at the most, of \(maxBudgetsJSONBytes) bytes at "
+        + "the most: take some away in the same command, with --no-budget <operation> for each, which vigil-admin service "
+        + "list \(project) names")
+  case .noBudget(let project, let service, let operation):
+    Mistake(
+      words:
+        "nothing was set: \(service) of \(project) has no time budget of \(withoutActingCharacters(operation)): vigil-admin "
+        + "service list \(project) names those it has")
   case .nothingToSet(let project, let service):
     Mistake(
       words:
-        "nothing to set: give --rate <fraction>, --threshold <severity> or --budget <operation>=<ms>, as in "
+        "nothing to set: give --rate <fraction>, --threshold <severity>, --budget <operation>=<ms> or --no-budget "
+        + "<operation>, as in "
         + "vigil-admin service set \(project) \(service) --rate 0.1")
   case .storage(let error):
     Mistake(words: "the database or the blob directory failed: \(error)")
@@ -1416,8 +1429,15 @@ struct ServiceCommand: AsyncParsableCommand {
       help: "An operation's time budget, <operation>=<ms>: one that runs longer is a problem.")
     var budget: [OperationBudget] = []
 
+    @Option(
+      help:
+        "An operation whose time budget is taken away, before any is set: a service has \(maxOperationNames) at the most."
+    )
+    var noBudget: [String] = []
+
     func run() async throws {
-      let change = SettingsChange(rate: rate, threshold: threshold, budgets: budget)
+      let change = SettingsChange(
+        rate: rate, threshold: threshold, budgets: budget, budgetsTakenAway: noBudget)
       let settings = try await admin { admin throws(AdminRefusal) in
         try await admin.setService(service, of: project, changing: change, now: now())
       }

@@ -1267,7 +1267,7 @@ tool and no token declares, as it changes what every later crash of the project 
 the reason and the time, and `serve`, which sees the table change within a tick, journals `binary: declared` and
 `binary: undeclared`, since an admin command is another process whose output no journal keeps; a change made while
 serve is stopped is journaled by systemd-run's own line alone), `service list <project>|set <project> <service>
-[--rate <fraction>] [--threshold <severity>] [--budget <operation>=<ms>]` (the settings an app's SDK is answered with
+[--rate <fraction>] [--threshold <severity>] [--budget <operation>=<ms>] [--no-budget <operation>]` (the settings an app's SDK is answered with
 and ingest samples by, 6.3: no tool sets them, as they change what every later record of the service is judged on;
 `serve` journals `service: set` with the old and the new values), `tool-calls`, `version` (the commit the binary was built from, `-dirty` after it when the checkout had changes; the
 manifest hands the build's `VIGIL_VERSION` to the one C target, `CVersion`, as a macro, and any other build says `dev`), `help`.
@@ -1596,6 +1596,14 @@ installs.
   that moves on its own would make the window before and the window after differ in what was sampled, and a test's power with
   it. An app's settings reach an install within a day (5.1), a server's process within a day too (5.4); vigil
   never samples again at ingest, so a record's weight is the one it was sent with.
+- **A service's time budgets are bounded**, as every answer to an app's or a server's batch or settings call carries them
+  all: `maxOperationNames` of them, as no more names of a service are kept, whose JSON takes `maxBudgetsJSONBytes` at the
+  most, each character counted as an answer has it, an escape too. So an answer stays under 32 KB, which Caddy and the
+  sockets hold between them, and one that its caller does not read holds no connection of vigil's. `service set` refuses a
+  set that would leave a service more than either, whole, with the numbers of both, and `--no-budget` takes the budget of
+  an operation away, before the same command sets any. A service that a database holds with more is read as it is, and its
+  next set has to bring it within both. What a server's answer has beside them, the rates of each service of its project,
+  grows with those services alone, which the admin names.
 - **A judgement reads estimates and is tested on what was sampled.** Each rule names the population of its count and of
   its exposure. A group's events are problems, sent by every install and trace, so its count is whole and its exposure
   the estimated sessions or roots (`error_rate`, a logged error's fix): sampling adds the noise of an estimate to the
