@@ -42,7 +42,9 @@ public final class Store: Sendable {
       if let lost = failure.lostLog {
         throw StoreError.logLostInTheOpen(path: path, log: lost.path, writes: .init(lost.writes))
       }
-      throw SQLiteError.cannotOpen(path: opened, log: log, failure)
+      throw StoreError.cannotOpen(
+        path: path, why: "\(SQLiteError.cannotOpen(path: opened, log: log, failure))",
+        endsByItself: failure.endsByItself)
     }
     do {
       let version = try await database.read { tx in try tx.value("PRAGMA user_version") ?? 0 }
@@ -344,6 +346,13 @@ private let folderNotFlushed: Int32 = 1_290
 /// SQLite's SQLITE_IOERR_SHORT_READ: the file ends before a page that it is to hold.
 private let shortRead: Int32 = 522
 
+/// SQLite's SQLITE_NOMEM.
+private let noMemory: Int32 = 7
+/// SQLite's SQLITE_PROTOCOL: others held the locks of the log too long in turn.
+private let noLocks: Int32 = 15
+/// SQLite's SQLITE_CANTOPEN, which the package gives with the step `openCheck` where the system started no thread.
+private let cannotBeOpened: Int32 = 14
+
 extension DatabaseLost.LostFile {
   fileprivate init(_ file: SQLiteLostFile) {
     let loss: Loss =
@@ -360,6 +369,14 @@ extension SQLiteFailure {
   /// Whether it is one that a file gives which something else than SQLite wrote over or cut.
   fileprivate var isOfNoDatabasesPages: Bool {
     isCorrupt || isNotADatabase || extendedCode == shortRead
+  }
+
+  /// Whether the next open may well succeed though nobody does anything, of an open that this refused: another program held a lock,
+  /// or the machine had no memory or no thread to give. Every other may be of a file that was moved, deleted or replaced while the
+  /// open was under way, which the package tells from the rest by its words alone.
+  fileprivate var endsByItself: Bool {
+    busyTimeout != nil || code == noMemory || code == noLocks
+      || (code == cannotBeOpened && step == .openCheck)
   }
 
   /// SQLite's words or the package's own, without the package's advice: RUNBOOK.md has what is done here.

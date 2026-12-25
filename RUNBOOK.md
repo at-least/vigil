@@ -163,8 +163,8 @@ PUBLIC_URL=https://vigil.example.com
   and serve writes `serve: test levers set` (warning) when one is set.
 - A setting vigil cannot work with stops the start with one line on stderr, exit 2:
   `journalctl -u vigil | grep 'vigil: '` names the setting, its value and the fix. systemd starts vigil again after it, until it
-  gives up. Where `DATABASE_PATH` has no database file, an empty one or a log alone, or the log went as the start opened the
-  database, the start ends with the status that `RestartPreventExitStatus=` of deploy/vigil.service names, and systemd makes no
+  gives up. Where `DATABASE_PATH` has no database file, an empty one or a log alone, or the file or its log may have been
+  moved, deleted or replaced as the start opened the database, the start ends with the status that `RestartPreventExitStatus=` of deploy/vigil.service names, and systemd makes no
   other: the next one could open what is there as if nothing was lost. Such a line is read before vigil is started again.
 
 ### 5. Start
@@ -501,8 +501,9 @@ makes it, vigil itself of a lost database where "A log without its database" say
 
 The journal says `database: lost` or `database: copy not restored`; or the look before a stop printed other than the three files
 at their paths; or no vigil runs, and a filled vigil.db-wal or -journal is left without its vigil.db; or a start or a command was
-refused as no vigil.db, or an empty one, is where a database was, or as the log went while it opened the database. None is given
-again before one of the ways below was gone to its end: one that goes through opens what is there as if nothing was lost.
+refused as no vigil.db, or an empty one, is where a database was, or as the file or its log may have been moved, deleted or
+replaced while it opened the database. No start and no such command is given again before one of the ways below was gone to its
+end: one that goes through opens what is there as if nothing was lost.
 
 Where vigil runs, it is not stopped, whatever backup there is, the box is not restarted, and nothing is moved, put at the path or
 opened, not by `sqlite3` and not by `vigil-admin`: vigil may be the last to have what it stored, and saves that in one file beside
@@ -547,7 +548,7 @@ runuser -u vigil -- sh -c 'cd /var/lib/vigil || exit; test -s vigil.db || for lo
 Then Restore from its step 3 on, with that copy as the backup and the blobs/ of the folder that was put aside.
 
 **Files that were only moved go back** where no vigil runs, no saved-<time>.db lies there, they were moved within their disk or
-while none ran, nothing has opened the database since (a start that was refused has not, but for one whose open lost the log), and nothing was
+while none ran, nothing has opened the database since (a start that was refused has not, but for one that lost a file as it opened it), and nothing was
 put in their place, a vigil.db-journal neither: all of them, vigil.db last. A start before that is refused, and in another order
 one could open vigil.db without its log, a sound database that lacks the last writes. Then Restore's step 4's look, on
 /var/lib/vigil/vigil.db, and The way back's last command. A saved-<time>.db.unfinished there is a part of a copy, and is

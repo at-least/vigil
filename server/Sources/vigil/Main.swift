@@ -152,8 +152,8 @@ struct Mistake: Error {
   var exitStatus: Int32 = 2
 }
 
-/// What a command ends with where DATABASE_PATH has no database file, an empty one or a log alone, or where the open lost the
-/// log: a start after it could open or meet something else there, so a person looks first, and deploy/vigil.service names it for
+/// What a command ends with where DATABASE_PATH has no database file, an empty one or a log alone, or where the file or its log may
+/// have been moved, deleted or replaced as it opened the database: a start after it could open or meet something else there, so a person looks first, and deploy/vigil.service names it for
 /// systemd to start no other. It is EX_NOINPUT of sysexits.h, which systemd's journal writes as `66/NOINPUT`.
 let noDatabaseExitStatus: Int32 = 66
 

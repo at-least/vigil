@@ -672,3 +672,67 @@ func aStartInAFolderWhoseNamesCannotBeReadIsRefusedByWords(_ hasADatabase: Bool)
     }
   }
 }
+
+/// What somebody does to the database's file while a start opens it, and what the start ends with.
+enum DuringTheOpen: CaseIterable {
+  case itIsReplaced, itIsMoved, itIsLocked
+}
+
+/// A start that finds another file at the path, or none, once it has the database open is followed by none, which would open what is
+/// there beside a log that may be another file's. One that waited for a lock in vain may well go through the next time. Here another
+/// program holds the file, out of WAL, while vigil asks to put it back: vigil has it open by then, and its readers open it after that.
+@Test(arguments: DuringTheOpen.allCases)
+func aStartWhoseFileGoesWhileItOpensItIsFollowedByNone(_ then: DuringTheOpen) async throws {
+  try await withFolder { folder in
+    let database = folder.appending(path: "vigil.db").path
+    try await withServer(in: folder) { _ in }
+    try run("sqlite3 -init /dev/null vigil.db 'PRAGMA journal_mode = DELETE'", in: folder)
+    let done = folder.appending(path: "done")
+    async let holder: Void = onThreadsOfItsOwn {
+      try run(
+        "sqlite3 -init /dev/null vigil.db 'BEGIN EXCLUSIVE' "
+          + "'.shell touch held; while test ! -e done; do sleep 0.02; done'", in: folder)
+    }
+    let held = folder.appending(path: "held").path
+    let isHeld = try await becomesTrue { FileManager.default.fileExists(atPath: held) }
+    #expect(isHeld)
+    async let start = onThreadsOfItsOwn {
+      try outcome(
+        [checkout.appending(path: "server/.build/debug/vigil").path, "serve"], in: folder,
+        environment: ["DATABASE_PATH": database, "LISTEN_ADDR": "127.0.0.1:0"])
+    }
+    // whatever fails here, both end
+    defer { try? Data().write(to: done) }
+    let isOpen = try await becomesTrue { try programsThatHaveOpen(database).contains("vigil") }
+    #expect(isOpen)
+    switch then {
+    case .itIsReplaced: try run("mv vigil.db away.db; cp away.db vigil.db", in: folder)
+    case .itIsMoved: try run("mv vigil.db away.db", in: folder)
+    case .itIsLocked: _ = try await start
+    }
+    try Data().write(to: done)
+    try await holder
+    let refused = try await start
+    switch then {
+    case .itIsReplaced, .itIsMoved:
+      #expect(refused.end == noDatabaseIsThere, "\(refused.text)")
+      #expect(
+        refused.text.contains("A log without its database\" is read. What was found: "),
+        "\(refused.text)")
+    case .itIsLocked:
+      #expect(refused.end == .exited(2), "\(refused.text)")
+      #expect(
+        refused.text.contains("which SQLite could not open now, and may the next time"),
+        "\(refused.text)")
+    }
+  }
+}
+
+/// The names of the processes of this account that have the file at `path` open.
+private func programsThatHaveOpen(_ path: String) throws -> [String] {
+  try command([
+    "bash", "-c",
+    #"for fd in /proc/[0-9]*/fd/*; do [[ $(readlink "$fd") != "$0" ]] || cat "${fd%/fd/*}/comm"; done 2> /dev/null || true"#,
+    path,
+  ]).split(separator: "\n").map(String.init)
+}

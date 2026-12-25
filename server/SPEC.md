@@ -1290,8 +1290,10 @@ spoken of, as the database may be whole on a disk that is not mounted), and by t
 an emptied file too, as they may hold a database's last writes: OneSQLite refuses the log and leaves it, SQLite would
 delete the journal with a new database, and `leftByADatabase` alone says of both what they are and how they are put back
 or away, and names RUNBOOK.md's "A log without its database"; a log that went while the command opened the database, with what
-became of its writes (`logLostInTheOpen`), as the next open finds nothing amiss; where a path has no database file, an empty
-one or a log alone, or the log went so, the command ends with `noDatabaseExitStatus`, and with 2 for every other setting: the unit
+became of its writes (`logLostInTheOpen`), as the next open finds nothing amiss; a file that was moved, deleted or replaced so
+(`fileLostInTheOpen`), and with it whatever else SQLite could not open it for, as only the package's words tell these apart, but a
+lock that another program holds and a want of memory or of threads (`endsByItself`), which end by themselves; where a path has no
+database file, an empty one or a log alone, or the open was refused in one of these two ways, the command ends with `noDatabaseExitStatus`, and with 2 for every other setting: the unit
 names it in `RestartPreventExitStatus=`, so systemd makes no start after it, which could open what is there by then, or without
 what was in the log, as if nothing was lost; where a vigil saved a copy there, it says that in place of the ways back
 or away; a `BLOB_DIR` that does not exist

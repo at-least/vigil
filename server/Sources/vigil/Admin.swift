@@ -209,7 +209,7 @@ extension Settings {
     let movingBack =
       isOnlyMoved
       ? "Where none runs, files were only moved, within their disk or while no vigil ran, and nothing has opened the "
-        + "database since (a start that was refused has not, but for one whose open lost the log), put every one of them "
+        + "database since (a start that was refused has not, but for one that lost a file as it opened it), put every one of them "
         + "back where it was, \(file) last, as a start that finds it without its log opens it without the last writes. "
         + "Else ask vigil's maintainer, as it says"
       : "Where none runs, ask vigil's maintainer, as it says"
@@ -240,9 +240,7 @@ extension Settings {
     Mistake(
       words:
         "DATABASE_PATH is \(path), and as vigil opened it something deleted its log, \(log), or put another in its "
-        + "place: \(writes.words). The next start would open the database as if nothing was lost, so none is made, no vigil "
-        + "that runs on it (`pgrep -af 'vigil serve'`) is stopped, nothing is moved and nothing is given to sqlite3, before "
-        + "RUNBOOK.md's \"A log without its database\" is read"
+        + "place: \(writes.words). \(noStartIsMade)"
         + (try ofASavedCopy(beside: path) ?? ""),
       exitStatus: noDatabaseExitStatus)
   }
@@ -447,9 +445,36 @@ extension Settings {
           "DATABASE_PATH is \(path), a database of schema \(version), and this vigil reads schema "
           + "\(schemaVersion) alone: run the vigil that made it, or put back the copy taken before the upgrade"
       )
+    } catch StoreError.noFile {
+      throw try fileLostInTheOpen(of: path, found: "no file is there")
+    } catch StoreError.cannotOpen(_, let why, endsByItself: false) {
+      throw try fileLostInTheOpen(of: path, found: why)
+    } catch StoreError.cannotOpen(_, let why, endsByItself: true) {
+      throw Mistake(
+        words:
+          "DATABASE_PATH is \(path), which SQLite could not open now, and may the next time: \(why)"
+      )
     } catch {
       throw Mistake(words: "DATABASE_PATH is \(path), which SQLite could not open: \(error)")
     }
+  }
+
+  /// What is said of a database that was not opened, where its file, or what is beside it, may have been moved, deleted or replaced
+  /// meanwhile: the package tells that from its other refusals by its words alone.
+  private func fileLostInTheOpen(of path: String, found: String) throws(Mistake) -> Mistake {
+    Mistake(
+      words:
+        "DATABASE_PATH is \(path), and as vigil opened it something may have moved, deleted or replaced the file or what is "
+        + "beside it. \(noStartIsMade)" + (try ofASavedCopy(beside: path) ?? "")
+        + ". What was found: \(found)",
+      exitStatus: noDatabaseExitStatus)
+  }
+
+  /// What is said of a start that may have lost a file of the database.
+  private var noStartIsMade: String {
+    "The next start would open what is there as if nothing was lost, so none is made, no vigil that runs on it "
+      + "(`pgrep -af 'vigil serve'`) is stopped, nothing is moved and nothing is given to sqlite3, before RUNBOOK.md's \"A log "
+      + "without its database\" is read"
   }
 
   /// LISTEN_ADDR's host and port, split at the last colon: an IPv6 host holds colons, inside brackets.

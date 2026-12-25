@@ -20,6 +20,10 @@ public enum StoreError: Error, Equatable, Sendable, CustomStringConvertible {
   /// The log beside the database's file was deleted while the open was under way, or another was put in its place: refused
   /// once alone, as the next open finds no loss.
   case logLostInTheOpen(path: String, log: String, writes: LostLogsWrites)
+  /// The database could not be opened otherwise. `endsByItself` is whether the next open may well succeed though nobody does
+  /// anything, as where another program held a lock: every other may be of a file that was moved, deleted or replaced while the
+  /// open was under way.
+  case cannotOpen(path: String, why: String, endsByItself: Bool)
   /// Something is at the path a new database is made at.
   case fileExists(path: String)
   /// The file at the path is not SQLite's.
@@ -86,6 +90,13 @@ public enum StoreError: Error, Equatable, Sendable, CustomStringConvertible {
     case .logLostInTheOpen(let path, let log, let writes):
       "the log \(log) of the database at \(path) was deleted or replaced by another while it was opened, and \(writes.words): open "
         + "it no more, and end no program that has it open, before RUNBOOK.md's \"A log without its database\" was read"
+    case .cannotOpen(let path, let why, let endsByItself):
+      "the database at \(path) could not be opened, "
+        + (endsByItself
+          ? "which can end by itself: open it again. "
+          : "and the file, or what is beside it, may have been moved, deleted or replaced meanwhile: open it no more, and end no "
+            + "program that has it open, before RUNBOOK.md's \"A log without its database\" was read. ")
+        + why
     case .fileExists(let path):
       "a database was to be made at \(path), and something is there, which is not touched: give another path, or move it away"
     case .notADatabase(let path):

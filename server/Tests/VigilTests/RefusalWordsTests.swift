@@ -45,7 +45,7 @@ func aStartWhoseOpenLostTheLogSaysWhatBecameOfItsWrites(
   #expect(
     refusal.words
       == "DATABASE_PATH is /nowhere/vigil.db, and as vigil opened it something deleted its log, /nowhere/vigil.db-wal, or put "
-      + "another in its place: \(became). The next start would open the database as if nothing was lost, so none is made, no "
+      + "another in its place: \(became). The next start would open what is there as if nothing was lost, so none is made, no "
       + "vigil that runs on it (`pgrep -af 'vigil serve'`) is stopped, nothing is moved and nothing is given to sqlite3, before "
       + "RUNBOOK.md's \"A log without its database\" is read")
   #expect(refusal.exitStatus == noDatabaseExitStatus)
