@@ -18,7 +18,7 @@ struct TemplateScope {
 }
 
 struct Parser {
-  var cursor: Cursor
+  var cursor: Cursor<[UInt8]>
   var tree: Tree
   /// What a substitution `S_`, `S0_`, ... refers to, in the order the name introduced it.
   var substitutions: [NodeID] = []

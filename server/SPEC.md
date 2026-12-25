@@ -2156,8 +2156,8 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     arithmetic or a subscript uses it: a universal Mach-O's slices are at most `maxUniversalSlices` and apart, an ELF's compressed
     sections inflate to `maxInflatedSectionBytes` together, units read `.debug_abbrev` once, a LEB128 is at most `maxLEB128Bytes`, CxxDemangle
     prints at most `maxOutputBytes`, a GNU build id is at most `maxBuildIDBytes`, one obfuscated frame retraces to at most `maxFramesPerFrame` and an exception keeps at most
-    `maxFramesPerException` frames. Held by a test of each bound, and of each input once crafted to abort or
-    hang a reader (`CraftedInputs`, which the readers' tests and the acceptance tests build), and by the gate: a swift-syntax check refuses a
+    `maxFramesPerException` frames. Held by a test of each bound; by the inputs once crafted to abort or
+    hang a reader (`CraftedInputs`), each read by a test, or by `ReaderFuzz` alone, which holds its time and its memory and not what it draws; and by the gate: a swift-syntax check refuses a
     `for`, `while` or `repeat` loop in DebugInfo, Retrace, Reports, Symbolicate or the Tombstone reader whose body does
     not open with a plain `try budget.step(…)` (DebugInfo's and the Tombstone reader's `try budget.draw(…)`, of steps),
     so every turn draws, and a
@@ -2187,7 +2187,9 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     from the budget of the report's lookups as well. The
     swift-syntax check of loops leaves the demanglers out: a turn of a loop there can cost more than one step (a list
     made anew, code points moved, a literal read whole), and a recursion over shared parts is no loop, and the check sees
-    neither. The crafted names of their tests and `ReaderFuzz` hold them. A name's budget is given by `readingAName`
+    neither. The crafted names of their tests and `ReaderFuzz` hold them. A look ahead in a C++ name moves past nothing and
+    draws nothing, so the digits that end a name, which may be a local name's discriminator, are looked for once a name and
+    not by each local name in it: a test counts the bytes read (`theDigitsThatEndANameAreLookedForOnce`). A name's budget is given by `readingAName`
     alone, which draws the name's steps from who asks: the check refuses `WorkBudget.ofAName` in a reader or a demangler,
     and a budget made there by `.init(…)` as one made by its type's name.
 11. **A refusal worded in an internal term.** Errors are typed (`throws(IngestRefusal)`, `throws(UploadRefusal)`,

@@ -1,14 +1,15 @@
 // Copyright (c) 2015 The Go Authors. All rights reserved. BSD-3-Clause (THIRD_PARTY_NOTICES.md).
 
-/// A position in the bytes of a mangled name, up to `end`.
-struct Cursor {
-  private let bytes: [UInt8]
+/// A position in the bytes of a mangled name, up to `end`. The demangler's bytes are an array; a test's count each that is
+/// read, as a look ahead moves past nothing and draws no step of the name's budget.
+struct Cursor<Bytes: RandomAccessCollection<UInt8>> where Bytes.Index == Int {
+  private let bytes: Bytes
   private let end: Int
   /// Where the digits that end the bytes begin; `end` where the last byte is none.
   private let endingDigits: Int
   private(set) var position: Int
 
-  init(_ bytes: [UInt8], from start: Int, to end: Int) {
+  init(_ bytes: Bytes, from start: Int, to end: Int) {
     guard 0 <= start && start <= end && end <= bytes.count else {
       fatalError("a cursor from \(start) to \(end) outside its \(bytes.count) bytes")
     }
@@ -44,7 +45,7 @@ struct Cursor {
     String(decoding: bytes[start..<end], as: UTF8.self)
   }
 
-  func bytes(count: Int) -> ArraySlice<UInt8> {
+  func bytes(count: Int) -> Bytes.SubSequence {
     bytes[position..<(position + count)]
   }
 

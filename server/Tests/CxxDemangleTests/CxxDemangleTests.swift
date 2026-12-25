@@ -417,6 +417,46 @@ private func copying(_ steps: Int) -> String {
   #expect(demangled("_ZZ1fvE1x01y") == .success("f()::x(y)"))
 }
 
+/// The bytes of a name, which counts those that are read of it.
+private struct CountedBytes: RandomAccessCollection {
+  final class Reads {
+    var count = 0
+  }
+
+  let bytes: [UInt8]
+  let reads = Reads()
+
+  var startIndex: Int { bytes.startIndex }
+  var endIndex: Int { bytes.endIndex }
+  subscript(place: Int) -> UInt8 {
+    reads.count += 1
+    return bytes[place]
+  }
+}
+
+/// Each local name that ends where digits follow asks whether they end the name too, which their first byte's place
+/// answers: a look over them all for each is the square of the name, and draws nothing of its budget.
+@Test func theDigitsThatEndANameAreLookedForOnce() throws {
+  let (locals, digits) = (100, 6_000)
+  let crafted = Array(
+    Crafted.cxxNameOfLocalNamesBeforeDigits(locals: locals, digits: digits, casts: 1).utf8)
+  let run = [UInt8](repeating: UInt8(ascii: "0"), count: digits)
+  let beforeAnotherName = try #require(crafted.firstRange(of: run)).lowerBound
+  // the digits are the next name's length in the first, and end the second
+  for name in [crafted, Array(crafted[..<(beforeAnotherName + digits)])] {
+    let bytes = CountedBytes(bytes: name)
+    var cursor = Cursor(bytes, from: 0, to: name.count)
+    cursor.advance(beforeAnotherName)
+    for _ in 0..<locals {
+      var local = cursor
+      try local.skipDiscriminator()
+      #expect(local.isAtEnd == (name.count == beforeAnotherName + digits))
+    }
+    // the one look at what ends the name, and a byte or two for each local name
+    #expect(bytes.reads.count <= digits + 1 + 2 * locals, "\(name.count) bytes")
+  }
+}
+
 /// A cast's template arguments with no second set after them are read again by the prefix, the nodes of the first
 /// reading kept: each level reads the one inside it twice, about 6 * 2^levels nodes.
 private func castArgumentsReadTwice(_ levels: Int) -> String {
