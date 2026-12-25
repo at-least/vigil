@@ -158,15 +158,25 @@ public final class Store: Sendable {
 
   /// Writes the whole of a database that was found lost into a new file at `path`, once the writes under way have ended; those
   /// that wait are refused. Reads go on beside it, by one reader less. Answers why its folder could not be flushed where the
-  /// copy is whole all the same: a later flush that succeeds tells nothing of what that one lost.
-  public func writeCopy(to path: String) async throws(CopyFailed) -> String? {
+  /// copy is whole all the same: a later flush that succeeds tells nothing of what that one lost. Where a read or a write has
+  /// failed of the lost file by the time that those writes have ended, one is made `evenAfterAFailedRead` alone.
+  public func writeCopy(to path: String, evenAfterAFailedRead: Bool) async throws(CopyFailed)
+    -> String?
+  {
+    do {
+      // the writer answers it once each write called before has ended, and takes no lock for it that another process may hold
+      _ = try await database.pagesWritten()
+    } catch {
+      throw CopyFailed(reason: String(describing: error), cause: .other)
+    }
     while leverText == copyHeld {
       // nothing cancels a copy, and where something did, it would go on
       try? await Task.sleep(for: .milliseconds(10))
     }
+    if !evenAfterAFailedRead, let error = lost?.error {
+      throw CopyFailed(reason: error, cause: .aReadFailed)
+    }
     do {
-      // the writer answers it once each write called before has ended, and takes no lock for it that another process may hold
-      _ = try await database.pagesWritten()
       try await database.writeCopy(to: path)
       return nil
     } catch SQLiteError.cannotWriteCopy(_, let failure)
@@ -174,9 +184,10 @@ public final class Store: Sendable {
     {
       return failure.words
     } catch SQLiteError.cannotWriteCopy(_, let failure) {
-      throw CopyFailed(reason: failure.words, lacksPages: failure.isOfNoDatabasesPages)
+      throw CopyFailed(
+        reason: failure.words, cause: failure.isOfNoDatabasesPages ? .pagesAreGone : .other)
     } catch {
-      throw CopyFailed(reason: String(describing: error), lacksPages: false)
+      throw CopyFailed(reason: String(describing: error), cause: .other)
     }
   }
 
@@ -335,9 +346,16 @@ private let copyHeld = "copy held"
 
 /// No whole copy of the database was written.
 public struct CopyFailed: Error {
+  public enum Cause: Sendable {
+    /// Pages of the database are gone that no other call gives back, so that the next copy fails as this one did.
+    case pagesAreGone
+    /// None was begun, as a read or a write had failed of the lost file.
+    case aReadFailed
+    case other
+  }
+
   public var reason: String
-  /// Whether pages are gone that no other call gives back, so that the next copy fails as this one did.
-  public var lacksPages: Bool
+  public var cause: Cause
 }
 
 /// SQLite's SQLITE_IOERR_DIR_FSYNC, which the package gives a copy that is whole and stays.

@@ -10,6 +10,8 @@ public struct DatabaseNotCopied: Error, Equatable, Sendable {
     case pagesAreGone
     /// A file is at the copy's name, as that of a copy begun in the same second is.
     case nameIsTaken
+    /// None was begun, as a read or a write had failed of the lost file by then.
+    case aReadFailed
     case other
   }
 
@@ -38,8 +40,11 @@ extension Service {
 
   /// Saves the lost database whole at `path`. It is written under another name and has this one only once it is whole, so a
   /// file of this name is never a part of one; where something has it already nothing is written. Answers why a power loss may
-  /// still take the copy, where its folder could not be flushed.
-  public func copyDatabase(to path: String) async throws(DatabaseNotCopied) -> String? {
+  /// still take the copy, where its folder could not be flushed. Once a read or a write has failed of the lost file, one is made
+  /// `evenAfterAFailedRead` alone.
+  public func copyDatabase(to path: String, evenAfterAFailedRead: Bool)
+    async throws(DatabaseNotCopied) -> String?
+  {
     var found = stat()
     guard unsafe lstat(path, &found) != 0 else {
       throw DatabaseNotCopied(
@@ -48,10 +53,16 @@ extension Service {
     let unfinished = path + ".unfinished"
     let notFlushed: String?
     do {
-      notFlushed = try await store.writeCopy(to: unfinished)
+      notFlushed = try await store.writeCopy(
+        to: unfinished, evenAfterAFailedRead: evenAfterAFailedRead)
     } catch {
-      throw DatabaseNotCopied(
-        reason: error.reason, cause: error.lacksPages ? .pagesAreGone : .other)
+      let cause: DatabaseNotCopied.Cause =
+        switch error.cause {
+        case .pagesAreGone: .pagesAreGone
+        case .aReadFailed: .aReadFailed
+        case .other: .other
+        }
+      throw DatabaseNotCopied(reason: error.reason, cause: cause)
     }
     do {
       try Blobs.place(URL(filePath: unfinished), at: URL(filePath: path))

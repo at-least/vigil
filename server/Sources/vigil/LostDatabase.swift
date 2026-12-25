@@ -3,6 +3,7 @@ import Domain
 import Foundation
 import Journal
 import Service
+import Synchronization
 
 /// The signal by which a running serve is asked for another copy of its lost database.
 private let copySignal = SIGUSR1
@@ -22,30 +23,22 @@ func callAtEachCopySignal(_ asked: @escaping @Sendable () -> Void) {
   source.resume()
 }
 
-/// The asks for a copy of the lost database. One that comes while a copy is made waits, and stands for all that come until then;
-/// a person's is never lost behind vigil's own, by which no copy may be made.
-struct AsksForACopy: Sendable {
-  enum Asker: Sendable {
-    /// vigil itself, as the loss is found, and once more where a read fails of the lost file after that.
-    case theLoss
-    /// Somebody, by `copySignal`.
-    case aPerson
-  }
+/// Who asks for a copy of the lost database. The newest ask that waits stands for all before it, a person's as vigil's own.
+enum AskerOfACopy: Sendable {
+  /// vigil itself, as the loss is found, and once more where a read or a write fails of the lost file after that.
+  case theLoss
+  /// Somebody, by `copySignal`.
+  case aPerson
+}
 
-  let waiting: AsyncStream<Asker>
-  private let asked: AsyncStream<Asker>.Continuation
+/// Whether vigil is ending, by which a line says what a person does once it has. An atomic, as the handler of the stop's signal
+/// sets it, which waits for no owner.
+final class Ending: Sendable {
+  private let isBegun = Atomic(false)
 
-  init() {
-    (waiting, asked) = AsyncStream<Asker>.makeStream(bufferingPolicy: .bufferingNewest(1))
-  }
+  var isUnderWay: Bool { isBegun.load(ordering: .sequentiallyConsistent) }
 
-  func ask(_ asker: Asker) {
-    let result = asked.yield(asker)
-    if asker == .theLoss, case .dropped(.aPerson) = result { asked.yield(.aPerson) }
-  }
-
-  /// None comes after this, and the one that waits is still answered.
-  func finish() { asked.finish() }
+  func begin() { isBegun.store(true, ordering: .sequentiallyConsistent) }
 }
 
 /// Makes a copy of the lost database at each of `asks`, one after the other, until they end. One that fails is not tried again
@@ -53,11 +46,15 @@ struct AsksForACopy: Sendable {
 /// written over or cut, and says so, also after a copy of which no doubt was said: a copy costs rows that its memory alone may
 /// have, and whether the reads that give them come first a person decides. Once the asks have ended vigil ends too, and its
 /// memory with it, so the copy that was left out is made then. It is never cancelled in the middle of one, so a stop waits for
-/// the copy under way.
-func saveTheLostDatabase(_ service: Service, asks: AsksForACopy, notifier: SystemdNotifier?) async {
+/// the copy under way, and for one that was left out: systemd is asked for that time from the ask on.
+func saveTheLostDatabase(
+  _ service: Service, asks: AsyncStream<AskerOfACopy>, ending: Ending, notifier: SystemdNotifier?
+) async {
   var isSaid = false
   var isLeftOut = false
-  for await asker in asks.waiting {
+  // while a copy is under way or left out
+  var asking: Task<Void, Never>?
+  for await asker in asks {
     guard let lost = service.databaseLost else {
       journal(
         DatabaseNotCopiedLine(
@@ -72,50 +69,62 @@ func saveTheLostDatabase(_ service: Service, asks: AsksForACopy, notifier: Syste
       journal(DatabaseLostLine(lost))
       isSaid = true
     }
-    isLeftOut = asker == .theLoss && lost.error != nil
-    if isLeftOut {
+    asking = asking ?? askingSystemdToWait(notifier)
+    if asker == .theLoss, lost.error != nil {
+      isLeftOut = true
       journal(
         DatabaseNotCopiedLine(
           error:
             "a read or a write failed as on a file that was written over or cut, and the connection that writes a copy "
             + "lets go of the rows in its memory first, which may be the last: vigil makes none by itself while it runs, and "
             + "one that it made before may lack rows and does not go back",
-          fix: "vigil's memory alone may have rows: \(askingTheMaintainer)", durationMs: 0))
+          fix: "vigil's memory alone may have rows: \(whatIsDone(by: ending))", durationMs: 0))
     } else {
-      await makeACopy(service, notifier: notifier)
+      isLeftOut = await makeACopy(service, evenAfterAFailedRead: asker == .aPerson, ending: ending)
+    }
+    if !isLeftOut {
+      asking?.cancel()
+      asking = nil
     }
   }
-  if isLeftOut { await makeACopy(service, notifier: notifier) }
+  if isLeftOut { _ = await makeACopy(service, evenAfterAFailedRead: true, ending: ending) }
+  asking?.cancel()
 }
 
-private func makeACopy(_ service: Service, notifier: SystemdNotifier?) async {
+/// Answers whether it was left out, as a read or a write had failed before it was begun. That has asked once more, or the asks have
+/// ended, so what becomes of it is said by the line that comes next.
+private func makeACopy(_ service: Service, evenAfterAFailedRead: Bool, ending: Ending) async -> Bool
+{
   let path = service.copyPath(at: now())
   journal(DatabaseCopying(file: path))
   let clock = ContinuousClock()
   let began = clock.now
   do throws(DatabaseNotCopied) {
-    let notFlushed = try await feeding(notifier) { () async throws(DatabaseNotCopied) in
-      try await service.copyDatabase(to: path)
-    }
+    let notFlushed = try await service.copyDatabase(
+      to: path, evenAfterAFailedRead: evenAfterAFailedRead)
     let doubt = await service.doubtOfTheCopy().map {
-      "\($0), so this copy may lack rows or hold older ones, and it does not go back: \(askingTheMaintainer)"
+      "\($0), so this copy may lack rows or hold older ones, and it does not go back: \(whatIsDone(by: ending))"
     }
     journal(
       DatabaseCopied(
         file: path, doubt: doubt, notFlushed: notFlushed,
         durationMs: milliseconds(clock.now - began)))
   } catch {
+    guard error.cause != .aReadFailed else { return true }
     journal(
       DatabaseNotCopiedLine(
-        error: error.reason, fix: fix(of: error.cause),
+        error: error.reason,
+        fix: ending.isUnderWay
+          ? "no other copy is made: \(whatIsDone(by: ending))" : fix(of: error.cause),
         durationMs: milliseconds(clock.now - began)))
   }
+  return false
 }
 
-/// What a person does once no copy was made.
+/// What a person does once no copy was made, and vigil runs on.
 private func fix(of cause: DatabaseNotCopied.Cause) -> String {
   switch cause {
-  case .pagesAreGone:
+  case .pagesAreGone, .aReadFailed:
     "pages of the database are gone, and vigil alone may still have the rows of them: \(askingTheMaintainer)"
   case .nameIsTaken:
     "do not stop vigil, and leave that file as it is, as it may be the copy begun in the same second. `\(askingForACopy)` "
@@ -133,31 +142,37 @@ private let noCopyOfAFileWrittenOver =
   + "memory alone has, but ask vigil's maintainer"
 
 /// What is done where vigil has no copy that is surely whole.
-private let askingTheMaintainer =
-  "do not stop vigil, and ask its maintainer, as RUNBOOK.md's \"A log without its database\" says"
+private let askingTheMaintainer = "do not stop vigil, and \(asThePageSays)"
+
+private let asThePageSays =
+  "ask its maintainer, as RUNBOOK.md's \"A log without its database\" says"
+
+/// The same, by whether vigil runs on or has ended by the time that somebody reads it.
+private func whatIsDone(by ending: Ending) -> String {
+  ending.isUnderWay
+    ? "vigil has ended, so leave every file as it is, and \(asThePageSays)" : askingTheMaintainer
+}
 
 /// What is said of a copy that a vigil saved of a lost database, and that lies beside the path still.
 let whetherACopyGoesBack =
   "RUNBOOK.md's \"A log without its database\" says whether it goes back, and until then it is neither moved nor deleted"
 
-/// How long systemd waits from each word of a copy under way before it ends vigil: many times the second between two.
+/// How long systemd waits from each word of a copy that is under way or left out before it ends vigil: many times the second
+/// between two.
 private let copyIsWaitedFor: Duration = .seconds(60)
 
-/// Runs `work`, telling systemd each second that vigil goes on, for the watchdog and for a stop's `TimeoutStopSec` alike: its
-/// kill would end the last that has the lost file.
-private func feeding<T>(
-  _ notifier: SystemdNotifier?, while work: () async throws(DatabaseNotCopied) -> T
-) async throws(DatabaseNotCopied) -> T {
-  let feeder = Task {
+/// Tells systemd each second, until it is cancelled, that vigil goes on, for the watchdog and for a stop's `TimeoutStopSec` alike:
+/// its kill would end the last that has the lost file. Before a stop the second of the two moves no limit, as the unit sets none
+/// to the time that vigil runs, so nothing need tell this of the signal.
+private func askingSystemdToWait(_ notifier: SystemdNotifier?) -> Task<Void, Never> {
+  Task {
     while !Task.isCancelled {
       notify(
         "EXTEND_TIMEOUT_USEC=\(milliseconds(copyIsWaitedFor) * 1_000)\nWATCHDOG=1", by: notifier)
-      // cancelled once the work has returned
+      // cancelled once no copy is waited for
       try? await Task.sleep(for: .seconds(1))
     }
   }
-  defer { feeder.cancel() }
-  return try await work()
 }
 
 /// A file of the database was found lost: the one line that says so, however many calls are refused for it.

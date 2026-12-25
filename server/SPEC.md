@@ -189,9 +189,11 @@ ends, whatever comes back to the path, as that lacks what was written since. Fro
   has its name once it is whole and flushed, and is never written over. One that fails is made again at SIGUSR1 alone, to a
   new name. Where a read or a write failed as on a file that was written over or cut, serve makes none by itself while it runs, also
   not after a copy that it made before, and says so (`database: not copied`): the connection that writes one first lets go of the
-  rows in its memory, which may be the last. SIGUSR1 has it make one there too, for the maintainer once the rows were read, and no
-  ask by it is lost behind serve's own (`AsksForACopy`). A stop has it make the one that was left out, as serve's memory ends with
-  it. Of a file whose pages are gone the copy fails, and no rows are read out of what is left. Of one that was written over
+  rows in its memory, which may be the last. It looks for such a failure as it is asked and once more when the writes under way have
+  ended, just before the copy. SIGUSR1 has it make one there too, for the maintainer once the rows were read. Of the asks that wait
+  the newest alone is answered: one by SIGUSR1 that waited as a read failed is answered by that line, and may be given again. A stop
+  has it make the one that was left out, as serve's memory ends with it, once the requests under way are answered, and the lines
+  that it writes then say what is done of a vigil that has ended. Of a file whose pages are gone the copy fails, and no rows are read out of what is left. Of one that was written over
   by what is a database too it may succeed and lack rows, and so it may where another file has the database's path, as a program that
   opened that file may have moved the log's rows into it. So the line of the copy says a `doubt` but in one state, that the database's
   file is gone from its path with no other in its place and no read or write failed (`DatabaseLost.doubt`), and the paths are looked
@@ -1318,8 +1320,8 @@ began, so a test ends or stops serve in the middle of one; never set on the box)
 `LISTEN_ADDR` (its default is `defaultListenAddress`; port 0 takes a free one, which the journal's `serve: listening`
 line names), `PUBLIC_URL` (which `project create` prints the SDKs' and CI's calls with, and `key list` the SDKs') and
 `NOTIFY_SOCKET` (systemd's: `READY=1` once serve listens, `WATCHDOG=1` after each step of the daily pass and each tick's passes, which
-`WatchdogSec` waits for; while a lost database is copied, `EXTEND_TIMEOUT_USEC=` with it each second, which `TimeoutStopSec`
-waits for too, so a stop waits for the copy). `/health` answers `ok` with the backlog (reports waiting, and failed reads), and
+`WatchdogSec` waits for; while a lost database is copied, or its copy is left for the stop, `EXTEND_TIMEOUT_USEC=` with it each second, which
+`TimeoutStopSec` waits for too, so a stop waits for the copy). `/health` answers `ok` with the backlog (reports waiting, and failed reads), and
 503 with the reason in the journal when the database does not answer, or in its own words when it was lost (4): it reads the
 backlog in a write transaction that writes nothing, since a reader's snapshot answers beside a writer that fails, and ingest
 needs the writer; so it waits while a long write holds the writer. Anyone may call it, so the writer is

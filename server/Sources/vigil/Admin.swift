@@ -753,14 +753,16 @@ struct Serve: AsyncParsableCommand {
     signal(SIGPIPE, SIG_IGN)
     let settings = entrySettings
     let notifier = settings.notifySocket.map(SystemdNotifier.init)
-    let asks = AsksForACopy()
-    callAtEachCopySignal { asks.ask(.aPerson) }
-    let whenLost: @Sendable () -> Void = { asks.ask(.theLoss) }
+    let (asks, asked) = AsyncStream<AskerOfACopy>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    callAtEachCopySignal { asked.yield(.aPerson) }
+    let whenLost: @Sendable () -> Void = { asked.yield(.theLoss) }
+    let ending = Ending()
     try await withService(settings, whenLost: whenLost) { service in
-      async let saved: Void = saveTheLostDatabase(service, asks: asks, notifier: notifier)
+      async let saved: Void = saveTheLostDatabase(
+        service, asks: asks, ending: ending, notifier: notifier)
       let ended: Result<Void, any Error>
       do {
-        try await serve(service, settings: settings, notifier: notifier)
+        try await serve(service, settings: settings, ending: ending, notifier: notifier)
         // the close writes too, and nothing may have since a file was lost in the stop
         try await service.lookForTheDatabasesFiles()
         ended = .success(())
@@ -771,15 +773,16 @@ struct Serve: AsyncParsableCommand {
         ended = .failure(error)
       }
       // waited for: the copy under way, that of a loss that the stop's own write found, and one that was left out
-      asks.finish()
+      ending.begin()
+      asked.finish()
       await saved
       try ended.get()
     }
   }
 
-  private func serve(_ service: Service, settings: Settings, notifier: SystemdNotifier?)
-    async throws
-  {
+  private func serve(
+    _ service: Service, settings: Settings, ending: Ending, notifier: SystemdNotifier?
+  ) async throws {
     let (host, port) = try settings.listenHostAndPort()
     try settings.holdBlobs(of: service)
     if let copy = try settings.copyOfALostDatabase(
@@ -809,7 +812,10 @@ struct Serve: AsyncParsableCommand {
           listening: {
             notify("READY=1", by: notifier)
           },
-          stopping: { stop.finish() })
+          stopping: {
+            ending.begin()
+            stop.finish()
+          })
       }
       group.addTask {
         defer { stop.finish() }

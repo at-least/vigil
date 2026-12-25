@@ -86,6 +86,10 @@ private func told(of path: String) throws -> String {
 /// Where vigil has no copy that is surely whole, its lines say this of it and nothing of what goes back.
 private let theMaintainerIsAsked = "do not stop vigil, and ask its maintainer"
 
+/// The same of a line that vigil writes as it ends.
+private let theMaintainerIsAskedOfTheFiles =
+  "vigil has ended, so leave every file as it is, and ask its maintainer"
+
 /// What `told(of:)` answers of a whole database that has the three crashes.
 private let theThree = "ok\n3\n3\n"
 
@@ -299,6 +303,19 @@ enum AfterItWasWrittenOver: CaseIterable {
   case itStayed, itWasMoved
   /// And vigil found it and made its copy, whose line says no doubt.
   case itWasFoundMoved
+  /// And vigil found it, and its copy still waits for the writes under way, as the lever has it.
+  case itWasFoundMovedAndNoCopyIsBegun
+
+  var isFoundFirst: Bool { self == .itWasFoundMoved || self == .itWasFoundMovedAndNoCopyIsBegun }
+
+  /// What vigil's journal says by itself before the read that fails.
+  var linesBefore: [String] {
+    switch self {
+    case .itStayed, .itWasMoved: ["database: lost"]
+    case .itWasFoundMoved: ["database: lost", "database: copying", "database: copied"]
+    case .itWasFoundMovedAndNoCopyIsBegun: ["database: lost", "database: copying"]
+    }
+  }
 }
 
 /// What has vigil make the copy that it left out.
@@ -308,7 +325,7 @@ enum HasACopyMade: CaseIterable {
 
 /// Where a file is written over by an older one that is sound, a copy succeeds and lacks rows, and only a read that met it
 /// shows it. vigil makes none by itself from then on, runs on, and its last line and /health say so, also after a copy of which
-/// nothing was said. One is made where a person asks, or where vigil is stopped, as its memory ends with it, and its line says
+/// nothing was said, and where it had begun to wait for one. One is made where a person asks, or where vigil is stopped, as its memory ends with it, and its line says
 /// the doubt, and so it does where the file was moved after that.
 @Test(arguments: AfterItWasWrittenOver.allCases, HasACopyMade.allCases)
 func ofAFileThatWasWrittenOverACopyIsMadeWhereAPersonAsksOrAtTheStopAndIsInDoubt(
@@ -334,7 +351,9 @@ func ofAFileThatWasWrittenOverACopyIsMadeWhereAPersonAsksOrAtTheStopAndIsInDoubt
         + "AND 4096 = (SELECT page_size FROM pragma_page_size)"
     ).split(separator: "\n")
     try #require(pages.count == 2, "the tables' pages are \(pages)")
-    try await withServer(in: folder) { server in
+    let lever = folder.appending(path: "lever")
+    let settings = ["DATABASE_FAILS_WHILE=\(lever.path)"]
+    try await withServer(in: folder, environment: settings) { server in
       try await waitForTheStartPasses(server)
       // the pages as they were before the token and the reports: a table's, of no row, while an index names each row still
       for page in pages {
@@ -343,21 +362,26 @@ func ofAFileThatWasWrittenOverACopyIsMadeWhereAPersonAsksOrAtTheStopAndIsInDoubt
             + "seek=\(page) conv=notrunc iflag=fullblock status=none", in: folder)
       }
       if isMoved { try run("mv vigil.db away.db", in: folder) }
-      if then == .itWasFoundMoved {
+      if then.isFoundFirst {
+        if then == .itWasFoundMovedAndNoCopyIsBegun {
+          try Data("copy held".utf8).write(to: lever)
+        }
         try server.clock.advance(seconds: 1)
         #expect(try await server.send(.get, "/health").status == 503)
-        try await waitForJournal(server, #""msg":"database: copied""#)
+        let last = try #require(then.linesBefore.last)
+        try await waitForJournal(server, "\"msg\":\"\(last)\"")
         #expect(try databaseLines(server).last?.doubt == nil)
         // a copy's name is of its second
         try server.clock.advance(seconds: 1)
       }
       #expect(try await server.send(.get, "/api/v1/status", headers: agent).status == 503)
+      if then == .itWasFoundMovedAndNoCopyIsBegun {
+        try FileManager.default.removeItem(at: lever)
+      }
       try await waitForJournal(server, #""msg":"database: not copied""#)
       let byItself = try databaseLines(server)
-      #expect(
-        byItself.map(\.msg) == ["database: lost"]
-          + (then == .itWasFoundMoved ? ["database: copying", "database: copied"] : [])
-          + ["database: not copied"])
+      #expect(byItself.map(\.msg) == then.linesBefore + ["database: not copied"])
+      #expect(try copies(in: folder).count == (then == .itWasFoundMoved ? 1 : 0))
       let fix = try #require(byItself.last?.fix)
       #expect(fix.contains(theMaintainerIsAsked), "\(fix)")
       #expect(!fix.contains("systemctl kill"), "\(fix)")
@@ -379,7 +403,7 @@ func ofAFileThatWasWrittenOverACopyIsMadeWhereAPersonAsksOrAtTheStopAndIsInDoubt
       }
       let lines = try databaseLines(server)
       #expect(lines.first?.found?.contains("vigil.db was deleted or moved") == isMoved)
-      if then != .itWasFoundMoved {
+      if !then.isFoundFirst {
         #expect(lines.first?.found?.contains("whose file was written over or cut") == true)
         #expect(lines.first?.error?.contains("malformed") == true, "\(lines)")
       }
@@ -392,7 +416,8 @@ func ofAFileThatWasWrittenOverACopyIsMadeWhereAPersonAsksOrAtTheStopAndIsInDoubt
         ? "a read or a write failed as on a file that was written over or cut"
         : "the database's file is still at its path and may have been written over or cut"
       #expect(doubt.hasPrefix("\(why), so this copy may lack rows"), "\(doubt)")
-      #expect(doubt.contains("it does not go back: \(theMaintainerIsAsked)"), "\(doubt)")
+      let isAsked = by == .aStop ? theMaintainerIsAskedOfTheFiles : theMaintainerIsAsked
+      #expect(doubt.contains("it does not go back: \(isAsked)"), "\(doubt)")
       let copy = try #require(copied.file)
       #expect(try rows(copy, "SELECT count(*) FROM api_tokens NOT INDEXED") == "0")
     }
@@ -567,6 +592,40 @@ func aCopyIsInDoubtByAFileThatComesOnceTheLossWasFound(
         let last = try #require(try databaseLines(server).last)
         #expect(last.msg == "database: copied")
         #expect(try told(of: try #require(last.file)) == theThree)
+      }
+    }
+  }
+}
+
+/// A copy that was left out is made last, once the requests under way have ended, which can take longer than systemd waits for a
+/// stop: it is asked for the time from the first. Of a file whose pages are gone that copy fails, and what a person does then is
+/// said of a vigil that has ended.
+@Test func aStopWaitsForTheCopyThatWasLeftOutFromItsSignalOn() async throws {
+  try await withFolder { folder in
+    try await withFakeNotifySocket(in: folder) { notify in
+      try await withServer(in: folder, environment: ["NOTIFY_SOCKET=\(notify.path)"]) { server in
+        let key = try await createProject(server, "shop")
+        try await waitForTheStartPasses(server)
+        let headers = [(name: "Authorization", value: "Bearer \(key)")]
+        try await server.whilePosting("/v1/SendRecords", declaringBytes: 1_000, headers: headers) {
+          try run(
+            "head -c $(stat -c %s vigil.db) /dev/urandom > noise; cp noise vigil.db", in: folder)
+          #expect(try await sendRecords(server, key: key, crash(4)).status == 503)
+          try await waitForJournal(server, #""msg":"database: not copied""#)
+          try server.askToStop()
+          let ofACopy = "EXTEND_TIMEOUT_USEC=60000000\nWATCHDOG=1"
+          let had = notify.taken.count { $0 == ofACopy }
+          let isAsked = try await becomesTrue { notify.taken.count { $0 == ofACopy } >= had + 2 }
+          #expect(isAsked, "\(notify.taken)")
+          #expect(
+            try databaseLines(server).map(\.msg) == ["database: lost", "database: not copied"])
+        }
+        #expect(try await server.end() == .exited(0))
+        let lines = try databaseLines(server).dropFirst(2)
+        #expect(lines.map(\.msg) == ["database: copying", "database: not copied"])
+        let fix = try #require(lines.last?.fix)
+        #expect(fix.contains(theMaintainerIsAskedOfTheFiles), "\(fix)")
+        #expect(!fix.contains("do not stop vigil"), "\(fix)")
       }
     }
   }
