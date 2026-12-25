@@ -404,6 +404,85 @@ private let hour: Int64 = 3_600_000_000
   }
 }
 
+/// An app that runs an operation 40 times a day shows none of it once it is sampled at a hundredth: no sign that it stopped,
+/// where at the rate the fall was dismissed at none is one.
+@Test(arguments: [(isRateLowered: true, isOpenAgain: false), (false, true)])
+func aDismissedVolumeHoldsWhereAnOriginsRateWasLoweredSince(
+  isRateLowered: Bool, isOpenAgain: Bool
+) async throws {
+  try await withService { service, app, server in
+    let name = "GET /cart"
+    let second = now.adding(72 * hour)
+    /// The day around `time`: the runs of the server's own traces and of the app's, and roots enough to compare it.
+    func ran(_ version: String, own: Int, app ofTheApp: Int, at time: Timestamp) async throws {
+      try await service.store.write { tx in
+        let release = try tx.ensureRelease(service: server, version: version, build: "", at: time)
+        for _ in 0..<2_000 {
+          try tx.countUnit(
+            service: server, release: release, at: time, weight: Estimated(weight: 1))
+        }
+        #expect(try tx.operationName(name, service: server) == name)
+        for (origin, runs) in [(server, own), (app, ofTheApp)] {
+          for _ in 0..<runs {
+            try tx.countOperation(
+              CountedOperation(
+                name: name, durationMicroseconds: 1_000, failed: false, overBudget: false,
+                weight: Estimated(weight: 1), origin: origin),
+              service: server, release: release, at: time)
+          }
+        }
+      }
+    }
+    func deployed(_ version: String, at time: Timestamp) async throws {
+      try await service.store.write { tx in
+        let release = try tx.ensureRelease(service: server, version: version, build: "", at: time)
+        _ = try tx.makeDeploy(of: release, at: time)
+      }
+    }
+    func looked(at time: Timestamp) async throws -> [LookedAt] {
+      var looks: [LookedAt] = []
+      try await service.verifyDue(now: time) { outcome in
+        if case .looked(let one) = outcome { looks.append(one) }
+      }
+      return looks
+    }
+    try await service.store.write { tx in
+      for id in [app, server] {
+        try tx.setSettings(.initial, of: id)
+      }
+    }
+    try await deployed("1", at: now.adding(-48 * hour))
+    try await ran("1", own: 120, app: 160, at: now.adding(-hour))
+    try await deployed("2", at: now)
+    try await ran("2", own: 30, app: 40, at: now.adding(hour))
+    let opened = try await looked(at: now.adding(25 * hour)).flatMap(\.opened)
+    let finding = try #require(opened.count == 1 ? opened[0] : nil)
+    _ = try await service.dismiss(
+      "\(finding.rawValue)", reason: "a page went", by: TokenName(rawValue: "a"),
+      now: now.adding(26 * hour)
+    ) { _, _ in Data() }
+    if isRateLowered {
+      _ = try await service.setService(
+        "ios", of: "shop",
+        changing: SettingsChange(
+          rate: SamplingRate(rawValue: 0.01), threshold: nil, budgets: [],
+          budgetsTakenAway: []),
+        now: now.adding(26 * hour))
+    }
+    // the server's own runs came back and fell to the level that was dismissed, and none of the app's is in either day
+    try await ran("2", own: 120, app: 0, at: second.adding(-hour))
+    try await deployed("3", at: second)
+    try await ran("3", own: 30, app: 0, at: second.adding(hour))
+    #expect(try await looked(at: second.adding(25 * hour)).map(\.found) == [1])
+    let (state, log) = try await service.store.read { tx in
+      (try tx.finding(finding)?.state, try tx.findingLog(finding, newest: 9).rows.map(\.entry))
+    }
+    #expect((state == .open) == isOpenAgain, "\(String(describing: state))")
+    let isLogged = log.contains { if case .recurred = $0 { true } else { false } }
+    #expect(isLogged, "\(log)")
+  }
+}
+
 /// An app's deploy may watch for two weeks, so `status` says what its last look had of what the verdict waits for.
 @Test func aWatchingDeploySaysWhatItsLastLookHadAndNeeds() async throws {
   try await withService { service, app, _ in

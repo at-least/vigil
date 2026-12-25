@@ -209,11 +209,15 @@ public func dayCompared(
 
 /// The origins a volume's fix is judged on: those that ran at most `fellShare` of what the day before predicts, as the
 /// others ran on and would only hide whether these are back. Each by its share alone, however few its runs, as a small
-/// origin that stopped is a part of the fall too: that the fall is no chance is asked of their sum (`fell`).
+/// origin that stopped is a part of the fall too: that the fall is no chance is asked of their sum (`fell`). The share is of
+/// what the origin is estimated to have run in each day, whatever the rate: the whole records that `dayCompared` counts are
+/// too few to say the share of one origin at a low one.
 public func fallenOrigins(_ origins: [OriginWindow]) -> [OriginWindow] {
   origins.filter { origin in
-    let day = dayCompared([origin], { $0.before }, in: [origin.after])
-    return day.expected.count > 0 && day.seen.amount <= fellShare * day.expected.count
+    let before = origin.before.count.estimated.weight
+    // a sum of weights comes back a hair off, which no origin at just the share is left out for
+    let most = fellShare * before * (1 + 1e-9)
+    return before > 0 && origin.after.runs.count.estimated.weight <= most
   }
 }
 

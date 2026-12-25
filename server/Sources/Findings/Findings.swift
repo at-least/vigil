@@ -54,8 +54,13 @@ public enum AfterDismissal: Equatable, Sendable {
 /// is news; a dismissed error_rate reopens only above the rate it was dismissed at, scaled by sessions; a crash rate's
 /// opens anew. An operation's holds for its fault, up to the rule's test against the level it was dismissed at; one
 /// dismissed for its failures of a week reopens when their rate rises.
-public func afterDismissal(of dismissed: FindingEvidence, regression: Regression) -> AfterDismissal
-{
+///
+/// `levelsDay` is what each origin of a dismissed `dailyVolume` ran in the day the regression was found in, with the least
+/// rate it may have been sampled at there: the regression names none that ran in neither of its days. Of any other finding
+/// it is empty.
+public func afterDismissal(
+  of dismissed: FindingEvidence, regression: Regression, levelsDay: [OriginSeen]
+) -> AfterDismissal {
   let found: Regression
   switch dismissed {
   case .regression(let its, _): found = its
@@ -81,8 +86,9 @@ public func afterDismissal(of dismissed: FindingEvidence, regression: Regression
     isPast = isSlower(p95, than: level)
   case (.volume(_, _, let level, _, let levelOver), .volume(_, _, let runs, _, let sessions)):
     isPast = fell(runs, expected: Expected(level).rescaled(from: levelOver, to: sessions))
-  case (.dailyVolume(_, _, _, _, let level), .dailyVolume(_, _, _, _, let days)):
-    isPast = isPastTheLevel(level, days)
+  case (.dailyVolume(_, _, _, _, let level), .dailyVolume):
+    let day = dayCompared(level, { $0.after.runs }, in: levelsDay)
+    isPast = fell(day.seen, expected: day.expected)
   case (.newError, _), (.errorReturned, _), (.errorRate, _), (.crashRate, _), (.failureRate, _),
     (.duration, _), (.volume, _), (.dailyVolume, _):
     // no look pairs these: the store's `latestFinding` seeks one fault of one subject (a group, a service's crash rate,
@@ -98,17 +104,6 @@ private func isPastTheLevel(_ level: Risen<WholeCount>, _ events: WholeCount, ov
   -> Bool
 {
   rose(events, expected: Expected(level.after).rescaled(from: level.over, to: over))
-}
-
-/// Whether a server's runs of a day fell under those of the day the volume was dismissed at, by origin.
-private func isPastTheLevel(_ level: [OriginWindow], _ days: [OriginWindow]) -> Bool {
-  let now = days.map(\.after)
-  // an origin that ran in neither of this look's days has no row in them: it ran none of its level
-  let stopped = level.map(\.after).filter { seen in
-    !now.contains { $0.origin == seen.origin }
-  }.map { OriginSeen(origin: $0.origin, runs: .none, leastRate: $0.leastRate) }
-  let day = dayCompared(level, { $0.after.runs }, in: now + stopped)
-  return fell(day.seen, expected: day.expected)
 }
 
 /// Whether a deploy's verdict found a rate risen, or an operation changed.
@@ -130,9 +125,10 @@ public enum Settlement: Equatable, Sendable {
 }
 
 /// An open or fixed finding logs the recurrence; a verified one is followed by a finding of its own; a dismissed one
-/// as `afterDismissal` says. A subject with no finding opens one.
+/// as `afterDismissal` says, which `levelsDay` is for. A subject with no finding opens one.
 public func settlement(
-  of regression: Regression, newest: (state: FindingState, evidence: FindingEvidence)
+  of regression: Regression, newest: (state: FindingState, evidence: FindingEvidence),
+  levelsDay: [OriginSeen]
 ) -> Settlement {
   switch newest.state {
   case .open, .fixed:
@@ -140,7 +136,7 @@ public func settlement(
   case .verified:
     return .openFinding
   case .dismissed:
-    switch afterDismissal(of: newest.evidence, regression: regression) {
+    switch afterDismissal(of: newest.evidence, regression: regression, levelsDay: levelsDay) {
     case .note: return .logRecurrence
     case .reopen: return .reopen
     case .openAnew: return .openFinding

@@ -2000,7 +2000,8 @@ installs.
     rise from the one opened at, by `fallenP`'s test, over sessions of which half would still be `fellMinExpected`; a
     verdict waits for it until a return would show though it ran a little under (`predictedRunsThatShowAReturn`). A
     server's `volume` is judged on a whole day its release served, by `dayCompared` against the day before the
-    regression, over the origins alone that had fallen to half or less (`fallenOrigins`), as the runs of one that never
+    regression, over the origins alone that had fallen to half or less of what each is estimated to have run
+    (`fallenOrigins`), as the runs of one that never
     fell are no return of another's, and its rise against what the level it was opened at leaves there. A server's
     `failure_rate` opened at five or six failures of a whole day's runs is verified by no day of the same traffic, as a
     fall from so few shows only over more of it: it stays fixed, and `status` says why. The cost, stated: one that fell
@@ -2040,7 +2041,8 @@ installs.
   when its count `rose` over the dismissed rate scaled by exposure, a `failure_rate`'s by each origin's runs at that
   origin's share (the same test as every rate: at least twice it and unlikely by chance, not merely above it), a
   dismissed `duration` or `volume` when it moves past the dismissed level by its own rule, an origin of a server's
-  volume with no run in either day of the look having run none of its level; a crash rate's opens anew.
+  volume with no run in either day of the look having run none of its level, which predicts what it would show at the lower
+  of its rate then and its least one in that day; a crash rate's opens anew.
   One pure function, `settlement`, decides what a regression does with the newest finding of its subject.
 - A dismissed finding a rate reopens stands for the rate it reopened at, a rate finding of its subject from then
   on (its evidence and subject both), which a later dismissal holds and a fix is judged by; its brief shows the

@@ -286,6 +286,43 @@ let at = Timestamp(rawValue: 1_765_400_000_000_000)
   }
 }
 
+/// The two days of an origin that stayed at half its runs, or fell to it, are told apart however few runs its least rate
+/// leaves of them: fewer than one, a count of whole records says neither.
+@Test func anOriginFallsByItsShareAndNotByWholeRecords() throws {
+  func fell(_ before: Int, to after: Int, sampledAt rate: Double) throws -> Bool {
+    let origin = OriginWindow(
+      before: OriginRuns(count: .whole(before), failed: .zero),
+      after: OriginSeen(
+        origin: ServiceID(rawValue: 1), runs: OriginRuns(count: .whole(after), failed: .zero),
+        leastRate: try #require(SamplingRate(rawValue: rate))))
+    return !fallenOrigins([origin]).isEmpty
+  }
+  #expect(try fell(15, to: 6, sampledAt: 0.1), "to 0.4 of its runs")
+  #expect(try !fell(10, to: 6, sampledAt: 0.08), "to 0.6 of its runs")
+  for rate in [1, 0.1, 0.03, 0.000_001] {
+    #expect(try fell(40, to: 20, sampledAt: rate), "to half, at \(rate)")
+    #expect(try !fell(40, to: 21, sampledAt: rate), "to more than half, at \(rate)")
+    #expect(try !fell(0, to: 0, sampledAt: rate), "from none, at \(rate)")
+  }
+}
+
+/// The weights of a day's records come back a hair off their sum, which moves no origin that fell to half over it.
+@Test func anOriginThatFellToHalfItsRecordsFell() throws {
+  for hundredths in 1...99 {
+    let rate = try #require(SamplingRate(rawValue: Double(hundredths) / 100))
+    func runs(_ sampled: Int) -> OriginRuns {
+      let weight = (0..<sampled).reduce(0.0) { sum, _ in sum + 1 / rate.rawValue }
+      return OriginRuns(
+        count: Counted(sampled: Sampled(records: sampled), estimated: Estimated(weight: weight)),
+        failed: .zero)
+    }
+    let origin = OriginWindow(
+      before: runs(40),
+      after: OriginSeen(origin: ServiceID(rawValue: 1), runs: runs(20), leastRate: rate))
+    #expect(fallenOrigins([origin]) == [origin], "at \(rate.rawValue)")
+  }
+}
+
 /// A weight is one over a rate a caller gave, and no process ends by one that is past every Int.
 @Test func aWeightPastEveryIntEndsNoProcess() async {
   await #expect(processExitsWith: .success) {
