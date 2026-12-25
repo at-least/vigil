@@ -7,7 +7,8 @@ private let adminRoot = "VigilAdmin"
 
 /// On the box an admin command is run as `vigil-admin`, with the service's settings and user (server/SPEC.md 5.5); the
 /// binary's own name alone is the agents' CLI on every machine. The harness runs the binary itself, and so does a text
-/// that names it by its path.
+/// that names it by its path. A command broken over two lines is not seen in three places: where a `\` ends the first, in a
+/// shell script outside its comments, its here-documents too, and in a block comment whose lines begin with no `*`.
 func adminCommands(_ files: [RepositoryFile]) -> [Finding] {
   let (declared, unread) =
     files.first { $0.path == adminCommandsPath }.map { commands(under: adminRoot, in: $0.text) }

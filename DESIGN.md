@@ -119,9 +119,9 @@ server/Sources/TracedServer/Main.swift is a whole one, with Hummingbird, which v
   them. Its query string and its caller's address and port are left out whatever records them on a span, by name:
   OpenTelemetry's attributes of them, and the headers that proxies and content networks write a caller's address in,
   both listed in sdk/swift-server/Sources/VigilServer/Request.swift; so are the connection strings of a database and of
-  a broker, for the password in them, and an answer's `link`, `refresh` and `hx-location`, which hold a URL among other
-  things. Of a URL under one of the names listed there, the headers `referer` and `location` among them, the query, the
-  fragment and a user and password before the host are cut. An attribute of any other name is sent as it is, a URL with
+  a broker, for the password in them, and an answer's headers that hold a URL among other things, listed there too. Of a
+  URL under one of the names listed there, the headers `referer` and `location` among them, the query, the fragment and a
+  user and password before the host are cut. An attribute of any other name is sent as it is, a URL with
   its query too, and so is any other header the server has its middleware record, but for the three of the next point.
 - The headers `authorization`, `cookie` and `set-cookie`, of a request and of an answer, are never sent, also where the
   server has a middleware record them, as each may hold what signs its user in: neither on a span nor among the headers
