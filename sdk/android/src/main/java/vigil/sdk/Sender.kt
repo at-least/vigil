@@ -29,14 +29,14 @@ internal sealed interface Sent {
     data class Stored(val settings: Settings) : Sent
 
     /**
-     * 400: vigil never stores this batch, which is deleted; or never answers this settings call,
-     * asked again at the next launch.
+     * A 400 with vigil's error body: vigil never stores this batch, which is deleted; or never
+     * answers this settings call, asked again at the next launch.
      */
     data class Refused(val reason: String) : Sent
 
     /**
-     * Every other answer (401, 429, 503, a 200 that is not vigil's) and the network: the same
-     * batch, later.
+     * Every other answer (a 401, a 429, a 503, and whatever does not read as vigil's, a 200 and a
+     * 400 among them) and the network: the same batch, later.
      */
     data class Later(val reason: String) : Sent
 }
@@ -98,11 +98,19 @@ internal class HttpSender(
                 is OneRPCUnwritableInput -> Sent.Refused(e.toString())
                 is OneRPCRefused -> {
                     val detail = e.error.errors.firstOrNull()?.detail.orEmpty()
-                    answered(e.status, detail.ifEmpty { "no detail" })
+                    val said = cutBytes(detail.ifEmpty { "no detail" }, MAX_REASON_BYTES)
+                    when (e.status) {
+                        400 -> Sent.Refused(said)
+                        else -> Sent.Later("http ${e.status}: $said")
+                    }
                 }
-                // a proxy's page is no error body, and its 200 no stored batch
-                is OneRPCUnreadableAnswer ->
-                    answered(e.response.status, e.response.body.ifEmpty { "an empty body" })
+                // a proxy's or a captive portal's, whose 200 stored no batch and whose 400 refused
+                // none: taken for vigil's, it would delete the whole queue in one tick
+                is OneRPCUnreadableAnswer -> {
+                    val page = e.response.body.ifEmpty { "an empty body" }
+                    val said = cutBytes(page, MAX_REASON_BYTES)
+                    Sent.Later("http ${e.response.status}: not vigil's answer: $said")
+                }
             }
         } catch (e: IOException) {
             Sent.Later(e.toString())
@@ -110,16 +118,6 @@ internal class HttpSender(
             // HttpURLConnection refuses a header or a permission this way: one failed send, said
             // once a streak
             Sent.Later(e.toString())
-        }
-    }
-
-    /** What an answer that stored nothing means for the batch, its reason cut short. */
-    private fun answered(status: Int, reason: String): Sent {
-        val said = cutBytes(reason, MAX_REASON_BYTES)
-        return when (status) {
-            200 -> Sent.Later("http 200: not vigil's answer: $said")
-            400 -> Sent.Refused(said)
-            else -> Sent.Later("http $status: $said")
         }
     }
 
@@ -148,7 +146,7 @@ internal class HttpSender(
             c.requestMethod = request.verb.name
             c.doOutput = true
             // what answers at vigil's address may name any other: left to follow it, Android would
-            // ask that one by a GET, and a 400 from there would delete the batch
+            // ask that one by a GET, which stores nothing, and tell it the key
             c.instanceFollowRedirects = false
             c.connectTimeout = TIMEOUT_MS
             c.readTimeout = TIMEOUT_MS

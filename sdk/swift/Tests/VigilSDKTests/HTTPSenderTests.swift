@@ -174,11 +174,28 @@ private final class StubProtocol: URLProtocol {
     }
   }
 
-  /// A 400 that is no error body is refused with its text, cut short, and one that names no error with no detail.
-  @Test func a400ThatNamesNoErrorIsRefused() async throws {
-    StubProtocol.answer = (400, "<html>" + String(repeating: "x", count: 300))
-    #expect(
-      try await sender().send(batch) == .refused("<html>" + String(repeating: "x", count: 194)))
+  /// A 400 that does not read as vigil's error body is another's (a captive portal's page, a proxy's whose TLS or Host is
+  /// set up wrong), which would empty the queue in one tick: the batch stays, and a settings call is no more refused by it.
+  @Test func a400ThatIsNotVigilsIsLater() async throws {
+    let named = launch("2.2")
+    let call = API.GetSettings.Input(
+      installID: named.installID, version: named.version, build: named.build,
+      environment: named.environment, platform: named.platform)
+    for (body, said) in [
+      ("<html>Bad Request</html>", "<html>Bad Request</html>"), ("", "an empty body"),
+      (#"{"error":"bad request"}"#, #"{"error":"bad request"}"#),
+      (
+        "<html>" + String(repeating: "x", count: 300), "<html>" + String(repeating: "x", count: 194)
+      ),
+    ] {
+      StubProtocol.answer = (400, body)
+      let later = Sent.later("http 400: not vigil's answer: \(said)")
+      #expect(try await sender().send(batch) == later)
+      #expect(try await sender().ask(call) == later)
+    }
+  }
+
+  @Test func a400OfVigilsThatNamesNoErrorIsRefused() async throws {
     StubProtocol.answer = (400, #"{"errors":[]}"#)
     #expect(try await sender().send(batch) == .refused("no detail"))
   }
@@ -204,10 +221,13 @@ private final class StubProtocol: URLProtocol {
   {
     StubProtocol.answer = (status, String(repeating: "x", count: 64 << 10))
     let kept = try await sender().send(batch)
-    #expect(kept != .later("http \(status): an answer past 65536 bytes"), "one at the most is read")
+    #expect(
+      kept != .later("http \(status): not vigil's answer: past 65536 bytes"),
+      "one at the most is read")
     StubProtocol.answer = (status, String(repeating: "x", count: 1 << 20))
     #expect(
-      try await sender().send(batch) == .later("http \(status): an answer past 65536 bytes"))
+      try await sender().send(batch)
+        == .later("http \(status): not vigil's answer: past 65536 bytes"))
   }
 
   /// No later try could write it either, so the recorder drops it, with a line that names the field.
@@ -221,7 +241,9 @@ private final class StubProtocol: URLProtocol {
 
   @Test func aProxysErrorPageIsLaterAndSaidAsItIs() async throws {
     StubProtocol.answer = (502, "<html>Bad Gateway</html>")
-    #expect(try await sender().send(batch) == .later("http 502: <html>Bad Gateway</html>"))
+    #expect(
+      try await sender().send(batch)
+        == .later("http 502: not vigil's answer: <html>Bad Gateway</html>"))
   }
 
   /// What answers at vigil's address may name any other: it is asked nothing, and the batch stays.
@@ -235,7 +257,7 @@ private final class StubProtocol: URLProtocol {
     defer { moved.stop() }
     let sender = HTTPSender(
       url: try moved.url, key: "key-1", session: URLSession(configuration: .ephemeral))
-    #expect(await sender.send(batch) == .later("http 307: an empty body"))
+    #expect(await sender.send(batch) == .later("http 307: not vigil's answer: an empty body"))
     #expect(moved.requests.count == 1)
     #expect(
       elsewhere.requests.isEmpty,

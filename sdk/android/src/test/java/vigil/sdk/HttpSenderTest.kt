@@ -13,6 +13,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import vigil.sdk.api.GetSettings
+import vigil.sdk.api.Launch
 import vigil.sdk.api.LogSeverity
 import vigil.sdk.api.OneRPCJson
 import vigil.sdk.api.OperationBudget
@@ -75,6 +76,15 @@ class HttpSenderTest {
         assertEquals("gzip", contentEncoding)
     }
 
+    private fun callOf(launch: Launch) =
+        GetSettings.Input(
+            installID = launch.installID,
+            version = launch.version,
+            build = launch.build,
+            environment = launch.environment,
+            platform = launch.platform,
+        )
+
     /**
      * A settings call names the install's release and is answered with the service's settings,
      * which the next launch samples by.
@@ -84,15 +94,7 @@ class HttpSenderTest {
         storedBody =
             """{"settings":{"rate":0.25,"threshold":"warn",""" +
                 """"budgets":[{"operation":"checkout","milliseconds":800}]}}"""
-        val launch = launchOf("219")
-        val call =
-            GetSettings.Input(
-                installID = launch.installID,
-                version = launch.version,
-                build = launch.build,
-                environment = launch.environment,
-                platform = launch.platform,
-            )
+        val call = callOf(launchOf("219"))
         assertEquals(
             Sent.Stored(
                 Settings(
@@ -170,25 +172,42 @@ class HttpSenderTest {
         assertEquals(Sent.Refused("no detail"), sender.send(batch))
     }
 
-    /** A 400 a proxy answered with its own page is refused too, its page said cut short. */
+    /**
+     * A 400 that does not read as vigil's error body is another's (a captive portal's page, a
+     * proxy's whose TLS or Host is set up wrong), which would empty the queue in one tick: the
+     * batch stays, and a settings call is no more refused by it.
+     */
     @Test
-    fun a400WithAProxysPageIsRefused() {
+    fun a400ThatIsNotVigilsIsLater() {
         status = 400
-        errorBody = "<html>Bad Request</html>" + " ".repeat(1_000)
-        assertEquals(
-            Sent.Refused("<html>Bad Request</html>" + " ".repeat(176)),
-            sender.send(batch),
-        )
-        errorBody = "購".repeat(100)
-        assertEquals("200 bytes, not characters", Sent.Refused("購".repeat(66)), sender.send(batch))
+        for ((body, said) in
+            listOf(
+                "<html>Bad Request</html>" to "<html>Bad Request</html>",
+                "" to "an empty body",
+                """{"error":"bad request"}""" to """{"error":"bad request"}""",
+            )) {
+            errorBody = body
+            val later = Sent.Later("http 400: not vigil's answer: $said")
+            assertEquals(later, sender.send(batch))
+            assertEquals(later, sender.ask(callOf(launchOf("219"))))
+        }
     }
 
+    /** What is no answer of vigil's is said as it is, whatever its status, cut by its bytes. */
     @Test
     fun aProxysPageIsSaidAsItIsCutShort() {
         status = 502
         errorBody = "<html>Bad Gateway</html>" + " ".repeat(1_000_000)
         assertEquals(
-            Sent.Later("http 502: " + ("<html>Bad Gateway</html>" + " ".repeat(176))),
+            Sent.Later(
+                "http 502: not vigil's answer: <html>Bad Gateway</html>" + " ".repeat(176),
+            ),
+            sender.send(batch),
+        )
+        errorBody = "購".repeat(100)
+        assertEquals(
+            "200 bytes, not characters",
+            Sent.Later("http 502: not vigil's answer: " + "購".repeat(66)),
             sender.send(batch),
         )
     }
@@ -211,7 +230,10 @@ class HttpSenderTest {
             location = "http://127.0.0.1:${elsewhere.address.port}/"
             for (moved in listOf(301, 302, 303, 307, 308)) {
                 status = moved
-                assertEquals(Sent.Later("http $moved: an empty body"), sender.send(batch))
+                assertEquals(
+                    Sent.Later("http $moved: not vigil's answer: an empty body"),
+                    sender.send(batch),
+                )
             }
             assertEquals("the other address was asked nothing", 0, asked.get())
         } finally {

@@ -496,8 +496,13 @@ has answered once.
 
 Every batch goes to `POST /v1/SendRecords`, and the settings come from `POST /v1/GetSettings`, both with the project's `app`
 ingest key as `Authorization: Bearer`, answered 200 and the batch's `batchID` with the settings, or a status and the error
-shape, where 400 alone tells the SDK to drop the batch. None of the SDKs follows a redirect, as what answers at vigil's
-address may name any other, which would be sent the device's lines or whose 400 would delete them: it is an answer that
+shape, where a 400 alone tells the SDK to drop the batch, and an app's SDK a 400 that reads as the error shape alone, as
+each of the server's own to a batch does (the 400 its HTTP library gives a head that is no HTTP has none, and is no word on a
+batch). An answer that does not read is not vigil's, whatever its status: a captive portal's page,
+or that of a proxy whose TLS or `Host` is set up wrong, whose 400 taken for vigil's would empty the queue in one tick, crashes too. The
+batch goes again by its backoff, as behind a 5xx, so while such a proxy stands nothing behind the oldest batch goes
+either. None of the SDKs follows a redirect, as what answers at vigil's
+address may name any other, which would be sent the device's lines and the project's key: it is an answer that
 stored nothing, and the batch goes again. Android sends gzipped (`java.util.zip`); iOS sends plain, as
 Foundation has deflate and not the gzip frame. A batch is sealed on the device as the JSON it sends. Each
 SDK has a limit of the whole queue (`queueLimitBytes`, `QUEUE_LIMIT_BYTES`), several times a batch's, so what is handed
