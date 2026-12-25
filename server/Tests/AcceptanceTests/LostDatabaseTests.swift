@@ -414,31 +414,6 @@ func aCopyIsInDoubtByAFileThatComesOnceTheLossWasFound(
   }
 }
 
-/// A batch that waits for the writer as the loss is found is refused too: it looked for the files before.
-@Test func aBatchThatWaitedAsTheDatabaseWasLostIsRefused() async throws {
-  try await withThreeStored { server, key in
-    let waiting = try crash(4)
-    let answer = try await withThrowingTaskGroup(of: Response.self) { group in
-      try await whileTheWriterIsHeld(server) {
-        group.addTask { try await sendRecords(server, key: key, waiting) }
-        try await server.waitUntilItsWriterWaitsForALock()
-        try run("mv vigil.db away.db", in: server.folder)
-        // it looks before it waits for the writer
-        try server.clock.advance(seconds: 1)
-        #expect(try await server.send(.get, "/health").status == 503)
-      }
-      return try await group.next()
-    }
-    let refused = try #require(answer)
-    #expect(refused.status == 503)
-    // a batch that a busy writer never came to is answered 503 too, in other words
-    let words = String(decoding: refused.body, as: UTF8.self)
-    #expect(words.contains("vigil.db was deleted or moved"), "\(words)")
-    try await waitForJournal(server, #""msg":"database: copied""#)
-    #expect(try told(of: try #require(try databaseLines(server).last?.file)) == theThree)
-  }
-}
-
 /// A file that is lost while a stop waits for a request under way, after which nothing writes but the close.
 @Test func aDatabaseLostDuringAStopIsSavedBeforeItIsClosed() async throws {
   // the worker's own write at the signal would find the loss

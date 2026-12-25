@@ -156,19 +156,6 @@ final class Child: Sendable {
   }
 
   #if os(Linux)
-    /// Whether SQLite's writer sleeps until its next try for a lock that another process holds, the one sleep of its thread.
-    func isItsWriterWaitingForALock() throws -> Bool {
-      let threads = "/proc/\(pid)/task"
-      return try FileManager.default.contentsOfDirectory(atPath: threads).contains { thread in
-        // a thread may have ended since the folder was read
-        guard let name = try? String(contentsOfFile: "\(threads)/\(thread)/comm", encoding: .utf8),
-          name.hasPrefix("sqlite writer")
-        else { return false }
-        return try String(contentsOfFile: "\(threads)/\(thread)/wchan", encoding: .utf8)
-          .contains("nanosleep")
-      }
-    }
-
     /// Its user's time and the system's for it, of all its threads, in the clock's ticks that the system names (100 a second).
     func processorTime() throws -> Duration {
       let stat = try String(contentsOfFile: "/proc/\(pid)/stat", encoding: .utf8)

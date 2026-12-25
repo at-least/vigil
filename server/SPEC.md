@@ -2115,8 +2115,8 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
    against the built Store as it is and with `-D PLANT`, and expects the compiler to refuse the closure that holds the
    planted await as `Store.write`'s argument. A blocking wait
    does compile (a semaphore's `wait`, `sleep`, `usleep`, `nanosleep`; `Task.sleep` blocks no thread, and a Task the
-   closure starts holds no writer): a swift-syntax check refuses one inside a
-   closure passed to a call named `write`, or inside a function handed a `WriteTx` or a member of `WriteTx` (in its
+   closure starts holds no writer): outside the tests, one of which holds the writer on purpose, a swift-syntax check
+   refuses one inside a closure passed to a call named `write`, or inside a function handed a `WriteTx` or a member of `WriteTx` (in its
    declaration or an extension), which only run inside one.
 4. **A nil read as a value, a zero meaning none.** Optional for what may be absent, enums with associated values for
    what depends on a case (`FindingSubject`, `Regression`, `CommitRange`, `Symbolication`, setup gaps). Held by the

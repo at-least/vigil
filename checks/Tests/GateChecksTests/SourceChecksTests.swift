@@ -262,7 +262,10 @@ func aJSONDecoderOfNoFunctionIsToBeMovedIntoOne(_ member: String) throws {
     places(
       "import Instrumentation\nimport InMemoryTracing\nimport ServiceContextModule",
       target: "Service") == ["1:1", "2:1", "3:1"])
-  #expect(places("import OneSQLite", target: "ServiceTests", isTest: true) == ["1:1"])
+  #expect(
+    places("import OneSQLite\nimport OneSQLiteTesting", target: "ServiceTests", isTest: true) == [
+      "1:1", "2:1",
+    ])
   #expect(places("import OneSQLite") == ["1:1"])
   #expect(
     places("import Hummingbird\nimport NIOPosix\nimport AsyncHTTPClient", target: "Store") == [
@@ -405,6 +408,8 @@ func aJSONDecoderOfNoFunctionIsToBeMovedIntoOne(_ member: String) throws {
     """
   #expect(places(text, target: "Service") == ["2:3", "3:3", "4:3"])
   #expect(places("try await store.read { tx in semaphore.wait() }", target: "Service") == [])
+  // on purpose, as the holder that another write waits for
+  #expect(places(text, target: "StoreTests", isTest: true) == [])
   // a helper handed the transaction is inside the write that calls it
   #expect(
     places("func settle(_ tx: WriteTx) throws {\n  usleep(10)\n}", target: "Service") == ["2:3"])

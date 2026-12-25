@@ -96,7 +96,7 @@ public enum Library: Sendable {
 
   /// The library a module or product of that name belongs to, if any.
   public init?(module: String) {
-    if module == "OneSQLite" || module == "CSQLite" {
+    if module.hasPrefix("OneSQLite") || module == "CSQLite" {
       self = .database
     } else if module.hasPrefix("Hummingbird") || module == "HTTPTypes" {
       self = .httpServer

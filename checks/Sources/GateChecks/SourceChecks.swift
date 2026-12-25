@@ -850,7 +850,8 @@ private final class Checker: SyntaxVisitor {
     let called =
       node.calledExpression.as(MemberAccessExprSyntax.self)?.declName.baseName.text
       ?? node.calledExpression.as(DeclReferenceExprSyntax.self)?.baseName.text
-    if let blocking = blockingCall(node), isInsideAWrite(node) {
+    // a test holds a writer on purpose
+    if isSource, let blocking = blockingCall(node), isInsideAWrite(node) {
       refuse(
         node,
         "\(blocking) blocks the thread inside a write transaction, holding the writer: wait before "

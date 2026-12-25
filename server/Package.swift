@@ -99,6 +99,7 @@ let package = Package(
       name: "StoreTests",
       dependencies: [
         "Store", "Domain", "VigilHarness", .product(name: "OneSQLite", package: "one-sqlite"),
+        .product(name: "OneSQLiteTesting", package: "one-sqlite"),
       ],
       swiftSettings: strict),
     .target(name: "Blobs", dependencies: ["Domain"], swiftSettings: strict),
