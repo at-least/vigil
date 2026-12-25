@@ -1,3 +1,5 @@
+import Foundation
+
 public struct ServiceID: RawRepresentable, Hashable, Sendable, Codable {
   public var rawValue: Int64
   public init(rawValue: Int64) { self.rawValue = rawValue }
@@ -80,9 +82,11 @@ public struct SamplingRate: RawRepresentable, Hashable, Comparable, Sendable, Co
   /// The least rate a service samples at. A verdict needs `minSessions` sampled, which at this one are a hundred million
   /// sessions, so a lower one would judge nothing. A record weighs one over its rate, so none weighs more than a million,
   /// and no sum of weights comes near the end of a Double.
-  public static let least = 0.000_001
+  /// Written with no underscore, as the gate compares its digits with those of the calls' comments (`sharedValues`).
+  public static let least = 0.000001
   /// The rates there are, as a refusal and a command's help say them.
-  public static let rangeWords = "from 0.000001 (one in a million) to 1"
+  public static let rangeWords =
+    "from \(Decimal(least)) (one in \(Int(holding: 1 / least))) to 1"
 
   /// Nil for a value under `least` or past 1, NaN included.
   public init?(rawValue: Double) {

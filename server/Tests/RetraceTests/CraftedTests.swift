@@ -93,7 +93,6 @@ import Testing
   #expect(budget.stepsSpent < bytes.count * stepsPerByteRead / 2)
 }
 
-/// A header's JSON is decoded only where there is room for what its decoder holds.
 @Test func aHeaderIsDrawnForItsDecodingHoweverShortItIs() throws {
   let mapping = Crafted.mappingOfEmptyHeaders(count: 1_000, mapID: "ab")
   var budget = WorkBudget(reading: mapping.count)
@@ -101,6 +100,7 @@ import Testing
   #expect(budget.stepsSpent >= 1_000 * stepsPerJSONDecoded)
 }
 
+/// A header's JSON is decoded only where there is room for what its decoder holds.
 @Test func aHeaderWhoseDecodingPassesTheBudgetIsRefused() throws {
   let numbers = String(repeating: "1,", count: 50_000) + "1"
   let bytes = Array("A -> a:\n# {\"id\":\"x\",\"y\":[\(numbers)]}\n".utf8)

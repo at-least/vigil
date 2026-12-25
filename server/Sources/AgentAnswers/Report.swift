@@ -225,7 +225,7 @@ func bodyParts(_ body: String) -> [String] {
 
 /// A symbol file that did not name a frame it should have.
 public struct LackedFile: Hashable, Sendable {
-  public enum State: String, Sendable {
+  public enum State: String, Sendable, CaseIterable {
     case missing
     case doesNotParse = "does_not_parse"
     case hasNoSliceOfItsID = "has_no_slice_of_its_id"
@@ -241,6 +241,12 @@ public struct LackedFile: Hashable, Sendable {
       case .doesNotParse, .hasNoSliceOfItsID, .pastItsBudget: true
       case .missing, .namesNothingHere: false
       }
+    }
+
+    /// "a, b or c" of the states in which the server could not read a file that is there, as `report` writes each.
+    static var wordsOfThoseNotRead: String {
+      let words = allCases.filter(\.couldNotBeRead).map(\.rawValue)
+      return words.dropLast().joined(separator: ", ") + " or " + words.suffix(1).joined()
     }
 
     /// The same in a sentence.

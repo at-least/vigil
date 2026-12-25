@@ -2183,7 +2183,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     What a reader allocates or loops over grows with its input's bytes and no faster, so a crafted input is refused
     rather than aborting or stalling the worker or the upload. Every reader entry they call (`SymbolTable(reading:)`,
     a table's `locations`, `SymbolFile.slices`, `Mapping(parsing:)`, `MapID(mapping:)`, `readTombstone`, `keptTombstone`, `Reports.read`, `Reports.kept`,
-    `symbolicate`, `identify`, and `Remapper`, a mapping's lookups) takes a `WorkBudget` (the `Budget` target) of the
+    `symbolicate`, and `Remapper`, a mapping's lookups) takes a `WorkBudget` (the `Budget` target) of the
     bytes it holds of what it reads and makes of it (a section's copy, a decoded name, a row of a table; what it holds no
     longer it gives back, `letGo`) and the steps of its
     loops: `WorkBudget(reading:)` gives `baseBytes` and `baseSteps`, and `bytesPerByteRead` and
@@ -2191,7 +2191,8 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     (`WorkBudget(decodingJSON:)`), and never more bytes than `maxBytes` nor more steps than `maxSteps`; what real files take of them, and how large a file
     they leave readable, stands beside those numbers. One file at the rates measured passes `maxBytes` first, and so do a
     report's files together: these come to `maxSteps` first only where their tables hold little, as the steps of one that
-    was read stay spent. A spent budget throws `TooMuchWork`: the upload answers 400,
+    was read stay spent. Of the targets that read, Symbolicate alone makes budgets: one for each symbol
+    file of a report, and in `identify` the one of an upload. A spent budget throws `TooMuchWork`: the upload answers 400,
     and tells a file that passed the bound its size gives (`UploadRefusal.tooMuchWork`) from one too large for what the
     server may hold (`tooLarge`), which uploading it again does not mend; a symbol file the
     worker parses, within a budget of its own size, names no frame (`unreadable`), and one that parsed names none from
@@ -2199,8 +2200,8 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     such a budget is `raw(tooMuchWork)`. Either way the report is stored, so no later pass reads it again, each
     frame with which kind of reason left it unread (`Unreadable`), and the journal says what was found. A report's symbol files and their
     parsing share `maxBytes`, and the steps of one file as large as all of them, `maxSteps` at the most
-    (`symbolicate`'s `sharing`, which the worker gives it, as the upload gives `identify` its own, so a test sets it
-    small): files
+    (`symbolicate`'s `sharing`, which the worker gives it, as the upload gives `identify` the bytes of its budget, so a test
+    sets either small): files
     past `maxBytes` together leave the report `raw(tooMuchWork)`, by their sizes and before one is read, and a file parsed once the
     others spent the rest names no frame, so a report naming many large files costs no more than one budget. A file
     that was read holds of it what its table or its mapping does, all that was made to read it being let go
@@ -2734,8 +2735,9 @@ What the server or an SDK needs is taken in this order:
     target), `Reports` (an exit record's crash, hang or kill; the ANR dump's main thread;
     a MetricKit diagnostic's crashed thread), `Symbolicate` (pure, given the symbol files' bytes), the worker, which
     logs how many frames had a symbol file and still got no name (so a reader's gap shows in production) and names
-    each file that was there and could not be read, with why (`unreadable_files`), and each with names past what is
-    read of one, by length, nesting, what they print or their own budget (`refused_names`), and the `report` tool. Depends on 2, 3, 10. Tests: recorded tombstones, ANR dumps and the iPhone payload; a tombstone
+    the files that were there and could not be read, with why (`unreadable_files`), and those with names past what is
+    read of one, by length, nesting, what they print or their own budget (`refused_names`): the first `maxListedFiles` of each
+    kind, and how many more there are; and the `report` tool. Depends on 2, 3, 10. Tests: recorded tombstones, ANR dumps and the iPhone payload; a tombstone
     holding a group; `aReportLeftWaitingByAStopIsSymbolicatedAtStart`, `aLateSymbolFileLeavesStoredReportsAlone`,
     `aReportIsItsBodyBesideItsFrames`, `aReportWaitsWhileTheDatabaseFailsAndIsReadOnceItAnswers`.
 12. **Grouping and counts.** `Grouping`, `Keep`, the counts and debug ids in the worker's transaction, crashed sessions,

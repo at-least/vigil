@@ -711,8 +711,20 @@ func aJSONDecoderOfNoFunctionIsToBeMovedIntoOne(_ member: String) throws {
   }
   #expect(budget("init(reading count: Int)") == [])
   #expect(budget("init(ofSteps steps: Int)") == ["2:3", "2:3"])
-  #expect(budget("init()") == ["2:3", "2:3"])
   #expect(places("struct TooMuchWork {\n  init(limit: Int) {}\n}", target: "Budget") == [])
+}
+
+/// The list of labels holds none for these two, and a word added to it for either would let every reader's `.init()` or `.init(8)` by.
+@Test(arguments: ["init()", "init(_ count: Int)"])
+func aBudgetsInitializerWithNoFirstLabelIsAskedForOne(initializer: String) throws {
+  let file = SourceFile(
+    path: "F.swift", target: "Budget", isTest: false,
+    text: "struct WorkBudget {\n  \(initializer) {}\n}")
+  let findings = check(file, in: manifest, at: "server/Package.swift")
+  #expect(findings.map(\.place) == ["F.swift:2:3"])
+  let words = try #require(findings.first).message
+  #expect(words.contains("give the initializer's first parameter a label"), "\(words)")
+  #expect(!words.contains("Role.budgetLabels"), "\(words)")
 }
 
 /// A name's budget is given by `readingAName`, which draws the name's steps from who asks, so one taken by itself is

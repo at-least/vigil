@@ -98,6 +98,46 @@ extension Blobs {
   }
 }
 
+/// The folders that are flushed while `work` runs, in order, each by its path under `root`.
+private func flushed(under root: URL, by work: () throws -> Void) throws -> [String] {
+  let flushed = Mutex<[String]>([])
+  try $folderFlushed.withValue({ folder in flushed.withLock { $0.append(folder) } }) {
+    try work()
+  }
+  return flushed.withLock { $0 }.map { String($0.dropFirst(root.path.count)) }
+}
+
+/// A name lasts once the folder that holds it is flushed: the first body of an hour flushes the one that holds each folder that it
+/// makes on the way, and then its own.
+@Test func theFirstBodyOfAnHourFlushesTheFolderOfEachThatItMakes() async throws {
+  try await withFolder { root in
+    let blobs = Blobs(root: root)
+    let first = try flushed(under: root) {
+      try blobs.write(Data(), to: BlobKey(rawValue: "reports/1/2026/12/10/21/b1"))
+    }
+    #expect(
+      first == [
+        "", "/reports", "/reports/1", "/reports/1/2026", "/reports/1/2026/12",
+        "/reports/1/2026/12/10", "/reports/1/2026/12/10/21",
+      ])
+    let nextHours = try flushed(under: root) {
+      try blobs.write(Data(), to: BlobKey(rawValue: "reports/1/2026/12/10/22/b2"))
+    }
+    #expect(nextHours == ["/reports/1/2026/12/10", "/reports/1/2026/12/10/22"])
+  }
+}
+
+/// The same of a project's first symbol file, whose own folder is flushed as its name is.
+@Test func aProjectsFirstSymbolFileFlushesTheFolderOfEachThatItMakes() async throws {
+  try await withFolder { root in
+    let blobs = Blobs(root: root)
+    let places = try flushed(under: root) {
+      try blobs.newSymbolFile(of: ProjectID(rawValue: 1)).flushName()
+    }
+    #expect(places == ["", "/symbols", "/symbols/1"])
+  }
+}
+
 /// A body that cannot be written takes those of its batch with it: a full disk would else fill further with each time that
 /// the batch is sent again.
 @Test func aBatchsBodiesThatCannotAllBeWrittenLeaveNoFile() async throws {

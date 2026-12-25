@@ -759,8 +759,16 @@ private final class Checker: SyntaxVisitor {
     let isBudgets =
       type?.as(StructDeclSyntax.self)?.name.text == "WorkBudget"
       || type?.as(ExtensionDeclSyntax.self)?.extendedType.trimmedDescription == "WorkBudget"
-    let label = node.signature.parameterClause.parameters.first?.firstName.text ?? "no argument"
-    if isBudgets, !Role.budgetLabels.contains(label) {
+    guard isBudgets else { return .visitChildren }
+    guard let label = node.signature.parameterClause.parameters.first?.firstName.text, label != "_"
+    else {
+      refuse(
+        node,
+        "a reader that makes a budget by a `.init(…)` with no first label would not be refused, as nothing tells it from "
+          + "another type's: give the initializer's first parameter a label")
+      return .visitChildren
+    }
+    if !Role.budgetLabels.contains(label) {
       refuse(
         node,
         "a reader that makes a budget by `.init(\(label): …)` would not be refused: add \"\(label)\" to "

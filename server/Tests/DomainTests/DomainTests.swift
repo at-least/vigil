@@ -101,6 +101,7 @@ let at = Timestamp(rawValue: 1_765_400_000_000_000)
   #expect(least.rawValue == SamplingRate.least)
   #expect(Estimated(sampledAt: least).weight == 1e6)
   #expect(SamplingRate(rawValue: 1) == .whole)
+  #expect(SamplingRate.rangeWords == "from 0.000001 (one in 1000000) to 1")
 }
 
 /// A rate replaced twice within two days is still taken: an install that asked before both changes sends at the

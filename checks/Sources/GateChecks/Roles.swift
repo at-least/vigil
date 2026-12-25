@@ -15,8 +15,8 @@ public enum Role {
   public static let budgetedReaders: Set<String> = [
     "DebugInfo", "Retrace", "Reports", "Symbolicate", "Tombstone",
   ]
-  /// The readers that make a WorkBudget rather than take their caller's: Symbolicate gives each symbol file it parses
-  /// one of the file's size.
+  /// The readers that make a WorkBudget rather than take their caller's: Symbolicate gives each symbol file of a
+  /// report one of the file's size, and each upload that `identify` reads one of the upload's.
   public static let budgetGivers: Set<String> = ["Symbolicate"]
   /// The first labels of WorkBudget's initializers, by which a `.init(…)` with no type beside it is known for one's: an
   /// initializer of the Budget target's WorkBudget with another first label is refused until it is here.

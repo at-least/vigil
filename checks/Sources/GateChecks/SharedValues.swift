@@ -126,6 +126,8 @@ func sdkFloor(_ package: String) -> SharedValue {
     places: [text("server/Package.swift", #"/\#(package)\.git", exact: "([\d.]+)""#)] + floors)
 }
 
+/// The least of the rates as the comment of a call's `rate` says them.
+private let rateInAComment = #"^\s*///.* from ([\d.]+) \(one in a"#
 private let ndk = #"ndk(?:Version = '|=|/|;)([\d.]+)"#
 private let dockerfile = "one-gate.Dockerfile"
 
@@ -148,6 +150,15 @@ let sharedValues: [SharedValue] =
         constant(swift + "Sampling.swift", "rateHeldFor", unit: 1_000_000),
         constant(serverSDK, "rateHeldFor", unit: 1_000_000),
         constant(domain + "Service.swift", "rateHeldFor"),
+      ]),
+    SharedValue(
+      what: "the least rate a service samples at",
+      why:
+        "whoever writes an SDK reads the rates there are in the comment of `rate`, and vigil refuses one under its own least",
+      places: [
+        text(domain + "Service.swift", #"static let least = ([\d.]+)"#),
+        text("sdk/swift/Schema/v1/Batches.swift", rateInAComment),
+        text("sdk/swift/Schema/server-v1/Batches.swift", rateInAComment),
       ]),
     SharedValue(
       what: "the frames of a logged error's JVM site",

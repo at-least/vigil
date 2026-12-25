@@ -545,8 +545,8 @@ private struct StandingLine {
                 : ""))
         + (unread.newestUnreadable.map {
           ". A file that was there could not be read, and until that is mended it may leave its release's later crashes "
-            + "unread too: vigil report --id \($0.rawValue), the newest error it left unread, says why (does_not_parse, "
-            + "has_no_slice_of_its_id or past_its_budget)"
+            + "unread too: vigil report --id \($0.rawValue), the newest error it left unread, says why "
+            + "(\(LackedFile.State.wordsOfThoseNotRead))"
         } ?? "")
         + (unread.awaited == 0
           ? ". These errors stay unread, and this line goes at \(shown(unread.endsAt))" : "")

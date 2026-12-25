@@ -44,7 +44,7 @@ import VigilWire
       (["service", "set", "shop", "android", "--rate", "1.5"], "--rate"),
       (
         ["service", "set", "shop", "android", "--rate", "1e-19"],
-        "traces that send what is no problem, from 0.000001 (one in a million) to 1"
+        "traces that send what is no problem, from 0.000001 (one in 1000000) to 1"
       ),
       (["service", "set", "shop", "android", "--threshold", "loud"], "--threshold"),
       (["service", "set", "shop", "android", "--budget", "checkout"], "--budget"),

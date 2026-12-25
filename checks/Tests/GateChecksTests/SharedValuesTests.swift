@@ -162,6 +162,33 @@ private func shared(_ what: String, _ files: [String: String]) throws -> [Findin
   }
 }
 
+/// The calls' own comments are where an SDK's writer reads which rates there are.
+@Test func theLeastRateIsOneInVigilAndInTheCommentsOfItsCalls() throws {
+  func said(_ vigils: String, _ apps: String, _ servers: String) throws -> [String] {
+    try shared(
+      "the least rate a service samples at",
+      [
+        "server/Sources/Domain/Service.swift": "  public static let least = \(vigils)",
+        "sdk/swift/Schema/v1/Batches.swift":
+          "  /// The share, from \(apps) (one in a million) to 1.\n  var rate: Double",
+        "sdk/swift/Schema/server-v1/Batches.swift":
+          "  /// The share of the traces, from \(servers) (one in a\n  /// million) to 1.\n  var rate: Double",
+      ]
+    ).map(\.message)
+  }
+  #expect(try said("0.000001", "0.000001", "0.000001") == [])
+  for changed in [
+    ("0.00001", "0.000001", "0.000001"), ("0.000001", "0.00001", "0.000001"),
+    ("0.000001", "0.000001", "0.00001"),
+  ] {
+    let words = try said(changed.0, changed.1, changed.2)
+    #expect(words.count == 1)
+    #expect(
+      words.first?.hasPrefix("the least rate a service samples at is not one value: ") == true,
+      "\(words)")
+  }
+}
+
 /// A platform added to one alone is a name the other takes for a server's, on whatever line its case stands.
 @Test func theAppsPlatformsAreOneSetInVigilAndItsServersSDK() throws {
   func said(_ domains: String, _ sdks: String) throws -> [String] {
