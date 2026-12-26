@@ -736,7 +736,7 @@ break, a permission) is a failed send, said once a streak, and a batch refused w
 `vigil.send status=refused` line once a launch for each reason (a launch vigil refuses would otherwise send that line,
 refused in turn, at every tick), and a URL that is none or not http's or https's fails no
 `start`: every send waits; whatever else is thrown on the SDK's thread that writes or on the one that sends (Android's
-exceptions across IPC, an Error as the heap has no room left), stops recording for the launch with one line, as a disk failure does. A sealed batch file the SDK cannot decode is deleted unsent and counted. OneRPC decodes a file as it does a body, so one that lacks a field not written `T?` (an older SDK's) is
+exceptions across IPC, an Error as the heap has no room left), stops recording for the launch with one line, as a disk failure does. A sealed batch file the SDK cannot decode is deleted unsent and counted. OneRPC decodes a file as it does a body, so one that lacks a field not written `T?` (an older SDK's), or has a time outside the years that OneRPC takes, is
 such a file. The Android SDK reads each of its files by `oneRPCRead` and the Swift SDK by `OneRPCWire.read`, which refuse one nested past 64 levels before it
 is decoded and throw one kind of error for whatever does not read, and each says where and why it does not (Android on `System.err`, iOS by `os.Logger`),
 with none of its text.

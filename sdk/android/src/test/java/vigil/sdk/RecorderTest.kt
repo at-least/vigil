@@ -856,6 +856,20 @@ class RecorderTest {
         assertEquals(emptyList<String>(), dir.names().filter { it.startsWith("crash-") })
     }
 
+    /** A time that is none, at the ends of what a Long holds, is of no crash: its stack goes. */
+    @Test
+    fun aKeptStackWhoseTimeIsNoneIsDeleted() {
+        for (time in listOf(Long.MIN_VALUE, Long.MAX_VALUE)) {
+            File(dir, "crash-4711").writeText("$time\njava.lang.Error")
+            val next = device.launch("220")
+            next.start()
+            next.reportExits { historyOf(exitOf(4711, device.nowMs, 4)) }
+            next.tickNow()
+            assertEquals(emptyList<String>(), dir.names().filter { it.startsWith("crash-") })
+        }
+        assertEquals(setOf(null), exits().map { it.javaStackTrace }.toSet())
+    }
+
     /** The root of a crash's chain is what its reader needs first, and it is printed last. */
     @Test
     fun aCrashsRootIsInItsRecordHoweverLongItsStack() {

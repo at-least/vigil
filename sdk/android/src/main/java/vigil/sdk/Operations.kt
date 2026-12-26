@@ -40,7 +40,7 @@ internal data class Begun(
     val name: String,
     val traceID: String,
     val spanID: String,
-    val startMs: Long,
+    @Serializable(with = TimeMsSerializer::class) val startMs: Long,
 ) {
     fun failed(word: String, durationMs: Long, before: List<LineBefore>): AppOperation =
         ended(End(SentOutcome.failed, word), durationMs, before)

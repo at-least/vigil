@@ -205,7 +205,7 @@ internal class Recorder(
         val kept = crashFile(exit.pid)
         if (!kept.exists()) return exit
         val text = kept.readText()
-        val crashedAt = text.substringBefore("\n").toLongOrNull() ?: return exit
+        val crashedAt = crashTimeIn(text) ?: return exit
         return if (atMsOf(exit) >= crashedAt - CLOCK_SLACK_MS) {
             // as it was kept, where it was cut: a second cut may take the line on the causes left
             // out for a frame, and take frames for it
@@ -225,7 +225,7 @@ internal class Recorder(
         for (kept in filesIn(dir).filter { it.name.startsWith("crash-") }) {
             // a stack being written is a file beside its own, crash-<pid>.tmp
             val pid = kept.name.removePrefix("crash-").toLongOrNull() ?: continue
-            val crashedAt = kept.readText().substringBefore("\n").toLongOrNull()
+            val crashedAt = crashTimeIn(kept.readText())
             val taken =
                 crashedAt != null &&
                     exits.any { it.pid == pid && atMsOf(it) >= crashedAt - CLOCK_SLACK_MS }
@@ -234,6 +234,10 @@ internal class Recorder(
             }
         }
     }
+
+    /** The time on the first line of a kept stack's [text], or null where none reads there. */
+    private fun crashTimeIn(text: String): Long? =
+        readOrNull(text.substringBefore("\n"), TimeMsSerializer, "a crash's time", isSaid = false)
 
     private fun crashFile(pid: Long) = crashFile(dir, pid)
 

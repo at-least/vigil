@@ -8,6 +8,8 @@ import java.util.UUID
 import kotlin.time.Instant
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.serializer
 import vigil.sdk.api.AndroidExit
 import vigil.sdk.api.AppExit
@@ -21,6 +23,7 @@ import vigil.sdk.api.LineBefore
 import vigil.sdk.api.LogSite
 import vigil.sdk.api.OneRPCJson
 import vigil.sdk.api.OneRPCMisfit
+import vigil.sdk.api.OneRPCTimeSerializer
 import vigil.sdk.api.OneRPCUnreadableJson
 import vigil.sdk.api.SendBatch
 import vigil.sdk.api.oneRPCRead
@@ -45,8 +48,23 @@ internal data class BatchHead(
     val launch: AppLaunch,
     val launchStart: Boolean,
     /** When the first of its records was, by the device's clock. */
-    val beganAtMs: Long,
+    @Serializable(with = TimeMsSerializer::class) val beganAtMs: Long,
 )
+
+/**
+ * A time on the disk, in milliseconds since the epoch: one outside the years that the API takes
+ * does not read. So two that were read, or one and the device's clock, are taken from each other
+ * with no overflow, by which a time near the ends of a Long would pass for a new one.
+ */
+internal object TimeMsSerializer : KSerializer<Long> {
+    override val descriptor = OneRPCTimeSerializer.descriptor
+
+    override fun serialize(encoder: Encoder, value: Long) =
+        OneRPCTimeSerializer.serialize(encoder, Instant.fromEpochMilliseconds(value))
+
+    override fun deserialize(decoder: Decoder): Long =
+        OneRPCTimeSerializer.deserialize(decoder).toEpochMilliseconds()
+}
 
 /** A batch as its file holds it, which says nothing of when it is sent. */
 internal class SealedBatch(val head: BatchHead, val records: List<AppRecord>) {

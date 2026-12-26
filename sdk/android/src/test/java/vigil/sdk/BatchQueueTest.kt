@@ -644,4 +644,43 @@ class BatchQueueTest {
         q.seal()
         assertEquals(listOf("a"), q.sentAndNot(10).first.flatMap { it.messages() })
     }
+
+    /**
+     * A time on the disk that is none, near the ends of what a Long holds, is not taken for a new
+     * one: what it stands in does not read, which is said and counted.
+     */
+    @Test
+    fun aTimeThatCannotBeOneDoesNotRead() {
+        for (time in listOf(Long.MIN_VALUE, Long.MIN_VALUE + 11, Long.MAX_VALUE)) {
+            dir.listFiles().orEmpty().forEach(::deleteOrThrow)
+            val killed = opened()
+            killed.append("a")
+            killed.begin(begun("sync", '2'))
+            for (name in listOf("current.records", "operations.running")) {
+                val file = File(dir, name)
+                file.writeText(
+                    file.readText().replace(Regex("(beganAtMs|startMs)\":5"), "$1\":$time"),
+                )
+            }
+            val next = queue()
+            var lost = 0
+            val said = saidOnSystemErr {
+                lost = next.open(launchOf("220"), nowMs = 20, pid = 1)
+                val (sent, dropped) = next.sentAndNot(nowMs = 20)
+                assertEquals(0, sent.sumOf { it.records.size })
+                assertEquals(listOf(DroppedKind.batches to 1L), dropped.map { it.what to it.count })
+            }
+            assertEquals("the operation", 1, lost)
+            val why =
+                "expected a time as the milliseconds since 1970, in the years -9999 to 9999, " +
+                    "found another number"
+            assertEquals(
+                listOf(
+                    "vigil could not read a line of operations.running: startMs: $why",
+                    "vigil could not read the head of 0000000000002.batch: beganAtMs: $why",
+                ),
+                said.lines().filter { it.isNotEmpty() },
+            )
+        }
+    }
 }
