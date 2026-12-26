@@ -15,7 +15,7 @@ import VigilHarness
 private let start = ContinuousClock.now
 
 private func seen(_ number: Int, _ state: ConnectionState) -> SeenConnection {
-  SeenConnection(number: number, requests: 1, state: state)
+  SeenConnection(number: number, requests: 1, answers: 1, state: state)
 }
 
 /// An answer that began `spans` before `start`, of which `lately` bytes were taken in all, the last `takenAgo` before `start`.
@@ -26,7 +26,7 @@ private func answering(spansAgo spans: Int, lately: Int, takenAgo: Duration) -> 
 }
 
 private func numbers(_ count: Int, of seen: [SeenConnection]) -> [Int] {
-  giveWay(count, of: seen, at: start).map(\.number)
+  giveWay(count, of: seen, at: start).map(\.connection.number)
 }
 
 @Test func silentOnesGiveWayFirstThenAnswersThatNothingIsTakenOfThenTheSlowest() {
@@ -45,7 +45,7 @@ private func numbers(_ count: Int, of seen: [SeenConnection]) -> [Int] {
 @Test func anAnswerThatIsYoungOrAConnectionThatWasOpenedAMomentAgoGivesWayToNone() {
   let almost = stillFor - .milliseconds(1)
   let all = [
-    SeenConnection(number: 1, requests: 0, state: .silent(since: start - almost)),
+    SeenConnection(number: 1, requests: 0, answers: 0, state: .silent(since: start - almost)),
     seen(2, answering(spansAgo: 0, lately: 0, takenAgo: .zero)),
   ]
   #expect(numbers(9, of: all).isEmpty)
@@ -114,17 +114,54 @@ func aConnectionIsClosedOnlyWhereItDoesStillWhatWasSeen(hasAnotherRequest: Bool)
   if hasAnotherRequest { answers.requestCame() }
   let found = answers.seen(as: 1, left: 1_000, at: start + .seconds(2.05))
   let seen = try #require(found)
-  #expect(giveWay(1, of: [seen], at: start + .seconds(2.05)).count == 1)
-  let isTheSame = answers.doesStill(seen, left: 1_000, at: start + .seconds(2.06))
+  let chosen = try #require(giveWay(1, of: [seen], at: start + .seconds(2.05)).first)
+  let isTheSame = answers.doesStill(chosen, left: 1_000, at: start + .seconds(2.06))
   #expect(isTheSame)
-  let isTheSameOnceTaken = answers.doesStill(seen, left: 0, at: start + .seconds(2.1))
+  let isTheSameOnceTaken = answers.doesStill(chosen, left: 0, at: start + .seconds(2.1))
   #expect(!isTheSameOnceTaken)
+}
+
+/// One that is chosen as slow takes a little all the time, and no byte that it takes before its close spares it: only the whole of
+/// the answer does, or the next one begun. One that is chosen as nothing was taken for `stillFor` is spared by a byte.
+@Test func aSlowAnswerIsClosedThoughAByteOfItWasTakenSinceTheLook() throws {
+  func chosen(at time: ContinuousClock.Instant) throws -> (AnswersUnderWay, GivesWay) {
+    var answers = AnswersUnderWay(openedAt: start)
+    answers.requestCame()
+    answers.answerBegan(at: start)
+    answers.look(left: 1_001, at: start)
+    // sent before the answer before is taken
+    answers.requestCame()
+    answers.look(left: 1_000, at: start + paceSpan)
+    let found = answers.seen(as: 1, left: 1_000, at: time)
+    let seen = try #require(found)
+    return (answers, try #require(giveWay(1, of: [seen], at: time).first))
+  }
+  func isClosed(
+    _ found: (AnswersUnderWay, GivesWay), left: Int, hasAnotherRequest: Bool = false,
+    isTheNextBegun: Bool = false
+  ) -> Bool {
+    var answers = found.0
+    if hasAnotherRequest { answers.requestCame() }
+    let time = start + paceSpan + stillFor + .milliseconds(1)
+    if isTheNextBegun { answers.answerBegan(at: time) }
+    return answers.doesStill(found.1, left: left, at: time)
+  }
+  let slow = try chosen(at: start + paceSpan + .milliseconds(1))
+  #expect(isClosed(slow, left: 1_000))
+  #expect(isClosed(slow, left: 999))
+  #expect(isClosed(slow, left: 999, hasAnotherRequest: true))
+  #expect(!isClosed(slow, left: 0))
+  #expect(!isClosed(slow, left: 1_000, isTheNextBegun: true))
+  let untaken = try chosen(at: start + paceSpan + stillFor)
+  #expect(isClosed(untaken, left: 1_000))
+  #expect(!isClosed(untaken, left: 1_000, hasAnotherRequest: true))
+  #expect(!isClosed(untaken, left: 999))
 }
 
 /// Callers that each ask for something every now and then are never silent for long.
 @Test func thoseThatWereAnsweredAMomentAgoGiveWayLastTheLongestSilentFirst() {
   func seen(_ number: Int, _ requests: Int, _ state: ConnectionState) -> SeenConnection {
-    SeenConnection(number: number, requests: requests, state: state)
+    SeenConnection(number: number, requests: requests, answers: requests, state: state)
   }
   let all = [
     seen(1, 3, .silent(since: start - .milliseconds(100))),

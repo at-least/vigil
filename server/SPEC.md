@@ -1441,7 +1441,8 @@ none).
     a `paceSpan`, by the pace that a body gives way by; and last one that was answered and is silent for less than `stillFor`, the
     longest silent first. One whose request is being read or answered gives way to none, as a body has its own rule and a call may be at
     a write; but where its caller sent that request before it had taken the answer before, what it takes of that one counts. So a call finds a place within a few seconds, `/health`'s too, whatever the others do with their answers and however
-    often they ask.
+    often they ask. Between the look and the close one that was chosen as slow is spared by no byte that it takes and by no request
+    that comes, but by the end of that answer alone; any other by either (`AnswersUnderWay.doesStill`).
   - They are looked over every `roundEvery` at the most, whose comment says what a round costs and how many callers have a place in a
     second by it: whoever opens connection after connection has the others wait behind theirs in the system's queue, and has not the
     server at that alone. A caller that the queue has no place for (Hummingbird's `backlog`) is heard as its system tries again, after
