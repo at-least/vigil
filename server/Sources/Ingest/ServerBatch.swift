@@ -3,10 +3,15 @@ import Foundation
 import Reports
 public import VigilServerWire
 
-/// What a server's timed batch writes, which arrived at `arrival`. Only what names the batch, its process and its clock is
+/// The most logged errors of a server's batch that are kept, the first it lists: each is a report, grouped while the writer
+/// is held. The servers' SDK counts no line of a batch as less than 512 bytes (its `frameBytes`), so it puts fewer into
+/// one of `batchLimitBytes`.
+public let maxErrorsPerServerBatch = 10_240
+
+/// What a server's batch writes, which arrived at `arrival`. Only what names the batch, its process and its clock is
 /// refused.
 public func plan(_ batch: API.SendServerBatch.Input, arrival: Timestamp) throws(IngestRefusal)
-  -> TimedBatch
+  -> PlannedBatch
 {
   let sent = batch.process
   let batchID = try lowercaseUUID(batch.batchID, parameter: "batchID")
@@ -17,11 +22,11 @@ public func plan(_ batch: API.SendServerBatch.Input, arrival: Timestamp) throws(
   let release = ReleaseName(
     version: try releaseText(sent.version, parameter: "process.version"), build: "")
   let instance = try lowercaseUUID(sent.instance, parameter: "process.instance")
-  var process = TimedProcess(
+  var process = PlannedProcess(
     host: try releaseText(sent.host, parameter: "process.host"),
     startedAt: try clock.corrected(sent.startedAt, parameter: "process.startedAt"), stoppedAt: nil)
-  var leftOut = TimedLeftOut()
-  var planned = TimedBatch(
+  var leftOut = LeftOut()
+  var planned = PlannedBatch(
     batchID: batchID, service: sent.service, release: release,
     counts: isProduction(sent.environment.rawValue), instance: instance, sender: .server(process),
     runs: [], reports: [], moreErrors: [], rules: [], leftOut: leftOut)
@@ -139,8 +144,8 @@ private func callsMade(_ sent: API.CallsMade) -> CallsMade? {
 
 private func plannedReport(
   _ sent: API.ServerError, of release: ReleaseName, key: String, clock: CorrectedClock,
-  leftOut: inout TimedLeftOut, parameter: String
-) throws(IngestRefusal) -> TimedReport? {
+  leftOut: inout LeftOut, parameter: String
+) throws(IngestRefusal) -> PlannedReport? {
   let severity = try severity(sent.severity, parameter: "\(parameter).severity")
   let traceID = try sent.traceID.map { id throws(IngestRefusal) in
     try hexID(id, digits: traceIDDigits, parameter: "\(parameter).traceID")
@@ -152,7 +157,7 @@ private func plannedReport(
     return nil
   }
   leftOut.attributes += max(0, sent.attributes.count - maxAttributes)
-  return TimedReport(
+  return PlannedReport(
     kind: .loggedError, release: release, dedupeKey: key, at: at,
     content: .logged(
       LoggedError(
@@ -198,7 +203,7 @@ private func plannedMore(_ sent: API.MoreErrors, clock: CorrectedClock, paramete
 }
 
 private func plannedRule(
-  _ sent: API.FlowRule, leftOut: inout TimedLeftOut, parameter: String
+  _ sent: API.FlowRule, leftOut: inout LeftOut, parameter: String
 ) throws(IngestRefusal) -> PlannedRule {
   let name = try notEmpty(sent.name, parameter: "\(parameter).name")
   let repeatedAfter = try atLeast(1, sent.repeatedAfter, parameter: "\(parameter).repeatedAfter")
@@ -228,4 +233,8 @@ private func severity(_ sent: API.ErrorSeverity, parameter: String) throws(Inges
   -> Severity
 {
   try word(sent.rawValue, of: API.ErrorSeverity.known.map(\.rawValue), parameter: parameter)
+}
+
+func frame(_ site: API.ServerSite) -> SourceFrame {
+  bounded(SourceFrame(fileID: site.fileID, function: site.function, line: site.line))
 }

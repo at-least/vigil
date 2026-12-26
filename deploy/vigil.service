@@ -9,8 +9,8 @@ StartLimitIntervalSec=60
 StartLimitBurst=5
 
 [Service]
-# serve sends READY=1 once it listens and WATCHDOG=1 each second, after the tick's passes, and after each step of
-# the daily pass: a pass that does not go on stops the feeding, and the journal's `serve: pass running long` line names it.
+# serve sends READY=1 once it listens and WATCHDOG=1 each second, after each tick, and after each step of
+# the daily sweep: one that does not go on stops the feeding, and the journal's `sweep: running long` line names it.
 # While it copies a database whose file was lost, or has left that copy for its stop, it sends EXTEND_TIMEOUT_USEC= each second
 # too, by which a stop waits for the copy past TimeoutStopSec
 Type=notify
@@ -56,7 +56,7 @@ TimeoutStopSec=45s
 # journald's last bound on this unit's lines, in place of the machine's own, which may be lower: 1,000 a second, as many as 200
 # kinds of the calls' lines write that are all at their bound at once (linesOfAKindPerSecond in
 # server/Sources/HTTP/CallersLines.swift). Past it, times a factor that journald takes by the disk's free space, journald drops
-# whichever lines come until the interval is over, a verdict's and an error's too, and says how many
+# whichever lines come until the interval is over, an error's too, and says how many
 LogRateLimitIntervalSec=30s
 LogRateLimitBurst=30000
 NoNewPrivileges=true

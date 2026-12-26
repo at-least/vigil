@@ -4,7 +4,6 @@ public import Domain
 import Foundation
 import Grouping
 public import Ingest
-import Keep
 import Reports
 import Store
 public import Symbolicate
@@ -179,12 +178,12 @@ extension Service {
         step = .symbolicated(id, read, kept: kept)
       }
       let bodyGoes = try settle(waiting, read.resolved, symbolless: symbolless, tx: tx)
-      try addToDay(read: stored, bodyDropped: bodyGoes ? bodyBytes : 0, of: waiting, tx: tx)
+      try tx.addToAppsDay(read: stored, bodyDropped: bodyGoes ? bodyBytes : 0, of: waiting)
       return bodyGoes
     case .unresolved(let id, let reason):
       _ = try tx.setSymbolication(.raw(reason), of: id)
-      try tx.dropBodyAndContext(of: id)
-      try addToDay(read: 0, bodyDropped: bodyBytes, of: waiting, tx: tx)
+      try tx.dropBody(of: id)
+      try tx.addToAppsDay(read: 0, bodyDropped: bodyBytes, of: waiting)
       return true
     case .failed(let id, let failed, _):
       _ = try tx.setSymbolication(.failed(failed), of: id)
@@ -194,38 +193,24 @@ extension Service {
     }
   }
 
-  /// Counts the bytes on the day that bounds the batch's sender.
-  private func addToDay(read: Int, bodyDropped: Int, of report: WaitingReport, tx: WriteTx) throws {
-    if report.timedAt == nil {
-      try tx.addToDay(read: read, bodyDropped: bodyDropped, of: report)
-    } else {
-      try tx.addToAppsDay(read: read, bodyDropped: bodyDropped, of: report)
-    }
-  }
-
-  /// Counts what was read of a report that a timed batch brought, and answers whether its body goes: that of what is no error
-  /// alone, as the day of the project's apps bounds what they store. A debug build's is kept, in no group.
-  private func settleTimed(
-    _ report: WaitingReport, at time: Timestamp, _ resolved: Resolved, symbolless: [String],
-    tx: WriteTx
+  /// Counts what was read of a report, and answers whether its body goes: that of what is no error alone, as the day of the
+  /// project's apps bounds what they store. A debug build's is kept, in no group.
+  private func settle(
+    _ report: WaitingReport, _ resolved: Resolved, symbolless: [String], tx: WriteTx
   ) throws -> Bool {
-    let day = ArrivalDay(service: report.serviceID, sender: .app, at: report.receivedAt)
+    var group: GroupID?
+    if report.counts {
+      let counted = try tx.countReport(
+        resolved, release: report.releaseID, appBinaries: report.launch.appBinaries,
+        symbolless: symbolless, at: report.at,
+        on: ArrivalDay(service: report.serviceID, sender: .app, at: report.receivedAt))
+      if case .group(let id) = counted { group = id }
+    }
     guard resolved.outcome.isError else {
-      if report.counts {
-        _ = try tx.countTimed(
-          resolved, release: report.releaseID,
-          appBinaries: report.launch.appBinaries, symbolless: symbolless, at: time,
-          on: day)
-      }
-      try tx.dropBodyAndContext(of: report.id)
+      try tx.dropBody(of: report.id)
       return true
     }
-    guard report.counts else { return false }
-    let counted = try tx.countTimed(
-      resolved, release: report.releaseID,
-      appBinaries: report.launch.appBinaries, symbolless: symbolless, at: time,
-      on: day)
-    if case .group(let group) = counted { try tx.setGroup(group, of: report.id) }
+    if let group { try tx.setGroup(group, of: report.id) }
     return false
   }
 
@@ -238,39 +223,5 @@ extension Service {
     } catch {
       throw FileUnread(file: file, cause: String(describing: error))
     }
-  }
-
-  /// Counts what was read of the report, and answers whether its body goes.
-  private func settle(
-    _ report: WaitingReport, _ resolved: Resolved, symbolless: [String], tx: WriteTx
-  ) throws -> Bool {
-    if let time = report.timedAt {
-      return try settleTimed(report, at: time, resolved, symbolless: symbolless, tx: tx)
-    }
-    guard report.counts else {
-      try tx.dropBodyAndContext(of: report.id)
-      return true
-    }
-    let keeps: Bool
-    switch try tx.count(resolved, of: report.sender, symbolless: symbolless) {
-    case .noError:
-      keeps = false
-    case .unsymbolicated(let inRelease):
-      keeps = keepsBody(
-        reportsInRelease: inRelease,
-        keptThisHour: try tx.read.keptUnsymbolicatedBodies(
-          of: report.releaseID, inHourOf: report.receivedAt, besides: report.id,
-          enough: keepPerHour))
-    case .group(let group, let inRelease):
-      try tx.setGroup(group, of: report.id)
-      keeps = keepsBody(
-        reportsInRelease: inRelease,
-        keptThisHour: try tx.read.keptBodies(
-          of: group, inHourOf: report.receivedAt, besides: report.id, enough: keepPerHour))
-    }
-    if !keeps {
-      try tx.dropBodyAndContext(of: report.id)
-    }
-    return !keeps
   }
 }

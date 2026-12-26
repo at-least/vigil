@@ -71,19 +71,18 @@ public enum UnreadTrace: String, Equatable, Sendable, Codable, CaseIterable {
 /// What a report says happened, read from the platform's own words.
 public enum Outcome: String, Equatable, Sendable, Codable, CaseIterable {
   case crash, hang
-  /// Killed for memory or resources while the user could see it: a crashed session, and no error.
+  /// Killed for memory or resources while the user could see it: its launch crashed, and no error.
   case visibleKill
   /// A death that failed nobody: the app left, the user stopped it, Android reclaimed a process nobody saw; or a
   /// diagnostic that is no crash.
   case other
-  /// An error the app logged at or above its launch's threshold: an error, grouped by where it was logged, that ends
-  /// no session.
+  /// An error the app logged: grouped by where it was logged, and it ends no launch.
   case loggedError
 }
 
 extension Outcome {
-  /// A crash, a hang or a kill the user saw ends its session crashed.
-  public var crashesItsSession: Bool {
+  /// A crash, a hang or a kill the user saw ends its launch crashed.
+  public var crashesItsLaunch: Bool {
     switch self {
     case .crash, .hang, .visibleKill: true
     case .other, .loggedError: false
@@ -389,16 +388,10 @@ public struct ReportLaunch: Equatable, Sendable, Codable {
   public var deviceModel: String
   /// iOS: the bundle's binaries, since a MetricKit frame names its binary but not whose it is.
   public var appBinaries: [String]
-  /// The rate the install was sampled at; nil when it was not in the sample, so a crash it sends ends no session
-  /// counted: crash_rate reads the sampled installs alone.
-  public var sampledAt: SamplingRate?
 
-  public init(
-    osVersion: String, deviceModel: String, appBinaries: [String], sampledAt: SamplingRate?
-  ) {
+  public init(osVersion: String, deviceModel: String, appBinaries: [String]) {
     self.osVersion = osVersion
     self.deviceModel = deviceModel
     self.appBinaries = appBinaries
-    self.sampledAt = sampledAt
   }
 }

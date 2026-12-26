@@ -39,9 +39,7 @@ public struct Timestamp: RawRepresentable, Hashable, Comparable, Sendable, Codab
 
   /// Milliseconds since the epoch, the wire's and the answers' unit, floored.
   public var milliseconds: Int64 { rawValue.floorDivided(by: 1_000) }
-  /// Minutes since the epoch, the counts' bucket.
-  public var minute: Int64 { rawValue.floorDivided(by: 60_000_000) }
-  /// Hours since the epoch: installs' bucket, and the queries'.
+  /// Hours since the epoch, the counts' bucket.
   public var hour: Int64 { rawValue.floorDivided(by: 3_600_000_000) }
   /// Days since the epoch, UTC.
   public var day: Int64 { rawValue.floorDivided(by: 86_400_000_000) }
@@ -87,7 +85,7 @@ public struct CommitSHA: RawRepresentable, Hashable, Sendable, Codable {
   }
 }
 
-/// An API token's name: who moved a finding.
+/// An API token's name: whose calls they are.
 public struct TokenName: RawRepresentable, Hashable, Sendable, Codable {
   public var rawValue: String
   public init(rawValue: String) { self.rawValue = rawValue }
@@ -107,11 +105,6 @@ public struct ReportID: RawRepresentable, Hashable, Sendable, Codable {
 
 /// A batch's launch, kept once for the reports it sent.
 public struct BatchLaunchID: RawRepresentable, Hashable, Sendable, Codable {
-  public var rawValue: Int64
-  public init(rawValue: Int64) { self.rawValue = rawValue }
-}
-
-public struct OperationID: RawRepresentable, Hashable, Sendable, Codable {
   public var rawValue: Int64
   public init(rawValue: Int64) { self.rawValue = rawValue }
 }

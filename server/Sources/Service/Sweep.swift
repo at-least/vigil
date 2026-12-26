@@ -40,27 +40,27 @@ extension Service {
         did(sweep)
       }
     }
-    let keeping = TimedKeeping(at: now)
-    func took(_ page: Swept) {
+    let keeping = Keeping(at: now)
+    func took(_ page: Swept, hasWritten: Bool = true) {
       sweep.rows += page
-      // a page of the walk over the ends may find nothing to take
-      if page != Swept() { sweep.pages += 1 }
+      if hasWritten { sweep.pages += 1 }
       stepped()
     }
     // the runs go before the releases that they are of, and the hours of a group before the group
-    var place = TimedSweepPlace.start
+    var place = SweepPlace.start
     while true {
       let page = try await store.write { [place] tx in
-        try tx.sweepTimedPage(keeping, from: place, rows: rowsAPage)
+        try tx.sweepRunsPage(keeping, from: place, rows: rowsAPage)
       }
       isBegun = true
       guard let page else { break }
       place = page.next
-      took(page.swept)
+      // a page of the walk over the ends may find nothing to take
+      took(page.swept, hasWritten: page.swept != Swept())
     }
     while true {
       let page = try await store.write { tx in
-        try tx.sweepPage(before: before, rows: rowsAPage)
+        try tx.sweepReportsPage(before: before, rows: rowsAPage)
       }
       guard let page else { break }
       took(page)
@@ -72,7 +72,7 @@ extension Service {
   }
 }
 
-/// The start of the day `keptDays` ago, before which nothing is kept but what `TimedKeeping` and a release or a group in use keep,
+/// The start of the day `keptDays` ago, before which nothing is kept but what `Keeping` and a release or a group in use keep,
 /// so a day's bodies go as one directory.
 func startOfKeptDays(now: Timestamp) -> Timestamp {
   Timestamp(rawValue: (now.day - Int64(keptDays)) * 86_400_000_000)

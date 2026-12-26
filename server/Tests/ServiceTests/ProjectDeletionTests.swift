@@ -120,8 +120,6 @@ private func reportBodies(_ service: Service) throws -> [String] {
               fingerprint: title, title: title, outcome: .crash, release: release, on: day)
           )
           _ = try tx.countEvents(1, in: group, release: release, at: now, on: day)
-          _ = try tx.countErrors(
-            1, in: group, release: release, instance: "i", launch: nil, at: now)
         }
       }
     }
@@ -133,7 +131,7 @@ private func reportBodies(_ service: Service) throws -> [String] {
         slug: "other", service: "ios", window: askedWindow(from: nil, to: nil, now: now), skip: 0)
       #expect(groups.groups.count == 2)
     }
-    #expect(pages > 10)
+    #expect(pages > 5)
   }
 }
 

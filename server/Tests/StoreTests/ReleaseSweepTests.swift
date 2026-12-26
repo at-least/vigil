@@ -15,17 +15,14 @@ extension Store {
       """
       SELECT version || ' ' || seen_day AS what FROM releases
       UNION ALL SELECT title || iif(first_release_is_swept, ' now of ', ' first in ') || version FROM groups JOIN releases ON releases.id = first_release_id
-      UNION ALL SELECT 'group_releases ' || COUNT(*) FROM group_releases
-      UNION ALL SELECT 'group_shares ' || COUNT(*) FROM group_shares
-      UNION ALL SELECT 'release_installs ' || COUNT(*) FROM release_installs
+      UNION ALL SELECT 'group_hours ' || COUNT(*) FROM group_hours
       UNION ALL SELECT 'release_debug_ids ' || COUNT(*) FROM release_debug_ids ORDER BY 1
       """
     ).map { String($0[0].dropFirst("TEXT ".count)) }
   }
 }
 
-/// Each app's release named on the first day alone but the one that says so, and each with a group of its own, an install
-/// and an id.
+/// Each app's release named on the first day alone but the one that says so, and each with a group of its own and an id.
 private func fill(_ tx: WriteTx) throws {
   let project = try #require(try tx.insertProject(slug: "shop"))
   let app = try tx.ensureService(project: project, name: "ios").id
@@ -33,7 +30,6 @@ private func fill(_ tx: WriteTx) throws {
   func made(_ version: String, of service: ServiceID, build: String = "1") throws -> ReleaseID {
     let release = try tx.ensureRelease(
       service: service, version: version, build: build, at: first)
-    _ = try tx.addInstall(1, to: release, at: first)
     _ = try tx.addDebugIDs(
       [NamedDebugID(DebugID(kind: .elf, id: "0a"), binary: nil)], to: release)
     return release
@@ -41,18 +37,12 @@ private func fill(_ tx: WriteTx) throws {
   func meet(_ title: String, in releases: ReleaseID..., at time: Timestamp = first) throws
     -> GroupID
   {
+    let day = ArrivalDay(service: app, sender: .app, at: time)
     let group = try #require(
       try tx.group(
-        service: app, fingerprint: title, title: title, outcome: .crash, release: releases[0],
-        at: time))
+        fingerprint: title, title: title, outcome: .crash, release: releases[0], on: day))
     for release in releases {
-      try tx.db.execute(
-        ofATest(
-          "INSERT INTO group_releases VALUES (\(group.rawValue), \(release.rawValue), 1)"))
-    }
-    for os in ["17", "18"] {
-      try tx.db.execute(
-        ofATest("INSERT INTO group_shares VALUES (\(group.rawValue), 'os', \(os), 1)"))
+      _ = try tx.countEvents(1, in: group, release: release, at: time, on: day)
     }
     return group
   }
@@ -75,8 +65,8 @@ private func fill(_ tx: WriteTx) throws {
 
 /// Whoever has an app names releases without end, so one that nobody registered goes with what hangs on it once no call named
 /// it for the kept days, in pages, whatever a page ends after. A registered one stays, and a server's; a group that was first met in one that goes is of the first of its others, and told from one first met there.
-/// The groups that were met in none but such ones have no event of the kept days, and go before them.
-@Test(arguments: [1, 2, 3, 1_000]) func releasesThatNobodyRanGoWithWhatHangsOnThem(rows: Int)
+/// The groups that were met in none but such ones have no event of the kept days, and go too.
+@Test(arguments: [1, 2, 3, 1_000]) func releasesThatNobodyNamedGoWithWhatHangsOnThem(rows: Int)
   async throws
 {
   try await withStore { store, _ in
@@ -85,7 +75,7 @@ private func fill(_ tx: WriteTx) throws {
       var all = Swept()
       for _ in 0..<200 {
         let page = try await store.write { tx in
-          try tx.sweepPage(before: time, rows: rows)
+          try tx.sweepReportsPage(before: time, rows: rows)
         }
         guard let page else { return all }
         all += page
@@ -100,9 +90,8 @@ private func fill(_ tx: WriteTx) throws {
     #expect(swept.groups == 4)
     #expect(
       try await store.left() == [
-        "a server's 20000", "group_releases 2", "group_shares 2", "named again 20001",
+        "a server's 20000", "group_hours 2", "named again 20001",
         "of one that stays now of named again", "registered 20000", "release_debug_ids 2",
-        "release_installs 2",
       ])
     let later = try await sweep(before: first.adding(2 * day))
     #expect(later.releases == 1)
@@ -112,12 +101,10 @@ private func fill(_ tx: WriteTx) throws {
   }
 }
 
-/// A group whose last event is of a day before the kept ones goes with what hangs on it, in pages, whatever a page ends after,
-/// and one of a day later stays. One met again after it went is a new one.
+/// A group without a count by the hour, as those of a year ago have gone, that nobody met in the kept days goes, in pages,
+/// whatever a page ends after, and one that was met a day later stays. One met again after it went is a new one.
 @Test(arguments: [1, 2, 3, 1_000])
-func aGroupThatNobodyMetInTheKeptDaysGoesWithWhatHangsOnIt(
-  rows: Int
-) async throws {
+func aGroupThatNobodyMetInTheKeptDaysGoes(rows: Int) async throws {
   try await withStore { store, _ in
     let (app, release) = try await store.write { tx in
       let project = try #require(try tx.insertProject(slug: "shop"))
@@ -129,14 +116,11 @@ func aGroupThatNobodyMetInTheKeptDaysGoesWithWhatHangsOnIt(
     }
     @Sendable func meet(_ title: String, at time: Timestamp) async throws -> GroupID {
       try await store.write { tx in
+        let day = ArrivalDay(service: app, sender: .app, at: time)
         let group = try #require(
           try tx.group(
-            service: app, fingerprint: title, title: title, outcome: .crash, release: release,
-            at: time))
-        _ = try tx.countErrors(
-          1, in: group, release: release, instance: "i",
-          launch: ReportLaunch(osVersion: "18", deviceModel: "a", appBinaries: [], sampledAt: nil),
-          at: time)
+            fingerprint: title, title: title, outcome: .crash, release: release, on: day))
+        _ = try tx.countEvents(1, in: group, release: release, at: time, on: day)
         return group
       }
     }
@@ -149,18 +133,20 @@ func aGroupThatNobodyMetInTheKeptDaysGoesWithWhatHangsOnIt(
     _ = try await meet("met again", at: first.adding(day))
     // the worker reads a report of the day before late: the day does not go back
     _ = try await meet("met again", at: first.adding(-1))
+    try await store.write { tx in
+      try tx.db.execute(ofATest("DELETE FROM group_hours"))
+      try tx.db.execute(ofATest("UPDATE groups SET has_hours = 0"))
+    }
     var swept = Swept()
     for _ in 0..<200 {
       let page = try await store.write { tx in
-        try tx.sweepPage(before: first, rows: rows)
+        try tx.sweepReportsPage(before: first, rows: rows)
       }
       guard let page else { break }
       swept += page
     }
     #expect(swept.groups == 1)
     #expect(try await titles() == ["the day's first moment", "met again"])
-    #expect(try await store.storedRows("group_shares", ["value"]).count == 4)
-    #expect(try await store.storedRows("group_releases", ["events"]).count == 2)
     #expect(
       try await meet("the last moment of the day before", at: first.adding(day)) != old)
   }

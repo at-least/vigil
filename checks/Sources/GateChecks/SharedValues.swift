@@ -115,8 +115,6 @@ func sdkFloor(_ package: String) -> SharedValue {
     places: [text("server/Package.swift", #"/\#(package)\.git", exact: "([\d.]+)""#)] + floors)
 }
 
-/// The least of the rates as the comment of a call's `rate` says them.
-private let rateInAComment = #"^\s*///.* from ([\d.]+) \(one in a"#
 private let ndk = #"ndk(?:Version = '|=|/|;)([\d.]+)"#
 private let dockerfile = "one-gate.Dockerfile"
 
@@ -130,15 +128,6 @@ let sharedValues: [SharedValue] =
         constant(kotlin + "BatchQueue.kt", "BATCH_LIMIT_BYTES"),
         constant("sdk/swift/Sources/VigilWire/JSON.swift", "batchLimitBytes"),
         constant(serverSDK, "batchLimitBytes"),
-      ]),
-    SharedValue(
-      what: "the least rate a service samples at",
-      why:
-        "whoever writes an SDK reads the rates there are in the comment of `rate`, and vigil refuses one under its own least",
-      places: [
-        text(domain + "Service.swift", #"static let least = ([\d.]+)"#),
-        text("sdk/swift/Schema/v1/Batches.swift", rateInAComment),
-        text("sdk/swift/Schema/server-v1/Batches.swift", rateInAComment),
       ]),
     SharedValue(
       what: "the frames of a logged error's JVM site",
@@ -178,13 +167,13 @@ let sharedValues: [SharedValue] =
       "the bytes of a line's message", constant(kotlin + "Recorder.kt", "MAX_MESSAGE_BYTES"),
       "maxMessageBytes"),
     bound(
-      "the attributes a line or an operation keeps",
+      "the attributes a line or an error keeps",
       constant(kotlin + "Operations.kt", "MAX_ATTRIBUTES"), "maxAttributes"),
     bound(
       "the bytes of an operation's name or an attribute's key",
       constant(kotlin + "Operations.kt", "MAX_NAME_BYTES"), "maxNameBytes"),
     bound(
-      "the bytes of an attribute's value or a failure's reason",
+      "the bytes of an attribute's value",
       constant(kotlin + "Operations.kt", "MAX_VALUE_BYTES"), "maxValueBytes"),
     SharedValue(
       what: "the bytes of a crash's Java stack",
@@ -240,14 +229,14 @@ let sharedValues: [SharedValue] =
       why: "ingest leaves out the lines that an SDK sends past the server's number",
       places: [
         constant(kotlin + "Ring.kt", "LINES_BEFORE"), constant(swift + "Ring.swift", "linesBefore"),
-        constant("server/Sources/Ingest/TimedBatch.swift", "maxLinesBeforeOfApp"),
+        constant("server/Sources/Ingest/PlannedBatch.swift", "maxLinesBeforeOfApp"),
       ]),
     SharedValue(
       what: "the lines before an error of a server's",
       why: "ingest leaves out the lines that an SDK sends past the server's number",
       places: [
         constant(serverSDK, "maxLinesBefore"),
-        constant("server/Sources/Ingest/TimedBatch.swift", "maxLinesBeforeOfServer"),
+        constant("server/Sources/Ingest/PlannedBatch.swift", "maxLinesBeforeOfServer"),
       ]),
     SharedValue(
       what: "the names of a run's calls that are told apart",

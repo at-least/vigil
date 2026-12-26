@@ -114,7 +114,7 @@ private func batch(_ id: UUID = UUID()) throws -> Data {
     let lever = lever(in: folder)
     try await withServer(in: folder, environment: [lever.setting]) { server in
       let key = try await createProject(server, "shop")
-      try await waitForTheStartPasses(server)
+      try await waitForTheStartsSweep(server)
       try Data("writes".utf8).write(to: lever.file)
       try server.clock.advance(seconds: daySeconds)
       for _ in 0..<flood {

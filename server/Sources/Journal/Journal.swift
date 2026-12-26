@@ -136,9 +136,8 @@ struct Stamped<Event: JournalWords>: Encodable {
 let maxLineBytes = 48 << 10
 
 /// The bytes of a line from which its texts are cut, vigil's own too, far under `maxLineBytes`, as the journal's room, which its
-/// older lines are deleted for, is the box's. Of vigil's own lines those with a list may be longer, and lose nothing:
-/// `worker: symbolicated` names files in texts that are shorter than `maxCutTextBytes` each, and a verdict's findings are
-/// numbers. A refusal's `detail` keeps its beginning, which says what was refused.
+/// older lines are deleted for, is the box's. Of vigil's own lines one with a list may be longer, and loses nothing:
+/// `worker: symbolicated` names files in texts that are shorter than `maxCutTextBytes` each. A refusal's `detail` keeps its beginning, which says what was refused.
 let longLineBytes = 4 << 10
 
 /// The most bytes of a text that is cut, with the word of how many it lost: of a caller's in any line (`CallersText`), and of

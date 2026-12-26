@@ -101,8 +101,8 @@ public struct GroupsAnswer: Sendable {
     if groups.rows.isEmpty {
       answer.remark(
         skipped == 0
-          ? "no data: no group of the service has an event of its production in the window, and vigil status counts the "
-            + "errors that joined none"
+          ? "no data: no group of the service has an event of its production in the window, and vigil status says "
+            + "which errors joined none for want of a symbol file, and whether a day had made all its new groups"
           : "no data past the groups skipped")
     } else {
       answer.remark(

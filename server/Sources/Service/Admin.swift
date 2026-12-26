@@ -2,7 +2,6 @@ public import Blobs
 public import Domain
 import Foundation
 import Store
-import VigilWire
 
 /// A refused admin command, worded once by the CLI.
 public enum AdminRefusal: Error, Equatable, Sendable {
@@ -28,15 +27,6 @@ public enum AdminRefusal: Error, Equatable, Sendable {
   case notABinaryName(String)
   case binaryDeclared(project: String, name: String)
   case binaryNotDeclared(project: String, name: String)
-  /// No record or registration named a service of the name in the project yet.
-  case noService(project: String, name: String)
-  /// `service set` would have left the service more time budgets than it may have, `count` of them, of `jsonBytes` in an
-  /// answer: nothing was set.
-  case tooManyBudgets(project: String, service: String, count: Int, jsonBytes: Int)
-  /// `service set` was to take away a time budget that the service does not have: nothing was set.
-  case noBudget(project: String, service: String, operation: String)
-  /// `service set` was given nothing to set.
-  case nothingToSet(project: String, service: String)
   /// The database or a file failed: the server's fault, its error said.
   case storage(String)
   /// A file of the database was found lost, as the project `deleting` was deleted where it names one.
@@ -55,42 +45,6 @@ private func admin<T>(deleting: String? = nil, _ body: () async throws -> T)
     throw .databaseLost(lost, deleting: deleting)
   } catch {
     throw .storage(String(describing: error))
-  }
-}
-
-/// A service's settings with its project's slug: what serve journals the changes of.
-public struct ProjectServiceSettings: Equatable, Sendable {
-  public var project: String
-  public var service: String
-  public var settings: ServiceSettings
-}
-
-/// The most bytes that a service's time budgets take of an answer, as JSON with each character counted as it is written
-/// there: every answer to a batch or a settings call of its SDK carries them all. It leaves an answer under 32 KB, what
-/// Caddy and the sockets hold of one between them, 8 KiB for the rest: a batch's id, the rate and the threshold, and in a
-/// server's the rates of each service of the project, some hundred bytes for one.
-public let maxBudgetsJSONBytes = 24 << 10
-
-/// What `service set` changes: the rate and the threshold where not nil, each budget given, and first the budgets of the
-/// operations named to have none.
-public struct SettingsChange: Equatable, Sendable {
-  public var rate: SamplingRate?
-  public var threshold: Severity?
-  public var budgets: [OperationBudget]
-  public var budgetsTakenAway: [String]
-
-  public init(
-    rate: SamplingRate?, threshold: Severity?, budgets: [OperationBudget],
-    budgetsTakenAway: [String]
-  ) {
-    self.rate = rate
-    self.threshold = threshold
-    self.budgets = budgets
-    self.budgetsTakenAway = budgetsTakenAway
-  }
-
-  var isEmpty: Bool {
-    rate == nil && threshold == nil && budgets.isEmpty && budgetsTakenAway.isEmpty
   }
 }
 
@@ -243,61 +197,6 @@ extension Service {
     }
   }
 
-  /// Sets what `change` names of the service's settings, a rate changed at `now`; answers the settings it then has. One that
-  /// leaves more budgets than a service may have sets nothing, whatever it names: a service that a database holds with
-  /// more is read as it is, and is brought within the bound by its next set.
-  public func setService(
-    _ name: String, of slug: String, changing change: SettingsChange, now: Timestamp
-  ) async throws(AdminRefusal) -> ServiceSettings {
-    try await admin {
-      guard !change.isEmpty else {
-        throw AdminRefusal.nothingToSet(project: slug, service: name)
-      }
-      let project = try await existing(slug)
-      let set = try await store.write { tx -> ServiceSettings? in
-        guard let service = try tx.read.service(project: project.id, name: name) else {
-          return nil
-        }
-        var settings = service.settings
-        if let rate = change.rate {
-          settings = settings.settingRate(rate, at: now)
-        }
-        if let threshold = change.threshold {
-          settings.threshold = threshold
-        }
-        for operation in change.budgetsTakenAway {
-          guard settings.budget(of: operation) != nil else {
-            throw AdminRefusal.noBudget(project: slug, service: name, operation: operation)
-          }
-          settings.budgets.removeAll { $0.operation == operation }
-        }
-        for budget in change.budgets {
-          settings = settings.settingBudget(budget)
-        }
-        let jsonBytes = try jsonBytes(of: settings.budgets)
-        guard settings.budgets.count <= maxOperationNames, jsonBytes <= maxBudgetsJSONBytes else {
-          throw AdminRefusal.tooManyBudgets(
-            project: slug, service: name, count: settings.budgets.count, jsonBytes: jsonBytes)
-        }
-        try tx.setSettings(settings, of: service.id)
-        return settings
-      }
-      guard let set else { throw AdminRefusal.noService(project: slug, name: name) }
-      return set
-    }
-  }
-
-  /// Every project's services' settings, by project and name: what serve journals the changes of.
-  public func serviceSettings() async throws -> [ProjectServiceSettings] {
-    try await store.read { tx in
-      try tx.projects().flatMap { project in
-        try tx.services(project: project.id).map {
-          ProjectServiceSettings(project: project.slug, service: $0.name, settings: $0.settings)
-        }
-      }
-    }
-  }
-
   /// The project's keys, oldest first.
   public func keys(slug: String) async throws(AdminRefusal) -> [IngestKey] {
     try await admin {
@@ -378,13 +277,4 @@ public struct Deletion: Sendable {
   public var longestPage = Duration.zero
   /// The folders of its files that could not be deleted once they were empty: nobody needs them gone.
   public var foldersLeft: [FolderNotDeleted] = []
-}
-
-/// What the budgets take of an answer, an app's or a server's, whose budgets have the same two keys.
-private func jsonBytes(of budgets: [OperationBudget]) throws(OneRPCMisfit) -> Int {
-  try OneRPCWire.json(
-    of: budgets.map {
-      API.OperationBudget(operation: $0.operation, milliseconds: $0.milliseconds)
-    }, nameOfTheWhole: "a service's time budgets"
-  ).count
 }

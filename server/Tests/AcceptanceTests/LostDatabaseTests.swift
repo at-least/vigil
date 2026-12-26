@@ -42,7 +42,7 @@ private func withThreeStored(
   }
   let made = key
   try await withServer(in: folder, environment: environment) { server in
-    try await waitForTheStartPasses(server)
+    try await waitForTheStartsSweep(server)
     try await store([3], server, key: made, isRead: !environment.contains("WORKER_OFF=1"))
     try await body(server, made)
   }
@@ -346,7 +346,7 @@ func ofAFileThatWasWrittenOverACopyIsMadeWhereAPersonAsksOrAtTheStopAndIsInDoubt
     let lever = folder.appending(path: "lever")
     let settings = ["DATABASE_FAILS_WHILE=\(lever.path)"]
     try await withServer(in: folder, environment: settings) { server in
-      try await waitForTheStartPasses(server)
+      try await waitForTheStartsSweep(server)
       // the pages as they were before the token and the reports: a table's, of no row, while an index names each row still
       for page in pages {
         try run(
@@ -597,7 +597,7 @@ func aCopyIsInDoubtByAFileThatComesOnceTheLossWasFound(
     try await withFakeNotifySocket(in: folder) { notify in
       try await withServer(in: folder, environment: ["NOTIFY_SOCKET=\(notify.path)"]) { server in
         let key = try await createProject(server, "shop")
-        try await waitForTheStartPasses(server)
+        try await waitForTheStartsSweep(server)
         let headers = [(name: "Authorization", value: "Bearer \(key)")]
         // fed, as the server ends a body that brings nothing for its `bodyStretch`, which this machine may take to the stop
         try await server.whilePosting(
@@ -633,10 +633,10 @@ func aCopyIsInDoubtByAFileThatComesOnceTheLossWasFound(
     try await withFakeNotifySocket(in: folder) { notify in
       try await withServer(in: folder, environment: ["NOTIFY_SOCKET=\(notify.path)"]) { server in
         let key = try await createProject(server, "shop")
-        try await waitForTheStartPasses(server)
+        try await waitForTheStartsSweep(server)
         try await store([1, 2, 3], server, key: key)
         try run("rm vigil.db", in: folder)
-        // the daily pass is due by then, whose write finds the loss where no call comes
+        // the daily sweep is due by then, whose write finds the loss where no call comes
         try server.clock.advance(seconds: 25 * hourSeconds)
         try await waitForJournal(server, #""msg":"database: copied""#)
         let had = (

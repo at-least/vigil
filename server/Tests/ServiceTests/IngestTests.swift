@@ -9,53 +9,21 @@ import VigilWire
 @testable import Service
 @testable import Store
 
-// What becomes of an app's reports that a timed batch brings, where the worker or a full day decides it.
+// What becomes of an app's reports that a batch brings, where the worker or a full day decides it.
 
 private let now = Timestamp(rawValue: 1_765_400_000_000_000)
 private let shop = ProjectID(rawValue: 1)
-private let at = Date(timeIntervalSince1970: 1_765_400_000)
-
-private func exit(
-  _ pid: Int, reason: Int = 4, file: String = "Cart.kt", method: String = "save",
-  before: [API.LineBefore] = []
-) -> API.AppRecord {
-  .androidExit(
-    API.AppExit(
-      exit: API.AndroidExit(
-        reason: reason, status: 0, importance: 100, pssKB: 0, rssKB: 0, at: at, processName: "p",
-        pid: pid,
-        javaStackTrace: reason == 4
-          ? "java.lang.IllegalStateException: gone\n\tat app.shop.Cart.\(method)(\(file):8)\n" : nil
-      ),
-      before: before))
-}
 
 /// Of a build that R8 processed, whose mapping nobody uploaded.
 private let unread = "r8-map-id-" + String(repeating: "7", count: 64)
 
-private let line = API.LineBefore(at: at, severity: .info, message: "opened", attributes: [])
+private let line = lineBefore("opened")
 
 extension Service {
   fileprivate func send(
-    _ records: [API.AppRecord], environment: API.Environment = .production,
-    platform: API.Platform = .android(API.AndroidBuild()), to project: ProjectID = shop
-  ) async throws -> StoredTimedBatch {
-    let input = API.SendBatch.Input(
-      batchID: UUID().uuidString, sentAt: at,
-      launch: API.AppLaunch(
-        installID: "5d1c9e0a-3b2f-4c8d-9e7a-1f2b3c4d5e6f", version: "2", build: "1",
-        environment: environment, osVersion: "16", deviceModel: "Pixel 10", platform: platform,
-        startedAt: at), launchStart: false, records: records)
-    let outcome = try await ingest(plan(input, arrival: now), project: project, now: now)
-    guard case .stored(let stored) = outcome else { throw NotStored() }
-    return stored
-  }
-
-  /// Has the worker read all that waits, and answers how many reports those were.
-  fileprivate func readAll() async throws -> Int {
-    var count = 0
-    while try await symbolicateNext(now: now) != nil { count += 1 }
-    return count
+    _ records: [API.AppRecord], environment: API.Environment = .production
+  ) async throws -> StoredBatch {
+    try await store(try appBatch(records, environment: environment), of: shop, at: now)
   }
 
   fileprivate func events() async throws -> [[String]] {
@@ -65,14 +33,7 @@ extension Service {
   fileprivate func crashed() async throws -> [[String]] {
     try await store.storedRows("launch_hours", ["launches", "crashed"], by: "hour")
   }
-
-  fileprivate func bodies() throws -> Int {
-    try FileManager.default.subpathsOfDirectory(atPath: blobs.root.path)
-      .count { $0.hasPrefix("reports/") && $0.split(separator: "/").count > 6 }
-  }
 }
-
-private struct NotStored: Error {}
 
 /// Android gives an exit again to the next launch where the batch of the one before was stored and its answer lost: it comes by
 /// another batch, and counts once.
@@ -83,7 +44,7 @@ private struct NotStored: Error {}
     #expect(again.duplicateReports == 1)
     #expect(again.reports == 1)
     #expect(try service.bodies() == 2, "the file of the one sent again is gone")
-    #expect(try await service.readAll() == 2)
+    #expect(try await service.readAll(now: now) == 2)
     #expect(try await service.events() == [["INTEGER 1", "INTEGER 2"]])
     #expect(try await service.crashed() == [["INTEGER 0", "INTEGER 2"]])
   }
@@ -94,7 +55,7 @@ private struct NotStored: Error {}
 @Test func aDebugBuildsCrashIsKeptAndCountedInNothing() async throws {
   try await withService { service, _, _ in
     _ = try await service.send([exit(1, before: [line])], environment: .debug)
-    #expect(try await service.readAll() == 1)
+    #expect(try await service.readAll(now: now) == 1)
     #expect(try await service.events() == [])
     #expect(try await service.crashed() == [])
     #expect(try service.bodies() == 1)
@@ -112,7 +73,7 @@ private struct NotStored: Error {}
   try await withService { service, _, _ in
     _ = try await service.send([exit(1, reason: 10, before: [line])])
     #expect(try service.bodies() == 1)
-    #expect(try await service.readAll() == 1)
+    #expect(try await service.readAll(now: now) == 1)
     #expect(try service.bodies() == 0)
     #expect(try await service.events() == [])
     #expect(try await service.crashed() == [])
@@ -128,32 +89,26 @@ private struct NotStored: Error {}
 @Test func aCrashWithoutItsSymbolFileCountsInItsLaunchAlone() async throws {
   try await withService { service, _, _ in
     _ = try await service.send([exit(1, file: unread)])
-    #expect(try await service.readAll() == 1)
+    #expect(try await service.readAll(now: now) == 1)
     #expect(try await service.events() == [])
     #expect(try await service.crashed() == [["INTEGER 0", "INTEGER 1"]])
     #expect(try service.bodies() == 1)
-    for table in ["unsymbolicated_minutes", "exposure_minutes", "error_minutes", "group_releases"] {
-      #expect(try await service.store.storedRows(table, []).isEmpty, "\(table)")
-    }
   }
 }
 
-/// Past the day's whole number nothing is stored and each crash is counted: in its launch and its group, but for one whose
-/// group a symbol file would tell, which the answer says.
-@Test func pastTheDayACrashIsCountedAndNotStored() async throws {
+/// Past the day's whole number, of its rows as of its bytes, nothing is stored and each crash is counted: in its launch and its
+/// group, but for one whose group a symbol file would tell, which the answer says.
+@Test(arguments: [(rowsPerSenderDay, 0), (1, bytesPerSenderDay)])
+func pastTheDayACrashIsCountedAndNotStored(rows: Int, bytes: Int) async throws {
   try await withService { service, _, _ in
     _ = try await service.send([exit(1)])
-    #expect(try await service.readAll() == 1)
-    try await service.store.write { tx in
-      _ = try tx.addToDay(
-        rows: rowsPerSenderDay, bytes: 0, of: shop, sender: .app,
-        tx.read.senderDay(now.day, of: shop, sender: .app), at: now)
-    }
+    #expect(try await service.readAll(now: now) == 1)
+    try await service.use(rows: rows, bytes: bytes, at: now)
     let sent = try await service.send([exit(2), exit(3, file: unread), exit(4, reason: 10)])
     #expect(sent.reports == 0)
     #expect(sent.pastDay == 3)
     #expect(sent.inNoGroup == 1)
-    #expect(try await service.readAll() == 0)
+    #expect(try await service.readAll(now: now) == 0)
     #expect(try await service.events() == [["INTEGER 1", "INTEGER 2"]])
     #expect(try await service.crashed() == [["INTEGER 0", "INTEGER 3"]])
     #expect(try service.bodies() == 1)
@@ -166,7 +121,7 @@ private struct NotStored: Error {}
 @Test func theAppsNewGroupsTakeNoneOfTheServers() async throws {
   try await withService { service, app, server in
     _ = try await service.send([exit(1)])
-    #expect(try await service.readAll() == 1)
+    #expect(try await service.readAll(now: now) == 1)
     try await service.store.write { tx in
       let release = try tx.ensureRelease(service: server, version: "c1", build: "", at: now)
       func made(_ name: String, _ service: ServiceID, _ sender: IngestKeyKind) throws -> Bool {
@@ -180,8 +135,25 @@ private struct NotStored: Error {}
       #expect(try made("a server's", server, .server))
     }
     _ = try await service.send([exit(2, method: "other"), exit(3)])
-    #expect(try await service.readAll() == 2)
+    #expect(try await service.readAll(now: now) == 2)
     #expect(try await service.events() == [["INTEGER 1", "INTEGER 2"]])
     #expect(try await service.crashed() == [["INTEGER 0", "INTEGER 3"]])
+  }
+}
+
+/// An install id is the app's own word, and a copied device or a caller repeats one: each project has its own report, and one
+/// sent again to the same is not counted again.
+@Test func theSameReportsOfTwoProjectsAppsAreStoredInEach() async throws {
+  try await withService { service, _, _ in
+    let notes = try await service.store.write { tx in
+      try #require(try tx.insertProject(slug: "notes"))
+    }
+    let records = [exit(1), exit(2), exit(3, reason: 6)]
+    for (project, id, reports) in [(shop, 1, 3), (notes, 1, 3), (shop, 2, 0)] {
+      let batch = try appBatch(records, id: "0a1b2c3d-0000-4000-8000-00000000000\(id)")
+      let stored = try await service.store(batch, of: project, at: now)
+      #expect(stored.reports == reports, "batch \(id) of \(project)")
+      #expect(stored.duplicateReports == 3 - reports, "batch \(id) of \(project)")
+    }
   }
 }

@@ -2,31 +2,10 @@ public import Domain
 import Foundation
 import OneSQLite
 
-/// Whose an app's production report is and when it arrived, which it is counted under.
-public struct ReportSender: Equatable, Sendable {
-  public var service: ServiceID
-  public var release: ReleaseID
-  public var instance: String
-  public var receivedAt: Timestamp
-  /// Its batch's, with the binaries its frames are told by (`reportLaunch`).
-  public var launch: ReportLaunch
-
-  public init(
-    service: ServiceID, release: ReleaseID, instance: String, receivedAt: Timestamp,
-    launch: ReportLaunch
-  ) {
-    self.service = service
-    self.release = release
-    self.instance = instance
-    self.receivedAt = receivedAt
-    self.launch = launch
-  }
-}
-
 /// Where what a waiting report is read from lies.
 public enum WaitingBody: Equatable, Sendable {
   case file(key: String)
-  /// In its row: an app's logged error that a timed batch brought, as JSON.
+  /// In its row: an app's logged error, as JSON.
   case row(String)
 }
 
@@ -36,14 +15,12 @@ public struct WaitingReport: Equatable, Sendable {
   public var projectID: ProjectID
   public var serviceID: ServiceID
   public var releaseID: ReleaseID
-  public var instance: String
   public var receivedAt: Timestamp
   public var kind: ReportKind
   public var body: WaitingBody
-  /// When it happened, by its sender's corrected clock, where a timed batch brought it, which is counted by the hour; nil of
-  /// any other.
-  public var timedAt: Timestamp?
-  /// Whether its sender was in production: no other report counts toward sessions, groups and rules.
+  /// When it happened, by its sender's corrected clock.
+  public var at: Timestamp
+  /// Whether its sender was in production: no other report counts toward launches and groups.
   public var counts: Bool
   /// Its batch's, with the binaries its frames are told by (`reportLaunch`).
   public var launch: ReportLaunch
@@ -51,12 +28,6 @@ public struct WaitingReport: Equatable, Sendable {
   public var attempts: Int
   /// The readings of it that began and that vigil ended before they did.
   public var unendedReadings: Int
-
-  public var sender: ReportSender {
-    ReportSender(
-      service: serviceID, release: releaseID, instance: instance, receivedAt: receivedAt,
-      launch: launch)
-  }
 }
 
 extension WaitingReport {
@@ -64,11 +35,11 @@ extension WaitingReport {
     self.init(
       id: try row.raw("id"), projectID: try row.raw("project_id"),
       serviceID: try row.raw("service_id"), releaseID: try row.raw("release_id"),
-      instance: try row["instance"], receivedAt: try row.raw("received_at"),
+      receivedAt: try row.raw("received_at"),
       kind: try row.raw("kind"),
       body: try (row["logged"] as String?).map(WaitingBody.row)
         ?? .file(key: try row["blob_key"]),
-      timedAt: try row.rawIfAny("at"), counts: try row["counts"], launch: try reportLaunch(row),
+      at: try row.raw("at"), counts: try row["counts"], launch: try reportLaunch(row),
       attempts: try row["attempts"], unendedReadings: try row["unended_readings"])
   }
 }
@@ -98,7 +69,7 @@ func reportLaunch(_ row: SQLiteRow) throws -> ReportLaunch {
 
 private let waitingReportColumns: SQL = """
   id, (SELECT project_id FROM services WHERE services.id = reports.service_id) AS project_id, service_id,
-  release_id, instance, received_at, at, kind, blob_key, logged, counts, \(sql: reportLaunchColumns),
+  release_id, received_at, at, kind, blob_key, logged, counts, \(sql: reportLaunchColumns),
   COALESCE(\(sql: failedAttempts), 0) AS attempts, unended_readings
   """
 
@@ -175,7 +146,7 @@ extension ReadTx {
       let row = try db.row(
         """
         SELECT reports.id, projects.slug, services.name AS service, releases.version, releases.build, reports.instance,
-        reports.received_at, reports.logged_at, reports.at, reports.trace_id, reports.group_id, reports.kind, reports.blob_key,
+        reports.received_at, reports.at, reports.trace_id, reports.group_id, reports.kind, reports.blob_key,
         reports.logged, reports.request_id, reports.attributes, reports.before, reports.symbolication FROM reports
         JOIN services ON services.id = reports.service_id JOIN projects ON projects.id = services.project_id
         JOIN releases ON releases.id = reports.release_id WHERE reports.id = \(id.rawValue)
@@ -185,8 +156,8 @@ extension ReadTx {
     return StoredReport(
       id: try row.raw("id"), project: try row["slug"], service: try row["service"],
       version: try row["version"], build: try row["build"], instance: try row["instance"],
-      receivedAt: try row.raw("received_at"), loggedAt: try row.rawIfAny("logged_at"),
-      at: try row.rawIfAny("at"), traceID: try row["trace_id"], group: try row.rawIfAny("group_id"),
+      receivedAt: try row.raw("received_at"),
+      at: try row.raw("at"), traceID: try row["trace_id"], group: try row.rawIfAny("group_id"),
       kind: try row.raw("kind"),
       blobKey: try row["blob_key"],
       texts: textsOfARow([
@@ -209,13 +180,6 @@ private func textsOfARow(_ columns: [(name: String, json: String?)]) -> String? 
   let held = columns.compactMap { column in column.json.map { "\"\(column.name)\":\($0)" } }
   return held.isEmpty ? nil : "{\(held.joined(separator: ","))}"
 }
-
-/// A row of `reports` that `ReadTx.keptUnsymbolicatedBodies` counts, as the partial index over them says it: none of a timed batch's
-/// (`at`), which is counted by the hour alone. The JSON is asked last, so that it is parsed of no report that is in a group or lost
-/// its body.
-let isKeptUngrouped: SQL = """
-  group_id IS NULL AND blob_key IS NOT NULL AND at IS NULL AND json_type(symbolication, '$.done') IS NOT NULL
-  """
 
 extension WriteTx {
   /// Says that the worker begins to read the report, stored before it does: a reading may end the process, and then nothing

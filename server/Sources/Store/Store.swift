@@ -230,7 +230,7 @@ public final class Store: Sendable {
     }
   }
 
-  /// `write` for what a stop stores once it has cancelled the passes: the lever's `held` holds it not, as nothing
+  /// `write` for what a stop stores once it has cancelled the sweep and the worker: the lever's `held` holds it not, as nothing
   /// cancels a stop.
   public func writeAtAStop<T: Sendable>(_ body: @Sendable (WriteTx) throws -> T) async throws -> T {
     try failByLever(reading: false)

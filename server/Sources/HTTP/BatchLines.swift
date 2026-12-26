@@ -2,49 +2,17 @@ import Domain
 import Ingest
 import Journal
 import Service
-import VigilWire
-
-/// The route of `SendBatch`, which an app sends all that it has to.
-let sendBatchPath = "/" + API.SendBatch.path
-
-extension IngestHandler {
-  func sendBatch(_ input: API.SendBatch.Input, as project: Project) async throws(BatchFailure)
-    -> API.SendBatch.Output
-  {
-    let batch: TimedBatch
-    do throws(IngestRefusal) {
-      batch = try await routes.service.plan(input, arrival: time)
-    } catch {
-      throw .refused(APIError(error))
-    }
-    let outcome: TimedOutcome
-    do throws(IngestFailure) {
-      outcome = try await routes.service.ingest(batch, project: project.id, now: time)
-    } catch {
-      switch error {
-      case .refused(let refusal): throw .refused(APIError(refusal))
-      case .tooManyNewReleases: throw .refused(tooManyNewReleases(at: time))
-      case .unexpected(let error): throw .unexpected(error)
-      }
-    }
-    if case .stored(let stored) = outcome, stored.reports > 0 {
-      routes.reportsStored()
-    }
-    await routes.callersLines.say(outcome, of: batch, project: project)
-    return API.SendBatch.Output(batchID: batch.batchID)
-  }
-}
 
 extension CallersLines {
-  /// Says what became of a timed batch, an app's or a server's.
-  func say(_ outcome: TimedOutcome, of batch: TimedBatch, project: Project) {
+  /// Says what became of a batch, an app's or a server's.
+  func say(_ outcome: IngestOutcome, of batch: PlannedBatch, project: Project) {
     guard case .stored(let stored) = outcome else {
       say(
         IngestAlreadyStored(project: project.slug, batch: batch.batchID),
         of: .ofProject(project.slug))
       return
     }
-    say(TimedBatchStored(stored, of: batch, project: project.slug), of: .ofProject(project.slug))
+    say(BatchStored(stored, of: batch, project: project.slug), of: .ofProject(project.slug))
     let others = stored.others
     if let first = others.first {
       say(
@@ -69,7 +37,7 @@ extension CallersLines {
 }
 
 /// A batch of `SendBatch` or `SendServerBatch` stored: what of it has a row, and what has none, by why.
-struct TimedBatchStored: JournalEvent, CallersLine {
+struct BatchStored: JournalEvent, CallersLine {
   var level: JournalLevel { .info }
   var msg = "ingest: batch stored"
   var project: String
@@ -95,7 +63,7 @@ struct TimedBatchStored: JournalEvent, CallersLine {
   var attributesLeftOut: Int
   var rulesLeftOut: Int
   var debugIDsLeftOut: Int
-  /// As `IngestStored` has the three.
+  /// The MetricKit payloads stored under the release that sent them, as what they say of their own could not be read.
   var releasesUnread: Int
   var appBinariesLeftOut: Int
   var deviceTextsCut: Int
@@ -106,7 +74,7 @@ struct TimedBatchStored: JournalEvent, CallersLine {
   /// How many calls the line stands for (`CallersLines`); nil of a call's own.
   var calls: Int?
 
-  init(_ stored: StoredTimedBatch, of batch: TimedBatch, project: String) {
+  init(_ stored: StoredBatch, of batch: PlannedBatch, project: String) {
     self.project = project
     service = batch.service
     self.batch = batch.batchID

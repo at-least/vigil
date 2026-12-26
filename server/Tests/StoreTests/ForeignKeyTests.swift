@@ -6,9 +6,7 @@ import Testing
 /// The columns that refer to another table's row and that no index begins with, each with why none is needed. SQLite reads
 /// the whole of the table for each row deleted of the one referred to, also where no row is left that refers to it.
 private let withoutAnIndex: [String: String] = [
-  "ingest_keys.project_id": "some keys a project, read once as a project is deleted",
-  "service_days.origin_service_id":
-    "a service has a row a day and origin for the kept days alone, read once for each service deleted",
+  "ingest_keys.project_id": "some keys a project, read once as a project is deleted"
 ]
 
 /// `project delete` deletes a release, a service, a group and a project while every other write waits, and SQLite looks in
@@ -22,7 +20,7 @@ private let withoutAnIndex: [String: String] = [
       pragma_foreign_key_list(made.name) AS held WHERE made.type = 'table' ORDER BY 1, 2
       """
     ).map { $0.map { String($0.dropFirst("TEXT ".count)) } }
-    #expect(keys.count > 30, "\(keys)")
+    #expect(keys.count > 20, "\(keys)")
     var scanned: [String] = []
     for key in keys {
       let plan = try await store.storedValues(

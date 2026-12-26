@@ -242,12 +242,7 @@ struct SweepLine: JournalEvent {
   var level: JournalLevel { .info }
   var msg = "sweep"
   var reports: Int
-  var operations: Int
-  var lines: Int
   var batches: Int
-  /// The counts a minute, and the installs that met a group in an hour.
-  var minutes: Int
-  var installs: Int
   var runs: Int
   /// The rows of an hour's counts that were added to their day's, and those of a day past `countedDays`.
   var hoursFolded: Int
@@ -265,8 +260,7 @@ struct SweepLine: JournalEvent {
   var longestStepMs: Int64
 
   enum CodingKeys: String, CodingKey {
-    case msg, reports, operations, lines, batches, minutes, installs, runs, releases, groups, pages,
-      days
+    case msg, reports, batches, runs, releases, groups, pages, days
     case durationMs = "duration_ms"
     case longestStepMs = "longest_step_ms"
     case hoursFolded = "hours_folded"
@@ -276,11 +270,7 @@ struct SweepLine: JournalEvent {
 
   init(_ sweep: Sweep) {
     reports = sweep.rows.reports
-    operations = sweep.rows.operations
-    lines = sweep.rows.lines
     batches = sweep.rows.batches
-    minutes = sweep.rows.minutes
-    installs = sweep.rows.installs
     runs = sweep.rows.runs
     hoursFolded = sweep.rows.hoursFolded
     countedDays = sweep.rows.countedDays

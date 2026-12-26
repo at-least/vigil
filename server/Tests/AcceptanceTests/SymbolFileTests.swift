@@ -359,7 +359,7 @@ private func rowsInAll(_ server: Server) throws -> Int {
       server in
       _ = try await createProject(server, "shop")
       let ci = try await createToken(server, "release-step", scope: "ci")
-      try await waitForTheStartPasses(server)
+      try await waitForTheStartsSweep(server)
       try Data("held 0".utf8).write(to: lever)
       async let upload = uploadSymbolFile(
         server, ci: ci, project: "shop", fixture("symbolicate/libcrasher.so"))

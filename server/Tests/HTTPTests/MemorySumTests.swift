@@ -63,8 +63,8 @@ private struct MemorySum {
       "20 MiB measured of 64 callers' small batches with keys of apps and of servers, 26 of /v1/batches, 6 of agents' calls"
   )
 
-  static let passes = Part(
-    name: "the daily pass and SQLite's caches", bytes: 16 << 20,
+  static let sweep = Part(
+    name: "the daily sweep and SQLite's caches", bytes: 16 << 20,
     how: "0 MiB measured of a sweep of 368,000 runs, and 2 MiB a connection of the store's five")
 
   static let heaps = Part(
@@ -72,7 +72,7 @@ private struct MemorySum {
     how: "130 MiB measured after 28 full batches with no reading after them, which gives it back")
 
   static let all = [
-    reading, report, payload, bodies, idle, connections, calls, passes, heaps,
+    reading, report, payload, bodies, idle, connections, calls, sweep, heaps,
   ]
 
   static let total = all.reduce(0) { $0 + $1.bytes }
@@ -176,7 +176,7 @@ private func bytes(of name: String, in unit: String) throws -> Int {
     try await withServer { server in
       let key = try await createProject(server, "shop")
       let ci = try await createToken(server, "release-step", scope: "ci")
-      try await waitForTheStartPasses(server)
+      try await waitForTheStartsSweep(server)
       let idle = try server.residentMemory()
       func upload(_ file: Data) async throws {
         let answer = try await uploadSymbolFile(server, ci: ci, project: "shop", file)

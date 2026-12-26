@@ -29,7 +29,7 @@ let mxProbe = "3aa44474-dc71-3f3c-aded-94c8db9fbbbb"
       let crashes = (1...reports).map { javaCrash(pid: Int32($0), message: "cart \($0) is empty") }
       let batch = try appBatch(crashes.map { appExit($0) })
       #expect(try await sendAppBatch(server, key: key, batch).status == 200)
-      try await waitForTheStartPasses(server)
+      try await waitForTheStartsSweep(server)
       let health = String(decoding: try await server.send(.get, "/health").body, as: UTF8.self)
       #expect(health.hasPrefix("ok, \(reports) reports waiting"), "\(health)")
     }

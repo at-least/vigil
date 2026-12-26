@@ -1,7 +1,6 @@
 import Blobs
 import Domain
 import Foundation
-import Store
 import Symbolicate
 import Synchronization
 import Testing
@@ -10,6 +9,7 @@ import VigilWire
 
 @testable import Ingest
 @testable import Service
+@testable import Store
 
 private let shop = ProjectID(rawValue: 1)
 private let now = Timestamp(rawValue: 1_765_400_000_000_000)
@@ -103,24 +103,12 @@ private func whileOneIsRead(_ turn: ReadingTurn, _ body: () async throws -> Void
   #expect(read.withLock { $0 })
 }
 
-/// A crash of a build whose mapping is `mapID`'s, or that names none.
-private func crash(_ pid: Int, ofRenamed: Bool) throws -> IngestPlan {
+/// A batch of a crash of a build whose mapping is `mapID`'s, or that names none.
+private func crash(_ pid: Int, ofRenamed: Bool) throws -> PlannedBatch {
   let file = ofRenamed ? "r8-map-id-\(mapID)" : "Cart.kt"
-  return try plan(
-    API.SendRecords.Input(
-      batchID: UUID().uuidString,
-      launch: API.Launch(
-        installID: UUID().uuidString, version: "1", build: "1", environment: .production,
-        osVersion: "16", deviceModel: "Pixel 10", platform: .android(API.AndroidBuild()),
-        sampled: false, rate: 1, threshold: .error),
-      launchStart: false,
-      records: [
-        .androidExit(
-          API.AndroidExit(
-            reason: 4, status: 0, importance: 100, pssKB: 0, rssKB: 0,
-            at: Date(timeIntervalSince1970: 1_765_400_000), processName: "p", pid: pid,
-            javaStackTrace: "java.lang.IllegalStateException: gone\n\tat a.b.c(\(file):1)\n"))
-      ]))
+  return try appBatch([
+    exit(pid, stack: "java.lang.IllegalStateException: gone\n\tat a.b.c(\(file):1)\n")
+  ])
 }
 
 /// The one frame of the report read by `step`, as text.
@@ -221,5 +209,27 @@ private func namedFrame(_ step: WorkerStep?) -> String? {
     #expect(try await service.countUnendedReading() == nil)
     let due = try await service.store.read { tx in try tx.nextDueReport(now: now) }
     #expect(due != nil)
+  }
+}
+
+/// A stop may come while it is being stored that a reading begins: what a stop stores waits for that, and takes it back.
+@Test func aStopTakesBackAReadingThatIsJustBeginning() async throws {
+  try await withService { service, _, _ in
+    _ = try await service.store(try crash(1, ofRenamed: false), of: shop, at: now)
+    let id = ReportID(rawValue: 1)
+    let (begun, begin) = AsyncStream<Void>.makeStream()
+    async let beginning: Void = service.store.write { tx in
+      try tx.beginReading(of: id)
+      begin.finish()
+      // the write goes on for longer than a stop that asked first whether a reading is on takes to have its answer
+      for _ in 0..<20_000 {
+        try tx.beginReading(of: id)
+      }
+    }
+    for await _ in begun {}
+    try await service.takeBackReading()
+    try await beginning
+    let isRead = try await service.store.read { tx in try tx.reportBeingRead() }
+    #expect(isRead == nil)
   }
 }

@@ -62,7 +62,7 @@ enum CallersKind: Hashable {
 }
 
 /// The one way by which a call from outside has a line written: so many a second of a kind, as journald drops every line of the
-/// unit, the server's own verdicts among them, past its rate, and deletes the oldest lines of every program for the newest. A
+/// unit, the server's own among them, past its rate, and deletes the oldest lines of every program for the newest. A
 /// line of the server's own goes by `journal(_:)` and is never held back here. `Routes` owns the one value, which reads the clock
 /// and writes; `LinesOfASecond` decides what.
 actor CallersLines {

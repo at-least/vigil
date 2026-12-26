@@ -36,9 +36,8 @@ struct Routes: Sendable {
 
   /// The routes of one fixed path, the tools' apart, which the table holds: another method on one is answered 405.
   static let routes: [(method: HTTPRequest.Method, path: String)] = [
-    (.get, "/health"), (.post, sendBatchPath), (.post, sendRecordsPath),
-    (.post, getSettingsPath), (.post, sendServerBatchPath), (.post, sendServerRecordsPath),
-    (.post, getServerSettingsPath), (.post, "/mcp"),
+    (.get, "/health"), (.post, sendBatchPath),
+    (.post, sendServerBatchPath), (.post, "/mcp"),
     (.post, symbolsPath),
     (.post, "/api/v1/releases"), (.post, oldFormatPath),
   ]
@@ -64,10 +63,9 @@ struct Routes: Sendable {
       switch (request.method, path) {
       case (.get, "/health"):
         return try await health()
-      case (.post, sendBatchPath), (.post, sendRecordsPath), (.post, getSettingsPath):
+      case (.post, sendBatchPath):
         return try await ingest(request, on: connection)
-      case (.post, sendServerBatchPath), (.post, sendServerRecordsPath),
-        (.post, getServerSettingsPath):
+      case (.post, sendServerBatchPath):
         return try await ingestServer(request, on: connection)
       case (.post, oldFormatPath):
         return await refuseOldFormat(request, on: connection)
@@ -245,10 +243,7 @@ struct Routes: Sendable {
 }
 
 /// The methods an SDK calls, whichever of the two APIs they are of.
-private let ingestPaths = [
-  sendBatchPath, sendRecordsPath, getSettingsPath, sendServerBatchPath, sendServerRecordsPath,
-  getServerSettingsPath,
-]
+private let ingestPaths = [sendBatchPath, sendServerBatchPath]
 
 /// The paths of vigil's own routes, the tools' among them.
 private let ownPaths = Routes.routes.map(\.path) + tools.map(\.path)

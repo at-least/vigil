@@ -312,7 +312,6 @@
               "HarnessTests",
               "IngestTests",
               "JournalTests",
-              "KeepTests",
               "MarkRunsTests",
               "OutboundTests",
               "ReportsTests",

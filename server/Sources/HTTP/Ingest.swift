@@ -7,16 +7,14 @@ import Service
 import VigilWire
 import VigilWireServer
 
-/// The routes of sdk/swift/Schema/v1's methods, which the SDKs send every batch and settings call to: the paths
-/// OneRPC gives them.
-let sendRecordsPath = "/" + API.SendRecords.path
-let getSettingsPath = "/" + API.GetSettings.path
+/// The route of `SendBatch`, which an app sends all that it has to: the path that OneRPC gives it.
+let sendBatchPath = "/" + API.SendBatch.path
 
-/// The route of an SDK from before `SendRecords`.
+/// The route of an SDK before those that send to a method.
 let oldFormatPath = "/v1/batches"
 
 extension Routes {
-  /// The route an installed build of an SDK before `SendRecords` still sends to. Such an SDK drops a batch on 400 alone
+  /// The route an installed build of an SDK before those that send to a method still sends to. Such an SDK drops a batch on 400 alone
   /// and sends it again for good on any other answer, a 401 or a 404 among them, so the 400 comes before the key is
   /// read.
   func refuseOldFormat(_ request: Request, on connection: CallersConnection) async -> Response {
@@ -35,11 +33,11 @@ extension Routes {
       status: .badRequest, code: .invalid,
       detail:
         "\(oldFormatPath) is no route vigil takes: the batch is dropped. This build of the app holds a vigil "
-        + "SDK before its current tag, which sends to \(sendRecordsPath)"
+        + "SDK before its current tag, which sends to \(sendBatchPath)"
     ).response
   }
 
-  /// The project a batch or a settings call is of, its rate limit taken: read of the key before the body is, so a call
+  /// The project a batch is of, its rate limit taken: read of the key before the body is, so a call
   /// of no project's, or with the key of the other kind, costs no read. The path tells the kind it takes.
   func admitCaller(
     _ request: Request, on connection: CallersConnection, kind wanted: IngestKeyKind
@@ -111,7 +109,7 @@ extension Routes {
     return address
   }
 
-  /// An app's batch or settings call.
+  /// An app's batch.
   func ingest(_ request: Request, on connection: CallersConnection) async throws -> Response {
     let time = clock()
     let project = try await admitCaller(request, on: connection, kind: .app)
@@ -142,7 +140,7 @@ extension Routes {
       retryAfterSeconds: 1)
   }
 
-  /// Answers a batch or a settings call by its body's JSON, inflated when gzipped, at most `batchLimitBytes` either way.
+  /// Answers a batch by its body's JSON, inflated when gzipped, at most `batchLimitBytes` either way.
   /// What it inflates to takes its room too, by the size its gzip says, before a byte of it is made.
   func withBatch(
     of request: Request, on connection: CallersConnection, owner: BodyOwner,
@@ -196,89 +194,34 @@ struct NoSignedOutMethod: OneRPCSignedOutHandler {
   typealias Failure = BatchFailure
 }
 
-/// The handler of `SendRecords` and `GetSettings`: a batch planned, stored in one transaction and said in the
-/// journal; a settings call answered with its service's settings.
+/// The handler of `SendBatch`: a batch planned, stored in one transaction and said in the journal.
 struct IngestHandler: OneRPCSignedInHandler {
   let routes: Routes
   let time: Timestamp
 
-  func sendRecords(_ input: API.SendRecords.Input, as project: Project) async throws(BatchFailure)
-    -> API.SendRecords.Output
+  func sendBatch(_ input: API.SendBatch.Input, as project: Project) async throws(BatchFailure)
+    -> API.SendBatch.Output
   {
-    let plan: IngestPlan
+    let batch: PlannedBatch
     do throws(IngestRefusal) {
-      plan = try await routes.service.plan(input)
+      batch = try await routes.service.plan(input, arrival: time)
     } catch {
       throw .refused(APIError(error))
     }
     let outcome: IngestOutcome
-    let settings: ServiceSettings
     do throws(IngestFailure) {
-      (outcome, settings) = try await routes.service.ingest(plan, project: project.id, now: time)
+      outcome = try await routes.service.ingest(batch, project: project.id, now: time)
     } catch {
       switch error {
-      case .refused(let refusal): throw .refused(APIError(refusal))
       case .tooManyNewReleases: throw .refused(tooManyNewReleases(at: time))
       case .unexpected(let error): throw .unexpected(error)
       }
     }
-    switch outcome {
-    case .stored(let stored):
-      if stored.reports > 0 {
-        routes.reportsStored()
-      }
-      await routes.callersLines.say(
-        IngestStored(
-          project: project.slug, batch: plan.batchID, lines: stored.lines,
-          operations: stored.operations, pastKeep: stored.pastKeep, pastDay: stored.pastDay,
-          pastDayUnread: stored.pastDayUnread.count,
-          pastDayUnreadWhy: stored.pastDayUnread.isEmpty
-            ? nil : Set(stored.pastDayUnread.map(\.rawValue)).sorted(),
-          reports: stored.reports,
-          duplicateReports: stored.duplicateReports,
-          unreadable: plan.unreadable + stored.newReleasesLeftOut,
-          releasesUnread: plan.releasesUnread,
-          appBinariesLeftOut: plan.appBinariesLeftOut, deviceTextsCut: plan.deviceTextsCut,
-          attributesLeftOut: plan.attributesLeftOut,
-          debugIDsLeftOut: stored.debugIDsLeftOut,
-          session: stored.session),
-        of: .ofProject(project.slug))
-      journalDayReached(
-        stored.dayReached, project: project, service: plan.service.rawValue, batch: plan.batchID)
-    case .alreadyStored:
-      await routes.callersLines.say(
-        IngestAlreadyStored(project: project.slug, batch: plan.batchID),
-        of: .ofProject(project.slug))
+    if case .stored(let stored) = outcome, stored.reports > 0 {
+      routes.reportsStored()
     }
-    return API.SendRecords.Output(batchID: plan.batchID, settings: wire(settings))
-  }
-
-  func getSettings(_ input: API.GetSettings.Input, as project: Project) async throws(BatchFailure)
-    -> API.GetSettings.Output
-  {
-    let plan: SettingsPlan
-    do {
-      plan = try Ingest.plan(input)
-    } catch {
-      throw .refused(APIError(error))
-    }
-    do throws(IngestFailure) {
-      let settings = try await routes.service.recordInstall(
-        answeringSettingsFor: plan, project: project.id, now: time)
-      await routes.callersLines.say(
-        SettingsAnswered(
-          project: project.slug, service: plan.service.rawValue,
-          version: CallersText(plan.release.version),
-          build: CallersText(plan.release.build), counts: plan.counts),
-        of: .ofProject(project.slug))
-      return API.GetSettings.Output(settings: wire(settings))
-    } catch {
-      switch error {
-      case .refused(let refusal): throw .refused(APIError(refusal))
-      case .tooManyNewReleases: throw .refused(tooManyNewReleases(at: time))
-      case .unexpected(let error): throw .unexpected(error)
-      }
-    }
+    await routes.callersLines.say(outcome, of: batch, project: project)
+    return API.SendBatch.Output(batchID: batch.batchID)
   }
 }
 
@@ -294,24 +237,6 @@ func tooManyNewReleases(at time: Timestamp) -> APIError {
       + "most of a day (UTC): register the release and its calls are taken at once, or send again after "
       + "meta.retry_after_seconds, when the day is over; until one of the two the install's later batches wait behind it",
     retryAfterSeconds: Int(left / 1_000_000) + 1, isAStrangers: true)
-}
-
-/// The settings as the wire says them.
-func wire(_ settings: ServiceSettings) -> API.Settings {
-  API.Settings(
-    rate: settings.rate.rawValue, threshold: wire(settings.threshold),
-    budgets: settings.budgets.map {
-      API.OperationBudget(operation: $0.operation, milliseconds: $0.milliseconds)
-    })
-}
-
-func wire(_ severity: Severity) -> API.LogSeverity {
-  switch severity {
-  case .info: .info
-  case .warn: .warn
-  case .error: .error
-  case .fatal: .fatal
-  }
 }
 
 extension APIError {
@@ -339,65 +264,14 @@ extension APIError {
         .invalid, parameter, "\(parameter) is not base64: the exit record's trace stream")
     case .notInt32(let parameter, let value):
       self = .parameter(.invalid, parameter, "\(parameter) is \(value), past Android's 32 bits")
-    case .underTheThreshold(let parameter, let severity, let threshold):
-      self = .parameter(
-        .invalid, parameter,
-        "\(parameter) is \(severity), under the launch's threshold \(threshold): a logged error is at or above it"
-      )
-    case .notARate(let parameter, let value):
-      self = .parameter(
-        .invalid, parameter,
-        "\(parameter) is \(value): a sampling rate is a fraction \(SamplingRate.rangeWords)")
-    case .rateNotHeld(let parameter, let value):
-      self = .parameter(
-        .invalid, parameter,
-        "\(parameter) is \(value), a rate the service has not held in the last \(rateHeldFor / 86_400_000_000) days: send at the rate "
-          + "GetSettings answers")
     case .notAnID(let parameter, let value, let hexDigits):
       self = .parameter(
         .invalid, parameter,
         "\(parameter) is \(shownArgument(value)), not \(hexDigits) lowercase hex digits")
-    case .halfASpan(let parameter):
-      self = .parameter(
-        .invalid, parameter,
-        "\(parameter) is missing: a line's traceID and spanID are sent together or not at all")
     case .under(let parameter, let value, let least):
       self = .parameter(.invalid, parameter, "\(parameter) is \(value), under its least, \(least)")
     case .over(let parameter, let value, let most):
       self = .parameter(.invalid, parameter, "\(parameter) is \(value), past its most, \(most)")
-    case .tooManyCounted(let together, let most):
-      self = .parameter(
-        .invalid, "records",
-        "the counted records of this batch say \(together) problems together, past the most of one batch, \(most)"
-      )
-    case .contextOfNoProblem(let parameter, let place):
-      self = .parameter(
-        .invalid, parameter,
-        "\(parameter) is \(place), which is not the place in records of another record's report or operation"
-      )
-    case .contextFromTheSample(let parameter):
-      self = .parameter(
-        .invalid, parameter,
-        "\(parameter) is set by a sampled launch, which sends every record of itself: leave it out")
-    case .sessionOutsideTheSample(let parameter):
-      self = .parameter(
-        .invalid, parameter,
-        "\(parameter) is true from a launch not sampled, which counts no session: send it false")
-    case .outsideTheSample(let parameter):
-      self = .parameter(
-        .invalid, parameter,
-        "\(parameter) is sent by a launch not sampled, which sends its problems alone and a line only as one's "
-          + "context (contextOf)")
-    case .looseLineOutsideTheSample(let parameter):
-      self = .parameter(
-        .invalid, parameter,
-        "\(parameter) is a line in no span with neither sampledAt nor errorSite: outside the sample a process sends "
-          + "its logged errors alone")
-    case .contextOfNoError(let parameter):
-      self = .parameter(
-        .invalid, parameter,
-        "\(parameter) holds lines before a line that is no logged error: send them with one that has an errorSite"
-      )
     case .notAServersName(let parameter, let value):
       self = .parameter(
         .invalid, parameter,
@@ -424,110 +298,6 @@ struct RateLimited: JournalEvent {
   var limit: Int
   /// Which it was. An address's is said without the address.
   var detail: String
-}
-
-struct IngestStored: JournalEvent, CallersLine {
-  var level: JournalLevel { .info }
-  var msg = "ingest: stored"
-  var project: String
-  var batch: String
-  var lines: Int
-  var operations: Int
-  /// Problem operations counted and, past the keep rule, not stored.
-  var pastKeep: Int
-  /// Lines, operations and reports that the project's day had no room for: not stored, and counted but for a line and all
-  /// that a debug build sends.
-  var pastDay: Int
-  /// The reports that came past the day and could not be read, which are counted nowhere.
-  var pastDayUnread: Int
-  /// Why, each reason once; nil of none.
-  var pastDayUnreadWhy: [String]?
-  var reports: Int
-  var duplicateReports: Int
-  var unreadable: Int
-  var releasesUnread: Int
-  var appBinariesLeftOut: Int
-  var deviceTextsCut: Int
-  var attributesLeftOut: Int
-  var debugIDsLeftOut: Int
-  /// Whether a session began with it, or with one of them.
-  var session: Bool
-  /// How many calls the line stands for (`CallersLines`); nil of a call's own.
-  var calls: Int?
-
-  mutating func takeIn(_ earlier: Self) {
-    calls = together(calls, earlier.calls)
-    lines += earlier.lines
-    operations += earlier.operations
-    pastKeep += earlier.pastKeep
-    pastDay += earlier.pastDay
-    pastDayUnread += earlier.pastDayUnread
-    let whys = (pastDayUnreadWhy ?? []) + (earlier.pastDayUnreadWhy ?? [])
-    pastDayUnreadWhy = whys.isEmpty ? nil : Set(whys).sorted()
-    reports += earlier.reports
-    duplicateReports += earlier.duplicateReports
-    unreadable += earlier.unreadable
-    releasesUnread += earlier.releasesUnread
-    appBinariesLeftOut += earlier.appBinariesLeftOut
-    deviceTextsCut += earlier.deviceTextsCut
-    attributesLeftOut += earlier.attributesLeftOut
-    debugIDsLeftOut += earlier.debugIDsLeftOut
-    session = session || earlier.session
-  }
-
-  enum CodingKeys: String, CodingKey {
-    case msg, project, batch, lines, operations, reports, unreadable, session, calls
-    case pastKeep = "past_keep"
-    case pastDay = "past_day"
-    case pastDayUnread = "past_day_unread"
-    case pastDayUnreadWhy = "past_day_unread_why"
-    case duplicateReports = "duplicate_reports"
-    case releasesUnread = "releases_unread"
-    case appBinariesLeftOut = "app_binaries_left_out"
-    case deviceTextsCut = "device_texts_cut"
-    case attributesLeftOut = "attributes_left_out"
-    case debugIDsLeftOut = "debug_ids_left_out"
-  }
-}
-
-/// Says of a batch each bound of its project's day that it reached, which the batches after it do not.
-func journalDayReached(_ rooms: [DayRoom], project: Project, service: String, batch: String) {
-  for room in rooms {
-    journal(DayFull(project: project.slug, service: service, batch: batch, stores: room))
-  }
-}
-
-/// A batch reached a bound of what its project stores in a day: one line for each bound a day.
-struct DayFull: JournalEvent {
-  var level: JournalLevel { .notice }
-  var msg = "ingest: day full"
-  var project: String
-  /// The batch that reached it, with its service, which need not be the one that sent the most.
-  var service: String
-  var batch: String
-  /// What the day stores from the next batch on, until it is over (UTC).
-  var stores: DayRoom
-  var detail =
-    "lines are not counted, nor is a report that cannot be read; all else is; vigil status says who sent the most of the "
-    + "day and what lowers it"
-}
-
-/// A settings call answered: the release it named, whether its environment counts (a production call counts its
-/// install among the release's).
-struct SettingsAnswered: JournalEvent, CallersLine {
-  var level: JournalLevel { .info }
-  var msg = "settings: answered"
-  var project: String
-  var service: String
-  var version: CallersText
-  var build: CallersText
-  var counts: Bool
-  /// How many calls the line stands for (`CallersLines`); nil of a call's own.
-  var calls: Int?
-
-  mutating func takeIn(_ earlier: Self) {
-    calls = together(calls, earlier.calls)
-  }
 }
 
 struct IngestAlreadyStored: JournalEvent, CallersLine {

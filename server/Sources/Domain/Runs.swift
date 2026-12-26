@@ -69,7 +69,7 @@ public let oldestRecordTaken: Int64 = 7 * 86_400_000_000
 /// How long the id of a batch whose records are held to `oldestRecordTaken` is kept, in days: a day more than those, so of a
 /// batch sent again after its id has gone the records are too old to be counted. But for one of a time ahead of its batch's own
 /// `sentAt`, which no SDK writes: that one is of the arrival, of the second one too, and counts again.
-public let timedBatchDays = 8
+public let batchIDDays = 8
 
 /// How long an `ok` run of what is no flow keeps its row, in days. Every other run is kept for `keptDays`, and each is counted
 /// by its hour for longer.

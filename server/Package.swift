@@ -142,7 +142,7 @@ let package = Package(
       name: "Service",
       dependencies: [
         "AgentAnswers", "Budget", "CFreedMemory", "Store", "Blobs", "Ingest", "MarkRuns", "Reports",
-        "Symbolicate", "Grouping", "Keep", "Domain",
+        "Symbolicate", "Grouping", "Domain",
         .product(name: "VigilWire", package: "swift"),
         .product(name: "Crypto", package: "swift-crypto"),
       ],
@@ -151,7 +151,7 @@ let package = Package(
     .testTarget(
       name: "ServiceTests",
       dependencies: [
-        "AgentAnswers", "Service", "Store", "Blobs", "Ingest", "Keep", "Reports",
+        "AgentAnswers", "Service", "Store", "Blobs", "Ingest", "Reports",
         "Budget", "Domain", "Grouping", "Symbolicate", "VigilHarness",
         .product(name: "VigilWire", package: "swift"),
         .product(name: "VigilServerWire", package: "swift"),
@@ -210,7 +210,6 @@ let package = Package(
         "Ingest", "Journal",
         "CVersion",
         .product(name: "Logging", package: "swift-log"),
-        .product(name: "VigilWire", package: "swift"),
         "Symbolicate",
         .product(name: "ArgumentParser", package: "swift-argument-parser"),
       ],
@@ -351,8 +350,6 @@ let package = Package(
         .product(name: "VigilWire", package: "swift"),
       ],
       swiftSettings: strict),
-    .target(name: "Keep", swiftSettings: strict),
-    .testTarget(name: "KeepTests", dependencies: ["Keep"], swiftSettings: strict),
     .target(name: "ToolAnswers", dependencies: ["DebugInfo"], swiftSettings: strict),
     .executableTarget(
       name: "DebugInfoCompare", dependencies: ["Budget", "DebugInfo", "ToolAnswers"],

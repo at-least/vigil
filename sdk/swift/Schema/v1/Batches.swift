@@ -3,79 +3,28 @@
 // GenerateAPI). No target compiles it.
 // Until the API is frozen (server/SPEC.md section 10, stage 27) it changes freely, as no installed app sends it; from
 // then a released method takes no field more, a `T?` neither (`GenerateAPI` refuses it): a new kind of record is a case
-// of `BatchRecord`, and any other change a method of another name.
+// of `AppRecord`, and any other change a method of another name.
 import Foundation
 
-/// A batch of one launch's records, sent with the project's `app` ingest key: answered once stored, or once stored
-/// before (the same `batchID`).
-enum SendRecords: SignedIn {
+/// A batch of one launch's records, sent with the project's `app` ingest key: answered once stored, or once stored before
+/// (the same `batchID`). An app sends all that it has.
+enum SendBatch: SignedIn {
   struct Input {
     /// A lowercase UUID the SDK gives the batch when it seals it: a batch sent again is stored once.
     var batchID: String
-    var launch: Launch
-    /// The launch's first batch, sent by a sampled install alone: the server counts a session by it.
+    /// The sender's clock as it sends, set anew at each try: what the clock is wrong by is taken off every time in the batch.
+    var sentAt: Date
+    var launch: AppLaunch
+    /// The launch's first batch: the server counts a launch by it. Sent at once at the start.
     var launchStart: Bool
-    var records: [BatchRecord]
+    var records: [AppRecord]
   }
 
-  /// What tells vigil's answer from a 200 of something in front of it, which an SDK must not take for a stored batch:
-  /// Caddy answers an empty one where no route matches.
+  /// What tells vigil's answer from a 200 of something in front of it, which an SDK must not take for a stored batch.
   struct Output {
     /// The stored batch's.
     var batchID: String
-    var settings: Settings
   }
-}
-
-/// What an install is to send by, asked at `start` when its last answer is older than a day or was given to another
-/// release. It names the release the install runs: a production install's call counts it among the release's
-/// installs, which can make the release a deploy.
-enum GetSettings: SignedIn {
-  struct Input {
-    /// A lowercase UUID the SDK keeps for the install.
-    var installID: String
-    var version: String
-    var build: String
-    var environment: Environment
-    var platform: Platform
-  }
-
-  struct Output {
-    var settings: Settings
-  }
-}
-
-/// The service's settings, which `service set` writes: the SDK samples, logs and times by them.
-struct Settings {
-  /// The share of installs that send what is no problem, from 0.000001 (one in a million) to 1.
-  var rate: Double
-  /// A line at or above it is a logged error.
-  var threshold: LogSeverity
-  /// By operation name, each once: an operation that runs longer is a problem.
-  var budgets: [OperationBudget]
-}
-
-struct OperationBudget {
-  var operation: String
-  var milliseconds: Int64
-}
-
-/// What the launch that sealed the batch ran, and the settings it sent by.
-struct Launch {
-  /// A lowercase UUID the SDK keeps for the install.
-  var installID: String
-  var version: String
-  var build: String
-  var environment: Environment
-  var osVersion: String
-  var deviceModel: String
-  var platform: Platform
-  /// Whether the install is in the sample, decided at `rate`. An install with no settings yet is not.
-  var sampled: Bool
-  /// The rate the install was sampled at, which its sampled records weigh the inverse of.
-  var rate: Double
-  /// The threshold the launch's logged errors were sent at.
-  var threshold: LogSeverity
 }
 
 /// The platform the launch ran on, with what only its builds have.
@@ -102,32 +51,6 @@ enum Environment: String {
   case debug, production
 }
 
-/// One of the batch's records: a line, an operation, or a report of what the platform kept of a process's end or of
-/// a hang, or of an error the app logged (sent the first time its launch logged one at that site).
-enum BatchRecord {
-  case line(LogLine)
-  case operation(Operation)
-  case androidExit(AndroidExit)
-  case metricKitDiagnostic(MetricKitDiagnostic)
-  case loggedError(LoggedError)
-}
-
-/// A line the app logged through the SDK. A sampled install sends every line; one not sampled sends a line only as
-/// a problem's context.
-struct LogLine {
-  var at: Date
-  var severity: LogSeverity
-  var message: String
-  var attributes: [Attribute]
-  /// The operation the line was logged in, when one ran: 32 lowercase hex digits.
-  var traceID: String?
-  /// 16 lowercase hex digits.
-  var spanID: String?
-  /// The place in `records` of the problem (a report or an operation) the line is sent as the context of: it counts
-  /// nothing.
-  var contextOf: Int?
-}
-
 enum LogSeverity: String {
   case info, warn, error, fatal
 }
@@ -136,41 +59,6 @@ enum LogSeverity: String {
 struct Attribute {
   var key: String
   var value: String
-}
-
-/// A named piece of the app's work, `Vigil.operation` to its `end`: a sampled install sends each; one not sampled
-/// sends a failed one, or one past its budget, once a launch for its name.
-struct Operation {
-  var name: String
-  /// 32 lowercase hex digits.
-  var traceID: String
-  /// 16 lowercase hex digits.
-  var spanID: String
-  var parentSpanID: String?
-  var start: Date
-  var durationMs: Int64
-  var outcome: OperationOutcome
-  /// Why it failed: nil when it did not.
-  var reason: String?
-  var attributes: [Attribute]
-  /// How many times the operation was sent for in the launch: a failure sent once a launch counts the rest here.
-  var count: Int
-}
-
-enum OperationOutcome: String {
-  case ok, failed
-}
-
-/// An error the app logged through the SDK at or above the launch's `threshold`: sent once a launch for each site, so
-/// a loop that logs one error a hundred times is one report. The line itself is a line record too.
-struct LoggedError {
-  var at: Date
-  /// At or above the launch's `threshold`: the server refuses one under it.
-  var severity: LogSeverity
-  var message: String
-  /// How many times the site logged at or above the threshold in the launch: shown, and counted in nothing.
-  var count: Int
-  var site: LogSite
 }
 
 /// Where in the app's code the error was logged.
@@ -224,27 +112,6 @@ struct AndroidExit {
 struct MetricKitDiagnostic {
   /// `jsonRepresentation()`, the bytes as Apple wrote them.
   var payloadJSON: String
-}
-
-/// A batch of one launch's records, sent with the project's `app` ingest key: answered once stored, or once stored before
-/// (the same `batchID`). It asks for no setting and answers none: an app sends all that it has.
-enum SendBatch: SignedIn {
-  struct Input {
-    /// A lowercase UUID the SDK gives the batch when it seals it: a batch sent again is stored once.
-    var batchID: String
-    /// The sender's clock as it sends, set anew at each try: what the clock is wrong by is taken off every time in the batch.
-    var sentAt: Date
-    var launch: AppLaunch
-    /// The launch's first batch: the server counts a launch by it. Sent at once at the start.
-    var launchStart: Bool
-    var records: [AppRecord]
-  }
-
-  /// What tells vigil's answer from a 200 of something in front of it, which an SDK must not take for a stored batch.
-  struct Output {
-    /// The stored batch's.
-    var batchID: String
-  }
 }
 
 /// What the launch that sealed the batch ran.

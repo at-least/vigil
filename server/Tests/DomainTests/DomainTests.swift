@@ -165,59 +165,8 @@ func aStoredCountPastWhatARowHoldsIsRefusedAsItIsRead(_ field: String) throws {
     FailedRead(file: .body, earlierAttempts: 0, now: late).nextTryAt == Timestamp(rawValue: .max))
 }
 
-@Test func aSessionEndsCrashedByACrashAHangOrAVisibleKill() {
-  #expect(Outcome.allCases.filter(\.crashesItsSession) == [.crash, .hang, .visibleKill])
-}
-
-@Test func aChangedRateJoinsTheReplacedRatesWithWhenItWasReplaced() throws {
-  let tenth = try #require(SamplingRate(rawValue: 0.1))
-  let changedAt = Timestamp(rawValue: 1_000_000_000)
-  let settings = ServiceSettings.initial.settingRate(tenth, at: changedAt)
-  #expect(settings.rate == tenth)
-  #expect(settings.replacedRates == [ReplacedRate(rate: .whole, replacedAt: changedAt)])
-  // the same rate set again changes nothing, so the one before keeps its time
-  #expect(settings.settingRate(tenth, at: changedAt.adding(1)) == settings)
-}
-
-/// A record weighs one over its rate, so the least rate bounds each weight, and with it each sum of them.
-@Test func noServiceSamplesUnderOneInAMillion() throws {
-  for value in [0, -0.5, 1e-300, 1e-19, 0.000_000_999, 1.000_001, .infinity, .nan] {
-    #expect(SamplingRate(rawValue: value) == nil, "\(value)")
-    #expect(throws: DecodingError.self) {
-      try JSONDecoder().decode(SamplingRate.self, from: Data("\(value)".utf8))
-    }
-  }
-  let least = try #require(SamplingRate(rawValue: 0.000_001))
-  #expect(least.rawValue == SamplingRate.least)
-  #expect(Estimated(sampledAt: least).weight == 1e6)
-  #expect(SamplingRate(rawValue: 1) == .whole)
-  #expect(SamplingRate.rangeWords == "from 0.000001 (one in 1000000) to 1")
-}
-
-/// A rate replaced twice within two days is still taken: an install that asked before both changes sends at the
-/// first. Each is taken until two days past its own replacement, read at the record's arrival, set again or not.
-@Test func everyRateReplacedInTheLastTwoDaysIsStillTaken() throws {
-  let third = try #require(SamplingRate(rawValue: 0.3))
-  let tenth = try #require(SamplingRate(rawValue: 0.1))
-  let unheld = try #require(SamplingRate(rawValue: 0.7))
-  let first = Timestamp(rawValue: 1_000_000_000)
-  let second = first.adding(3_600_000_000)
-  let settings = ServiceSettings.initial.settingRate(third, at: first).settingRate(
-    tenth, at: second)
-  #expect(settings.holds(.whole, at: second))
-  #expect(settings.holds(third, at: second))
-  #expect(settings.holds(tenth, at: second))
-  #expect(!settings.holds(unheld, at: second))
-  #expect(settings.holds(.whole, at: first.adding(rateHeldFor)))
-  #expect(!settings.holds(.whole, at: first.adding(rateHeldFor + 1)))
-  #expect(settings.holds(third, at: first.adding(rateHeldFor + 1)))
-  // the rates a server is told to follow are those it holds, the current one first
-  #expect(settings.heldRates(at: second) == [tenth, third, .whole])
-  #expect(settings.heldRates(at: first.adding(rateHeldFor + 1)) == [tenth, third])
-  #expect(
-    settings.settingRate(third, at: second).heldRates(at: second) == [third, tenth, .whole])
-  #expect(!settings.holds(third, at: second.adding(rateHeldFor + 1)))
-  #expect(settings.holds(tenth, at: second.adding(rateHeldFor * 100)))
+@Test func aLaunchEndsCrashedByACrashAHangOrAVisibleKill() {
+  #expect(Outcome.allCases.filter(\.crashesItsLaunch) == [.crash, .hang, .visibleKill])
 }
 
 @Test func aServicesKindIsToldByItsName() {

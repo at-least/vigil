@@ -44,406 +44,6 @@ public enum API: Sendable {
     }
   }
 
-  /// What the launch that sealed the batch ran, and the settings it sent by.
-  public struct Launch: Codable, Hashable, Sendable {
-    /// A lowercase UUID the SDK keeps for the install.
-    public var installID: String
-    public var version: String
-    public var build: String
-    public var environment: Environment
-    public var osVersion: String
-    public var deviceModel: String
-    public var platform: Platform
-    /// Whether the install is in the sample, decided at `rate`. An install with no settings yet is not.
-    public var sampled: Bool
-    /// The rate the install was sampled at, which its sampled records weigh the inverse of.
-    public var rate: Double
-    /// The threshold the launch's logged errors were sent at.
-    public var threshold: LogSeverity
-
-    public init(
-      installID: String,
-      version: String,
-      build: String,
-      environment: Environment,
-      osVersion: String,
-      deviceModel: String,
-      platform: Platform,
-      sampled: Bool,
-      rate: Double,
-      threshold: LogSeverity
-    ) {
-      self.installID = installID
-      self.version = version
-      self.build = build
-      self.environment = environment
-      self.osVersion = osVersion
-      self.deviceModel = deviceModel
-      self.platform = platform
-      self.sampled = sampled
-      self.rate = rate
-      self.threshold = threshold
-    }
-
-    enum CodingKeys: String, CodingKey {
-      case installID = "installID"
-      case version = "version"
-      case build = "build"
-      case environment = "environment"
-      case osVersion = "osVersion"
-      case deviceModel = "deviceModel"
-      case platform = "platform"
-      case sampled = "sampled"
-      case rate = "rate"
-      case threshold = "threshold"
-    }
-  }
-
-  /// A key the app names and its value.
-  public struct Attribute: Codable, Hashable, Sendable {
-    public var key: String
-    public var value: String
-
-    public init(
-      key: String,
-      value: String
-    ) {
-      self.key = key
-      self.value = value
-    }
-
-    enum CodingKeys: String, CodingKey {
-      case key = "key"
-      case value = "value"
-    }
-  }
-
-  /// A line the app logged through the SDK. A sampled install sends every line; one not sampled sends a line only as
-  /// a problem's context.
-  public struct LogLine: Codable, Hashable, Sendable {
-    public var at: Foundation.Date
-    public var severity: LogSeverity
-    public var message: String
-    public var attributes: [Attribute]
-    /// The operation the line was logged in, when one ran: 32 lowercase hex digits.
-    public var traceID: String?
-    /// 16 lowercase hex digits.
-    public var spanID: String?
-    /// The place in `records` of the problem (a report or an operation) the line is sent as the context of: it counts
-    /// nothing.
-    public var contextOf: Int?
-
-    public init(
-      at: Foundation.Date,
-      severity: LogSeverity,
-      message: String,
-      attributes: [Attribute],
-      traceID: String? = nil,
-      spanID: String? = nil,
-      contextOf: Int? = nil
-    ) {
-      self.at = at
-      self.severity = severity
-      self.message = message
-      self.attributes = attributes
-      self.traceID = traceID
-      self.spanID = spanID
-      self.contextOf = contextOf
-    }
-
-    enum CodingKeys: String, CodingKey {
-      case at = "at"
-      case severity = "severity"
-      case message = "message"
-      case attributes = "attributes"
-      case traceID = "traceID"
-      case spanID = "spanID"
-      case contextOf = "contextOf"
-    }
-  }
-
-  /// A named piece of the app's work, `Vigil.operation` to its `end`: a sampled install sends each; one not sampled
-  /// sends a failed one, or one past its budget, once a launch for its name.
-  public struct Operation: Codable, Hashable, Sendable {
-    public var name: String
-    /// 32 lowercase hex digits.
-    public var traceID: String
-    /// 16 lowercase hex digits.
-    public var spanID: String
-    public var parentSpanID: String?
-    public var start: Foundation.Date
-    public var durationMs: Int64
-    public var outcome: OperationOutcome
-    /// Why it failed: nil when it did not.
-    public var reason: String?
-    public var attributes: [Attribute]
-    /// How many times the operation was sent for in the launch: a failure sent once a launch counts the rest here.
-    public var count: Int
-
-    public init(
-      name: String,
-      traceID: String,
-      spanID: String,
-      parentSpanID: String? = nil,
-      start: Foundation.Date,
-      durationMs: Int64,
-      outcome: OperationOutcome,
-      reason: String? = nil,
-      attributes: [Attribute],
-      count: Int
-    ) {
-      self.name = name
-      self.traceID = traceID
-      self.spanID = spanID
-      self.parentSpanID = parentSpanID
-      self.start = start
-      self.durationMs = durationMs
-      self.outcome = outcome
-      self.reason = reason
-      self.attributes = attributes
-      self.count = count
-    }
-
-    enum CodingKeys: String, CodingKey {
-      case name = "name"
-      case traceID = "traceID"
-      case spanID = "spanID"
-      case parentSpanID = "parentSpanID"
-      case start = "start"
-      case durationMs = "durationMs"
-      case outcome = "outcome"
-      case reason = "reason"
-      case attributes = "attributes"
-      case count = "count"
-    }
-  }
-
-  /// An `ApplicationExitInfo` record, with the Java stack the SDK kept for its pid.
-  public struct AndroidExit: Codable, Hashable, Sendable {
-    /// The release the SDK planted in the process state summary; nil when the record holds none.
-    public var releaseVersion: String?
-    public var releaseBuild: String?
-    public var reason: Int
-    public var status: Int
-    public var importance: Int
-    public var pssKB: Int64
-    public var rssKB: Int64
-    public var at: Foundation.Date
-    public var description: String?
-    public var processName: String
-    public var pid: Int
-    /// The trace stream as Android wrote it, base64: an ANR's text dump or a native crash's tombstone protobuf.
-    public var traceBase64: String?
-    public var javaStackTrace: String?
-
-    public init(
-      releaseVersion: String? = nil,
-      releaseBuild: String? = nil,
-      reason: Int,
-      status: Int,
-      importance: Int,
-      pssKB: Int64,
-      rssKB: Int64,
-      at: Foundation.Date,
-      description: String? = nil,
-      processName: String,
-      pid: Int,
-      traceBase64: String? = nil,
-      javaStackTrace: String? = nil
-    ) {
-      self.releaseVersion = releaseVersion
-      self.releaseBuild = releaseBuild
-      self.reason = reason
-      self.status = status
-      self.importance = importance
-      self.pssKB = pssKB
-      self.rssKB = rssKB
-      self.at = at
-      self.description = description
-      self.processName = processName
-      self.pid = pid
-      self.traceBase64 = traceBase64
-      self.javaStackTrace = javaStackTrace
-    }
-
-    enum CodingKeys: String, CodingKey {
-      case releaseVersion = "releaseVersion"
-      case releaseBuild = "releaseBuild"
-      case reason = "reason"
-      case status = "status"
-      case importance = "importance"
-      case pssKB = "pssKB"
-      case rssKB = "rssKB"
-      case at = "at"
-      case description = "description"
-      case processName = "processName"
-      case pid = "pid"
-      case traceBase64 = "traceBase64"
-      case javaStackTrace = "javaStackTrace"
-    }
-  }
-
-  /// A MetricKit diagnostic payload.
-  public struct MetricKitDiagnostic: Codable, Hashable, Sendable {
-    /// `jsonRepresentation()`, the bytes as Apple wrote them.
-    public var payloadJSON: String
-
-    public init(
-      payloadJSON: String
-    ) {
-      self.payloadJSON = payloadJSON
-    }
-
-    enum CodingKeys: String, CodingKey {
-      case payloadJSON = "payloadJSON"
-    }
-  }
-
-  /// `#fileID`, `#function` and `#line` at the call of `Vigil.log`, which a wrapper of the app's forwards.
-  public struct SwiftSite: Codable, Hashable, Sendable {
-    public var fileID: String
-    public var function: String
-    public var line: Int
-
-    public init(
-      fileID: String,
-      function: String,
-      line: Int
-    ) {
-      self.fileID = fileID
-      self.function = function
-      self.line = line
-    }
-
-    enum CodingKeys: String, CodingKey {
-      case fileID = "fileID"
-      case function = "function"
-      case line = "line"
-    }
-  }
-
-  /// A `StackTraceElement`: its file is nil where Java gives none, its line nil where it is not known.
-  public struct JVMFrame: Codable, Hashable, Sendable {
-    public var className: String
-    public var method: String
-    public var file: String?
-    public var line: Int?
-
-    public init(
-      className: String,
-      method: String,
-      file: String? = nil,
-      line: Int? = nil
-    ) {
-      self.className = className
-      self.method = method
-      self.file = file
-      self.line = line
-    }
-
-    enum CodingKeys: String, CodingKey {
-      case className = "className"
-      case method = "method"
-      case file = "file"
-      case line = "line"
-    }
-  }
-
-  /// The stack of the call of `Vigil.log`, innermost first, past the SDK's own frames: at most 8, so a wrapper of the
-  /// app's and a caller R8 outlined or synthesized still leave the app's own frame in it. Under R8 the class and the
-  /// method are obfuscated and the file is `r8-map-id-<id>`.
-  public struct JVMSite: Codable, Hashable, Sendable {
-    public var frames: [JVMFrame]
-
-    public init(
-      frames: [JVMFrame]
-    ) {
-      self.frames = frames
-    }
-
-    enum CodingKeys: String, CodingKey {
-      case frames = "frames"
-    }
-  }
-
-  /// An error the app logged through the SDK at or above the launch's `threshold`: sent once a launch for each site, so
-  /// a loop that logs one error a hundred times is one report. The line itself is a line record too.
-  public struct LoggedError: Codable, Hashable, Sendable {
-    public var at: Foundation.Date
-    /// At or above the launch's `threshold`: the server refuses one under it.
-    public var severity: LogSeverity
-    public var message: String
-    /// How many times the site logged at or above the threshold in the launch: shown, and counted in nothing.
-    public var count: Int
-    public var site: LogSite
-
-    public init(
-      at: Foundation.Date,
-      severity: LogSeverity,
-      message: String,
-      count: Int,
-      site: LogSite
-    ) {
-      self.at = at
-      self.severity = severity
-      self.message = message
-      self.count = count
-      self.site = site
-    }
-
-    enum CodingKeys: String, CodingKey {
-      case at = "at"
-      case severity = "severity"
-      case message = "message"
-      case count = "count"
-      case site = "site"
-    }
-  }
-
-  public struct OperationBudget: Codable, Hashable, Sendable {
-    public var operation: String
-    public var milliseconds: Int64
-
-    public init(
-      operation: String,
-      milliseconds: Int64
-    ) {
-      self.operation = operation
-      self.milliseconds = milliseconds
-    }
-
-    enum CodingKeys: String, CodingKey {
-      case operation = "operation"
-      case milliseconds = "milliseconds"
-    }
-  }
-
-  /// The service's settings, which `service set` writes: the SDK samples, logs and times by them.
-  public struct Settings: Codable, Hashable, Sendable {
-    /// The share of installs that send what is no problem, from 0.000001 (one in a million) to 1.
-    public var rate: Double
-    /// A line at or above it is a logged error.
-    public var threshold: LogSeverity
-    /// By operation name, each once: an operation that runs longer is a problem.
-    public var budgets: [OperationBudget]
-
-    public init(
-      rate: Double,
-      threshold: LogSeverity,
-      budgets: [OperationBudget]
-    ) {
-      self.rate = rate
-      self.threshold = threshold
-      self.budgets = budgets
-    }
-
-    enum CodingKeys: String, CodingKey {
-      case rate = "rate"
-      case threshold = "threshold"
-      case budgets = "budgets"
-    }
-  }
-
   /// What the launch that sealed the batch ran.
   public struct AppLaunch: Codable, Hashable, Sendable {
     /// A lowercase UUID the SDK keeps for the install: the caller of every operation of the app.
@@ -486,6 +86,25 @@ public enum API: Sendable {
       case deviceModel = "deviceModel"
       case platform = "platform"
       case startedAt = "startedAt"
+    }
+  }
+
+  /// A key the app names and its value.
+  public struct Attribute: Codable, Hashable, Sendable {
+    public var key: String
+    public var value: String
+
+    public init(
+      key: String,
+      value: String
+    ) {
+      self.key = key
+      self.value = value
+    }
+
+    enum CodingKeys: String, CodingKey {
+      case key = "key"
+      case value = "value"
     }
   }
 
@@ -567,6 +186,73 @@ public enum API: Sendable {
     }
   }
 
+  /// `#fileID`, `#function` and `#line` at the call of `Vigil.log`, which a wrapper of the app's forwards.
+  public struct SwiftSite: Codable, Hashable, Sendable {
+    public var fileID: String
+    public var function: String
+    public var line: Int
+
+    public init(
+      fileID: String,
+      function: String,
+      line: Int
+    ) {
+      self.fileID = fileID
+      self.function = function
+      self.line = line
+    }
+
+    enum CodingKeys: String, CodingKey {
+      case fileID = "fileID"
+      case function = "function"
+      case line = "line"
+    }
+  }
+
+  /// A `StackTraceElement`: its file is nil where Java gives none, its line nil where it is not known.
+  public struct JVMFrame: Codable, Hashable, Sendable {
+    public var className: String
+    public var method: String
+    public var file: String?
+    public var line: Int?
+
+    public init(
+      className: String,
+      method: String,
+      file: String? = nil,
+      line: Int? = nil
+    ) {
+      self.className = className
+      self.method = method
+      self.file = file
+      self.line = line
+    }
+
+    enum CodingKeys: String, CodingKey {
+      case className = "className"
+      case method = "method"
+      case file = "file"
+      case line = "line"
+    }
+  }
+
+  /// The stack of the call of `Vigil.log`, innermost first, past the SDK's own frames: at most 8, so a wrapper of the
+  /// app's and a caller R8 outlined or synthesized still leave the app's own frame in it. Under R8 the class and the
+  /// method are obfuscated and the file is `r8-map-id-<id>`.
+  public struct JVMSite: Codable, Hashable, Sendable {
+    public var frames: [JVMFrame]
+
+    public init(
+      frames: [JVMFrame]
+    ) {
+      self.frames = frames
+    }
+
+    enum CodingKeys: String, CodingKey {
+      case frames = "frames"
+    }
+  }
+
   /// An error the app logged, sent once a launch for each site.
   public struct AppError: Codable, Hashable, Sendable {
     public var at: Foundation.Date
@@ -616,6 +302,71 @@ public enum API: Sendable {
     }
   }
 
+  /// An `ApplicationExitInfo` record, with the Java stack the SDK kept for its pid.
+  public struct AndroidExit: Codable, Hashable, Sendable {
+    /// The release the SDK planted in the process state summary; nil when the record holds none.
+    public var releaseVersion: String?
+    public var releaseBuild: String?
+    public var reason: Int
+    public var status: Int
+    public var importance: Int
+    public var pssKB: Int64
+    public var rssKB: Int64
+    public var at: Foundation.Date
+    public var description: String?
+    public var processName: String
+    public var pid: Int
+    /// The trace stream as Android wrote it, base64: an ANR's text dump or a native crash's tombstone protobuf.
+    public var traceBase64: String?
+    public var javaStackTrace: String?
+
+    public init(
+      releaseVersion: String? = nil,
+      releaseBuild: String? = nil,
+      reason: Int,
+      status: Int,
+      importance: Int,
+      pssKB: Int64,
+      rssKB: Int64,
+      at: Foundation.Date,
+      description: String? = nil,
+      processName: String,
+      pid: Int,
+      traceBase64: String? = nil,
+      javaStackTrace: String? = nil
+    ) {
+      self.releaseVersion = releaseVersion
+      self.releaseBuild = releaseBuild
+      self.reason = reason
+      self.status = status
+      self.importance = importance
+      self.pssKB = pssKB
+      self.rssKB = rssKB
+      self.at = at
+      self.description = description
+      self.processName = processName
+      self.pid = pid
+      self.traceBase64 = traceBase64
+      self.javaStackTrace = javaStackTrace
+    }
+
+    enum CodingKeys: String, CodingKey {
+      case releaseVersion = "releaseVersion"
+      case releaseBuild = "releaseBuild"
+      case reason = "reason"
+      case status = "status"
+      case importance = "importance"
+      case pssKB = "pssKB"
+      case rssKB = "rssKB"
+      case at = "at"
+      case description = "description"
+      case processName = "processName"
+      case pid = "pid"
+      case traceBase64 = "traceBase64"
+      case javaStackTrace = "javaStackTrace"
+    }
+  }
+
   public struct AppExit: Codable, Hashable, Sendable {
     public var exit: AndroidExit
     public var before: [LineBefore]
@@ -631,6 +382,22 @@ public enum API: Sendable {
     enum CodingKeys: String, CodingKey {
       case exit = "exit"
       case before = "before"
+    }
+  }
+
+  /// A MetricKit diagnostic payload.
+  public struct MetricKitDiagnostic: Codable, Hashable, Sendable {
+    /// `jsonRepresentation()`, the bytes as Apple wrote them.
+    public var payloadJSON: String
+
+    public init(
+      payloadJSON: String
+    ) {
+      self.payloadJSON = payloadJSON
+    }
+
+    enum CodingKeys: String, CodingKey {
+      case payloadJSON = "payloadJSON"
     }
   }
 
@@ -802,44 +569,6 @@ public enum API: Sendable {
     public static let known: [Environment] = [.debug, .production]
   }
 
-  public struct LogSeverity: RawRepresentable, Codable, Hashable, Sendable {
-    public let rawValue: String
-
-    public init(rawValue: String) {
-      self.rawValue = rawValue
-    }
-
-    public init(from decoder: any Decoder) throws {
-      rawValue = try OneRPCWire.knownValue(from: decoder)
-    }
-
-    public static let info = LogSeverity(rawValue: "info")
-    public static let warn = LogSeverity(rawValue: "warn")
-    public static let error = LogSeverity(rawValue: "error")
-    public static let fatal = LogSeverity(rawValue: "fatal")
-
-    /// Every constant above, in the schema's order.
-    public static let known: [LogSeverity] = [.info, .warn, .error, .fatal]
-  }
-
-  public struct OperationOutcome: RawRepresentable, Codable, Hashable, Sendable {
-    public let rawValue: String
-
-    public init(rawValue: String) {
-      self.rawValue = rawValue
-    }
-
-    public init(from decoder: any Decoder) throws {
-      rawValue = try OneRPCWire.knownValue(from: decoder)
-    }
-
-    public static let ok = OperationOutcome(rawValue: "ok")
-    public static let failed = OperationOutcome(rawValue: "failed")
-
-    /// Every constant above, in the schema's order.
-    public static let known: [OperationOutcome] = [.ok, .failed]
-  }
-
   /// `ok`: who asked got what they asked for. `refused`: a rule said no. `failed`: we, or a service we need, could not.
   public struct Outcome: RawRepresentable, Codable, Hashable, Sendable {
     public let rawValue: String
@@ -858,6 +587,26 @@ public enum API: Sendable {
 
     /// Every constant above, in the schema's order.
     public static let known: [Outcome] = [.ok, .refused, .failed]
+  }
+
+  public struct LogSeverity: RawRepresentable, Codable, Hashable, Sendable {
+    public let rawValue: String
+
+    public init(rawValue: String) {
+      self.rawValue = rawValue
+    }
+
+    public init(from decoder: any Decoder) throws {
+      rawValue = try OneRPCWire.knownValue(from: decoder)
+    }
+
+    public static let info = LogSeverity(rawValue: "info")
+    public static let warn = LogSeverity(rawValue: "warn")
+    public static let error = LogSeverity(rawValue: "error")
+    public static let fatal = LogSeverity(rawValue: "fatal")
+
+    /// Every constant above, in the schema's order.
+    public static let known: [LogSeverity] = [.info, .warn, .error, .fatal]
   }
 
   public struct ErrorSeverity: RawRepresentable, Codable, Hashable, Sendable {
@@ -909,16 +658,6 @@ public enum API: Sendable {
     case jvm(JVMSite)
   }
 
-  /// One of the batch's records: a line, an operation, or a report of what the platform kept of a process's end or of
-  /// a hang, or of an error the app logged (sent the first time its launch logged one at that site).
-  public enum BatchRecord: Codable, Hashable, Sendable {
-    case line(LogLine)
-    case operation(Operation)
-    case androidExit(AndroidExit)
-    case metricKitDiagnostic(MetricKitDiagnostic)
-    case loggedError(LoggedError)
-  }
-
   /// One of an app's records. One that cannot be read, or that is of more than 7 days before its batch arrives, is left out
   /// and counted, and never costs its batch.
   public enum AppRecord: Codable, Hashable, Sendable {
@@ -929,110 +668,6 @@ public enum API: Sendable {
     /// The lines kept on the phone, sent as the person opens the mail to support. Alone in its batch.
     case lines(KeptLines)
     case dropped(Dropped)
-  }
-
-  public enum SendRecords: Sendable {
-    /// Relative to the server's base URL, as pathPrefix is.
-    public static let path = API.pathPrefix + "SendRecords"
-
-    public struct Input: Codable, Hashable, Sendable {
-      /// A lowercase UUID the SDK gives the batch when it seals it: a batch sent again is stored once.
-      public var batchID: String
-      public var launch: Launch
-      /// The launch's first batch, sent by a sampled install alone: the server counts a session by it.
-      public var launchStart: Bool
-      public var records: [BatchRecord]
-
-      public init(
-        batchID: String,
-        launch: Launch,
-        launchStart: Bool,
-        records: [BatchRecord]
-      ) {
-        self.batchID = batchID
-        self.launch = launch
-        self.launchStart = launchStart
-        self.records = records
-      }
-
-      enum CodingKeys: String, CodingKey {
-        case batchID = "batchID"
-        case launch = "launch"
-        case launchStart = "launchStart"
-        case records = "records"
-      }
-    }
-
-    /// What tells vigil's answer from a 200 of something in front of it, which an SDK must not take for a stored batch:
-    /// Caddy answers an empty one where no route matches.
-    public struct Output: Codable, Hashable, Sendable {
-      /// The stored batch's.
-      public var batchID: String
-      public var settings: Settings
-
-      public init(
-        batchID: String,
-        settings: Settings
-      ) {
-        self.batchID = batchID
-        self.settings = settings
-      }
-
-      enum CodingKeys: String, CodingKey {
-        case batchID = "batchID"
-        case settings = "settings"
-      }
-    }
-  }
-
-  public enum GetSettings: Sendable {
-    /// Relative to the server's base URL, as pathPrefix is.
-    public static let path = API.pathPrefix + "GetSettings"
-
-    public struct Input: Codable, Hashable, Sendable {
-      /// A lowercase UUID the SDK keeps for the install.
-      public var installID: String
-      public var version: String
-      public var build: String
-      public var environment: Environment
-      public var platform: Platform
-
-      public init(
-        installID: String,
-        version: String,
-        build: String,
-        environment: Environment,
-        platform: Platform
-      ) {
-        self.installID = installID
-        self.version = version
-        self.build = build
-        self.environment = environment
-        self.platform = platform
-      }
-
-      enum CodingKeys: String, CodingKey {
-        case installID = "installID"
-        case version = "version"
-        case build = "build"
-        case environment = "environment"
-        case platform = "platform"
-      }
-    }
-
-    public struct Output: Codable, Hashable, Sendable {
-      public var settings: Settings
-
-      public init(
-        settings: Settings
-      ) {
-        self.settings = settings
-      }
-
-      enum CodingKeys: String, CodingKey {
-        case settings = "settings"
-      }
-    }
   }
 
   public enum SendBatch: Sendable {
@@ -1095,116 +730,6 @@ public enum API: Sendable {
 
 /// The schema's error body: the body of each answer of another status than 200.
 public typealias OneRPCErrorBody = API.ErrorBody
-
-extension API.LogLine {
-  public init(from decoder: any Decoder) throws {
-    let c = try decoder.container(keyedBy: CodingKeys.self)
-    self.at = try c.time(forKey: .at)
-    self.severity = try c.decode(API.LogSeverity.self, forKey: .severity)
-    self.message = try c.decode(String.self, forKey: .message)
-    self.attributes = try c.decode([API.Attribute].self, forKey: .attributes)
-    self.traceID = try c.decodeIfPresent(String.self, forKey: .traceID)
-    self.spanID = try c.decodeIfPresent(String.self, forKey: .spanID)
-    self.contextOf = try c.decodeIfPresent(Int.self, forKey: .contextOf)
-  }
-
-  public func encode(to encoder: any Encoder) throws {
-    var c = encoder.container(keyedBy: CodingKeys.self)
-    try c.encode(time: self.at, forKey: .at)
-    try c.encode(self.severity, forKey: .severity)
-    try c.encode(self.message, forKey: .message)
-    try c.encode(self.attributes, forKey: .attributes)
-    try c.encodeIfPresent(self.traceID, forKey: .traceID)
-    try c.encodeIfPresent(self.spanID, forKey: .spanID)
-    try c.encodeIfPresent(self.contextOf, forKey: .contextOf)
-  }
-}
-
-extension API.Operation {
-  public init(from decoder: any Decoder) throws {
-    let c = try decoder.container(keyedBy: CodingKeys.self)
-    self.name = try c.decode(String.self, forKey: .name)
-    self.traceID = try c.decode(String.self, forKey: .traceID)
-    self.spanID = try c.decode(String.self, forKey: .spanID)
-    self.parentSpanID = try c.decodeIfPresent(String.self, forKey: .parentSpanID)
-    self.start = try c.time(forKey: .start)
-    self.durationMs = try c.decode(Int64.self, forKey: .durationMs)
-    self.outcome = try c.decode(API.OperationOutcome.self, forKey: .outcome)
-    self.reason = try c.decodeIfPresent(String.self, forKey: .reason)
-    self.attributes = try c.decode([API.Attribute].self, forKey: .attributes)
-    self.count = try c.decode(Int.self, forKey: .count)
-  }
-
-  public func encode(to encoder: any Encoder) throws {
-    var c = encoder.container(keyedBy: CodingKeys.self)
-    try c.encode(self.name, forKey: .name)
-    try c.encode(self.traceID, forKey: .traceID)
-    try c.encode(self.spanID, forKey: .spanID)
-    try c.encodeIfPresent(self.parentSpanID, forKey: .parentSpanID)
-    try c.encode(time: self.start, forKey: .start)
-    try c.encode(self.durationMs, forKey: .durationMs)
-    try c.encode(self.outcome, forKey: .outcome)
-    try c.encodeIfPresent(self.reason, forKey: .reason)
-    try c.encode(self.attributes, forKey: .attributes)
-    try c.encode(self.count, forKey: .count)
-  }
-}
-
-extension API.AndroidExit {
-  public init(from decoder: any Decoder) throws {
-    let c = try decoder.container(keyedBy: CodingKeys.self)
-    self.releaseVersion = try c.decodeIfPresent(String.self, forKey: .releaseVersion)
-    self.releaseBuild = try c.decodeIfPresent(String.self, forKey: .releaseBuild)
-    self.reason = try c.decode(Int.self, forKey: .reason)
-    self.status = try c.decode(Int.self, forKey: .status)
-    self.importance = try c.decode(Int.self, forKey: .importance)
-    self.pssKB = try c.decode(Int64.self, forKey: .pssKB)
-    self.rssKB = try c.decode(Int64.self, forKey: .rssKB)
-    self.at = try c.time(forKey: .at)
-    self.description = try c.decodeIfPresent(String.self, forKey: .description)
-    self.processName = try c.decode(String.self, forKey: .processName)
-    self.pid = try c.decode(Int.self, forKey: .pid)
-    self.traceBase64 = try c.decodeIfPresent(String.self, forKey: .traceBase64)
-    self.javaStackTrace = try c.decodeIfPresent(String.self, forKey: .javaStackTrace)
-  }
-
-  public func encode(to encoder: any Encoder) throws {
-    var c = encoder.container(keyedBy: CodingKeys.self)
-    try c.encodeIfPresent(self.releaseVersion, forKey: .releaseVersion)
-    try c.encodeIfPresent(self.releaseBuild, forKey: .releaseBuild)
-    try c.encode(self.reason, forKey: .reason)
-    try c.encode(self.status, forKey: .status)
-    try c.encode(self.importance, forKey: .importance)
-    try c.encode(self.pssKB, forKey: .pssKB)
-    try c.encode(self.rssKB, forKey: .rssKB)
-    try c.encode(time: self.at, forKey: .at)
-    try c.encodeIfPresent(self.description, forKey: .description)
-    try c.encode(self.processName, forKey: .processName)
-    try c.encode(self.pid, forKey: .pid)
-    try c.encodeIfPresent(self.traceBase64, forKey: .traceBase64)
-    try c.encodeIfPresent(self.javaStackTrace, forKey: .javaStackTrace)
-  }
-}
-
-extension API.LoggedError {
-  public init(from decoder: any Decoder) throws {
-    let c = try decoder.container(keyedBy: CodingKeys.self)
-    self.at = try c.time(forKey: .at)
-    self.severity = try c.decode(API.LogSeverity.self, forKey: .severity)
-    self.message = try c.decode(String.self, forKey: .message)
-    self.count = try c.decode(Int.self, forKey: .count)
-    self.site = try c.decode(API.LogSite.self, forKey: .site)
-  }
-
-  public func encode(to encoder: any Encoder) throws {
-    var c = encoder.container(keyedBy: CodingKeys.self)
-    try c.encode(time: self.at, forKey: .at)
-    try c.encode(self.severity, forKey: .severity)
-    try c.encode(self.message, forKey: .message)
-    try c.encode(self.count, forKey: .count)
-    try c.encode(self.site, forKey: .site)
-  }
-}
 
 extension API.AppLaunch {
   public init(from decoder: any Decoder) throws {
@@ -1303,6 +828,42 @@ extension API.AppError {
     try c.encodeIfPresent(self.traceID, forKey: .traceID)
     try c.encodeIfPresent(self.spanID, forKey: .spanID)
     try c.encode(self.before, forKey: .before)
+  }
+}
+
+extension API.AndroidExit {
+  public init(from decoder: any Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    self.releaseVersion = try c.decodeIfPresent(String.self, forKey: .releaseVersion)
+    self.releaseBuild = try c.decodeIfPresent(String.self, forKey: .releaseBuild)
+    self.reason = try c.decode(Int.self, forKey: .reason)
+    self.status = try c.decode(Int.self, forKey: .status)
+    self.importance = try c.decode(Int.self, forKey: .importance)
+    self.pssKB = try c.decode(Int64.self, forKey: .pssKB)
+    self.rssKB = try c.decode(Int64.self, forKey: .rssKB)
+    self.at = try c.time(forKey: .at)
+    self.description = try c.decodeIfPresent(String.self, forKey: .description)
+    self.processName = try c.decode(String.self, forKey: .processName)
+    self.pid = try c.decode(Int.self, forKey: .pid)
+    self.traceBase64 = try c.decodeIfPresent(String.self, forKey: .traceBase64)
+    self.javaStackTrace = try c.decodeIfPresent(String.self, forKey: .javaStackTrace)
+  }
+
+  public func encode(to encoder: any Encoder) throws {
+    var c = encoder.container(keyedBy: CodingKeys.self)
+    try c.encodeIfPresent(self.releaseVersion, forKey: .releaseVersion)
+    try c.encodeIfPresent(self.releaseBuild, forKey: .releaseBuild)
+    try c.encode(self.reason, forKey: .reason)
+    try c.encode(self.status, forKey: .status)
+    try c.encode(self.importance, forKey: .importance)
+    try c.encode(self.pssKB, forKey: .pssKB)
+    try c.encode(self.rssKB, forKey: .rssKB)
+    try c.encode(time: self.at, forKey: .at)
+    try c.encodeIfPresent(self.description, forKey: .description)
+    try c.encode(self.processName, forKey: .processName)
+    try c.encode(self.pid, forKey: .pid)
+    try c.encodeIfPresent(self.traceBase64, forKey: .traceBase64)
+    try c.encodeIfPresent(self.javaStackTrace, forKey: .javaStackTrace)
   }
 }
 
@@ -1429,42 +990,6 @@ extension API.LogSite {
 }
 
 /// An object of one key, its case's name; one with none of them or two is refused.
-extension API.BatchRecord {
-  private enum CodingKeys: String, CodingKey {
-    case line = "line"
-    case operation = "operation"
-    case androidExit = "androidExit"
-    case metricKitDiagnostic = "metricKitDiagnostic"
-    case loggedError = "loggedError"
-  }
-
-  public init(from decoder: any Decoder) throws {
-    let c = try decoder.container(keyedBy: CodingKeys.self)
-    guard let key = c.allKeys.first, c.allKeys.count == 1 else {
-      throw OneRPCWire.notOneCase(of: "line, operation, androidExit, metricKitDiagnostic, loggedError", hasSeveral: !c.allKeys.isEmpty, at: c.codingPath)
-    }
-    switch key {
-    case .line: self = .line(try c.decode(API.LogLine.self, forKey: .line))
-    case .operation: self = .operation(try c.decode(API.Operation.self, forKey: .operation))
-    case .androidExit: self = .androidExit(try c.decode(API.AndroidExit.self, forKey: .androidExit))
-    case .metricKitDiagnostic: self = .metricKitDiagnostic(try c.decode(API.MetricKitDiagnostic.self, forKey: .metricKitDiagnostic))
-    case .loggedError: self = .loggedError(try c.decode(API.LoggedError.self, forKey: .loggedError))
-    }
-  }
-
-  public func encode(to encoder: any Encoder) throws {
-    var c = encoder.container(keyedBy: CodingKeys.self)
-    switch self {
-    case .line(let value): try c.encode(value, forKey: .line)
-    case .operation(let value): try c.encode(value, forKey: .operation)
-    case .androidExit(let value): try c.encode(value, forKey: .androidExit)
-    case .metricKitDiagnostic(let value): try c.encode(value, forKey: .metricKitDiagnostic)
-    case .loggedError(let value): try c.encode(value, forKey: .loggedError)
-    }
-  }
-}
-
-/// An object of one key, its case's name; one with none of them or two is refused.
 extension API.AppRecord {
   private enum CodingKeys: String, CodingKey {
     case operation = "operation"
@@ -1504,21 +1029,8 @@ extension API.AppRecord {
 }
 
 extension OneRPCSignedInTransport {
-  /// A batch of one launch's records, sent with the project's `app` ingest key: answered once stored, or once stored
-  /// before (the same `batchID`).
-  public func sendRecords(_ input: API.SendRecords.Input) async throws(OneRPCCallError<Failure>) -> API.SendRecords.Output {
-    try await OneRPCCallError.answer(posting: input, to: "SendRecords", send: send)
-  }
-
-  /// What an install is to send by, asked at `start` when its last answer is older than a day or was given to another
-  /// release. It names the release the install runs: a production install's call counts it among the release's
-  /// installs, which can make the release a deploy.
-  public func getSettings(_ input: API.GetSettings.Input) async throws(OneRPCCallError<Failure>) -> API.GetSettings.Output {
-    try await OneRPCCallError.answer(posting: input, to: "GetSettings", send: send)
-  }
-
   /// A batch of one launch's records, sent with the project's `app` ingest key: answered once stored, or once stored before
-  /// (the same `batchID`). It asks for no setting and answers none: an app sends all that it has.
+  /// (the same `batchID`). An app sends all that it has.
   public func sendBatch(_ input: API.SendBatch.Input) async throws(OneRPCCallError<Failure>) -> API.SendBatch.Output {
     try await OneRPCCallError.answer(posting: input, to: "SendBatch", send: send)
   }

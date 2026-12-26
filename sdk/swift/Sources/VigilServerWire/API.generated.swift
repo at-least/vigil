@@ -9,437 +9,6 @@ public import Foundation
 /// converts from these. A missing or null key is nil for an optional field and is
 /// refused for any other.
 public enum API: Sendable {
-  /// The process that sends, as its SDK was configured.
-  public struct ServerProcess: Codable, Hashable, Sendable {
-    /// The service's name in the project, none of an app's platforms.
-    public var service: String
-    /// The commit its release was built from.
-    public var version: String
-    public var environment: ServerEnvironment
-    /// A lowercase UUID the SDK makes at each start.
-    public var instance: String
-    /// The machine's host name, by which an agent tells a cluster's processes apart.
-    public var host: String
-
-    public init(
-      service: String,
-      version: String,
-      environment: ServerEnvironment,
-      instance: String,
-      host: String
-    ) {
-      self.service = service
-      self.version = version
-      self.environment = environment
-      self.instance = instance
-      self.host = host
-    }
-
-    enum CodingKeys: String, CodingKey {
-      case service = "service"
-      case version = "version"
-      case environment = "environment"
-      case instance = "instance"
-      case host = "host"
-    }
-  }
-
-  public struct ParentSpan: Codable, Hashable, Sendable {
-    /// 16 lowercase hex digits.
-    public var spanID: String
-
-    public init(
-      spanID: String
-    ) {
-      self.spanID = spanID
-    }
-
-    enum CodingKeys: String, CodingKey {
-      case spanID = "spanID"
-    }
-  }
-
-  public struct ServerAttribute: Codable, Hashable, Sendable {
-    public var key: String
-    public var value: String
-
-    public init(
-      key: String,
-      value: String
-    ) {
-      self.key = key
-      self.value = value
-    }
-
-    enum CodingKeys: String, CodingKey {
-      case key = "key"
-      case value = "value"
-    }
-  }
-
-  /// A span, an operation to vigil.
-  public struct Span: Codable, Hashable, Sendable {
-    /// 16 lowercase hex digits.
-    public var spanID: String
-    /// Nil where the trace begins at it. A span with none, or a remote one, is a root, a request answered or work the
-    /// process began: the roots are the exposure.
-    public var parent: SpanParent?
-    public var name: String
-    public var start: Foundation.Date
-    public var durationMicroseconds: Int64
-    public var outcome: SpanOutcome
-    /// Why it failed: nil when it did not.
-    public var reason: String?
-    /// It ran past the budget the process held for its name when it ended: vigil's may have changed since.
-    public var isPastBudget: Bool
-    public var attributes: [ServerAttribute]
-
-    public init(
-      spanID: String,
-      parent: SpanParent? = nil,
-      name: String,
-      start: Foundation.Date,
-      durationMicroseconds: Int64,
-      outcome: SpanOutcome,
-      reason: String? = nil,
-      isPastBudget: Bool,
-      attributes: [ServerAttribute]
-    ) {
-      self.spanID = spanID
-      self.parent = parent
-      self.name = name
-      self.start = start
-      self.durationMicroseconds = durationMicroseconds
-      self.outcome = outcome
-      self.reason = reason
-      self.isPastBudget = isPastBudget
-      self.attributes = attributes
-    }
-
-    enum CodingKeys: String, CodingKey {
-      case spanID = "spanID"
-      case parent = "parent"
-      case name = "name"
-      case start = "start"
-      case durationMicroseconds = "durationMicroseconds"
-      case outcome = "outcome"
-      case reason = "reason"
-      case isPastBudget = "isPastBudget"
-      case attributes = "attributes"
-    }
-  }
-
-  public struct ServerLine: Codable, Hashable, Sendable {
-    public var at: Foundation.Date
-    public var severity: ServerSeverity
-    public var message: String
-    public var attributes: [ServerAttribute]
-
-    public init(
-      at: Foundation.Date,
-      severity: ServerSeverity,
-      message: String,
-      attributes: [ServerAttribute]
-    ) {
-      self.at = at
-      self.severity = severity
-      self.message = message
-      self.attributes = attributes
-    }
-
-    enum CodingKeys: String, CodingKey {
-      case at = "at"
-      case severity = "severity"
-      case message = "message"
-      case attributes = "attributes"
-    }
-  }
-
-  /// `#fileID`, `#function` and `#line` of the call to the logger.
-  public struct ServerSite: Codable, Hashable, Sendable {
-    public var fileID: String
-    public var function: String
-    public var line: Int
-
-    public init(
-      fileID: String,
-      function: String,
-      line: Int
-    ) {
-      self.fileID = fileID
-      self.function = function
-      self.line = line
-    }
-
-    enum CodingKeys: String, CodingKey {
-      case fileID = "fileID"
-      case function = "function"
-      case line = "line"
-    }
-  }
-
-  /// A line written in a span of its part's trace.
-  public struct SpanLine: Codable, Hashable, Sendable {
-    public var spanID: String
-    public var line: ServerLine
-    /// Where it was logged, when it is a logged error: at or above the threshold the process held then.
-    public var errorSite: ServerSite?
-
-    public init(
-      spanID: String,
-      line: ServerLine,
-      errorSite: ServerSite? = nil
-    ) {
-      self.spanID = spanID
-      self.line = line
-      self.errorSite = errorSite
-    }
-
-    enum CodingKeys: String, CodingKey {
-      case spanID = "spanID"
-      case line = "line"
-      case errorSite = "errorSite"
-    }
-  }
-
-  /// A trace's spans and lines of this process, sent together when its local root ended, or when it was held too long, the
-  /// rest then in a part of its own. One sampling is decided for them, so it is said once.
-  public struct TracePart: Codable, Hashable, Sendable {
-    /// 32 lowercase hex digits.
-    public var traceID: String
-    /// The service whose rate decided it: the one the trace began at, or this one, where it followed no carried rate.
-    public var origin: String
-    /// The rate it was sampled at, which what is no problem weighs the inverse of; nil outside the sample, where the
-    /// problems alone count and the rest is their context, and of a process that has no settings yet.
-    public var sampledAt: Double?
-    /// In the order they began.
-    public var spans: [Span]
-    public var lines: [SpanLine]
-
-    public init(
-      traceID: String,
-      origin: String,
-      sampledAt: Double? = nil,
-      spans: [Span],
-      lines: [SpanLine]
-    ) {
-      self.traceID = traceID
-      self.origin = origin
-      self.sampledAt = sampledAt
-      self.spans = spans
-      self.lines = lines
-    }
-
-    enum CodingKeys: String, CodingKey {
-      case traceID = "traceID"
-      case origin = "origin"
-      case sampledAt = "sampledAt"
-      case spans = "spans"
-      case lines = "lines"
-    }
-  }
-
-  public struct SpanPlace: Codable, Hashable, Sendable {
-    public var traceID: String
-    public var spanID: String
-
-    public init(
-      traceID: String,
-      spanID: String
-    ) {
-      self.traceID = traceID
-      self.spanID = spanID
-    }
-
-    enum CodingKeys: String, CodingKey {
-      case traceID = "traceID"
-      case spanID = "spanID"
-    }
-  }
-
-  /// A line sent as a logged error's context, which counts nothing.
-  public struct ContextLine: Codable, Hashable, Sendable {
-    public var line: ServerLine
-    /// Where it was written, nil in no span.
-    public var span: SpanPlace?
-
-    public init(
-      line: ServerLine,
-      span: SpanPlace? = nil
-    ) {
-      self.line = line
-      self.span = span
-    }
-
-    enum CodingKeys: String, CodingKey {
-      case line = "line"
-      case span = "span"
-    }
-  }
-
-  /// A line written in no span, sampled by itself at this service's own rate.
-  public struct LooseLine: Codable, Hashable, Sendable {
-    public var line: ServerLine
-    /// As a span line's.
-    public var errorSite: ServerSite?
-    /// The rate it was sampled at; nil of a logged error outside the sample.
-    public var sampledAt: Double?
-    /// Of a logged error alone, sampled or not: the process's lines before it, oldest first, but those it sent as sampled,
-    /// which are stored of themselves. One sent as another error's context is sent again, as it may go with that error.
-    public var before: [ContextLine]
-
-    public init(
-      line: ServerLine,
-      errorSite: ServerSite? = nil,
-      sampledAt: Double? = nil,
-      before: [ContextLine]
-    ) {
-      self.line = line
-      self.errorSite = errorSite
-      self.sampledAt = sampledAt
-      self.before = before
-    }
-
-    enum CodingKeys: String, CodingKey {
-      case line = "line"
-      case errorSite = "errorSite"
-      case sampledAt = "sampledAt"
-      case before = "before"
-    }
-  }
-
-  /// The same errors as a logged error's of this site and severity.
-  public struct CountedError: Codable, Hashable, Sendable {
-    public var site: ServerSite
-    public var severity: ServerSeverity
-    /// The first one's, which titles a group no error sent whole has made.
-    public var message: String
-
-    public init(
-      site: ServerSite,
-      severity: ServerSeverity,
-      message: String
-    ) {
-      self.site = site
-      self.severity = severity
-      self.message = message
-    }
-
-    enum CodingKeys: String, CodingKey {
-      case site = "site"
-      case severity = "severity"
-      case message = "message"
-    }
-  }
-
-  public struct CountedOperation: Codable, Hashable, Sendable {
-    public var name: String
-    /// As a trace part's: one count an origin.
-    public var origin: String
-
-    public init(
-      name: String,
-      origin: String
-    ) {
-      self.name = name
-      self.origin = origin
-    }
-
-    enum CodingKeys: String, CodingKey {
-      case name = "name"
-      case origin = "origin"
-    }
-  }
-
-  /// Problems outside the sample, in a span or in none, past those a minute sends whole: how many more came, counted when
-  /// vigil takes the batch, as every record is, and stored as no row.
-  public struct CountedProblems: Codable, Hashable, Sendable {
-    public var of: CountedSubject
-    public var count: Int
-
-    public init(
-      of: CountedSubject,
-      count: Int
-    ) {
-      self.of = of
-      self.count = count
-    }
-
-    enum CodingKeys: String, CodingKey {
-      case of = "of"
-      case count = "count"
-    }
-  }
-
-  public struct ServerBudget: Codable, Hashable, Sendable {
-    public var operation: String
-    public var milliseconds: Int64
-
-    public init(
-      operation: String,
-      milliseconds: Int64
-    ) {
-      self.operation = operation
-      self.milliseconds = milliseconds
-    }
-
-    enum CodingKeys: String, CodingKey {
-      case operation = "operation"
-      case milliseconds = "milliseconds"
-    }
-  }
-
-  /// The rates vigil takes of a service now: its own, and those it replaced too lately for every client to know.
-  public struct OriginRates: Codable, Hashable, Sendable {
-    public var service: String
-    public var rates: [Double]
-
-    public init(
-      service: String,
-      rates: [Double]
-    ) {
-      self.service = service
-      self.rates = rates
-    }
-
-    enum CodingKeys: String, CodingKey {
-      case service = "service"
-      case rates = "rates"
-    }
-  }
-
-  /// The service's settings, which `service set` writes, and the rates a carried trace may name.
-  public struct ServerSettings: Codable, Hashable, Sendable {
-    /// The share of the traces that begin at this service that send what is no problem, from 0.000001 (one in a
-    /// million) to 1.
-    public var rate: Double
-    /// A line at or above it is a logged error.
-    public var threshold: ServerSeverity
-    /// By operation name, each once: a span that runs longer is a problem.
-    public var budgets: [ServerBudget]
-    /// Of every service of the project, this one's too: a trace that names an origin and a rate held here is followed.
-    public var origins: [OriginRates]
-
-    public init(
-      rate: Double,
-      threshold: ServerSeverity,
-      budgets: [ServerBudget],
-      origins: [OriginRates]
-    ) {
-      self.rate = rate
-      self.threshold = threshold
-      self.budgets = budgets
-      self.origins = origins
-    }
-
-    enum CodingKeys: String, CodingKey {
-      case rate = "rate"
-      case threshold = "threshold"
-      case budgets = "budgets"
-      case origins = "origins"
-    }
-  }
-
   /// The process that sends, as its SDK was configured, and when it started.
   public struct ServerProcessRun: Codable, Hashable, Sendable {
     /// The service's name in the project, none of an app's platforms.
@@ -614,6 +183,47 @@ public enum API: Sendable {
       case outsideMicroseconds = "outsideMicroseconds"
       case calls = "calls"
       case callsLeftOut = "callsLeftOut"
+    }
+  }
+
+  public struct ServerAttribute: Codable, Hashable, Sendable {
+    public var key: String
+    public var value: String
+
+    public init(
+      key: String,
+      value: String
+    ) {
+      self.key = key
+      self.value = value
+    }
+
+    enum CodingKeys: String, CodingKey {
+      case key = "key"
+      case value = "value"
+    }
+  }
+
+  /// `#fileID`, `#function` and `#line` of the call to the logger.
+  public struct ServerSite: Codable, Hashable, Sendable {
+    public var fileID: String
+    public var function: String
+    public var line: Int
+
+    public init(
+      fileID: String,
+      function: String,
+      line: Int
+    ) {
+      self.fileID = fileID
+      self.function = function
+      self.line = line
+    }
+
+    enum CodingKeys: String, CodingKey {
+      case fileID = "fileID"
+      case function = "function"
+      case line = "line"
     }
   }
 
@@ -914,44 +524,6 @@ public enum API: Sendable {
     public static let known: [ServerEnvironment] = [.debug, .production]
   }
 
-  public struct SpanOutcome: RawRepresentable, Codable, Hashable, Sendable {
-    public let rawValue: String
-
-    public init(rawValue: String) {
-      self.rawValue = rawValue
-    }
-
-    public init(from decoder: any Decoder) throws {
-      rawValue = try OneRPCWire.knownValue(from: decoder)
-    }
-
-    public static let ok = SpanOutcome(rawValue: "ok")
-    public static let failed = SpanOutcome(rawValue: "failed")
-
-    /// Every constant above, in the schema's order.
-    public static let known: [SpanOutcome] = [.ok, .failed]
-  }
-
-  public struct ServerSeverity: RawRepresentable, Codable, Hashable, Sendable {
-    public let rawValue: String
-
-    public init(rawValue: String) {
-      self.rawValue = rawValue
-    }
-
-    public init(from decoder: any Decoder) throws {
-      rawValue = try OneRPCWire.knownValue(from: decoder)
-    }
-
-    public static let info = ServerSeverity(rawValue: "info")
-    public static let warn = ServerSeverity(rawValue: "warn")
-    public static let error = ServerSeverity(rawValue: "error")
-    public static let fatal = ServerSeverity(rawValue: "fatal")
-
-    /// Every constant above, in the schema's order.
-    public static let known: [ServerSeverity] = [.info, .warn, .error, .fatal]
-  }
-
   /// `request`: one answered by the server's framework. `flow`: a piece of a user's business, or a job. `work`: any other span
   /// that the process began.
   public struct OperationKind: RawRepresentable, Codable, Hashable, Sendable {
@@ -1049,6 +621,26 @@ public enum API: Sendable {
     public static let known: [ErrorSeverity] = [.warn, .error, .fatal]
   }
 
+  public struct ServerSeverity: RawRepresentable, Codable, Hashable, Sendable {
+    public let rawValue: String
+
+    public init(rawValue: String) {
+      self.rawValue = rawValue
+    }
+
+    public init(from decoder: any Decoder) throws {
+      rawValue = try OneRPCWire.knownValue(from: decoder)
+    }
+
+    public static let info = ServerSeverity(rawValue: "info")
+    public static let warn = ServerSeverity(rawValue: "warn")
+    public static let error = ServerSeverity(rawValue: "error")
+    public static let fatal = ServerSeverity(rawValue: "fatal")
+
+    /// Every constant above, in the schema's order.
+    public static let known: [ServerSeverity] = [.info, .warn, .error, .fatal]
+  }
+
   public struct DroppedKind: RawRepresentable, Codable, Hashable, Sendable {
     public let rawValue: String
 
@@ -1068,26 +660,6 @@ public enum API: Sendable {
     public static let known: [DroppedKind] = [.batches, .records, .lines]
   }
 
-  public enum SpanParent: Codable, Hashable, Sendable {
-    /// A span of this process.
-    case local(ParentSpan)
-    /// A span of another process, carried by the request's `traceparent`.
-    case remote(ParentSpan)
-  }
-
-  public enum CountedSubject: Codable, Hashable, Sendable {
-    case loggedError(CountedError)
-    case operation(CountedOperation)
-  }
-
-  public enum ServerRecord: Codable, Hashable, Sendable {
-    case trace(TracePart)
-    case line(LooseLine)
-    case counted(CountedProblems)
-    /// A line of the SDK's own, what it dropped: sent whatever the sampling, and it stands for itself alone.
-    case own(ServerLine)
-  }
-
   /// One of a server's records. One that cannot be read, or that is of more than 7 days before its batch arrives, is left
   /// out and counted, and never costs its batch.
   public enum ServerSent: Codable, Hashable, Sendable {
@@ -1101,87 +673,6 @@ public enum API: Sendable {
     /// The process ends as it was told to: its last record.
     case stopped(Stopped)
     case dropped(Dropped)
-  }
-
-  public enum SendServerRecords: Sendable {
-    /// Relative to the server's base URL, as pathPrefix is.
-    public static let path = API.pathPrefix + "SendServerRecords"
-
-    public struct Input: Codable, Hashable, Sendable {
-      /// A lowercase UUID the SDK gives the batch when it seals it: a batch sent again is stored once.
-      public var batchID: String
-      public var process: ServerProcess
-      public var records: [ServerRecord]
-
-      public init(
-        batchID: String,
-        process: ServerProcess,
-        records: [ServerRecord]
-      ) {
-        self.batchID = batchID
-        self.process = process
-        self.records = records
-      }
-
-      enum CodingKeys: String, CodingKey {
-        case batchID = "batchID"
-        case process = "process"
-        case records = "records"
-      }
-    }
-
-    /// The batch's id tells vigil's answer from a 200 of something in front of it. The settings come with every answer, so a
-    /// rate set an hour ago is followed within one batch.
-    public struct Output: Codable, Hashable, Sendable {
-      public var batchID: String
-      public var settings: ServerSettings
-
-      public init(
-        batchID: String,
-        settings: ServerSettings
-      ) {
-        self.batchID = batchID
-        self.settings = settings
-      }
-
-      enum CodingKeys: String, CodingKey {
-        case batchID = "batchID"
-        case settings = "settings"
-      }
-    }
-  }
-
-  public enum GetServerSettings: Sendable {
-    /// Relative to the server's base URL, as pathPrefix is.
-    public static let path = API.pathPrefix + "GetServerSettings"
-
-    public struct Input: Codable, Hashable, Sendable {
-      public var process: ServerProcess
-
-      public init(
-        process: ServerProcess
-      ) {
-        self.process = process
-      }
-
-      enum CodingKeys: String, CodingKey {
-        case process = "process"
-      }
-    }
-
-    public struct Output: Codable, Hashable, Sendable {
-      public var settings: ServerSettings
-
-      public init(
-        settings: ServerSettings
-      ) {
-        self.settings = settings
-      }
-
-      enum CodingKeys: String, CodingKey {
-        case settings = "settings"
-      }
-    }
   }
 
   public enum SendServerBatch: Sendable {
@@ -1240,52 +731,6 @@ public enum API: Sendable {
 
 /// The schema's error body: the body of each answer of another status than 200.
 public typealias OneRPCErrorBody = API.ErrorBody
-
-extension API.Span {
-  public init(from decoder: any Decoder) throws {
-    let c = try decoder.container(keyedBy: CodingKeys.self)
-    self.spanID = try c.decode(String.self, forKey: .spanID)
-    self.parent = try c.decodeIfPresent(API.SpanParent.self, forKey: .parent)
-    self.name = try c.decode(String.self, forKey: .name)
-    self.start = try c.time(forKey: .start)
-    self.durationMicroseconds = try c.decode(Int64.self, forKey: .durationMicroseconds)
-    self.outcome = try c.decode(API.SpanOutcome.self, forKey: .outcome)
-    self.reason = try c.decodeIfPresent(String.self, forKey: .reason)
-    self.isPastBudget = try c.decode(Bool.self, forKey: .isPastBudget)
-    self.attributes = try c.decode([API.ServerAttribute].self, forKey: .attributes)
-  }
-
-  public func encode(to encoder: any Encoder) throws {
-    var c = encoder.container(keyedBy: CodingKeys.self)
-    try c.encode(self.spanID, forKey: .spanID)
-    try c.encodeIfPresent(self.parent, forKey: .parent)
-    try c.encode(self.name, forKey: .name)
-    try c.encode(time: self.start, forKey: .start)
-    try c.encode(self.durationMicroseconds, forKey: .durationMicroseconds)
-    try c.encode(self.outcome, forKey: .outcome)
-    try c.encodeIfPresent(self.reason, forKey: .reason)
-    try c.encode(self.isPastBudget, forKey: .isPastBudget)
-    try c.encode(self.attributes, forKey: .attributes)
-  }
-}
-
-extension API.ServerLine {
-  public init(from decoder: any Decoder) throws {
-    let c = try decoder.container(keyedBy: CodingKeys.self)
-    self.at = try c.time(forKey: .at)
-    self.severity = try c.decode(API.ServerSeverity.self, forKey: .severity)
-    self.message = try c.decode(String.self, forKey: .message)
-    self.attributes = try c.decode([API.ServerAttribute].self, forKey: .attributes)
-  }
-
-  public func encode(to encoder: any Encoder) throws {
-    var c = encoder.container(keyedBy: CodingKeys.self)
-    try c.encode(time: self.at, forKey: .at)
-    try c.encode(self.severity, forKey: .severity)
-    try c.encode(self.message, forKey: .message)
-    try c.encode(self.attributes, forKey: .attributes)
-  }
-}
 
 extension API.ServerProcessRun {
   public init(from decoder: any Decoder) throws {
@@ -1468,93 +913,6 @@ extension API.SendServerBatch.Input {
 }
 
 /// An object of one key, its case's name; one with none of them or two is refused.
-extension API.SpanParent {
-  private enum CodingKeys: String, CodingKey {
-    case local = "local"
-    case remote = "remote"
-  }
-
-  public init(from decoder: any Decoder) throws {
-    let c = try decoder.container(keyedBy: CodingKeys.self)
-    guard let key = c.allKeys.first, c.allKeys.count == 1 else {
-      throw OneRPCWire.notOneCase(of: "local, remote", hasSeveral: !c.allKeys.isEmpty, at: c.codingPath)
-    }
-    switch key {
-    case .local: self = .local(try c.decode(API.ParentSpan.self, forKey: .local))
-    case .remote: self = .remote(try c.decode(API.ParentSpan.self, forKey: .remote))
-    }
-  }
-
-  public func encode(to encoder: any Encoder) throws {
-    var c = encoder.container(keyedBy: CodingKeys.self)
-    switch self {
-    case .local(let value): try c.encode(value, forKey: .local)
-    case .remote(let value): try c.encode(value, forKey: .remote)
-    }
-  }
-}
-
-/// An object of one key, its case's name; one with none of them or two is refused.
-extension API.CountedSubject {
-  private enum CodingKeys: String, CodingKey {
-    case loggedError = "loggedError"
-    case operation = "operation"
-  }
-
-  public init(from decoder: any Decoder) throws {
-    let c = try decoder.container(keyedBy: CodingKeys.self)
-    guard let key = c.allKeys.first, c.allKeys.count == 1 else {
-      throw OneRPCWire.notOneCase(of: "loggedError, operation", hasSeveral: !c.allKeys.isEmpty, at: c.codingPath)
-    }
-    switch key {
-    case .loggedError: self = .loggedError(try c.decode(API.CountedError.self, forKey: .loggedError))
-    case .operation: self = .operation(try c.decode(API.CountedOperation.self, forKey: .operation))
-    }
-  }
-
-  public func encode(to encoder: any Encoder) throws {
-    var c = encoder.container(keyedBy: CodingKeys.self)
-    switch self {
-    case .loggedError(let value): try c.encode(value, forKey: .loggedError)
-    case .operation(let value): try c.encode(value, forKey: .operation)
-    }
-  }
-}
-
-/// An object of one key, its case's name; one with none of them or two is refused.
-extension API.ServerRecord {
-  private enum CodingKeys: String, CodingKey {
-    case trace = "trace"
-    case line = "line"
-    case counted = "counted"
-    case own = "own"
-  }
-
-  public init(from decoder: any Decoder) throws {
-    let c = try decoder.container(keyedBy: CodingKeys.self)
-    guard let key = c.allKeys.first, c.allKeys.count == 1 else {
-      throw OneRPCWire.notOneCase(of: "trace, line, counted, own", hasSeveral: !c.allKeys.isEmpty, at: c.codingPath)
-    }
-    switch key {
-    case .trace: self = .trace(try c.decode(API.TracePart.self, forKey: .trace))
-    case .line: self = .line(try c.decode(API.LooseLine.self, forKey: .line))
-    case .counted: self = .counted(try c.decode(API.CountedProblems.self, forKey: .counted))
-    case .own: self = .own(try c.decode(API.ServerLine.self, forKey: .own))
-    }
-  }
-
-  public func encode(to encoder: any Encoder) throws {
-    var c = encoder.container(keyedBy: CodingKeys.self)
-    switch self {
-    case .trace(let value): try c.encode(value, forKey: .trace)
-    case .line(let value): try c.encode(value, forKey: .line)
-    case .counted(let value): try c.encode(value, forKey: .counted)
-    case .own(let value): try c.encode(value, forKey: .own)
-    }
-  }
-}
-
-/// An object of one key, its case's name; one with none of them or two is refused.
 extension API.ServerSent {
   private enum CodingKeys: String, CodingKey {
     case operation = "operation"
@@ -1595,19 +953,7 @@ extension API.ServerSent {
 
 extension OneRPCSignedInTransport {
   /// A batch of one server process's records, sent with the project's `server` ingest key: answered once stored, or once
-  /// stored before (the same `batchID`).
-  public func sendServerRecords(_ input: API.SendServerRecords.Input) async throws(OneRPCCallError<Failure>) -> API.SendServerRecords.Output {
-    try await OneRPCCallError.answer(posting: input, to: "SendServerRecords", send: send)
-  }
-
-  /// What a process is to send by, asked at its start and daily. A production process's call makes its release a deploy,
-  /// when none of its records came first.
-  public func getServerSettings(_ input: API.GetServerSettings.Input) async throws(OneRPCCallError<Failure>) -> API.GetServerSettings.Output {
-    try await OneRPCCallError.answer(posting: input, to: "GetServerSettings", send: send)
-  }
-
-  /// A batch of one server process's records, sent with the project's `server` ingest key: answered once stored, or once
-  /// stored before (the same `batchID`). It asks for no setting and answers none: a process sends all that it has.
+  /// stored before (the same `batchID`). A process sends all that it has.
   public func sendServerBatch(_ input: API.SendServerBatch.Input) async throws(OneRPCCallError<Failure>) -> API.SendServerBatch.Output {
     try await OneRPCCallError.answer(posting: input, to: "SendServerBatch", send: send)
   }

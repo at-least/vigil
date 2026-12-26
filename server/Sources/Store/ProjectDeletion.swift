@@ -91,25 +91,14 @@ private func rowsDeleted(from table: String, key: SQL, that rows: SQL) -> SQL {
 /// take no other along, which its bound would not count.
 let tablesOfAProject: [TableOfAProject] = [
   .init(name: "ingest_keys", among: .project),
-  .init(name: "lines", among: .services),
   .init(name: "reports", among: .services),
   .init(name: "batch_launches", among: .services),
-  .init(name: "operations", among: .services),
   .init(name: "batches", among: .project),
-  .init(name: "exposure_minutes", among: .services),
   .init(
     name: "groups", among: .services,
     referring: [
-      .init(name: "error_minutes", column: "group_id"),
-      .init(name: "group_installs", column: "group_id"),
-      .init(name: "group_releases", column: "group_id"),
-      .init(name: "group_shares", column: "group_id"),
-      .init(name: "group_hours", column: "group_id", key: "group_id, release_id, hour"),
+      .init(name: "group_hours", column: "group_id", key: "group_id, release_id, hour")
     ]),
-  .init(
-    name: "operation_minutes", among: .services,
-    key: "service_id, name, minute, release_id, origin_service_id"),
-  .init(name: "operation_names", among: .services),
   .init(
     name: "run_ends", among: .names,
     referring: [
@@ -121,14 +110,10 @@ let tablesOfAProject: [TableOfAProject] = [
   .init(
     name: "releases", among: .services,
     referring: [
-      .init(name: "unsymbolicated_minutes", column: "release_id"),
-      .init(name: "release_installs", column: "release_id"),
       .init(
         name: "release_debug_ids", column: "release_id", key: "release_id, kind, debug_id"),
       .init(name: "launch_hours", column: "release_id", key: "release_id, hour"),
     ]),
-  .init(name: "service_days", among: .services),
-  .init(name: "project_days", among: .project),
   .init(name: "sender_days", among: .project),
   .init(name: "services", among: .project),
   .init(name: "symbol_files", among: .project),

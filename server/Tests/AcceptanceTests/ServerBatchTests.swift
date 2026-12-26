@@ -5,7 +5,7 @@ import VigilServerWire
 
 @testable import AcceptanceFixtures
 
-// What a server sends by SendServerBatch, from its key to the rows and the counts. As in TimedAppTests, a batch is of the
+// What a server sends by SendServerBatch, from its key to the rows and the counts. As in AppBatchTests, a batch is of the
 // time at which it arrives unless the test gives one by the server's clock.
 
 /// Sends a batch that is to be stored.
@@ -247,11 +247,11 @@ private func store(_ server: Server, key: String, _ body: Data) async throws {
       try stored(
         server,
         """
-        SELECT host, first_seen / 1000, started_at / 1000, last_at / 1000, stopped_at / 1000, version, instances.counts
+        SELECT host, started_at / 1000, last_at / 1000, stopped_at / 1000, version, instances.counts
         FROM instances JOIN releases ON releases.id = release_id
         """)
     }
-    func beginning(_ last: Int64) -> String { "web-1|\(start)|\(start - 60_000)|\(last)" }
+    func beginning(_ last: Int64) -> String { "web-1|\(start - 60_000)|\(last)" }
     try await store(server, key: key, try serverBatch([], process: process, sentAt: start))
     #expect(try row() == ["\(beginning(start))||\(c1)|1"])
     try server.clock.advance(seconds: 60)
@@ -427,7 +427,7 @@ func aServersFullDaySaysWhatBecomesOfWhatComes(rows: Int, stores: String, what: 
   }
 }
 
-/// An agent that reads a report which a timed batch brought days after it happened is told both times, and what the report's row
+/// An agent that reads a report that a batch brought days after it happened is told both times, and what the report's row
 /// holds of what was sent: by the report's id and among its group's.
 @Test func aReportThatLayIsShownByItsOwnTimeWithWhatItsRowHolds() async throws {
   try await withServer { server in
@@ -567,7 +567,7 @@ func aServersFullDaySaysWhatBecomesOfWhatComes(rows: Int, stores: String, what: 
       // a run that ended ok is kept for a week, and each other for 30 days; the app's counts go with its release, which nobody
       // registered
       try await withServer(in: folder, clockOffsetSeconds: 41 * daySeconds) { server in
-        try await waitForTheStartPasses(server)
+        try await waitForTheStartsSweep(server)
         let sweep = try await lastLine(server, "sweep")
         #expect(sweep.contains(#""runs":\#(all),"#), "\(sweep)")
         try requireRows(server, "SELECT count(*) FROM runs", is: ["0"])

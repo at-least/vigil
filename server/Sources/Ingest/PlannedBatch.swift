@@ -2,11 +2,11 @@ public import Domain
 public import Foundation
 public import Reports
 
-// A timed batch is one of the two methods that send all and are counted by the hour in which each thing happened (SendBatch,
-// SendServerBatch): it says its sender's clock, by which every time in it is corrected.
+// A batch of either method, SendBatch or SendServerBatch, is counted by the hour in which each thing happened, and says its
+// sender's clock, by which every time in it is corrected.
 
-/// What storing a timed batch writes, an app's and a server's alike, decided from the batch and the time it arrived at.
-public struct TimedBatch: Equatable, Sendable {
+/// What storing a batch writes, an app's and a server's alike, decided from the batch and the time it arrived at.
+public struct PlannedBatch: Equatable, Sendable {
   public var batchID: String
   public var service: String
   public var release: ReleaseName
@@ -14,17 +14,17 @@ public struct TimedBatch: Equatable, Sendable {
   public var counts: Bool
   /// An app's install, a server's process.
   public var instance: String
-  public var sender: TimedSender
+  public var sender: PlannedSender
   public var runs: [PlannedRun]
-  public var reports: [TimedReport]
+  public var reports: [PlannedReport]
   public var moreErrors: [MoreErrors]
   public var rules: [PlannedRule]
-  public var leftOut: TimedLeftOut
+  public var leftOut: LeftOut
 }
 
-public enum TimedSender: Equatable, Sendable {
-  case app(TimedLaunch)
-  case server(TimedProcess)
+public enum PlannedSender: Equatable, Sendable {
+  case app(PlannedLaunch)
+  case server(PlannedProcess)
 
   /// The kind of key that it sends by, which its day is bounded by too.
   public var kind: IngestKeyKind {
@@ -36,7 +36,7 @@ public enum TimedSender: Equatable, Sendable {
 }
 
 /// What an app's batch says of its launch.
-public struct TimedLaunch: Equatable, Sendable {
+public struct PlannedLaunch: Equatable, Sendable {
   /// When the launch that this batch is the first of began; nil of any other batch, and where that is too long ago.
   public var began: Timestamp?
   /// What its reports are read beside.
@@ -48,7 +48,7 @@ public struct TimedLaunch: Equatable, Sendable {
 }
 
 /// What a server's batch says of its process.
-public struct TimedProcess: Equatable, Sendable {
+public struct PlannedProcess: Equatable, Sendable {
   public var host: String
   public var startedAt: Timestamp
   /// When it said that it ends as it was told to.
@@ -82,8 +82,8 @@ public struct PlannedRun: Equatable, Sendable {
   public var before: [LineBefore]
 }
 
-/// A report of a timed batch: an error, an exit, a diagnostic, or a phone's kept lines.
-public struct TimedReport: Equatable, Sendable {
+/// A report of a batch: an error, an exit, a diagnostic, or a phone's kept lines.
+public struct PlannedReport: Equatable, Sendable {
   public enum Content: Equatable, Sendable {
     /// What a platform wrote, or kept lines: a file, whose bytes these are.
     case file(Data)
@@ -104,6 +104,11 @@ public struct TimedReport: Equatable, Sendable {
   public var before: [LineBefore]
 }
 
+extension LoggedError {
+  /// The body it is stored and read as, as an app's is.
+  public var body: Data { encoded(self) }
+}
+
 /// How many errors came past those of their kind that a minute sends whole.
 public struct MoreErrors: Equatable, Sendable {
   public var at: Timestamp
@@ -118,7 +123,7 @@ public struct PlannedRule: Equatable, Sendable {
 }
 
 /// What of a batch is not taken as it was sent, which its journal line says.
-public struct TimedLeftOut: Equatable, Sendable {
+public struct LeftOut: Equatable, Sendable {
   /// Records with a word, an id or a number that is none, and reports past a batch's most.
   public var unreadable = 0
   /// Records of more than `oldestRecordTaken` before the batch arrived.
@@ -202,7 +207,7 @@ func notEmpty(_ text: String, parameter: String) throws(IngestRefusal) -> String
 
 /// The newest `most` of a problem's lines, as they were sent, the attributes past their bound left out of each.
 func linesBefore<Sent>(
-  _ sent: [Sent], most: Int, leftOut: inout TimedLeftOut,
+  _ sent: [Sent], most: Int, leftOut: inout LeftOut,
   _ read: (Sent) -> (line: LineBefore, attributes: Int)?
 ) -> [LineBefore] {
   let newest = sent.suffix(most)
@@ -222,7 +227,7 @@ private enum ThrownAway: String, CaseIterable {
   case batches, records, lines
 }
 
-extension TimedLeftOut {
+extension LeftOut {
   /// Counts what the sender said at `date` that it threw away: a record like any other, left out where it cannot be read or is
   /// too old. A number that is more than a row holds is the most that one does.
   mutating func count(
@@ -245,7 +250,7 @@ extension TimedLeftOut {
 
   /// Runs `read` of one record: what it refuses, or answers nil of as it is too old, is counted, and the batch's others go on.
   mutating func reading<Record>(
-    _ read: (inout TimedLeftOut) throws(IngestRefusal) -> Record?
+    _ read: (inout LeftOut) throws(IngestRefusal) -> Record?
   ) -> Record? {
     let before = self
     do throws(IngestRefusal) {

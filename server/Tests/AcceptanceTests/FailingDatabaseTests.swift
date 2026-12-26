@@ -285,7 +285,7 @@ func aStopIsNoFailureInTheJournal(freeWrites: Int, read: Int) async throws {
         let run = try await server.run(["binary"] + arguments)
         #expect(run.end == .exited(0), "\(arguments): \(run.stderr)")
       }
-      try await waitForTheStartPasses(server)
+      try await waitForTheStartsSweep(server)
       try await admin("declare", "shop", "libvendor.so", "--reason", "first")
       try await waitForJournal(server, #""msg":"binary: declared""#)
       try Data().write(to: lever.file)
@@ -518,7 +518,7 @@ func whileTheWriterIsHeld(_ server: Server, _ body: () async throws -> Void) asy
     let lever = lever(in: folder)
     try await withServer(in: folder, environment: [lever.setting]) { server in
       _ = try await createProject(server, "shop")
-      try await waitForTheStartPasses(server)
+      try await waitForTheStartsSweep(server)
       // each write waits from here on
       try Data("held 0".utf8).write(to: lever.file)
       // the next sweep comes a day after the start's

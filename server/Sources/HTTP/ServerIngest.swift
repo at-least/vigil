@@ -7,9 +7,8 @@ import Service
 import VigilServerWire
 import VigilServerWireServer
 
-/// The routes of sdk/swift/Schema/server-v1's methods, which a project's servers send every batch and settings call to.
-let sendServerRecordsPath = "/" + API.SendServerRecords.path
-let getServerSettingsPath = "/" + API.GetServerSettings.path
+/// The route of `SendServerBatch`, which a project's servers send all that they have to.
+let sendServerBatchPath = "/" + API.SendServerBatch.path
 
 /// The servers' API has no signed-out method: every batch is sent with its project's key.
 struct NoSignedOutServerMethod: OneRPCSignedOutHandler {
@@ -36,7 +35,7 @@ enum ServerBatchFailure: OneRPCFailure {
 }
 
 extension Routes {
-  /// A server's batch or settings call.
+  /// A server's batch.
   func ingestServer(_ request: Request, on connection: CallersConnection) async throws -> Response {
     let time = clock()
     let project = try await admitCaller(request, on: connection, kind: .server)
@@ -62,143 +61,32 @@ extension Routes {
   }
 }
 
-/// The handler of the servers' methods: a batch planned, stored in one transaction and said in the
-/// journal; a settings call answered.
+/// The handler of `SendServerBatch`: a batch planned, stored in one transaction and said in the journal.
 struct ServerIngestHandler: OneRPCSignedInHandler {
   let service: Service
   let lines: CallersLines
   let time: Timestamp
 
-  func sendServerRecords(_ input: API.SendServerRecords.Input, as project: Project)
-    async throws(ServerBatchFailure) -> API.SendServerRecords.Output
+  func sendServerBatch(_ input: API.SendServerBatch.Input, as project: Project)
+    async throws(ServerBatchFailure) -> API.SendServerBatch.Output
   {
-    let plan: ServerPlan
-    do {
-      plan = try Ingest.plan(input)
+    let batch: PlannedBatch
+    do throws(IngestRefusal) {
+      batch = try Ingest.plan(input, arrival: time)
     } catch {
       throw .refused(APIError(error))
     }
-    let outcome: ServerIngestOutcome
-    let answer: ServerSettingsAnswer
-    do {
-      (outcome, answer) = try await service.ingest(plan, project: project.id, now: time)
+    let outcome: IngestOutcome
+    do throws(IngestFailure) {
+      outcome = try await service.ingest(batch, project: project.id, now: time)
     } catch {
-      throw .unexpected(error)
+      switch error {
+      case .tooManyNewReleases: throw .refused(tooManyNewReleases(at: time))
+      case .unexpected(let error): throw .unexpected(error)
+      }
     }
-    switch outcome {
-    case .stored(let stored):
-      await lines.say(
-        ServerBatchStored(
-          project: project.slug, service: plan.process.service, batch: plan.batchID,
-          lines: stored.lines, operations: stored.operations, reports: stored.reports,
-          counted: stored.counted, pastKeep: stored.pastKeep, pastDay: stored.pastDay,
-          roots: stored.roots,
-          notHeld: stored.notHeld, leftOut: stored.leftOut, unreadable: plan.unreadable,
-          attributesLeftOut: plan.attributesLeftOut),
-        of: .ofProject(project.slug))
-      journalDayReached(
-        stored.dayReached, project: project, service: plan.process.service, batch: plan.batchID)
-    case .alreadyStored:
-      await lines.say(
-        IngestAlreadyStored(project: project.slug, batch: plan.batchID),
-        of: .ofProject(project.slug))
-    }
-    return API.SendServerRecords.Output(batchID: plan.batchID, settings: serversWire(answer))
-  }
-
-  func getServerSettings(_ input: API.GetServerSettings.Input, as project: Project)
-    async throws(ServerBatchFailure) -> API.GetServerSettings.Output
-  {
-    let process: PlannedProcess
-    do {
-      process = try Ingest.plan(input)
-    } catch {
-      throw .refused(APIError(error))
-    }
-    do {
-      let answer = try await service.recordProcess(
-        answeringSettingsFor: process, project: project.id, now: time)
-      await lines.say(
-        SettingsAnswered(
-          project: project.slug, service: process.service,
-          version: CallersText(process.release.version),
-          build: CallersText(process.release.build), counts: process.counts),
-        of: .ofProject(project.slug))
-      return API.GetServerSettings.Output(settings: serversWire(answer))
-    } catch {
-      throw .unexpected(error)
-    }
-  }
-}
-
-/// The settings as the servers' API says them.
-private func serversWire(_ answer: ServerSettingsAnswer) -> API.ServerSettings {
-  let threshold: API.ServerSeverity =
-    switch answer.settings.threshold {
-    case .info: .info
-    case .warn: .warn
-    case .error: .error
-    case .fatal: .fatal
-    }
-  return API.ServerSettings(
-    rate: answer.settings.rate.rawValue, threshold: threshold,
-    budgets: answer.settings.budgets.map {
-      API.ServerBudget(operation: $0.operation, milliseconds: $0.milliseconds)
-    },
-    origins: answer.origins.map {
-      API.OriginRates(service: $0.service, rates: $0.rates.map(\.rawValue))
-    })
-}
-
-struct ServerBatchStored: JournalEvent, CallersLine {
-  var level: JournalLevel { .info }
-  var msg = "ingest: stored"
-  var project: String
-  var service: String
-  var batch: String
-  var lines: Int
-  var operations: Int
-  var reports: Int
-  /// The problems its count records said, which have no row.
-  var counted: Int
-  /// The trace parts and lines whose problems are all past the keep rule: counted, their errors' rows alone stored.
-  var pastKeep: Int
-  /// The trace parts and lines that the project's day had no room for: counted, and not stored.
-  var pastDay: Int
-  /// The root operations sampled.
-  var roots: Int
-  /// The trace parts and lines of a rate or an origin vigil does not hold, taken as outside the sample.
-  var notHeld: Int
-  /// The trace parts and lines outside the sample with no problem, which are not stored.
-  var leftOut: Int
-  var unreadable: Int
-  var attributesLeftOut: Int
-  /// How many calls the line stands for (`CallersLines`); nil of a call's own.
-  var calls: Int?
-
-  mutating func takeIn(_ earlier: Self) {
-    calls = together(calls, earlier.calls)
-    lines += earlier.lines
-    operations += earlier.operations
-    reports += earlier.reports
-    counted += earlier.counted
-    pastKeep += earlier.pastKeep
-    pastDay += earlier.pastDay
-    roots += earlier.roots
-    notHeld += earlier.notHeld
-    leftOut += earlier.leftOut
-    unreadable += earlier.unreadable
-    attributesLeftOut += earlier.attributesLeftOut
-  }
-
-  enum CodingKeys: String, CodingKey {
-    case msg, project, service, batch, lines, operations, reports, counted, roots, unreadable,
-      calls
-    case pastKeep = "past_keep"
-    case pastDay = "past_day"
-    case notHeld = "rate_not_held"
-    case leftOut = "left_out"
-    case attributesLeftOut = "attributes_left_out"
+    await lines.say(outcome, of: batch, project: project)
+    return API.SendServerBatch.Output(batchID: batch.batchID)
   }
 }
 
@@ -220,18 +108,15 @@ extension APIError {
       self.init(
         status: .notFound, code: .notFound,
         detail:
-          "\(path) is no method: the servers' SDK sends \(sendServerBatchPath), \(sendServerRecordsPath) and "
-          + "\(getServerSettingsPath)"
+          "\(path) is no method: the servers' SDK sends \(sendServerBatchPath)"
       )
     case .wrongVerb(let method, let allowed):
       self.init(
         status: .methodNotAllowed, code: .methodNotAllowed,
         detail: "/\(API.pathPrefix)\(method) takes \(allowed.rawValue)")
-    case .unreadableInput(let method, let why):
-      let input =
-        "/\(API.pathPrefix)\(method)" == getServerSettingsPath ? "a settings call" : "a batch"
+    case .unreadableInput(_, let why):
       self.init(
-        status: .badRequest, code: .invalid, detail: "the body is not \(input): \(why)",
+        status: .badRequest, code: .invalid, detail: "the body is not a batch: \(why)",
         parameter: why.place)
     case .unwritableOutput(_, let why):
       self.init(

@@ -22,7 +22,7 @@ func declareVendorBinary(_ server: Server) async throws {
   try await withServer { server in
     let key = try await createProject(server, "shop")
     let agent = try await createToken(server, "daily-agent")
-    try await waitForTheStartPasses(server)
+    try await waitForTheStartsSweep(server)
     let refusals: [([String], String)] = [
       (
         ["binary", "declare", "nope", vendorBinary, "--reason", "x"],

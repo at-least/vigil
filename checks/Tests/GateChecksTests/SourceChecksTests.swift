@@ -135,7 +135,7 @@ private func decoding(
 
 @Test(arguments: [
   // another file, another target, another function of a file that is listed
-  decoding("Store", "Brief.swift", "decoded"), decoding("Ingest", "Records.swift", "decoded"),
+  decoding("Store", "Reports.swift", "decoded"), decoding("Ingest", "Records.swift", "decoded"),
   decoding("Store", "Records.swift", "json"),
   decoding("HTTP", "MCP.swift", "mcp", "JSONDecoder.init()"),
   decoding("HTTP", "MCP.swift", "mcp", "JSONDecoder.init"),
@@ -637,7 +637,7 @@ func aJSONDecoderOfNoFunctionIsToBeMovedIntoOne(_ member: String) throws {
       == [
         "2:1"
       ])
-  #expect(places("let start = CFAbsoluteTimeGetCurrent()", target: "Keep") == ["1:13"])
+  #expect(places("let start = CFAbsoluteTimeGetCurrent()", target: "Grouping") == ["1:13"])
   #expect(places("let seconds = time(nil)", target: "Service") == [])
   #expect(places("let at = window.time(of: 3)", target: "Grouping") == [])
 }

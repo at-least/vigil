@@ -46,7 +46,7 @@ import VigilWire
     // the two reports' bodies; the runs are rows
     #expect(first.count == 2)
     try await withServer(in: folder, clockOffsetSeconds: 31 * daySeconds) { server in
-      try await waitForTheStartPasses(server)
+      try await waitForTheStartsSweep(server)
       let gone = try await server.run(
         ["report", "--id", "1"], environment: ["VIGIL_TOKEN=\(agent)"])
       #expect(try errors(Data(gone.stdout.utf8)).map(\.code) == ["NOT_FOUND"])
@@ -89,7 +89,7 @@ import VigilWire
       [.posixPermissions: 0o644], ofItemAtPath: try theSymbolFile(in: folder).path)
     // the read is due again a minute after it failed, which comes while serve runs
     try await withServer(in: folder, clockOffsetSeconds: 59) { server in
-      try await waitForTheStartPasses(server)
+      try await waitForTheStartsSweep(server)
       let failed = try await answeredReport(server, token: agent, 1)
       #expect(
         failed.answer.head.contains(" of its release could not be read 1 times"),
@@ -132,7 +132,7 @@ private func waitForState(_ notify: FakeNotifySocket, _ state: String, count: In
         "sqlite3", "-bail", server.folder.appending(path: "vigil.db").path,
         """
         WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 60000)
-        INSERT INTO batches (project_id, batch_id, received_at, is_timed) SELECT 1, i, i, 0 FROM n
+        INSERT INTO batches (project_id, batch_id, received_at) SELECT 1, i, i FROM n
         """,
       ])
     }
@@ -147,7 +147,7 @@ private func waitForState(_ notify: FakeNotifySocket, _ state: String, count: In
         let hasSwept = try server.journal().contains { $0.contains(#""msg":"sweep""#) }
         #expect(!hasSwept, "the sweep ended, so ticks may have fed as many")
         try FileManager.default.removeItem(at: lever.file)
-        try await waitForTheStartPasses(server)
+        try await waitForTheStartsSweep(server)
         let line = try server.journal().first { $0.contains(#""msg":"sweep""#) }
         let sweep = try JSONDecoder().decode(SweepLine.self, from: Data(try #require(line).utf8))
         #expect(sweep.batches == 60_000)

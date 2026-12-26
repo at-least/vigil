@@ -707,29 +707,6 @@ func words(_ refusal: AdminRefusal) -> Mistake {
       words:
         "\(name) is not declared symbol-less in \(project): vigil-admin binary list \(project) names "
         + "those that are")
-  case .noService(let project, let name):
-    Mistake(
-      words:
-        "\(project) has no service named \(name): a service is made by the first batch, settings call or "
-        + "registration that names it, and vigil-admin service list \(project) names those it has")
-  case .tooManyBudgets(let project, let service, let count, let jsonBytes):
-    Mistake(
-      words:
-        "nothing was set: \(service) of \(project) would have \(count) time budgets, which take \(jsonBytes) bytes of every "
-        + "answer to its SDK, and a service has \(maxOperationNames) of them at the most, of \(maxBudgetsJSONBytes) bytes at "
-        + "the most: take some away in the same command, with --no-budget <operation> for each, which vigil-admin service "
-        + "list \(project) names")
-  case .noBudget(let project, let service, let operation):
-    Mistake(
-      words:
-        "nothing was set: \(service) of \(project) has no time budget of \(withoutActingCharacters(operation)): vigil-admin "
-        + "service list \(project) names those it has")
-  case .nothingToSet(let project, let service):
-    Mistake(
-      words:
-        "nothing to set: give --rate <fraction>, --threshold <severity>, --budget <operation>=<ms> or --no-budget "
-        + "<operation>, as in "
-        + "vigil-admin service set \(project) \(service) --rate 0.1")
   case .storage(let error):
     Mistake(words: "the database or the blob directory failed: \(error)")
   case .databaseLost(let lost, let deleting):
@@ -926,7 +903,6 @@ func runPasses(
   var nextSweep = now()
   var isCaughtUp = false
   var declared: [DeclaredBinary]?
-  var settings: [ProjectServiceSettings]?
   while !Task.isCancelled {
     // no pass runs on a lost database, and the watchdog is fed all the same: its kill would end the last that has the file
     guard service.databaseLost == nil else {
@@ -939,11 +915,10 @@ func runPasses(
       let isDone = await watched { await sweep(service) { notify("WATCHDOG=1", by: notifier) } }
       nextSweep = now().adding(isDone ? 86_400_000_000 : 3_600_000_000)
     }
-    // a stop ends the round at the step it came in: the sweep and the two journals swallow it, so it is asked for
+    // a stop ends the round at the step it came in: the sweep and the declarations' journal swallow it, so it is asked for
     // after them, and no line says the start's sweep ran
     try Task.checkCancellation()
     declared = await journalDeclarations(service, since: declared)
-    settings = await journalSettings(service, since: settings)
     try Task.checkCancellation()
     wake.yield()
     notify("WATCHDOG=1", by: notifier)
@@ -992,39 +967,6 @@ func journalDeclarations(_ service: Service, since known: [DeclaredBinary]?) asy
         reason: binary.reason))
   }
   return now
-}
-
-/// Journals each service whose settings changed since `known`, those of the tick before (nil at start), with the old
-/// and the new, and answers those standing now: `service set` is another process, whose output no journal keeps.
-func journalSettings(_ service: Service, since known: [ProjectServiceSettings]?) async
-  -> [ProjectServiceSettings]?
-{
-  let now: [ProjectServiceSettings]
-  do {
-    now = try await service.serviceSettings()
-  } catch {
-    return known
-  }
-  guard let known else { return now }
-  for set in now {
-    // a service made since the tick before was made with the initial settings, and may be set already
-    let before =
-      known.first { $0.project == set.project && $0.service == set.service }?.settings ?? .initial
-    guard before != set.settings else { continue }
-    journal(
-      SettingsSet(project: set.project, service: set.service, old: before, new: set.settings))
-  }
-  return now
-}
-
-/// `service set` changed a service's settings.
-struct SettingsSet: JournalEvent {
-  var level: JournalLevel { .info }
-  var msg = "service: set"
-  var project: String
-  var service: String
-  var old: ServiceSettings
-  var new: ServiceSettings
 }
 
 /// A project's binary was declared symbol-less, or the declaration taken back.
@@ -1469,42 +1411,21 @@ struct BinaryCommand: AsyncParsableCommand {
 
 extension TokenScope: ExpressibleByArgument {}
 extension ServiceKind: ExpressibleByArgument {}
-extension Severity: ExpressibleByArgument {}
-
-extension SamplingRate: ExpressibleByArgument {
-  init?(argument: String) {
-    guard let value = Double(argument) else { return nil }
-    self.init(rawValue: value)
-  }
-}
-
-extension OperationBudget: ExpressibleByArgument {
-  /// `<operation>=<ms>`, split at the last `=`, as an operation's name is the app's own words.
-  init?(argument: String) {
-    guard let equals = argument.lastIndex(of: "="),
-      let milliseconds = Int64(argument[argument.index(after: equals)...]), milliseconds > 0
-    else { return nil }
-    let operation = String(argument[..<equals])
-    guard !operation.isEmpty else { return nil }
-    self.init(operation: operation, milliseconds: milliseconds)
-  }
-}
 
 struct ServiceCommand: AsyncParsableCommand {
   static let configuration = CommandConfiguration(
     commandName: "service",
-    abstract: "List a project's services, or set what one is sampled and judged by.",
+    abstract: "List a project's services.",
     discussion: """
       A service is one of the project's programs: an app's, named by its platform (ios, android), or a \
-      server's. The first batch, settings call or registration that names it makes it, sampled at 1, every \
-      install or trace.
+      server's. The first batch or registration that names it makes it.
       """,
-    subcommands: [List.self, SetSettings.self])
+    subcommands: [List.self])
 
   struct List: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
       commandName: "list",
-      abstract: "List the project's services with their settings, by name.")
+      abstract: "List the project's services with the kind of each, app or server, by name.")
 
     @Argument(help: "The project's name.")
     var project: String
@@ -1515,72 +1436,14 @@ struct ServiceCommand: AsyncParsableCommand {
       }
       if services.isEmpty {
         print(
-          "\(project) has no service yet: the first batch, settings call or registration that names one makes it"
+          "\(project) has no service yet: the first batch or registration that names one makes it"
         )
       }
       for service in services {
-        print(
-          "\(service.name)  \(service.kind.rawValue)  \(settingsWords(service.settings, at: now()))"
-        )
+        print("\(service.name)  \(service.kind.rawValue)")
       }
     }
   }
-
-  struct SetSettings: AsyncParsableCommand {
-    static let configuration = CommandConfiguration(
-      commandName: "set",
-      abstract: "Set a service's sampling rate, log threshold or operations' time budgets.",
-      discussion: "What each later record of the service is sampled and judged by.")
-
-    @Argument(help: "The project's name.")
-    var project: String
-
-    @Argument(help: "The service's name, as vigil-admin service list names it.")
-    var service: String
-
-    @Option(
-      help:
-        "The share of installs or traces that send what is no problem, \(SamplingRate.rangeWords)."
-    )
-    var rate: SamplingRate?
-
-    @Option(help: "The severity a line is a logged error at: info, warn, error or fatal.")
-    var threshold: Severity?
-
-    @Option(
-      help: "An operation's time budget, <operation>=<ms>: one that runs longer is a problem.")
-    var budget: [OperationBudget] = []
-
-    @Option(
-      help:
-        "An operation whose time budget is taken away, before any is set: a service has \(maxOperationNames) at the most."
-    )
-    var noBudget: [String] = []
-
-    func run() async throws {
-      let change = SettingsChange(
-        rate: rate, threshold: threshold, budgets: budget, budgetsTakenAway: noBudget)
-      let settings = try await admin { admin throws(AdminRefusal) in
-        try await admin.setService(service, of: project, changing: change, now: now())
-      }
-      print("\(project) \(service): \(settingsWords(settings, at: now()))")
-    }
-  }
-}
-
-/// A service's settings as `service list` and `service set` print them at `now`: beside the rate, each rate ingest
-/// still takes, and until when.
-func settingsWords(_ settings: ServiceSettings, at now: Timestamp) -> String {
-  var words = "rate \(settings.rate.rawValue)"
-  for replaced in settings.replacedRates where replaced.isHeld(at: now) {
-    words +=
-      " (\(replaced.rate.rawValue) taken until \(iso8601(replaced.replacedAt.adding(rateHeldFor))))"
-  }
-  words += "  threshold \(settings.threshold.rawValue)"
-  for budget in settings.budgets {
-    words += "  budget \(budget.operation)=\(budget.milliseconds)ms"
-  }
-  return words
 }
 
 struct TokenCommand: AsyncParsableCommand {

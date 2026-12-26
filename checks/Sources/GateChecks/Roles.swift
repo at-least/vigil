@@ -3,7 +3,7 @@
 public enum Role {
   /// The targets that decide on values: no storage, no network, no clock.
   public static let decisionTargets: Set<String> = [
-    "VigilWire", "VigilServerWire", "Domain", "Ingest", "Keep", "Grouping", "AgentAnswers",
+    "VigilWire", "VigilServerWire", "Domain", "Ingest", "Grouping", "AgentAnswers",
     "Budget", "Retrace", "DebugInfo", "SwiftDemangle", "CxxDemangle", "Tombstone", "Reports",
     "Symbolicate", "MarkRuns",
   ]

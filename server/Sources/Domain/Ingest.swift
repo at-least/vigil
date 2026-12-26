@@ -1,10 +1,4 @@
-/// An app's release is live once this many production installs have sent a batch of it or asked for settings naming it: the
-/// developer's own device and the first testers run a build before it is out. It is a deploy once it is live and registered,
-/// whichever comes last: an app's key is in every copy of the app, so installs alone may be made up, of a release that ships
-/// next or of one that never does, and only the release step has a `ci` token.
-public let liveInstalls = 3
-
-/// Calls (a batch or a settings call) a project may make in one second with its keys of one kind.
+/// Calls (a batch each) a project may make in one second with its keys of one kind.
 public let callsPerProjectPerSecond = 200
 
 /// The part of `callsPerProjectPerSecond` that calls with an app's key from one address take at the most, a tenth: so a machine
@@ -158,11 +152,3 @@ public func isBinaryName(_ name: String) -> Bool {
         || (UInt8(ascii: "0")...UInt8(ascii: "9")).contains(byte) || "._+-".utf8.contains(byte)
     }
 }
-
-/// The symbol files a row of `unsymbolicated_minutes` names,
-/// more than the frames that decide an honest error's group can lack. A guess, measured on no app.
-public let maxMissingListed = 20
-
-/// Distinct installs are an exact set of up to this many per group, release and hour, said as "at least" past it: no threshold
-/// needs more.
-public let installsPerHour = 10

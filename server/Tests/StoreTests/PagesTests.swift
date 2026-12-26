@@ -36,12 +36,12 @@ extension WriteTx {
 
   /// Sweeps in pages of so few rows that a test's fill many of them.
   func sweepAll(before time: Timestamp) throws {
-    while try sweepPage(before: time, rows: 2) != nil {}
+    while try sweepReportsPage(before: time, rows: 2) != nil {}
   }
 
   /// Makes a project with an app and a server, and in each table that a project has rows in a row or more of `batches`
-  /// batches, one a minute from `start` on, or of its releases and groups. A batch is of the app, but its
-  /// operation of both.
+  /// batches, one a minute from `start` on, or of its releases and groups. A batch is of the app, with three
+  /// reports, and its run is the server's.
   func fill(_ slug: String, batches: Int) throws -> ProjectID {
     let project = try #require(try insertProject(slug: slug))
     let app = try ensureService(project: project, name: "ios").id
@@ -51,11 +51,8 @@ extension WriteTx {
     let ofServer = try self.ensureRelease(service: api, version: "1", build: "", at: start)
     let group = try #require(
       try self.group(
-        service: app, fingerprint: "f", title: "t", outcome: .crash, release: release, at: start))
-    try db.execute(
-      "INSERT INTO group_releases VALUES (\(group.rawValue), \(release.rawValue), \(batches))")
-    try db.execute("INSERT INTO group_shares VALUES (\(group.rawValue), 'os', '17', 1)")
-    try db.execute("INSERT INTO release_installs VALUES (\(release.rawValue), 1)")
+        fingerprint: "f", title: "t", outcome: .crash, release: release,
+        on: ArrivalDay(service: app, sender: .app, at: start)))
     try db.execute("INSERT INTO release_debug_ids VALUES (\(release.rawValue), 'elf', '0a', 'x')")
     try sawInstance(
       "i", host: "web-1", of: api, release: ofServer, startedAt: start, stoppedAt: nil,
@@ -65,75 +62,34 @@ extension WriteTx {
     let end = try runEnd(of: name, part: "", outcome: .failed, word: "noAnswer")
     try db.execute("INSERT INTO symbol_files VALUES (\(project.rawValue), '0a', 'elf', 'k', 1)")
     try db.execute("INSERT INTO symbolless_binaries VALUES (\(project.rawValue), 'x', 'y', 1)")
-    for (service, release) in [(app, release), (api, ofServer)] {
-      _ = try operationName("pay", service: service)
-      try db.execute(
+    for batch in 0..<batches {
+      let at = start.adding(Int64(batch) * minute)
+      _ = try insertRun(run(of: end, at: at), release: ofServer, instance: "i")
+      var durations = RunDurations()
+      durations.add(microseconds: 5, databaseMicroseconds: 1, outsideMicroseconds: 1)
+      // an hour a batch, as a page is to have more than one of them
+      let hour = at.hour + Int64(batch)
+      try addRuns(durations, of: end, release: ofServer, hour: hour)
+      let then = Timestamp(rawValue: hour * 3_600_000_000)
+      let day = ArrivalDay(service: app, sender: .app, at: at)
+      try countLaunch(of: release, at: then, isCrashed: false, on: day)
+      _ = try countEvents(1, in: group, release: release, at: then, on: day)
+      _ = try addToDay(
+        rows: 1, bytes: 1, of: project, sender: .server,
+        read.senderDay(at.day + Int64(batch), of: project, sender: .server), at: at)
+      _ = try insertBatch(project: project, service: app, batchID: "\(batch)", at: at)
+      let launch = try db.insert(
         """
-        INSERT INTO service_days VALUES (\(service.rawValue), \(start.day), \(app.rawValue), 1, 1, 1, 1)
+        INSERT INTO batch_launches (service_id, release_id, received_at, launch)
+        VALUES (\(app.rawValue), \(release.rawValue), \(at.rawValue), '{}')
         """)
-      for batch in 0..<batches {
-        let at = start.adding(Int64(batch) * minute)
+      for report in 0..<3 {
         try db.execute(
           """
-          INSERT INTO operation_minutes
-          VALUES (\(service.rawValue), 'pay', \(at.minute), \(release.rawValue), \(app.rawValue), 1, 0, 0, '{}', 1)
+          INSERT INTO reports (service_id, release_id, instance, received_at, at, kind, dedupe_key, symbolication, counts,
+          launch_id, group_id) VALUES (\(app.rawValue), \(release.rawValue), 'i', \(at.rawValue), \(at.rawValue), 'crash',
+          \("\(batch) \(report)"), '{}', 1, \(launch), \(group.rawValue))
           """)
-        let operation = try db.insert(
-          """
-          INSERT INTO operations (service_id, release_id, instance, trace_id, span_id, name, started_at, received_at,
-          duration_us, outcome, attributes, count, weight, sampled, origin_service_id, is_root, counts, problem)
-          VALUES (\(service.rawValue), \(release.rawValue), 'i', \("\(batch)"), 's', 'pay', \(at.rawValue),
-          \(at.rawValue), 1, 'ok', '[]', 1, 1, 1, \(app.rawValue), 1, 1, 0)
-          """)
-        guard service == app else { continue }
-        _ = try insertRun(run(of: end, at: at), release: ofServer, instance: "i")
-        var durations = RunDurations()
-        durations.add(microseconds: 5, databaseMicroseconds: 1, outsideMicroseconds: 1)
-        // an hour a batch, as a page is to have more than one of them
-        let hour = at.hour + Int64(batch)
-        try addRuns(durations, of: end, release: ofServer, hour: hour)
-        let then = Timestamp(rawValue: hour * 3_600_000_000)
-        let day = ArrivalDay(service: app, sender: .app, at: at)
-        try countLaunch(of: release, at: then, isCrashed: false, on: day)
-        _ = try countEvents(1, in: group, release: release, at: then, on: day)
-        _ = try addToDay(
-          rows: 1, bytes: 1, of: project, sender: .server,
-          read.senderDay(at.day + Int64(batch), of: project, sender: .server), at: at)
-        _ = try insertBatch(project: project, service: app, batchID: "\(batch)", at: at)
-        let launch = try db.insert(
-          """
-          INSERT INTO batch_launches (service_id, release_id, received_at, launch)
-          VALUES (\(app.rawValue), \(release.rawValue), \(at.rawValue), '{}')
-          """)
-        let report = try db.insert(
-          """
-          INSERT INTO reports (service_id, release_id, instance, received_at, kind, dedupe_key, symbolication, counts,
-          launch_id, group_id) VALUES (\(app.rawValue), \(release.rawValue), 'i', \(at.rawValue), 'crash',
-          \("\(batch)"), '{}', 1, \(launch), \(group.rawValue))
-          """)
-        for context in [(report as Int64?, nil as Int64?), (nil, operation), (nil, nil)] {
-          try db.execute(
-            """
-            INSERT INTO lines (service_id, release_id, instance, at, received_at, severity, message, attributes, weight,
-            counts, context_of_report, context_of_operation) VALUES (\(app.rawValue), \(release.rawValue), 'i',
-            \(at.rawValue), \(at.rawValue), 'info', 'm', '[]', 1, 1, \(context.0), \(context.1))
-            """)
-        }
-        for table in ["error_minutes", "group_installs"] {
-          let (column, time): (String, Int64) =
-            table == "error_minutes" ? ("minute", at.minute) : ("hour", at.hour)
-          let last = table == "error_minutes" ? "count" : "instance"
-          try db.execute(
-            """
-            INSERT INTO \(identifier: table) (group_id, release_id, \(identifier: column), \(identifier: last))
-            VALUES (\(group.rawValue), \(release.rawValue), \(time), \(batch))
-            """)
-        }
-        try db.execute(
-          "INSERT INTO exposure_minutes VALUES (\(app.rawValue), \(release.rawValue), \(at.minute), 1, 1, 0, 0)"
-        )
-        try db.execute(
-          "INSERT INTO unsymbolicated_minutes VALUES (\(release.rawValue), \(at.minute), '[]', 1)")
       }
     }
     return project
@@ -172,7 +128,7 @@ private func withRows<T>(
 private func nextPage(_ store: Store, before batch: Int) async throws -> Swept? {
   let bound = start.adding(Int64(batch) * minute)
   return try await store.write { tx in
-    try tx.sweepPage(before: bound, rows: 3)
+    try tx.sweepReportsPage(before: bound, rows: 3)
   }
 }
 
@@ -185,7 +141,7 @@ private func sweep(_ store: Store, before batch: Int) async throws {
 }
 
 /// A page takes whole batches: at each one the same of them are left in every table of what they brought. It holds its
-/// number of rows of a table, and its counts together hold it.
+/// number of rows of a table.
 @Test func eachPageOfTheSweepTakesWholeBatches() async throws {
   try await withRows(["a"], batches: 12) { store, _, _ in
     var pages: [Swept] = []
@@ -202,13 +158,8 @@ private func sweep(_ store: Store, before batch: Int) async throws {
       let areWhole = left.allSatisfy { $0 == left[0] }
       #expect(areWhole, "\(left)")
     }
-    // three lines a batch, so one batch a page
-    #expect(pages.prefix(9).map(\.lines) == Array(repeating: 3, count: 9))
-    #expect(pages.prefix(9).map(\.operations) == Array(repeating: 2, count: 9))
-    let counts = pages.dropFirst(9).map { $0.minutes + $0.installs }
-    // of nine batches' minutes three tables have a row each and one two, and of the installs of the hour that is over
-    // there are seven
-    #expect(counts == Array(repeating: 3, count: 17) + [1])
+    // three reports a batch, so one batch a page
+    #expect(pages.map(\.reports) == Array(repeating: 3, count: 9))
   }
 }
 
@@ -216,9 +167,9 @@ private func sweep(_ store: Store, before batch: Int) async throws {
 @Test func aBatchPastAPagesRowsIsAPageOfItsOwn() async throws {
   try await withRows(["a"], batches: 2) { store, _, _ in
     try await store.write { tx in
-      let page = try tx.sweepPage(before: start.adding(1), rows: 1)
-      #expect(page?.lines == 3)
-      let next = try tx.sweepPage(before: start.adding(1), rows: 1)
+      let page = try tx.sweepReportsPage(before: start.adding(1), rows: 1)
+      #expect(page?.reports == 3)
+      let next = try tx.sweepReportsPage(before: start.adding(1), rows: 1)
       #expect(next == nil)
     }
   }
@@ -231,13 +182,13 @@ private func sweep(_ store: Store, before batch: Int) async throws {
   let whole = try await withRows(["a"], batches: batches) { store, _, _ in
     let bound = start.adding(4 * minute)
     let page = try await store.write { tx in
-      try tx.sweepPage(before: bound, rows: 1_000)
+      try tx.sweepReportsPage(before: bound, rows: 1_000)
     }
-    #expect(page?.lines == 12, "one page of all")
+    #expect(page?.reports == 12, "one page of all")
     try await sweep(store, before: 4)
     return try await store.everything()
   }
-  for ended in [1, 3, 4, 6, 9] {
+  for ended in 1...4 {
     let left = try await withRows(["a"], batches: batches) { next, path, _ in
       try await withStore(at: path) { store in
         for _ in 0..<ended {
@@ -255,23 +206,22 @@ private func sweep(_ store: Store, before batch: Int) async throws {
 /// Rows stored while the clock was ahead go once their own time has passed, and hold back none stored after them.
 @Test func rowsOfAClockSetBackGoByTheirOwnTime() async throws {
   try await withStore { store, _ in
-    func batches() async throws -> [String] {
-      try await store.storedValues(["batch_id"], "SELECT batch_id FROM batches ORDER BY rowid")
-        .flatMap { $0 }
+    func reports() async throws -> [String] {
+      try await store.storedRows("reports", ["dedupe_key"], by: "id").flatMap { $0 }
     }
     let ahead = start.adding(100 * minute)
     try await store.write { tx in
-      let made = try tx.insertProject(slug: "a")
-      let project = try #require(made)
-      let service = try tx.ensureService(project: project, name: "ios").id
+      _ = try tx.insertProject(slug: "a")
+      _ = try tx.ensureService(project: project, name: "ios")
+      let release = try tx.ensureRelease(service: service, version: "1", build: "1", at: start)
       for (name, time) in [("ahead", ahead), ("back", start), ("after", start.adding(minute))] {
-        _ = try tx.insertBatch(project: project, service: service, batchID: name, at: time)
+        try tx.insertWaiting(name, of: release, at: time)
       }
     }
     try await sweep(store, before: 1)
-    #expect(try await batches() == ["TEXT ahead", "TEXT after"])
+    #expect(try await reports() == ["TEXT ahead", "TEXT after"])
     try await sweep(store, before: 101)
-    #expect(try await batches() == [])
+    #expect(try await reports() == [])
   }
 }
 
@@ -335,12 +285,12 @@ private func sweep(_ store: Store, before batch: Int) async throws {
       try tx.db.execute(
         ofATest(
           """
-          INSERT INTO groups (service_id, fingerprint, title, outcome, first_release_id, made_at, seen_day)
-          SELECT 1, 'made ' || id, 't', 'crash', id, 1, 1 FROM releases WHERE version LIKE 'made %'
+          INSERT INTO groups (service_id, fingerprint, title, outcome, first_release_id, seen_day)
+          SELECT 1, 'made ' || id, 't', 'crash', id, 1 FROM releases WHERE version LIKE 'made %'
           """))
       for statement: SQL in [
-        "INSERT INTO group_shares SELECT id, 'os', '17', 1 FROM groups WHERE title = 't' AND fingerprint LIKE 'made %'",
-        "INSERT INTO group_shares SELECT id, 'os', '18', 1 FROM groups",
+        "INSERT INTO group_hours SELECT id, 1, 1, 1 FROM groups WHERE title = 't' AND fingerprint LIKE 'made %'",
+        "INSERT INTO group_hours SELECT id, 1, 2, 1 FROM groups",
         "INSERT INTO release_debug_ids SELECT id, 'elf', '0b', 'x' FROM releases",
         "INSERT INTO release_debug_ids SELECT id, 'elf', '0c', 'x' FROM releases",
       ] { try tx.db.execute(ofATest(statement)) }
@@ -359,7 +309,7 @@ private func sweep(_ store: Store, before batch: Int) async throws {
     var pages = 0
     while try await store.write({ tx in try tx.deletePage(of: project, rows: 5) }) > 0 {
       pages += 1
-      #expect(try await begun("groups", "group_shares", by: "group_id") <= 5, "page \(pages)")
+      #expect(try await begun("groups", "group_hours", by: "group_id") <= 5, "page \(pages)")
       #expect(
         try await begun("releases", "release_debug_ids", by: "release_id") <= 5, "page \(pages)")
     }

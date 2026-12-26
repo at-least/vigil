@@ -225,7 +225,8 @@ private func repository() -> [RepositoryFile] {
 @Test func theSearchForAHazardsTextsFindsItAmongOthers() throws {
   let text = "## 7. Hazards\n1. **A hazard.** One.\n5. **A hazard.** Another."
   let message = try #require(
-    hazardNumbers([RepositoryFile(path: "server/SPEC.md", text: text)]).first?.message)
+    hazardNumbers([RepositoryFile(path: "server/SPEC.md", text: text)], gone: goneHazards).first?
+      .message)
   let pattern = try #require(message.firstMatch(of: #/`git grep -iE '(.+?)'`/#)?.output.1)
   let search = try Regex(String(pattern)).ignoresCase()
   func finds(_ text: String) -> Bool { text.contains(search) }
@@ -236,13 +237,18 @@ private func repository() -> [RepositoryFile] {
 
 /// Two hazards of one number come of a merge with no conflict, each side having added the next one.
 @Test func aHazardNumberedTwiceOrOutOfOrderIsRefused() {
-  func places(_ numbers: [Int], heading: String = "## 7. Hazards") -> [String] {
+  func places(_ numbers: [Int], gone: Set<Int> = [], heading: String = "## 7. Hazards") -> [String]
+  {
     let hazards = numbers.map { "\($0). **A hazard.** What it is." }.joined(separator: "\n")
     let text = "## 6. Rules\n9. **No hazard.**\n\(heading)\n\(hazards)\n## 8. Tests\n1. **None.**"
-    return hazardNumbers([RepositoryFile(path: "server/SPEC.md", text: text)]).map(\.place)
+    return hazardNumbers([RepositoryFile(path: "server/SPEC.md", text: text)], gone: gone)
+      .map(\.place)
   }
   #expect(places([1, 2, 3]) == [])
   #expect(places([1, 2, 2]) == ["server/SPEC.md:6"])
   #expect(places([1, 3]) == ["server/SPEC.md:5"])
+  // the number of one that is gone is left out, and no other hazard has it
+  #expect(places([1, 3], gone: [2]) == [])
+  #expect(places([1, 2, 3], gone: [2]) == ["server/SPEC.md:5", "server/SPEC.md:6"])
   #expect(places([1, 2], heading: "## 9. Hazards") == ["server/SPEC.md"])
 }

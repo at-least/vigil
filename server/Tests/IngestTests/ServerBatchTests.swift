@@ -1,5 +1,6 @@
 import Domain
 import Foundation
+import Reports
 import Testing
 import VigilServerWire
 
@@ -14,16 +15,24 @@ private func ago(_ microseconds: Int64) -> Date {
   Date(timeIntervalSince1970: Double(arrival.rawValue - microseconds) / 1_000_000)
 }
 
-private func planned(_ records: [API.ServerSent], service: String = "shop-api") throws
-  -> TimedBatch
+private func process(_ change: (inout API.ServerProcessRun) -> Void = { _ in })
+  -> API.ServerProcessRun
+{
+  var process = API.ServerProcessRun(
+    service: "shop-api", version: "4b5887e", environment: .production,
+    instance: "5d1c9e0a-3b2f-4c8d-9e7a-1f2b3c4d5e6f", host: "web-1", startedAt: ago(0))
+  change(&process)
+  return process
+}
+
+private func planned(_ records: [API.ServerSent], of process: API.ServerProcessRun = process())
+  throws
+  -> PlannedBatch
 {
   try plan(
     API.SendServerBatch.Input(
-      batchID: UUID().uuidString, sentAt: ago(0),
-      process: API.ServerProcessRun(
-        service: service, version: "4b5887e", environment: .production,
-        instance: UUID().uuidString, host: "web-1", startedAt: ago(0)), records: records),
-    arrival: arrival)
+      batchID: "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d", sentAt: ago(0), process: process,
+      records: records), arrival: arrival)
 }
 
 private func operation(_ change: (inout API.ServerOperation) -> Void = { _ in }) -> API.ServerSent {
@@ -37,8 +46,12 @@ private func operation(_ change: (inout API.ServerOperation) -> Void = { _ in })
 
 /// A server's key makes no service of an app's name, and no run of an app's.
 @Test func aServersBatchIsOfNoApp() throws {
-  for service in ["ios", "android", "", "Shop API"] {
-    #expect(throws: IngestRefusal.self) { try planned([], service: service) }
+  for service in [
+    "ios", "android", "", "Shop", "shop api", "shop;rm", String(repeating: "a", count: 65),
+  ] {
+    #expect(throws: IngestRefusal.notAServersName(parameter: "process.service", value: service)) {
+      try planned([], of: process { $0.service = service })
+    }
   }
   let batch = try planned([operation { $0.kind = API.OperationKind(rawValue: "app") }, operation()])
   #expect(batch.runs.map(\.kind) == [.request])
@@ -87,7 +100,7 @@ private func operation(_ change: (inout API.ServerOperation) -> Void = { _ in })
     return
   }
   #expect(process.stoppedAt == arrival.adding(-2 * oldestRecordTaken))
-  #expect(batch.leftOut == TimedLeftOut())
+  #expect(batch.leftOut == LeftOut())
 }
 
 /// A rule names a most of words and flows, and one whose number is none is left out.
@@ -168,9 +181,68 @@ private func operation(_ change: (inout API.ServerOperation) -> Void = { _ in })
     dropped("batches", 1, Date(timeIntervalSince1970: .infinity)),
     dropped("batches", 5, ago(oldestRecordTaken + 1_000)),
   ])
-  var expected = TimedLeftOut()
+  var expected = LeftOut()
   expected.droppedRecords = 7
   expected.unreadable = 3
   expected.tooOld = 1
   #expect(batch.leftOut == expected)
+}
+
+private func error(_ message: String) -> API.ServerSent {
+  .loggedError(
+    API.ServerError(
+      at: ago(0), severity: .error, message: message, attributes: [],
+      site: API.ServerSite(fileID: "Shop/Orders.swift", function: "place(_:)", line: 41), before: []
+    ))
+}
+
+/// Unique in its service: by its instance, its batch and its place there.
+@Test func aServersErrorIsAReportOfItsSite() throws {
+  let batch = try planned([operation(), error("no stock"), error("no stock")])
+  #expect(
+    batch.reports.map(\.dedupeKey)
+      == [1, 2].map {
+        "logged:5d1c9e0a-3b2f-4c8d-9e7a-1f2b3c4d5e6f:9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d:\($0)"
+      })
+  #expect(
+    batch.reports.first?.content
+      == .logged(
+        LoggedError(
+          atMilliseconds: arrival.milliseconds, severity: .error, message: "no stock", count: 1,
+          site: .swift(SourceFrame(fileID: "Shop/Orders.swift", function: "place(_:)", line: 41)))))
+}
+
+/// A server's logged errors past the most of a batch are left out and counted; what else it sent is taken.
+@Test func aServersBatchKeepsItsFirstErrorsAndCountsTheOthers() throws {
+  let batch = try planned(
+    Array(repeating: error("no stock"), count: maxErrorsPerServerBatch + 2) + [operation()])
+  #expect(batch.reports.count == maxErrorsPerServerBatch)
+  #expect(batch.leftOut.unreadable == 2)
+  #expect(batch.runs.count == 1)
+}
+
+/// Nothing is counted without a version or a host, and each names something, which a cut one would name another of.
+@Test func aServersBatchOfNoVersionOrHostOrOnePastTheMostIsRefused() throws {
+  for (parameter, field) in [
+    ("process.version", \API.ServerProcessRun.version), ("process.host", \.host),
+  ] {
+    #expect(throws: IngestRefusal.empty(parameter: parameter)) {
+      try planned([], of: process { $0[keyPath: field] = "" })
+    }
+    let longest = String(repeating: "7", count: maxReleaseTextBytes)
+    _ = try planned([], of: process { $0[keyPath: field] = longest })
+    #expect(throws: IngestRefusal.tooLong(parameter: parameter, bytes: 1_025, most: 1_024)) {
+      try planned([], of: process { $0[keyPath: field] = longest + "7" })
+    }
+  }
+  #expect(throws: IngestRefusal.notAUUID(parameter: "process.instance", value: "web-1")) {
+    try planned([], of: process { $0.instance = "web-1" })
+  }
+}
+
+@Test func onlyAProductionServerCounts() throws {
+  #expect(try planned([]).counts)
+  for environment in [.debug, API.ServerEnvironment(rawValue: "staging")] {
+    #expect(try !planned([], of: process { $0.environment = environment }).counts)
+  }
 }

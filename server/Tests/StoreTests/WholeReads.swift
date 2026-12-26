@@ -83,12 +83,9 @@ private let boundedTables: [String: String] = [
   "api_tokens": "a person makes each",
   "symbolless_binaries": "a person declares each",
   "services": "a project has a few: an app's two, and a server's each by its name",
-  "operation_names": "a service has `maxOperationNames` at the most",
   "run_names":
     "a service has `maxRunNames` of production's at the most, as many that debug builds alone ran, and `otherRuns`",
   "sender_days": "a project has two rows for each kept day",
-  "project_days": "a project has a row for each kept day",
-  "service_days": "a service has a row for each kept day and origin",
 ]
 
 /// The indexes that hold a few rows of their table alone, however many it has, each with why.
@@ -100,10 +97,7 @@ private let smallIndexes: [String: String] = [
 
 /// The columns by which a table has a few rows, however many it holds, each with why.
 private let boundedOwners: [String: (column: String, why: String)] = [
-  "group_releases": ("group_id", "a group has one for each release that met it"),
-  "group_shares": ("group_id", "a group has `maxShareValues` of a dimension"),
   "release_debug_ids": ("release_id", "a release has `maxDebugIDsPerRelease`"),
-  "release_installs": ("release_id", "a release has `liveInstalls`"),
   "run_ends": (
     "name_id",
     "a name has one for each part and word of `maxPartsPerName` and `maxWordsPerName`, and as many that debug builds alone met"
@@ -112,8 +106,7 @@ private let boundedOwners: [String: (column: String, why: String)] = [
 
 /// The columns of which a value is shared by any number of rows: what holds to them alone reads each kept day of these.
 private let owners: Set<String> = [
-  "project_id", "service_id", "origin_service_id", "release_id", "group_id", "name", "severity",
-  "end_id", "name_id",
+  "project_id", "service_id", "release_id", "group_id", "end_id", "name_id",
 ]
 
 /// Whether the seek holds to an owner that the statement wants to be none: the reports of no group are those of every project.
@@ -145,14 +138,12 @@ private func endsAtItsFirstRow(_ table: String, by columns: [String], in sql: St
 
 /// The tables with rows of a time, which a statement can ask for.
 private let tablesOfATime: Set<String> = [
-  "lines", "operations", "reports", "batches", "batch_launches", "error_minutes",
-  "operation_minutes", "exposure_minutes", "unsymbolicated_minutes", "group_installs",
-  "runs", "run_hours", "group_hours", "launch_hours",
+  "reports", "batches", "batch_launches", "runs", "run_hours", "group_hours", "launch_hours",
 ]
 
 /// Whether the statement asks for the rows of a time, so that a seek by their owner alone reads rows that it then leaves out.
 private func asksByATime(_ sql: String) -> Bool {
-  sql.contains(/\b(minute|hour|received_at|at)"? (BETWEEN|[<>=])/)
+  sql.contains(/\b(hour|received_at|at)"? (BETWEEN|[<>=])/)
 }
 
 private func isExcused(_ step: Step, in sql: String) -> Bool {
@@ -272,33 +263,34 @@ private let excuses: [Excuse] = [
 
 /// What the rule refuses and what it lets stand, by lines as SQLite writes them.
 @Test func aPlanThatCanReadAWholeTableIsRefused() {
-  let read = "SELECT message FROM lines AS l WHERE l.service_id = ? AND l.at > ?"
+  let read = "SELECT detail FROM runs AS r WHERE r.end_id = ? AND r.at > ?"
   for line in [
-    "SCAN lines", "SCAN lines USING INDEX lines_by_time",
-    "SEARCH lines USING AUTOMATIC COVERING INDEX (message=?)", "SEARCH lines",
+    "SCAN runs", "SCAN runs USING INDEX runs_by_time",
+    "SEARCH runs USING AUTOMATIC COVERING INDEX (detail=?)", "SEARCH runs",
     // the time that it asks by reached no index
-    "SEARCH lines USING INDEX lines_by_time (service_id=?)",
+    "SEARCH runs USING INDEX runs_by_end (end_id=?)",
   ] {
     #expect(wholeReads(in: read, plan: [line]) == [line])
   }
   // said by the table's own name, as an excuse has it
   #expect(
-    wholeReads(in: read, plan: ["SCAN l USING COVERING INDEX lines_by_time"]) == [
-      "SCAN lines USING INDEX lines_by_time"
+    wholeReads(in: read, plan: ["SCAN r USING COVERING INDEX runs_by_time"]) == [
+      "SCAN runs USING INDEX runs_by_time"
     ])
   for line in [
-    "SEARCH l USING INDEX lines_by_time (service_id=? AND at>?)", "SCAN CONSTANT ROW",
+    "SEARCH r USING INDEX runs_by_end (end_id=? AND at>?)", "SCAN CONSTANT ROW",
     "SCAN (subquery-1)",
     "SCAN json_each VIRTUAL TABLE INDEX 1:", "USE TEMP B-TREE FOR ORDER BY",
     // what the table, the index or the owner bounds
     "SCAN projects", "SCAN reports USING INDEX reports_waiting",
-    "SEARCH group_releases USING PRIMARY KEY (group_id=?)",
+    "SEARCH release_debug_ids USING PRIMARY KEY (release_id=?)",
   ] {
     #expect(wholeReads(in: read, plan: [line]) == [])
   }
-  // a severity is no narrower than its service
-  let ofASeverity = "SEARCH lines USING INDEX lines_by_severity (service_id=? AND severity=?)"
-  #expect(wholeReads(in: read, plan: [ofASeverity]) == [ofASeverity])
+  // an owner within another has any number of rows too
+  let ofItsEvents = "SELECT hour, events FROM group_hours WHERE group_id = ? AND release_id = ?"
+  let ofAGroupInARelease = "SEARCH group_hours USING PRIMARY KEY (group_id=? AND release_id=?)"
+  #expect(wholeReads(in: ofItsEvents, plan: [ofAGroupInARelease]) == [ofAGroupInARelease])
 
   // an excuse is of one statement: another by the same line is refused, and so is that one once it asks by a time
   let ofItsGroup = "SEARCH group_hours USING PRIMARY KEY (group_id=?)"
@@ -332,32 +324,31 @@ private let excuses: [Excuse] = [
   let ofItsOwn = "WITH met AS MATERIALIZED (SELECT 1) SELECT * FROM met"
   #expect(wholeReads(in: ofItsOwn, plan: ["SCAN met"]) == [])
 
-  let ofItsRelease =
-    "SEARCH error_minutes USING INDEX error_minutes_by_time (release_id=?)"
+  let ofItsRelease = "SEARCH launch_hours USING PRIMARY KEY (release_id=?)"
   let swept =
-    "DELETE FROM error_minutes WHERE rowid IN (SELECT rowid FROM error_minutes WHERE minute < ?)"
+    "DELETE FROM launch_hours WHERE rowid IN (SELECT rowid FROM launch_hours WHERE hour < ?)"
   #expect(wholeReads(in: swept, plan: [ofItsRelease]) == [ofItsRelease])
-  // the look for the minutes of a release that goes
+  // the look for the hours of a release that goes
   #expect(wholeReads(in: "DELETE FROM releases WHERE id = ?", plan: [ofItsRelease]) == [])
   // a page of a deletion takes each row that it reads
   let page =
-    "DELETE FROM error_minutes WHERE (rowid) IN (SELECT rowid FROM error_minutes WHERE release_id = ? LIMIT ?)"
+    "DELETE FROM launch_hours WHERE (rowid) IN (SELECT rowid FROM launch_hours WHERE release_id = ? LIMIT ?)"
   #expect(wholeReads(in: page, plan: [ofItsRelease]) == [])
   for write in [
-    "UPDATE error_minutes SET count = 0 WHERE release_id = ?",
-    "DELETE FROM error_minutes WHERE release_id = ? AND minute <= ?",
-    "DELETE FROM error_minutes WHERE release_id = ?",
+    "UPDATE launch_hours SET crashed = 0 WHERE release_id = ?",
+    "DELETE FROM launch_hours WHERE release_id = ? AND hour <= ?",
+    "DELETE FROM launch_hours WHERE release_id = ?",
     // of another table than the one that it writes
-    "INSERT INTO group_releases SELECT group_id, release_id, 1 FROM error_minutes WHERE release_id = ?",
-    "UPDATE groups SET seen_day = 1 WHERE id IN (SELECT group_id FROM error_minutes WHERE release_id = ?)",
+    "INSERT INTO run_hours SELECT 1, release_id, hour FROM launch_hours WHERE release_id = ?",
+    "UPDATE groups SET seen_day = 1 WHERE id IN (SELECT first_release_id FROM launch_hours WHERE release_id = ?)",
   ] {
     #expect(wholeReads(in: write, plan: [ofItsRelease]) == [ofItsRelease], "\(write)")
   }
   // whether there is a row the first one answers, but not whether there is one of a time that the seek leaves out
   let ifAny =
-    "UPDATE groups SET seen_day = 1 WHERE NOT EXISTS (SELECT 1 FROM error_minutes WHERE release_id = groups.id"
+    "UPDATE groups SET seen_day = 1 WHERE NOT EXISTS (SELECT 1 FROM launch_hours WHERE release_id = groups.id"
   #expect(wholeReads(in: ifAny + ")", plan: [ofItsRelease]) == [])
-  #expect(wholeReads(in: ifAny + " AND minute < ?)", plan: [ofItsRelease]) == [ofItsRelease])
+  #expect(wholeReads(in: ifAny + " AND hour < ?)", plan: [ofItsRelease]) == [ofItsRelease])
 }
 
 /// The reads of a service's days that the other tests of the store do not ask for, as the service's own tests hold what they
@@ -370,13 +361,12 @@ private let excuses: [Excuse] = [
       return (shop, try tx.ensureService(project: shop, name: "ios"))
     }
     try await store.read { tx in
-      let (release, group) = (ReleaseID(rawValue: 1), GroupID(rawValue: 1))
+      let group = GroupID(rawValue: 1)
       let window = Window(from: at, to: at.adding(300_000_000), keptFrom: nil)
       let asked = try tx.group(group, of: app, window: window, releases: 10)
       #expect(asked != nil)
       _ = try tx.groupHours(group, window: window, limit: 10)
       _ = try tx.groupReports(group, window: window, skip: 0, limit: 10)
-      _ = try tx.keptProblems(service: app.id, name: "pay", release: release, at: at, enough: 3)
       _ = try tx.unregisteredReleases(of: app.id, madeOn: at.day)
       _ = try tx.oldestWaitingReport()
       _ = try tx.newestRelease(of: app.id)
@@ -386,8 +376,8 @@ private let excuses: [Excuse] = [
   }
 }
 
-/// The same of what a timed batch is stored by: whether a name, an end, a count and a phone's kept lines have a place.
-@Test func whatStoresATimedBatchReadsNoWholeTable() async throws {
+/// The same of what a batch is stored by: whether a name, an end, a count and a phone's kept lines have a place.
+@Test func whatStoresABatchReadsNoWholeTable() async throws {
   try await withStore { store, _ in
     let at = Timestamp(rawValue: 1_765_400_000_000_000)
     try await store.write { tx in
@@ -418,8 +408,8 @@ private let excuses: [Excuse] = [
       for expected in [true, false] {
         #expect(
           try tx.read.hasRoomForKeptLines(of: "i", service: app, project: shop, at: at) == expected)
-        let lines = try tx.insertTimedReport(
-          TimedReportInput(
+        let lines = try tx.insertReport(
+          ReportInput(
             kind: .lines, dedupeKey: "lines", at: at, content: .lines(blobKey: "k"), traceID: nil,
             spanID: nil, requestID: nil, attributes: [], before: [], launch: nil, group: nil,
             counts: true),

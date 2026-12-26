@@ -159,16 +159,15 @@ extension APIError {
       self.init(
         status: .notFound, code: .notFound,
         detail:
-          "\(path) is no method: the SDKs send \(sendBatchPath), \(sendRecordsPath) and \(getSettingsPath)"
+          "\(path) is no method: the apps' SDKs send \(sendBatchPath)"
       )
     case .wrongVerb(let method, let allowed):
       self.init(
         status: .methodNotAllowed, code: .methodNotAllowed,
         detail: "/\(API.pathPrefix)\(method) takes \(allowed.rawValue)")
-    case .unreadableInput(let method, let why):
-      let input = "/\(API.pathPrefix)\(method)" == getSettingsPath ? "a settings call" : "a batch"
+    case .unreadableInput(_, let why):
       self.init(
-        status: .badRequest, code: .invalid, detail: "the body is not \(input): \(why)",
+        status: .badRequest, code: .invalid, detail: "the body is not a batch: \(why)",
         parameter: why.place)
     case .unwritableOutput(_, let why):
       self.init(

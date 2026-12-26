@@ -5,7 +5,7 @@ import Testing
 
 @testable import Store
 
-// What the sweep does with what the timed batches brought: which rows it takes, and how the hours become days.
+// What the sweep does with what the batches brought: which rows it takes, and how the hours become days.
 
 private let day: Int64 = 86_400_000_000
 private let hour: Int64 = 3_600_000_000
@@ -39,11 +39,11 @@ private struct Shop {
 extension Store {
   /// Sweeps page by page as a whole pass at `time` does, and answers what the pages took.
   fileprivate func sweepAll(at time: Timestamp, rows: Int) async throws -> Swept {
-    var swept = try await sweepTimed(at: time, rows: rows)
+    var swept = try await sweepRuns(at: time, rows: rows)
     let bound = Timestamp(rawValue: (time.day - Int64(keptDays)) * day)
     for _ in 0..<2_000 {
       let page = try await write { tx in
-        try tx.sweepPage(before: bound, rows: rows)
+        try tx.sweepReportsPage(before: bound, rows: rows)
       }
       guard let page else { return swept }
       swept += page
@@ -52,15 +52,15 @@ extension Store {
     return swept
   }
 
-  /// Sweeps what the timed batches brought alone.
-  fileprivate func sweepTimed(
+  /// Sweeps the runs, the counts, the ids of batches and the days' bounds alone.
+  fileprivate func sweepRuns(
     at time: Timestamp, rows: Int, afterEach: () async throws -> Void = {}
   ) async throws -> Swept {
     var swept = Swept()
-    var place = TimedSweepPlace.start
+    var place = SweepPlace.start
     for _ in 0..<2_000 {
       let page = try await write { [place] tx in
-        try tx.sweepTimedPage(TimedKeeping(at: time), from: place, rows: rows)
+        try tx.sweepRunsPage(Keeping(at: time), from: place, rows: rows)
       }
       guard let page else { return swept }
       place = page.next
@@ -103,7 +103,7 @@ extension Store {
         }
       }
     }
-    let swept = try await store.sweepTimed(at: noon, rows: rows)
+    let swept = try await store.sweepRuns(at: noon, rows: rows)
     let left = try await store.texts("SELECT detail AS what FROM runs ORDER BY detail")
     var kept: [String] = []
     for kind in ["app", "flow", "request", "work"] {
@@ -119,25 +119,20 @@ extension Store {
   }
 }
 
-/// The id of a timed batch is kept a day longer than the oldest record that one may bring, and any other for the kept days.
-@Test func aTimedBatchsIdGoesOnceItsRecordsWouldBeTooOld() async throws {
+/// The id of a batch is kept a day longer than the oldest record that one may bring.
+@Test func aBatchsIdGoesOnceItsRecordsWouldBeTooOld() async throws {
   try await withStore { store, _ in
     try await store.write { tx in
       let shop = try Shop(tx)
-      let bound = noon.adding(-Int64(timedBatchDays) * day)
-      for (id, isTimed, time) in [
-        ("timed past", true, bound.adding(-1)), ("timed of", true, bound),
-        ("today's", false, bound.adding(-1)),
-      ] {
-        _ = try tx.insertBatch(
-          project: shop.project, service: shop.app, batchID: id, isTimed: isTimed, at: time)
+      let bound = noon.adding(-Int64(batchIDDays) * day)
+      for (id, time) in [("past", bound.adding(-1)), ("of", bound)] {
+        _ = try tx.insertBatch(project: shop.project, service: shop.app, batchID: id, at: time)
       }
     }
-    #expect(oldestRecordTaken < Int64(timedBatchDays) * day)
-    #expect(try await store.sweepTimed(at: noon, rows: 1).batches == 1)
+    #expect(oldestRecordTaken < Int64(batchIDDays) * day)
+    #expect(try await store.sweepRuns(at: noon, rows: 1).batches == 1)
     #expect(
-      try await store.texts("SELECT batch_id AS what FROM batches ORDER BY 1")
-        == ["timed of", "today's"])
+      try await store.texts("SELECT batch_id AS what FROM batches ORDER BY 1") == ["of"])
   }
 }
 
@@ -219,11 +214,11 @@ extension Store {
     #expect(counted.count > 50)
     var pages = 0
     var isOver = false
-    var place = TimedSweepPlace.start
+    var place = SweepPlace.start
     while !isOver, pages < 2_000 {
       try await withStore(at: path) { store in
         let page = try await store.write { [place] tx in
-          try tx.sweepTimedPage(TimedKeeping(at: noon), from: place, rows: rows)
+          try tx.sweepRunsPage(Keeping(at: noon), from: place, rows: rows)
         }
         guard let page else {
           isOver = true
@@ -257,7 +252,7 @@ extension Store {
           VALUES (NEW.end_id, NEW.release_id, NEW.hour); END
           """))
     }
-    _ = try await store.sweepTimed(at: noon, rows: 1_000)
+    _ = try await store.sweepRuns(at: noon, rows: 1_000)
     let day: SQL = "end_id || ' ' || release_id || ' ' || hour"
     let written = try await store.texts("SELECT \(sql: day) AS what FROM written ORDER BY id")
     #expect(written.count == 8)
@@ -359,7 +354,8 @@ extension Store {
       // no hour of it is left, and it was met this month
       let met = try count(
         tx, shop, "met since", seen: first, happened: first.adding(-1), in: release)
-      _ = try tx.countErrors(1, in: met, release: release, instance: "i", launch: nil, at: noon)
+      _ = try tx.countEvents(
+        1, in: met, release: release, at: first.adding(-1), on: shop.day(noon))
       let rule = FlowRule(
         faults: [], repeatedAfter: 3, longestSilenceSeconds: nil, followedBy: [])
       for (flow, said) in [("a rule of now", first), ("a rule of long ago", first.adding(-1))] {
@@ -417,35 +413,30 @@ extension Store {
     #expect(
       try await store.texts("SELECT events AS what FROM group_hours")
         == ["\(maxStoredCount)", "\(maxStoredCount)"])
-    _ = try await store.sweepTimed(at: noon, rows: 10)
+    _ = try await store.sweepRuns(at: noon, rows: 10)
     #expect(
       try await store.texts("SELECT events AS what FROM group_hours") == ["\(maxStoredCount)"])
   }
 }
 
-/// A group that both ways met, whose events are counted by the release and by the hour, outlives any of its releases and goes
-/// after the last, whichever goes first and whatever is left of it by then: no pass of two years fails.
-@Test(arguments: [1, 2, 1_000], [[true, false], [false, true]])
-func aGroupMetByBothWaysOutlivesItsFirstRelease(rows: Int, byTheHour: [Bool]) async throws {
+/// A group outlives any of its releases that nobody registered and goes after the last, whichever goes first: no pass of two
+/// years fails.
+@Test(arguments: [1, 2, 1_000]) func aGroupOutlivesItsFirstRelease(rows: Int) async throws {
   try await withStore { store, _ in
     let shop = try await store.write { tx in try Shop(tx) }
-    func meet(_ version: String, _ days: Int64, byTheHour: Bool) async throws {
+    func meet(_ version: String, _ days: Int64) async throws {
       try await store.write { tx in
         let at = noon.adding(days * day)
         let release = try tx.ensureRelease(service: shop.app, version: version, build: "9", at: at)
         let group = try #require(
           try tx.group(
             fingerprint: "g", title: "g", outcome: .crash, release: release, on: shop.day(at)))
-        if byTheHour {
-          _ = try tx.countEvents(1, in: group, release: release, at: at, on: shop.day(at))
-        } else {
-          _ = try tx.countErrors(1, in: group, release: release, instance: "i", launch: nil, at: at)
-        }
+        _ = try tx.countEvents(1, in: group, release: release, at: at, on: shop.day(at))
       }
     }
     // the second is met while the first is there, and long after it has gone
     for (number, days) in [Int64(0), 20, 300].enumerated() {
-      try await meet("\(number)", days, byTheHour: byTheHour[number % 2])
+      try await meet("\(number)", days)
     }
     for (days, left) in [(Int64(30), 1), (31, 1), (300, 1), (331, 0), (374, 0), (700, 0)] {
       _ = try await store.sweepAll(at: noon.adding(days * day), rows: rows)
@@ -474,12 +465,12 @@ func aGroupMetByBothWaysOutlivesItsFirstRelease(rows: Int, byTheHour: [Bool]) as
       return ends
     }
     let left: SQL = "SELECT COUNT(*) AS what FROM run_ends"
-    var places: [TimedSweepPlace] = []
+    var places: [SweepPlace] = []
     var endsTaken: [Int] = []
     var counts: [String] = []
-    var place = TimedSweepPlace.start
+    var place = SweepPlace.start
     while let page = try await store.write({ [place] tx in
-      try tx.sweepTimedPage(TimedKeeping(at: noon), from: place, rows: 2)
+      try tx.sweepRunsPage(Keeping(at: noon), from: place, rows: 2)
     }) {
       place = page.next
       places.append(place)

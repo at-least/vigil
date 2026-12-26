@@ -255,7 +255,7 @@ func swiftSite(_ fileID: String, _ function: String, line: Int) -> Frame {
   #expect(groupKey(of: fatal, appBinaries: ["Shop"])?.fingerprint != key.fingerprint)
   #expect(key.title == "Shop/Checkout.swift pay(for:): order 41 failed")
   #expect(key.outcome == .loggedError)
-  #expect(!Outcome.loggedError.crashesItsSession)
+  #expect(!Outcome.loggedError.crashesItsLaunch)
 }
 
 @Test func aLoggedErrorsJVMSiteIsGroupedByItsRetracedFramesAndLacksItsMapping() {

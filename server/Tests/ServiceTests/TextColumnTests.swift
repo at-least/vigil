@@ -15,8 +15,6 @@ private let at = Date(timeIntervalSince1970: 1_765_400_000)
 
 /// Far past every text's bound, and a tenth of what a body may be.
 let long = String(repeating: "x", count: 500_000)
-private let trace = "0af7651916cd43dd8448eb211c80319c"
-private let install = "5d1c9e0a-3b2f-4c8d-9e7a-1f2b3c4d5e6f"
 
 /// What a column may hold of what a batch says.
 private enum Held {
@@ -40,7 +38,7 @@ private let linesBeforeJSON = maxLinesBeforeOfApp * (maxMessageBytes + attribute
 private let columns: [(name: String, held: Held)] = [
   ("projects.slug", .ofNoBatch), ("ingest_keys.key", .ofNoBatch), ("ingest_keys.kind", .ofNoBatch),
   ("api_tokens.name", .ofNoBatch), ("api_tokens.scope", .ofNoBatch),
-  ("services.name", .checked), ("services.kind", .checked), ("services.settings", .checked),
+  ("services.name", .checked), ("services.kind", .checked),
   ("releases.version", .text(maxReleaseTextBytes)), ("releases.build", .text(maxReleaseTextBytes)),
   ("releases.commits", .ofARegistration),
   ("releases.app_binaries", .json(2 + maxAppBinaries * (maxBinaryNameBytes + 3))),
@@ -72,22 +70,6 @@ private let columns: [(name: String, held: Held)] = [
   ("runs.subject", .text(maxNameBytes)), ("runs.request_id", .text(maxNameBytes)),
   ("runs.before", .json(linesBeforeJSON)), ("run_hours.durations", .checked),
   ("sender_days.sender", .checked),
-  // a crash's: the files of the native frames that decide its group, each with its binary's name
-  (
-    "unsymbolicated_minutes.missing",
-    .json(40 + framesPerFingerprint * (maxBinaryNameBytes + 80))
-  ),
-  ("group_installs.instance", .checked),
-  ("group_shares.dimension", .checked), ("group_shares.value", .text(maxDeviceTextBytes)),
-  ("operations.instance", .checked), ("operations.trace_id", .checked),
-  ("operations.span_id", .checked), ("operations.parent_span_id", .checked),
-  ("operations.name", .text(maxNameBytes)), ("operations.outcome", .checked),
-  ("operations.reason", .text(maxValueBytes)), ("operations.attributes", .json(attributesJSON)),
-  ("operation_names.name", .text(maxNameBytes)), ("operation_minutes.name", .text(maxNameBytes)),
-  ("operation_minutes.durations", .checked),
-  ("lines.instance", .checked), ("lines.severity", .checked),
-  ("lines.message", .text(maxMessageBytes)), ("lines.attributes", .json(attributesJSON)),
-  ("lines.trace_id", .checked), ("lines.span_id", .checked),
   ("symbol_files.debug_id", .ofNoBatch), ("symbol_files.kind", .ofNoBatch),
   ("symbol_files.blob_key", .ofNoBatch),
   ("tool_days.tool", .ofNoBatch), ("tool_days.token", .ofNoBatch),
@@ -97,40 +79,42 @@ private let columns: [(name: String, held: Held)] = [
 /// The most bytes of a word, an id or JSON of a checked form.
 private let mostOfAChecked = 1_024
 
-private func launch(_ platform: API.Platform, version: String, build: String) -> API.Launch {
-  // `withService` sets the rate of iOS, and Android's service has none set
-  let rate = if case .ios = platform { 0.5 } else { 1.0 }
-  return API.Launch(
-    installID: install, version: version, build: build, environment: .production,
-    osVersion: long, deviceModel: long, platform: platform, sampled: true, rate: rate,
-    threshold: .error)
-}
-
 private let attributes = (0..<maxAttributes + 5).map {
   API.Attribute(key: "\($0)" + long.prefix(20_000), value: String(long.prefix(20_000)))
 }
 
-/// A batch of an app's whose every text is past its bound, but for the version and the build, which are at theirs.
-private func appBatch(_ platform: API.Platform, _ reports: [API.BatchRecord]) throws -> IngestPlan {
+private let lines = Array(
+  repeating: API.LineBefore(
+    at: at, severity: .error, message: String(long.prefix(20_000)), attributes: attributes),
+  count: maxLinesBeforeOfApp + 5)
+
+/// A batch of an app's whose every text is past its bound, but for the version and the build, which are at theirs: a failed run
+/// and the reports, each with more lines before it than are kept.
+private func appBatch(_ platform: API.Platform, _ reports: [API.AppRecord]) throws -> PlannedBatch {
   let release = String(repeating: "7", count: maxReleaseTextBytes)
   return try plan(
-    API.SendRecords.Input(
-      batchID: UUID().uuidString, launch: launch(platform, version: release, build: release),
+    API.SendBatch.Input(
+      batchID: UUID().uuidString, sentAt: at,
+      launch: API.AppLaunch(
+        installID: install, version: release, build: release, environment: .production,
+        osVersion: long, deviceModel: long, platform: platform, startedAt: at),
       launchStart: true,
       records: [
-        .line(
-          API.LogLine(
-            at: at, severity: .error, message: long, attributes: attributes, traceID: nil,
-            spanID: nil, contextOf: nil)),
         .operation(
-          API.Operation(
-            name: long, traceID: trace, spanID: "b7ad6b7169203331",
-            parentSpanID: "00f067aa0ba902b7", start: at,
-            durationMs: 1, outcome: .failed, reason: long, attributes: attributes, count: 1)),
-      ] + reports))
+          API.AppOperation(
+            name: long, traceID: "0af7651916cd43dd8448eb211c80319c", spanID: "b7ad6b7169203331",
+            start: at, durationMicroseconds: 1, outcome: .failed, word: long, before: lines))
+      ] + reports), arrival: now)
 }
 
-private func androidBatch() throws -> IngestPlan {
+private func logged(_ site: API.LogSite) -> API.AppRecord {
+  .loggedError(
+    API.AppError(
+      at: at, severity: .error, message: long, attributes: attributes, count: 1, site: site,
+      traceID: "0af7651916cd43dd8448eb211c80319c", spanID: "b7ad6b7169203331", before: lines))
+}
+
+private func androidBatch() throws -> PlannedBatch {
   let frame = "\n\tat " + long + ".b(C.kt:1)"
   // a thread dump of more than is kept of a read report
   let dump =
@@ -139,29 +123,30 @@ private func androidBatch() throws -> IngestPlan {
   return try appBatch(
     .android(API.AndroidBuild(r8MapID: String(repeating: "d", count: long.utf8.count))),
     [
-      .loggedError(
-        API.LoggedError(
-          at: at, severity: .error, message: long, count: 1,
-          site: .jvm(
-            API.JVMSite(
-              frames: (0..<maxSiteFrames + 3).map { _ in
-                API.JVMFrame(className: long, method: long, file: long, line: 1)
-              })))),
+      logged(
+        .jvm(
+          API.JVMSite(
+            frames: (0..<maxSiteFrames + 3).map { _ in
+              API.JVMFrame(className: long, method: long, file: long, line: 1)
+            }))),
       .androidExit(
-        API.AndroidExit(
-          reason: 4, status: 0, importance: 100, pssKB: 0, rssKB: 0, at: at, description: long,
-          processName: long, pid: 1, traceBase64: nil,
-          javaStackTrace: String(long.prefix(60_000)) + ": " + long.prefix(60_000) + frame)),
+        API.AppExit(
+          exit: API.AndroidExit(
+            reason: 4, status: 0, importance: 100, pssKB: 0, rssKB: 0, at: at, description: long,
+            processName: long, pid: 1, traceBase64: nil,
+            javaStackTrace: String(long.prefix(60_000)) + ": " + long.prefix(60_000) + frame),
+          before: lines)),
       .androidExit(
-        API.AndroidExit(
-          reason: 6, status: 0, importance: 100, pssKB: 0, rssKB: 0, at: at, processName: long,
-          pid: 2, traceBase64: Data(dump.utf8).base64EncodedString())),
+        API.AppExit(
+          exit: API.AndroidExit(
+            reason: 6, status: 0, importance: 100, pssKB: 0, rssKB: 0, at: at, processName: long,
+            pid: 2, traceBase64: Data(dump.utf8).base64EncodedString()), before: [])),
     ])
 }
 
 /// An iPhone's crash of the most binaries and the most frames JSONDecoder reads, each of a binary of the app's own of the
 /// longest name.
-private func iosBatch() throws -> IngestPlan {
+private func iosBatch() throws -> PlannedBatch {
   let binaries = (0..<maxAppBinaries + 9).map {
     String("\($0)-" + long.prefix(maxBinaryNameBytes)).prefix(maxBinaryNameBytes)
   }.map(String.init)
@@ -177,39 +162,11 @@ private func iosBatch() throws -> IngestPlan {
   return try appBatch(
     .ios(API.IOSBuild(executableUUID: UUID().uuidString, appBinaries: binaries)),
     [
-      .metricKitDiagnostic(API.MetricKitDiagnostic(payloadJSON: payload)),
-      .loggedError(
-        API.LoggedError(
-          at: at, severity: .error, message: long, count: 1,
-          site: .swift(API.SwiftSite(fileID: long, function: long, line: 1)))),
+      .metricKitDiagnostic(
+        API.AppDiagnostic(
+          at: at, diagnostic: API.MetricKitDiagnostic(payloadJSON: payload), before: lines)),
+      logged(.swift(API.SwiftSite(fileID: long, function: long, line: 1))),
     ])
-}
-
-/// A timed batch of an app's: a failed run and an error, each with more lines before it than are kept.
-private func timedAppBatch() throws -> TimedBatch {
-  let line = API.LineBefore(at: at, severity: .error, message: long, attributes: attributes)
-  let before = Array(repeating: line, count: maxLinesBeforeOfApp + 5)
-  let release = String(repeating: "7", count: maxReleaseTextBytes)
-  let frame = API.JVMFrame(className: long, method: long, file: long, line: 1)
-  return try plan(
-    API.SendBatch.Input(
-      batchID: UUID().uuidString, sentAt: at,
-      launch: API.AppLaunch(
-        installID: install, version: release, build: release, environment: .production,
-        osVersion: long, deviceModel: long, platform: .android(API.AndroidBuild()), startedAt: at),
-      launchStart: true,
-      records: [
-        .operation(
-          API.AppOperation(
-            name: long, traceID: trace, spanID: "b7ad6b7169203331", start: at,
-            durationMicroseconds: 1, outcome: .failed, word: long, before: before)),
-        .loggedError(
-          API.AppError(
-            at: at, severity: .error, message: long, attributes: [], count: 1,
-            site: .jvm(
-              API.JVMSite(frames: Array(repeating: frame, count: maxSiteFrames + 3))),
-            traceID: trace, spanID: "b7ad6b7169203331", before: before)),
-      ]), arrival: now)
 }
 
 /// Every column that holds text is listed with what bounds it, so one added with none fails here; and each that holds a
@@ -231,15 +188,8 @@ private func timedAppBatch() throws -> TimedBatch {
     }
     var before: [[Int?]] = []
     for (name, _) in columns { before.append(try await bytes(of: name)) }
-    for plan in [try androidBatch(), try iosBatch()] {
-      #expect(plan.attributesLeftOut == 10)
-      _ = try await service.ingest(plan, project: shop, now: now)
-    }
-    let ofServer = try longServerBatch()
-    #expect(ofServer.attributesLeftOut == 25)
-    _ = try await service.ingest(ofServer, project: shop, now: now)
-    for timed in [try timedAppBatch(), try longTimedServerBatch(arrival: now)] {
-      _ = try await service.ingest(timed, project: shop, now: now)
+    for batch in [try androidBatch(), try iosBatch(), try longServerBatch(arrival: now)] {
+      _ = try await service.store(batch, of: shop, at: now)
     }
     var framesLeftOut: [Int] = []
     var debugIDsLeftOut: [Int] = []
@@ -249,9 +199,9 @@ private func timedAppBatch() throws -> TimedBatch {
     }
     // of the stack the frame whose line its bound cut; of the dump, beside whose message there is room for 357 frames, each
     // its names of 1,029 bytes and `bytesPerFrame`, the others
-    #expect(framesLeftOut == [0, 1, 443, 0, 0, 0])
+    #expect(framesLeftOut == [0, 1, 443, 0, 0])
     // of the crash alone, one of whose frames says an id as long as its other texts
-    #expect(debugIDsLeftOut == [0, 0, 0, 1, 0, 0])
+    #expect(debugIDsLeftOut == [0, 0, 0, 1, 0])
     for ((name, held), before) in zip(columns, before) {
       let after = try await bytes(of: name)
       let longest = after.compactMap(\.self).max() ?? 0

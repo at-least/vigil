@@ -11,31 +11,23 @@ let isRegisteredOrAServers: SQL = "(registered_at IS NOT NULL OR build = '')"
 
 extension WriteTx {
   /// Deletes the next page of the groups that no event was counted of since `day` began, of which no count by the hour is left,
-  /// with what hangs on them, `rows` rows at the most: nil once none is left. Their reports and the
-  /// counts of their events by the minute are swept before them. One that is met again is a new one.
+  /// `rows` at the most: nil once none is left. Their reports are swept before them. One that is met again is a new one.
   func sweepGroups(before day: Int64, rows: Int) throws -> Swept? {
     let going: [Int64] = try db.rows(groupsNobodyMet(since: day, limit: rows)).map { try $0["id"] }
-    return going.isEmpty ? nil : try deleteGroups(going, rows: rows)
+    return going.isEmpty ? nil : try deleteGroups(going)
   }
 
-  /// Deletes the groups with what hangs on them, `rows` rows at the most.
-  private func deleteGroups(_ going: [Int64], rows: Int) throws -> Swept {
-    let groups = idsListed(try storedJSON(going))
+  private func deleteGroups(_ going: [Int64]) throws -> Swept {
     var swept = Swept()
-    var left = rows
-    for table in ofAGroup {
-      left -= try db.execute(table.deletion(of: groups, limit: left))
-      guard left > 0 else { return swept }
-    }
-    swept.groups = try db.execute("DELETE FROM groups WHERE id IN (\(sql: groups) LIMIT \(left))")
+    swept.groups = try db.execute(
+      "DELETE FROM groups WHERE id IN (\(sql: idsListed(try storedJSON(going))))")
     return swept
   }
 
   /// Deletes the next page of the releases that nobody registered, that no call named since `day` began,
   /// with what hangs on them, the counts by the hour among it, `rows` rows at the most: nil once none is left.
-  /// Their events, runs and counts by the minute are swept before them, being older than their last call. A group first met in
-  /// one is from then on of the first of its other releases; one that was met in none but such ones
-  /// goes with them, whichever way it was counted.
+  /// Their reports and runs are swept before them, being older than their last call. A group first met in one is from then on
+  /// of the first of its other releases; one that was met in none but such ones goes with them.
   func sweepReleases(before day: Int64, rows: Int) throws -> Swept? {
     let going: [Int64] = try db.rows(releasesNobodyNamed(since: day, limit: rows)).map {
       try $0["id"]
@@ -44,8 +36,6 @@ extension WriteTx {
     let releases = idsListed(try storedJSON(going))
     var swept = Swept()
     var left = rows
-    left -= try db.execute(groupReleasesOfARelease.deletion(of: releases, limit: left))
-    guard left > 0 else { return swept }
     left -= try deleteGroupHours(groupHoursOfARelease.deletion(of: releases, limit: left))
     guard left > 0 else { return swept }
     let met: [Int64] = try db.rows(groupsFirstMet(in: releases, limit: left)).map { try $0["id"] }
@@ -54,7 +44,7 @@ extension WriteTx {
       guard left > 0 else { return swept }
       let alone: [Int64] = try db.rows(groupsLeft(of: met, in: releases)).map { try $0["id"] }
       // the next page has the releases' other groups, and then the releases
-      return alone.isEmpty ? swept : try deleteGroups(alone, rows: left)
+      return alone.isEmpty ? swept : try deleteGroups(alone)
     }
     for table in ofARelease {
       left -= try db.execute(table.deletion(of: releases, limit: left))
@@ -66,15 +56,7 @@ extension WriteTx {
   }
 }
 
-/// What a group has beside its reports and the counts of its events by the minute, which are swept, and those by the hour, of
-/// which it has none by then.
-let ofAGroup: [ReferringTable] = [
-  .init(name: "group_shares", column: "group_id"),
-  .init(name: "group_releases", column: "group_id"),
-]
-
-/// What says that a group was met in a release, by either way of counting.
-let groupReleasesOfARelease = ReferringTable(name: "group_releases", column: "release_id")
+/// What says that a group was met in a release.
 let groupHoursOfARelease = ReferringTable(
   name: "group_hours", column: "release_id", key: "group_id, release_id, hour")
 
@@ -85,9 +67,8 @@ func groupsNobodyMet(since day: Int64, limit: Int) -> SQL {
   """
 }
 
-/// What a release has beside its events and counts by the minute, which are swept, and its groups.
+/// What a release has beside its reports and runs, which are swept, and its groups.
 let ofARelease: [ReferringTable] = [
-  .init(name: "release_installs", column: "release_id"),
   .init(name: "release_debug_ids", column: "release_id", key: "release_id, kind, debug_id"),
   .init(name: "run_hours", column: "release_id", key: "end_id, release_id, hour"),
   .init(name: "launch_hours", column: "release_id", key: "release_id, hour"),
@@ -120,12 +101,10 @@ func groupsLeft(of met: [Int64], in releases: SQL) throws -> SQL {
 func groupsMovedOn(_ groups: SQL) -> SQL {
   """
   UPDATE groups SET first_release_is_swept = 1,
-  first_release_id = MIN(IFNULL(met.by_release, met.by_hour), IFNULL(met.by_hour, met.by_release))
-  FROM (SELECT going.value AS id,
-  (SELECT MIN(release_id) FROM group_releases WHERE group_id = going.value) AS by_release,
-  (SELECT MIN(release_id) FROM group_hours WHERE group_id = going.value) AS by_hour
+  first_release_id = met.first_release_id
+  FROM (SELECT going.value AS id, (SELECT MIN(release_id) FROM group_hours WHERE group_id = going.value) AS first_release_id
   FROM (\(sql: groups)) AS going) AS met
-  WHERE groups.id = met.id AND IFNULL(met.by_release, met.by_hour) IS NOT NULL
+  WHERE groups.id = met.id AND met.first_release_id IS NOT NULL
   """
 }
 

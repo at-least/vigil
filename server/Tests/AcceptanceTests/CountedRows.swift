@@ -4,7 +4,7 @@ import VigilHarness
 
 @testable import AcceptanceFixtures
 
-// What the tests of the two methods that send all (SendBatch, SendServerBatch) read of the server's database.
+// What the tests of the batches (SendBatch, SendServerBatch) read of the server's database.
 
 let hourMilliseconds: Int64 = 3_600_000
 

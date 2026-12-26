@@ -36,9 +36,9 @@ public struct ReportAnswer: Sendable {
         .own("id", String(id)), .own("project", report.project), .own("service", report.service),
         .untrusted("release", releaseText(version: report.version, build: report.build)),
         .own("kind", report.kind.rawValue), .own("arrived", shown(report.receivedAt)),
-      ] + (report.at.map { [.own("happened", shown($0))] } ?? [])
-        + (report.loggedAt.map { [.own("logged", shown($0))] } ?? [])
-        + [.own("instance", report.instance), .own("trace", report.traceID)]
+        .own("happened", shown(report.at)), .own("instance", report.instance),
+        .own("trace", report.traceID),
+      ]
         + (skipped > 0 ? [.own("skip", String(skipped))] : []))
     if skipped == 0 {
       addReading(to: &answer, rest: rest)
@@ -74,11 +74,11 @@ public struct ReportAnswer: Sendable {
     return answer.text(atMost: maxAnswerBytes)
   }
 
-  /// Whether it is a server's logged error of a timed batch, whose site and message are read into its row, and that brought
+  /// Whether it is a server's logged error, whose site and message are read into its row, and that brought
   /// neither a request's id nor attributes nor lines.
   private var hadNoBody: Bool {
-    guard ServiceKind(named: report.service) == .server, report.at != nil,
-      report.kind == .loggedError, case .done = report.symbolication
+    guard ServiceKind(named: report.service) == .server, report.kind == .loggedError,
+      case .done = report.symbolication
     else { return false }
     return true
   }
@@ -269,9 +269,6 @@ public struct LackedFile: Hashable, Sendable {
       case .missing, .namesNothingHere: false
       }
     }
-
-    /// The same in a sentence.
-    public var words: String { rawValue.replacing("_", with: " ") }
   }
   public var id: DebugID
   public var state: State

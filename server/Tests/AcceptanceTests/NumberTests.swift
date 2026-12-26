@@ -7,9 +7,9 @@ import VigilWire
 
 /// A number of a batch, as the schema names it.
 struct SentNumber: Hashable, Comparable {
-  /// Its type and name, as `LogLine.at`.
+  /// Its type and name, as `AppError.at`.
   var field: String
-  /// The schema's type of it: `Int`, `Int64`, `Double` or `Date`.
+  /// The schema's type of it: `Int`, `Int64` or `Date`.
   var type: String
 
   static func < (a: SentNumber, b: SentNumber) -> Bool { a.field < b.field }
@@ -21,14 +21,13 @@ struct SentNumber: Hashable, Comparable {
     return switch type {
     // the first and the last millisecond of the years the API takes
     case "Date": whole + ["-377705116800000", "253402300799999"]
-    case "Double": ["0", "1e-300", "0.0000009", "0.000001", "1", "-1", "1.7976931348623157e308"]
     default: whole
     }
   }
 }
 
 /// Batches that hold a number each, by the number, of a schema's.
-struct NumberSample {
+struct BatchOfANumber {
   /// The number of the schema.
   var field: String
   /// The method that takes it.
@@ -60,12 +59,7 @@ func sentNumbers(ofSchema folder: String) throws -> [SentNumber] {
   let schema = try String(
     contentsOf: checkout.appending(path: "sdk/swift/Schema/\(folder)/Batches.swift"),
     encoding: .utf8)
-  // of the methods, the ones that the SDKs call
-  let read = schema.components(separatedBy: "\n}\n").filter {
-    !$0.contains(": SignedIn {") || $0.contains("enum SendBatch:")
-      || $0.contains("enum SendServerBatch:")
-  }
-  return try sentNumbers(in: read.joined(separator: "\n}\n"))
+  return try sentNumbers(in: schema)
 }
 
 /// The same of a schema's text. A line in no form read here ends it, as it may declare a number: a field in another
@@ -105,20 +99,20 @@ func sentNumbers(in text: String) throws -> [SentNumber] {
 }
 
 /// A batch of each number an app sends.
-private func appSamples() -> [NumberSample] {
-  func sample(_ field: String, _ batch: @escaping (Int) throws -> Data) -> NumberSample {
-    NumberSample(field: field, path: API.SendBatch.path, batch: batch)
+private func appNumbers() -> [BatchOfANumber] {
+  func sample(_ field: String, _ batch: @escaping (Int) throws -> Data) -> BatchOfANumber {
+    BatchOfANumber(field: field, path: API.SendBatch.path, batch: batch)
   }
-  func holding(_ field: String, _ record: API.AppRecord) -> NumberSample {
+  func holding(_ field: String, _ record: API.AppRecord) -> BatchOfANumber {
     sample(field) { _ in try appBatch([record]) }
   }
-  func exit(_ field: String) -> NumberSample {
+  func exit(_ field: String) -> BatchOfANumber {
     sample(field) {
       let exit = javaCrash(pid: Int32($0 + 1), message: "x")
       return try appBatch([appExit(exit)])
     }
   }
-  func logged(_ field: String, _ site: API.LogSite) -> NumberSample {
+  func logged(_ field: String, _ site: API.LogSite) -> BatchOfANumber {
     holding(field, appError(site: site))
   }
   let swift = API.LogSite.swift(
@@ -170,10 +164,10 @@ private func appSamples() -> [NumberSample] {
 /// name of its field, and nothing that reads it later ends the server: the worker, the sweep and every answer. The fields
 /// are read off the two schemas, so one added to them fails here until a batch holds it.
 @Test func everyNumberSentIsStoredOrRefusedByItsFieldAndEndsNothing() async throws {
-  let schemas = [("v1", appSamples()), ("server-v1", serverSamples())]
-  for (schema, samples) in schemas {
-    let sampled = Set(samples.map(\.field)).sorted()
-    #expect(sampled == (try sentNumbers(ofSchema: schema).map(\.field)), "\(schema)")
+  let schemas = [("v1", appNumbers()), ("server-v1", serverNumbers())]
+  for (schema, batches) in schemas {
+    let sent = Set(batches.map(\.field)).sorted()
+    #expect(sent == (try sentNumbers(ofSchema: schema).map(\.field)), "\(schema)")
   }
   try await withFolder { folder in
     let agent = try await withServer(in: folder) { server in
@@ -181,23 +175,23 @@ private func appSamples() -> [NumberSample] {
       let appKey = try await createProject(server, "shop")
       let serverKey = try await createServerKey(server, "shop")
       var index = 0
-      for (schema, samples) in schemas {
+      for (schema, batches) in schemas {
         let numbers = try sentNumbers(ofSchema: schema)
         let key = schema == "v1" ? appKey : serverKey
-        for sample in samples {
+        for one in batches {
           // the clock stands, and a project may call so many times a second
           try server.clock.advance(seconds: 1)
-          for value in numbers.first(where: { $0.field == sample.field })?.values ?? [] {
+          for value in numbers.first(where: { $0.field == one.field })?.values ?? [] {
             index += 1
             let answer = try await server.send(
-              .post, "/" + sample.path, headers: [(name: "Authorization", value: "Bearer \(key)")],
-              body: try sample.batch(index, holding: value))
+              .post, "/" + one.path, headers: [(name: "Authorization", value: "Bearer \(key)")],
+              body: try one.batch(index, holding: value))
             guard answer.status != 200 else { continue }
             let words =
-              "\(sample.field) of \(value): \(String(decoding: answer.body, as: UTF8.self))"
+              "\(one.field) of \(value): \(String(decoding: answer.body, as: UTF8.self))"
             #expect(answer.status == 400, "\(words)")
             let named = try errors(answer.body).first?.source?.parameter.split(separator: ".").last
-            #expect(named.map(String.init) == sample.key, "\(words)")
+            #expect(named.map(String.init) == one.key, "\(words)")
           }
         }
       }
@@ -208,7 +202,7 @@ private func appSamples() -> [NumberSample] {
     // an hour later, and once every day of it is swept
     for hours in [2, 24 * 40] as [Int64] {
       try await withServer(in: folder, clockOffsetSeconds: hours * hourSeconds) { server in
-        try await waitForTheStartPasses(server)
+        try await waitForTheStartsSweep(server)
         try await askEverything(server, token: agent)
         let stopped = try server.journal().filter {
           $0.contains(#": stopped""#) || $0.contains(#": failed""#)

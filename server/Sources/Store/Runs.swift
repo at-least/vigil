@@ -195,11 +195,11 @@ extension WriteTx {
   ) throws {
     try db.execute(
       """
-      INSERT INTO instances (service_id, instance, host, first_seen, release_id, started_at, last_at, stopped_at, counts)
-      VALUES (\(service.rawValue), \(instance), \(host), \(now.rawValue), \(release.rawValue),
+      INSERT INTO instances (service_id, instance, host, release_id, started_at, last_at, stopped_at, counts)
+      VALUES (\(service.rawValue), \(instance), \(host), \(release.rawValue),
       \(startedAt.rawValue), \(now.rawValue), \(stoppedAt?.rawValue), \(counts))
       ON CONFLICT DO UPDATE SET release_id = excluded.release_id, started_at = excluded.started_at,
-      last_at = MAX(COALESCE(last_at, 0), excluded.last_at), stopped_at = COALESCE(excluded.stopped_at, stopped_at),
+      last_at = MAX(last_at, excluded.last_at), stopped_at = COALESCE(excluded.stopped_at, stopped_at),
       counts = excluded.counts
       """)
   }
@@ -219,8 +219,8 @@ public struct ArrivalDay: Equatable, Sendable {
   }
 }
 
-/// What a report of a timed batch is read from by the worker, or was by ingest.
-public enum TimedReportContent: Equatable, Sendable {
+/// What a report of a batch is read from by the worker, or was by ingest.
+public enum ReportContent: Equatable, Sendable {
   /// A file, of an exit or a diagnostic that waits for the worker.
   case waitingFile(blobKey: String)
   /// An app's logged error, which waits for the worker, as JSON.
@@ -231,11 +231,11 @@ public enum TimedReportContent: Equatable, Sendable {
   case lines(blobKey: String)
 }
 
-public struct TimedReportInput: Equatable, Sendable {
+public struct ReportInput: Equatable, Sendable {
   public var kind: ReportKind
   public var dedupeKey: String
   public var at: Timestamp
-  public var content: TimedReportContent
+  public var content: ReportContent
   public var traceID: String?
   public var spanID: String?
   public var requestID: String?
@@ -248,7 +248,7 @@ public struct TimedReportInput: Equatable, Sendable {
   public var counts: Bool
 
   public init(
-    kind: ReportKind, dedupeKey: String, at: Timestamp, content: TimedReportContent,
+    kind: ReportKind, dedupeKey: String, at: Timestamp, content: ReportContent,
     traceID: String?, spanID: String?, requestID: String?, attributes: [Attribute],
     before: [LineBefore], launch: BatchLaunchID?, group: GroupID?, counts: Bool
   ) {
@@ -268,10 +268,10 @@ public struct TimedReportInput: Equatable, Sendable {
 }
 
 extension WriteTx {
-  /// Stores a report of a timed batch, and answers the bytes of its row's texts, without its file's; nil where the service has
+  /// Stores a report of a batch, and answers the bytes of its row's texts, without its file's and what the worker reads later; nil where the service has
   /// one of the key.
-  public func insertTimedReport(
-    _ report: TimedReportInput, service: ServiceID, release: ReleaseID, instance: String,
+  public func insertReport(
+    _ report: ReportInput, service: ServiceID, release: ReleaseID, instance: String,
     at now: Timestamp
   ) throws -> Int? {
     let (blobKey, logged, symbolication): (String?, String?, Symbolication) =
@@ -295,7 +295,9 @@ extension WriteTx {
       ON CONFLICT (service_id, dedupe_key) DO NOTHING
       """)
     guard inserted == 1 else { return nil }
-    return [logged, read, attributes, before, report.requestID].reduce(0) {
+    var ofItsReading: String?
+    if case .read = report.content { ofItsReading = read }
+    return [logged, ofItsReading, attributes, before, report.requestID].reduce(0) {
       $0 + ($1?.utf8.count ?? 0)
     }
   }
@@ -385,25 +387,5 @@ extension WriteTx {
       AND day = \(now.day) AND sender = \(sender.rawValue) AND counts_full_since IS NULL
       AND new_counts >= \(maxNewRunCountsPerDay)
       """) == 1
-  }
-
-  /// The group of the fingerprint, as `group(service:fingerprint:title:outcome:release:at:)`, but that one that is added takes
-  /// its place among those which the project's apps, or its servers, make in a day, and is made where the day also has a place
-  /// for the hour of its first event.
-  public func group(
-    fingerprint: String, title: String, outcome: Outcome, release: ReleaseID, on day: ArrivalDay
-  ) throws -> GroupID? {
-    try group(
-      service: day.service, fingerprint: fingerprint, title: title, outcome: outcome,
-      release: release, at: day.at
-    ) {
-      try db.execute(
-        """
-        INSERT INTO sender_days (project_id, day, sender, rows, bytes, new_groups)
-        SELECT project_id, \(day.at.day), \(day.sender.rawValue), 0, 0, 1 FROM services WHERE id = \(day.service.rawValue)
-        ON CONFLICT DO UPDATE SET new_groups = new_groups + 1 WHERE new_groups < \(maxNewGroupsPerDay)
-        AND new_counts < \(maxNewCountsPerDay)
-        """) == 1
-    }
   }
 }

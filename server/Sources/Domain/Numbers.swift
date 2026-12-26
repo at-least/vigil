@@ -2,7 +2,7 @@ import Foundation
 
 extension FixedWidthInteger {
   /// The whole number nearest to `value`, held at the type's ends where it is past them, and 0 of no number: the one way
-  /// a Double becomes an Int. A weight, a rate or an expectation is reckoned from what a caller sent, and Swift's own
+  /// a Double becomes an Int. Such a value may be reckoned from what a caller sent, and Swift's own
   /// conversion ends the process of one the Int has no room for.
   public init(holding value: Double) {
     self = Self(exactly: value.rounded()) ?? (value.isNaN ? 0 : value < 0 ? .min : .max)

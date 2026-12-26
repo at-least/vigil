@@ -101,10 +101,8 @@ public struct StoredReport: Equatable, Sendable {
   public var build: String
   public var instance: String
   public var receivedAt: Timestamp
-  /// A logged error's own time, by its instance's clock.
-  public var loggedAt: Timestamp?
-  /// When it happened, by its sender's corrected clock: nil of one whose batch did not say its own time.
-  public var at: Timestamp?
+  /// When it happened, by its sender's corrected clock.
+  public var at: Timestamp
   public var traceID: String?
   public var group: GroupID?
   public var kind: ReportKind
@@ -119,7 +117,7 @@ public struct StoredReport: Equatable, Sendable {
 
   public init(
     id: ReportID, project: String, service: String, version: String, build: String,
-    instance: String, receivedAt: Timestamp, loggedAt: Timestamp?, at: Timestamp?,
+    instance: String, receivedAt: Timestamp, at: Timestamp,
     traceID: String?, group: GroupID?, kind: ReportKind, blobKey: String?, texts: String?,
     textsHoldTheError: Bool, symbolication: Symbolication
   ) {
@@ -130,7 +128,6 @@ public struct StoredReport: Equatable, Sendable {
     self.build = build
     self.instance = instance
     self.receivedAt = receivedAt
-    self.loggedAt = loggedAt
     self.at = at
     self.traceID = traceID
     self.group = group

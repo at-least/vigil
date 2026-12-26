@@ -40,9 +40,9 @@ stored; `groups`, the errors of one cause together, with how many there were and
 whom they met; and `report`, one of them in full. None shows the operations, the
 requests or their counts yet. A problem (a crash, an error, an app's failed
 operation) comes with the lines that led to it.
-That keeps a whole cluster in one SQLite file. A project also stores no more
-than a set amount in a day, whatever sends to it: past that everything is
-still counted, and `vigil status` says since when and what to lower.
+That keeps a whole cluster in one SQLite file. A project's apps and its servers
+also store no more than a set amount each in a day, whatever sends to it: past that
+everything is still counted, and `vigil status` says since when.
 
 The code is at github.com/at-least/vigil, under the MIT License. No SDK,
 service or wire format of Sentry's is used; the open-source code vigil's

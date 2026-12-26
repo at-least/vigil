@@ -12,7 +12,7 @@ public func isActingCharacter(_ scalar: Unicode.Scalar) -> Bool {
 }
 
 /// `text` with a question mark for each character acted on rather than shown: what every surface shows of a text a
-/// client or an agent wrote (the brief, a tool's answer), so the text is no longer than it was
+/// client or an agent wrote (a tool's answer, a command's), so the text is no longer than it was
 /// and reorders, hides or erases nothing beside it.
 public func withoutActingCharacters(_ text: String) -> String {
   guard text.unicodeScalars.contains(where: isActingCharacter) else { return text }
@@ -20,7 +20,7 @@ public func withoutActingCharacters(_ text: String) -> String {
     String.UnicodeScalarView(text.unicodeScalars.map { isActingCharacter($0) ? "?" : $0 }))
 }
 
-/// `text` with `replacement` for each `mark`, a quote or a backtick by which whoever reads the text parts it. It is looked for
+/// `text` with `replacement` for each `mark`, a quote by which whoever reads the text parts it. It is looked for
 /// by scalars: a combining mark after it, or a letter that joins what follows it before one, makes another Character of it, which
 /// a String's own `replacing` passes over, and leaves its byte.
 public func replacingEach(
@@ -96,7 +96,7 @@ let nameFirst = "abcdefghijklmnopqrstuvwxyz"
 let nameRest = "abcdefghijklmnopqrstuvwxyz0123456789-"
 
 /// Whether `text` can name a project, a token or a server's service: one of `nameFirst`, then those of `nameRest`,
-/// `maxNameLength` at most. A name stands bare in a URL's query, in `setup-<slug>`, in a shell command the brief prints
+/// `maxNameLength` at most. A name stands bare in a URL's query, in a shell command an answer prints
 /// and in the journal, so it holds nothing any of those reads as more than a name.
 public func isName(_ text: String) -> Bool {
   guard let first = text.utf8.first, nameFirst.utf8.contains(first),

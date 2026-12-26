@@ -4,10 +4,10 @@ public import Domain
 import Foundation
 import Grouping
 public import Ingest
-import Keep
+import Reports
 import Store
 import Symbolicate
-import VigilWire
+public import VigilWire
 
 public enum IngestOutcome: Equatable, Sendable {
   case stored(StoredBatch)
@@ -15,27 +15,39 @@ public enum IngestOutcome: Equatable, Sendable {
   case alreadyStored
 }
 
+/// What storing a batch came to.
 public struct StoredBatch: Equatable, Sendable {
-  /// The lines stored: a line sent as the context of a problem stored before is not.
-  public var lines: Int
-  public var operations: Int
-  /// Problem operations from outside the sample past the keep rule: counted, and neither they nor their context stored.
-  public var pastKeep: Int
-  /// The lines, operations and reports that the project's day has no room for: not stored, and counted but for a line and
-  /// all that a debug build sends, of which nothing is.
-  public var pastDay: Int
-  /// Why each report that came past the day could not be read: it is counted nowhere, and nothing of it stored.
-  public var pastDayUnread: [Unresolved]
-  public var reports: Int
+  /// The runs stored, and the reports.
+  public var runs = 0
+  public var reports = 0
   /// Reports stored before under the same dedupe key, from another batch.
-  public var duplicateReports: Int
-  /// Reports of a new release past the day's `maxNewReleasesPerDay` and the lines sent as their context, left out.
-  public var newReleasesLeftOut: Int
-  /// The debug ids its launch named that have the form of none, or that its release has no room for.
-  public var debugIDsLeftOut: Int
-  public var session: Bool
-  /// What the project's day stores from this batch on, for each of its bounds that this batch reached.
-  public var dayReached: [DayRoom]
+  public var duplicateReports = 0
+  /// Whether it counted its launch.
+  public var isLaunchCounted = false
+  /// The runs and reports that the day of the project's apps, or of its servers, has no room for: not stored, and counted
+  /// but for what a debug build sends and a phone's kept lines, which count nowhere.
+  public var pastDay = 0
+  /// Why each app's report that came past the day could not be read: it is counted nowhere.
+  public var pastDayUnread: [Unresolved] = []
+  /// The errors counted in no group, as the day had made `maxNewGroupsPerDay` or `maxNewCountsPerDay`, or as they came past the
+  /// day and lack a symbol file: they stand in no count but the launch's that one ended.
+  public var inNoGroup = 0
+  /// Reports of a new release past the day's `maxNewReleasesPerDay`.
+  public var newReleasesLeftOut = 0
+  /// The debug ids its launch and its reports named that have the form of none, or that their release has no room for.
+  public var debugIDsLeftOut = 0
+  /// A phone's kept lines that came too soon after its last, or past the day's.
+  public var keptLinesLeftOut = 0
+  /// What was past the bounds of the names, the parts and the words, and is counted as `otherRuns`: none of a batch that
+  /// counts in nothing.
+  public var others = PastTheBounds()
+  /// The runs that are counted as `otherRuns` by their outcome alone, as their hour would have been one row of counts more
+  /// than the day makes (`maxNewRunCountsPerDay`).
+  public var runsPastTheCounts = 0
+  /// Whether the day has made those rows, and this batch is the first to find it so.
+  public var isFirstPastTheCounts = false
+  /// What the day stores from this batch on, for each of its bounds that this batch reached.
+  public var dayReached: [DayRoom] = []
 }
 
 extension Service {
@@ -50,255 +62,90 @@ extension Service {
     return try await store.read { tx in try tx.apiToken(hash: hash) }
   }
 
-  /// Stores a batch in one write transaction, answering with its service's settings, which every answer carries. Its
-  /// reports' bodies are written before it, as every other batch waits while it holds the writer; what a kill leaves
-  /// before the commit is files that no row names, which go with their day. A sampled batch at a rate its service has not held in `rateHeldFor` is
-  /// refused, and nothing of it stored. Of a project whose day stores counts alone no body is written, and each report is read
-  /// here, before the writer is held, to be counted.
-  public func ingest(_ plan: IngestPlan, project: ProjectID, now: Timestamp)
-    async throws(IngestFailure) -> (IngestOutcome, settings: ServiceSettings)
+  /// Plans an app's batch, one that brings a payload once those before it are decoded. The others wait for none.
+  public func plan(_ batch: API.SendBatch.Input, arrival: Timestamp) async throws(IngestRefusal)
+    -> PlannedBatch
   {
-    var bodies: [(key: BlobKey, bytes: Data)] = []
-    var counted: [ReportToCount] = []
-    let roomBefore: DayRoom
-    do {
-      try await lookForTheDatabasesFiles()
-      roomBefore = try await store.read { tx in try tx.projectDay(now.day, of: project).room }
-      if roomBefore.stores(isOfAProblem: true) {
-        bodies = plan.reports.map { (key: .report(project: project, at: now), bytes: $0.body) }
-      } else {
-        for report in plan.reports {
-          counted.append(
-            await ReportToCount(report, isOfADebugBuild: !plan.counts, decodingBy: payloads))
-        }
-      }
-      try await blobs.write(unnamed: bodies, by: .app)
-    } catch {
-      throw .unexpected(error)
+    let bringsAPayload = batch.records.contains {
+      if case .metricKitDiagnostic = $0 { true } else { false }
     }
-    let (keys, toCount) = (bodies.map(\.key), counted)
-    do {
-      let (outcome, settings, unnamed) = try await store.write {
-        tx -> (IngestOutcome, ServiceSettings, [BlobKey]) in
-        let held = try tx.ensureService(project: project, name: plan.service.rawValue)
-        let service = held.id
-        let settings = held.settings
-        guard try tx.insertBatch(project: project, service: service, batchID: plan.batchID, at: now)
-        else {
-          return (.alreadyStored, settings, keys)
-        }
-        // an install outside the sample sends no record its rate weighs, so its rate is not checked
-        if plan.sampled, !settings.holds(plan.rate, at: now) {
-          throw IngestRefusal.rateNotHeld(parameter: "launch.rate", value: plan.rate.rawValue)
-        }
-        guard let release = try tx.appRelease(plan.release, of: service, at: now) else {
-          throw TooManyNewReleases()
-        }
-        if plan.counts, !plan.launch.appBinaries.isEmpty {
-          try tx.setAppBinaries(plan.launch.appBinaries, of: release)
-        }
-        let day = try tx.read.projectDay(now.day, of: project)
-        // the reports go by the day as it was before their bodies were written, and all else by the day as the writer finds it
-        // too: a project's deletion may have taken the day's row since
-        let room = DayRoom.stricter(roomBefore, day.room)
-        var stored = StoredBatch(
-          lines: 0, operations: 0, pastKeep: 0, pastDay: 0, pastDayUnread: [], reports: 0,
-          duplicateReports: 0,
-          newReleasesLeftOut: 0,
-          debugIDsLeftOut: plan.mapIDLeftOut ? 1 : 0, session: plan.startsSession,
-          dayReached: [])
-        // a debug build of the same version has binaries of its own no release step uploads
-        if plan.counts {
-          stored.debugIDsLeftOut += try tx.addDebugIDs(
-            plan.debugIDs.map { NamedDebugID($0, binary: nil) }, to: release)
-        }
-        if plan.startsSession {
-          try tx.countUnit(
-            service: service, release: release, at: now, weight: Estimated(sampledAt: plan.rate))
-        }
-        if plan.counts {
-          _ = try tx.addInstall(installDigest(plan.instance, of: release), to: release, at: now)
-        }
-        var used = DayUse.none
-        // a report comes whatever the rate, and the lines beside it; the rest of a launch in the sample would be left out
-        // with it, past the keep rule, though it is a problem
-        var insertions: [ReportInsertion] = []
-        if !keys.isEmpty {
-          let (launch, bytes) = try tx.insertLaunch(
-            plan.launch, service: service, release: release, at: now)
-          used.add(rows: 1, bytes: bytes, isSampled: false)
-          for (report, key) in zip(plan.reports, keys) {
-            let insertion = try insertReport(
-              report, body: key, of: plan, launch: launch, service: service, release: release,
-              now: now, tx: tx)
-            if insertion.id != nil {
-              used.add(rows: 1, bytes: report.body.count, isSampled: false)
-            }
-            insertions.append(insertion)
-          }
-        }
-        if !toCount.isEmpty {
-          let symbolless = try tx.read.symbollessBinaries(project: project).map(\.name)
-          for report in toCount {
-            insertions.append(
-              try count(
-                report, of: plan, symbolless: symbolless, service: service, release: release,
-                now: now, debugIDsLeftOut: &stored.debugIDsLeftOut, tx: tx))
-          }
-        }
-        stored.reports = insertions.count { $0.id != nil }
-        stored.duplicateReports = insertions.count { $0 == .storedBefore }
-        stored.newReleasesLeftOut = insertions.count { $0 == .ofANewReleasePastTheMost }
-        stored.pastDay = insertions.count { $0 == .pastTheDay(nil) }
-        stored.pastDayUnread = insertions.compactMap {
-          if case .pastTheDay(let unread) = $0 { unread } else { nil }
-        }
-        // the traces of the operations stored that are problems, whose lines come with them
-        // lookup: asked for by the trace of each line
-        var problemTraces: Set<String> = []
-        var operationIDs: [OperationID?] = []
-        for operation in plan.operations {
-          let budget = settings.budget(of: operation.name)
-          // a debug build's names take no place of the service's
-          let name =
-            plan.counts
-            ? try tx.operationName(operation.name, service: service) : operation.name
-          let own =
-            name == operation.name
-            ? [] : [Attribute(key: ownNameAttribute, value: operation.name)]
-          let problem = isProblem(operation, sampled: plan.sampled, budget: budget)
-          let hasRoom = room.stores(isOfAProblem: problem)
-          // a debug build's problems are counted nowhere, so no count could keep them by a rule
-          let keeps =
-            try hasRoom
-            && (plan.sampled || !plan.counts
-              || tx.read.keepsProblem(name, service: service, release: release, at: now))
-          let isStored = try !keeps && tx.read.isStored(operation.span, of: held.id)
-          let inserted =
-            !keeps
-            ? nil
-            : try tx.insertOperation(
-              StoredOperationInput(
-                name: name, span: operation.span, parentSpanID: operation.parentSpanID,
-                startedAt: operation.startedAt,
-                durationMicroseconds: operation.durationMicroseconds, outcome: operation.outcome,
-                reason: operation.reason, attributes: own + operation.attributes,
-                count: operation.count,
-                weight: weight(
-                  of: operation, sampled: plan.sampled, rate: plan.rate,
-                  budget: budget),
-                sampled: plan.sampled, origin: service, isRoot: true, counts: plan.counts,
-                isProblem: problem),
-              service: service, release: release, instance: plan.instance, receivedAt: now)
-          operationIDs.append(inserted?.id)
-          if let inserted {
-            used.add(rows: 1, bytes: inserted.bytes, isSampled: plan.sampled)
-            if problem {
-              problemTraces.insert(operation.span.traceID)
-            }
-          }
-          if !hasRoom, !isStored {
-            stored.pastDay += 1
-          } else if !keeps, !isStored {
-            stored.pastKeep += 1
-          }
-          // one stored before was counted then
-          if plan.counts, inserted != nil || (!keeps && !isStored) {
-            try tx.countOperation(
-              CountedOperation(
-                name: name, durationMicroseconds: operation.durationMicroseconds,
-                failed: operation.outcome == .failed, overBudget: isPastBudget(operation, budget),
-                weight: plan.sampled ? Estimated(sampledAt: plan.rate) : nil, origin: service),
-              service: service, release: release, at: now)
-          }
-        }
-        stored.operations = operationIDs.count { $0 != nil }
-        for planned in plan.lines {
-          let context: StoredContext?
-          switch planned.contextOf {
-          case nil:
-            // a line of a launch in the sample names no problem: those in the trace of one come with it
-            let isOfAProblem =
-              planned.line.span.map { problemTraces.contains($0.traceID) } ?? false
-            guard room.stores(isOfAProblem: isOfAProblem) else {
-              stored.pastDay += 1
-              continue
-            }
-            context = nil
-          case .report(let place):
-            switch insertions[place] {
-            case .stored(let id):
-              context = .report(id)
-            case .storedBefore:
-              // it keeps the context it came with
-              continue
-            case .ofANewReleasePastTheMost:
-              stored.newReleasesLeftOut += 1
-              continue
-            case .pastTheDay:
-              stored.pastDay += 1
-              continue
-            }
-          case .operation(let place):
-            // an operation stored before does too
-            guard let id = operationIDs[place] else {
-              stored.pastDay += room == .countsAlone ? 1 : 0
-              continue
-            }
-            context = .operation(id)
-          }
-          let bytes = try tx.insertLine(
-            planned.line, weight: planned.weight, contextOf: context, service: service,
-            release: release, instance: plan.instance, counts: plan.counts,
-            receivedAt: now)
-          stored.lines += 1
-          let isOfReport = if case .report = context { true } else { false }
-          used.add(rows: 1, bytes: bytes, isSampled: plan.sampled && !isOfReport)
-        }
-        stored.dayReached = try tx.addToDay(
-          [(origin: service, use: used)], of: service, project: project, day, at: now)
-        return (
-          .stored(stored), settings, zip(keys, insertions).filter { $0.1.id == nil }.map(\.0)
-        )
-      }
-      blobs.discard(unnamed: unnamed)
-      return (outcome, settings)
-    } catch {
-      blobs.discard(unnamed: keys)
-      if error is TooManyNewReleases { throw .tooManyNewReleases }
-      guard let refusal = error as? IngestRefusal else { throw .unexpected(error) }
-      throw .refused(refusal)
+    guard bringsAPayload else { return try Ingest.plan(batch, arrival: arrival) }
+    return try await payloads.alone { () throws(IngestRefusal) in
+      try Ingest.plan(batch, arrival: arrival)
     }
   }
 
-  /// Records that an install runs a release, making the service and the release where they are not there and counting the
-  /// install among the release's when production, and answers its settings: every install, sampled or not, names each
-  /// release it runs here once.
-  public func recordInstall(
-    answeringSettingsFor plan: SettingsPlan, project: ProjectID, now: Timestamp
-  )
-    async throws(IngestFailure) -> ServiceSettings
+  /// Stores a batch, an app's or a server's, in one write transaction with its id: its rows, and every count of what
+  /// came in it. What is read of its reports is read, and the files that they bring are written, before the writer is held; of
+  /// a day that stores counts alone no file is, and an app's error is read here with no symbol file, to be counted.
+  public func ingest(_ batch: PlannedBatch, project: ProjectID, now: Timestamp)
+    async throws(IngestFailure) -> IngestOutcome
   {
+    let sender = batch.sender.kind
+    var ready: [ReadyReport] = []
+    let moreErrors: [ReadyMoreErrors]
+    let roomBefore: DayRoom
     do {
-      return try await store.write { tx in
-        let held = try tx.ensureService(project: project, name: plan.service.rawValue)
-        guard let release = try tx.appRelease(plan.release, of: held.id, at: now) else {
+      try await lookForTheDatabasesFiles()
+      roomBefore = try await store.read { tx in
+        try tx.senderDay(now.day, of: project, sender: sender).room
+      }
+      for report in batch.reports {
+        ready.append(
+          try await ReadyReport(
+            report, of: batch, storesReports: roomBefore.stores(isOfAProblem: true),
+            body: .report(project: project, at: now), decodingBy: payloads))
+      }
+      // a debug process's count toward nothing
+      moreErrors = try (batch.counts ? batch.moreErrors : []).map {
+        ReadyMoreErrors(at: $0.at, count: $0.count, key: try readServerError($0.error).key)
+      }
+      try await blobs.write(unnamed: ready.compactMap(\.file), by: sender)
+    } catch {
+      throw .unexpected(error)
+    }
+    let (reports, keys) = (ready, ready.compactMap(\.file?.key))
+    do {
+      let (outcome, named) = try await store.write { tx -> (IngestOutcome, [BlobKey]) in
+        let service = try tx.ensureService(project: project, name: batch.service).id
+        guard
+          try tx.insertBatch(
+            project: project, service: service, batchID: batch.batchID, at: now)
+        else { return (.alreadyStored, []) }
+        guard let release = try tx.release(of: batch, service: service, at: now) else {
           throw TooManyNewReleases()
         }
-        if plan.counts {
-          _ = try tx.addInstall(installDigest(plan.instance, of: release), to: release, at: now)
-        }
-        return held.settings
+        let day = try tx.read.senderDay(now.day, of: project, sender: sender)
+        var write = BatchWrite(
+          tx: tx, batch: batch, project: project, service: service, release: release,
+          // no file was written where there was no room for one: a project's deletion may have taken the day's row since
+          room: .stricter(roomBefore, day.room), now: now)
+        try write.sender()
+        for run in batch.runs { try write.store(run) }
+        try write.addRuns()
+        for rule in batch.rules { try write.keep(rule) }
+        for report in reports { try write.store(report) }
+        for more in moreErrors { try write.count(more) }
+        var stored = write.whatWasStored
+        stored.dayReached = try tx.addToDay(
+          rows: write.rows, bytes: write.bytes, of: project, sender: sender, day, at: now)
+        stored.isFirstPastTheCounts = try tx.findsTheCountsFull(
+          of: project, sender: sender, at: now)
+        return (.stored(stored), write.named)
       }
+      // lookup: asked of each file that was written
+      let isNamed = Set(named)
+      blobs.discard(unnamed: keys.filter { !isNamed.contains($0) })
+      return outcome
     } catch {
+      blobs.discard(unnamed: keys)
       throw error is TooManyNewReleases ? .tooManyNewReleases : .unexpected(error)
     }
   }
 }
 
-/// Why `ingest` stored nothing: the batch refused, or the store failed.
+/// Why `ingest` stored nothing: the batch's release is one too many, or the store failed.
 public enum IngestFailure: Error {
-  case refused(IngestRefusal)
   /// The call's own release is a new one past the day's `maxNewReleasesPerDay`: to be sent again, as nothing is wrong with it.
   case tooManyNewReleases
   case unexpected(any Error)
@@ -321,101 +168,407 @@ extension WriteTx {
   }
 }
 
-extension ReadTx {
-  /// Whether a problem operation from outside the sample keeps its row.
-  func keepsProblem(_ name: String, service: ServiceID, release: ReleaseID, at now: Timestamp)
-    throws
-    -> Bool
+extension WriteTx {
+  /// The release of a batch: a server's is made whenever a process names it, and an app's while its day has room.
+  fileprivate func release(of batch: PlannedBatch, service: ServiceID, at now: Timestamp) throws
+    -> ReleaseID?
   {
-    // one read counts the release's and the hour's, so it goes on to the larger of the two the rule asks about
-    let kept = try keptProblems(
-      service: service, name: name, release: release, at: now,
-      enough: max(keepFirstPerRelease, keepPerHour))
-    return keepsBody(reportsInRelease: kept.inRelease + 1, keptThisHour: kept.thisHour)
+    switch batch.sender {
+    case .app: try appRelease(batch.release, of: service, at: now)
+    case .server:
+      try ensureRelease(
+        service: service, version: batch.release.version, build: batch.release.build, at: now)
+    }
   }
 }
 
-/// What became of a report of a batch.
-private enum ReportInsertion: Equatable {
-  case stored(ReportID)
-  /// Its dedupe key was stored before.
-  case storedBefore
-  /// It names a new release and the day has no room for one more (`maxNewReleasesPerDay`). The batch is stored without it, as
-  /// an SDK sends an install's batches in order and each behind a refused one would wait, for a name that a stranger can
-  /// keep out day after day.
-  case ofANewReleasePastTheMost
-  /// The project's day stores counts alone: it was counted, but one of a debug build and one that could not be read, for
-  /// the reason given.
-  case pastTheDay(Unresolved?)
+/// A report of a batch with what was read or written of it before the transaction.
+private struct ReadyReport {
+  enum Content {
+    /// Its file is written: an exit's, a diagnostic's or kept lines'.
+    case file(BlobKey, Data)
+    /// An app's logged error, which the worker reads.
+    case waiting(LoggedError)
+    case serverError(Resolved, GroupKey)
+    /// An app's of a day that stores counts alone, read with no symbol file: nil of a debug build's, and of kept lines.
+    case counted(Result<Resolved, Unresolved>?)
+  }
+  var report: PlannedReport
+  var content: Content
 
-  var id: ReportID? { if case .stored(let id) = self { id } else { nil } }
-}
+  init(
+    _ report: PlannedReport, of batch: PlannedBatch, storesReports: Bool, body: BlobKey,
+    decodingBy payloads: PayloadDecoder
+  ) async throws {
+    self.report = report
+    switch (batch.sender, report.content) {
+    case (.server, .logged(let error)):
+      let (read, key) = try readServerError(error)
+      content = .serverError(read, key)
+    case (.server, .file):
+      fatalError(
+        "a server's batch was planned with a \(report.kind.rawValue), which its key cannot send")
+    case (.app, .file(let data)) where storesReports:
+      content = .file(body, data)
+    case (.app, .logged(let error)) where storesReports:
+      content = .waiting(error)
+    case (.app, .file(let data)):
+      let isRead = batch.counts && report.kind != .lines
+      content = .counted(
+        isRead ? await readWithNoSymbolFile(report.kind, data, decodingBy: payloads) : nil)
+    case (.app, .logged(let error)):
+      content = .counted(
+        batch.counts
+          ? await readWithNoSymbolFile(.loggedError, error.body, decodingBy: payloads) : nil)
+    }
+  }
 
-/// Stores the report whose body is under `body`.
-private func insertReport(
-  _ report: PlannedReport, body: BlobKey, of plan: IngestPlan, launch: BatchLaunchID,
-  service: ServiceID, release: ReleaseID, now: Timestamp, tx: WriteTx
-) throws -> ReportInsertion {
-  guard
-    let reportRelease = report.release == plan.release
-      ? release : try tx.appRelease(report.release, of: service, at: now)
-  else { return .ofANewReleasePastTheMost }
-  let id = try tx.insertReport(
-    service: service, release: reportRelease, instance: plan.instance, at: now,
-    kind: report.kind, dedupeKey: report.dedupeKey, loggedAt: report.loggedAt,
-    blobKey: body.rawValue, counts: plan.counts, launch: launch)
-  return id.map(ReportInsertion.stored) ?? .storedBefore
-}
-
-/// An app's report that is counted and not stored, as its project's day has no room for it: with its key, and what was read of
-/// it. Its group would be known once its symbol files had been read, which takes a second of one and the worker reads one report
-/// at a time: until then its body would wait on the disk, and any number of bodies with it. So it is read with no symbol file.
-/// One whose frames need none, as a logged error of Swift's or a build's that R8 did not process, is counted in its group, and
-/// any other as an unsymbolicated error is: for its release, with the files it lacked, its session crashed. So no crash's
-/// count is lost.
-private struct ReportToCount {
-  var release: ReleaseName
-  var dedupeKey: String
-  /// Nil of a debug build's, which is counted nowhere and so not read. The worker counts none that it could not read either.
-  var read: Result<Resolved, Unresolved>?
-
-  init(_ report: PlannedReport, isOfADebugBuild: Bool, decodingBy payloads: PayloadDecoder) async {
-    release = report.release
-    dedupeKey = report.dedupeKey
-    guard !isOfADebugBuild else { return }
-    read = await readWithNoSymbolFile(report.kind, report.body, decodingBy: payloads)
+  var file: (key: BlobKey, bytes: Data)? {
+    if case .file(let key, let bytes) = content { (key, bytes) } else { nil }
   }
 }
 
-/// Counts a report that is not stored, as the worker counts one that it read.
-private func count(
-  _ report: ReportToCount, of plan: IngestPlan, symbolless: [String], service: ServiceID,
-  release: ReleaseID, now: Timestamp, debugIDsLeftOut: inout Int, tx: WriteTx
-) throws -> ReportInsertion {
-  guard try !tx.read.hasReport(report.dedupeKey, of: service) else { return .storedBefore }
-  guard
-    let reportRelease = report.release == plan.release
-      ? release : try tx.appRelease(report.release, of: service, at: now)
-  else { return .ofANewReleasePastTheMost }
-  let read: Resolved
-  switch report.read {
-  case nil: return .pastTheDay(nil)
-  case .failure(let unread): return .pastTheDay(unread)
-  case .success(let resolved): read = resolved
+/// Errors that came past those which a minute sends whole, with the group that they are of, read before the transaction as that
+/// of one sent whole is.
+private struct ReadyMoreErrors {
+  var at: Timestamp
+  var count: Int
+  var key: GroupKey
+}
+
+/// What a report says with no symbol file, or why nothing could be read of it.
+func readWithNoSymbolFile(_ kind: ReportKind, _ body: Data, decodingBy payloads: PayloadDecoder)
+  async -> Result<Resolved, Unresolved>
+{
+  @Sendable func reading() throws(Unresolved) -> Resolved {
+    var budget = WorkBudget(decodingJSON: body.count)
+    return try readWithNoSymbolFile(kind, body: body, budget: &budget)
   }
-  var launch = plan.launch
-  if reportRelease != release, let own = try tx.read.appBinaries(of: reportRelease) {
-    launch.appBinaries = own
+  do throws(Unresolved) {
+    return .success(
+      kind == .metricKitDiagnostic ? try await payloads.alone(reading) : try reading())
+  } catch {
+    return .failure(error)
   }
-  debugIDsLeftOut += try tx.addDebugIDs(
-    appDebugIDs(of: read, appBinaries: AppBinaries(launch.appBinaries), symbolless: symbolless)
-      .map(\.withItsNameBounded), to: reportRelease)
-  _ = try tx.count(
-    read,
-    of: ReportSender(
-      service: service, release: reportRelease, instance: plan.instance, receivedAt: now,
-      launch: launch), symbolless: symbolless)
-  return .pastTheDay(nil)
+}
+
+/// One batch being written, in its transaction.
+private struct BatchWrite {
+  let tx: WriteTx
+  let batch: PlannedBatch
+  let project: ProjectID
+  let service: ServiceID
+  let release: ReleaseID
+  /// What the day stores of the batch.
+  let room: DayRoom
+  let now: Timestamp
+  /// Whose places the new rows of what is counted take.
+  private let day: ArrivalDay
+  private var stored = StoredBatch()
+  private(set) var rows = 0
+  private(set) var bytes = 0
+  /// The files that a row names.
+  private(set) var named: [BlobKey] = []
+  /// The batch's launch, stored with its first report.
+  private var launch: BatchLaunchID?
+
+  private struct HourOfAnEnd: Hashable {
+    var end: RunEndID
+    var hour: Int64
+  }
+  private struct HourOfOthers: Hashable {
+    var outcome: RunOutcome
+    var hour: Int64
+  }
+  private var ends: RunEnds
+  // lookup: what is added to an hour's row, found by its key
+  private var hours: [HourOfAnEnd: (outcome: RunOutcome, durations: RunDurations)] = [:]
+  // lookup: a name's newest `ok`, found by the name
+  private var newestOK: [RunNameID: Timestamp] = [:]
+
+  init(
+    tx: WriteTx, batch: PlannedBatch, project: ProjectID, service: ServiceID, release: ReleaseID,
+    room: DayRoom, now: Timestamp
+  ) {
+    self.tx = tx
+    self.batch = batch
+    self.project = project
+    self.service = service
+    self.release = release
+    self.room = room
+    self.now = now
+    day = ArrivalDay(service: service, sender: batch.sender.kind, at: now)
+    ends = RunEnds(of: service, sender: batch.sender.kind, counts: batch.counts)
+  }
+
+  /// What storing it came to so far.
+  var whatWasStored: StoredBatch {
+    var stored = stored
+    if batch.counts { stored.others = ends.others }
+    return stored
+  }
+
+  private mutating func addRow(_ bytes: Int) {
+    rows += 1
+    self.bytes += bytes
+  }
+
+  /// Keeps what the batch says of its launch or its process.
+  mutating func sender() throws {
+    switch batch.sender {
+    case .app(let launch):
+      stored.debugIDsLeftOut = launch.mapIDLeftOut ? 1 : 0
+      // a debug build of the same version has binaries of its own no release step uploads
+      guard batch.counts else { return }
+      if !launch.launch.appBinaries.isEmpty {
+        try tx.setAppBinaries(launch.launch.appBinaries, of: release)
+      }
+      stored.debugIDsLeftOut += try tx.addDebugIDs(
+        launch.debugIDs.map { NamedDebugID($0, binary: nil) }, to: release)
+      if let began = launch.began {
+        try tx.countLaunch(of: release, at: began, isCrashed: false, on: day)
+        stored.isLaunchCounted = true
+      }
+    case .server(let process):
+      try tx.sawInstance(
+        batch.instance, host: process.host, of: service, release: release,
+        startedAt: process.startedAt, stoppedAt: process.stoppedAt, counts: batch.counts, at: now)
+    }
+  }
+
+  /// Stores a run while the day has room for it, a problem's for longer, and takes it into its hour's count whatever the day.
+  mutating func store(_ run: PlannedRun) throws {
+    let hasRoom = room.stores(isOfAProblem: run.outcome != .ok)
+    if !hasRoom { stored.pastDay += 1 }
+    // nothing of a debug build's is counted, so past the day it leaves no name either
+    guard hasRoom || batch.counts else { return }
+    let name = try ends.name(run.name, kind: run.kind, in: tx)
+    let end = try ends.end(
+      of: name, part: run.part, outcome: run.outcome, word: run.word, in: tx)
+    if hasRoom {
+      addRow(
+        try tx.insertRun(
+          RunInput(
+            end: end, at: run.at, durationMicroseconds: run.durationMicroseconds,
+            databaseMicroseconds: run.databaseMicroseconds,
+            outsideMicroseconds: run.outsideMicroseconds, calls: run.calls, detail: run.detail,
+            caller: run.caller, subject: run.subject, requestID: run.requestID,
+            traceID: run.traceID, spanID: run.spanID, parentSpanID: run.parentSpanID,
+            before: run.before, counts: batch.counts), release: release, instance: batch.instance))
+      stored.runs += 1
+    }
+    guard batch.counts else { return }
+    hours[HourOfAnEnd(end: end, hour: run.at.hour), default: (run.outcome, RunDurations())]
+      .durations.add(
+        microseconds: run.durationMicroseconds, databaseMicroseconds: run.databaseMicroseconds,
+        outsideMicroseconds: run.outsideMicroseconds)
+    if run.outcome == .ok {
+      newestOK[name] = max(run.at, newestOK[name] ?? run.at)
+    }
+  }
+
+  /// Adds the runs taken to their hours, a row of each once. Those of an hour that would be a row more than the day makes are
+  /// added to that of `otherRuns`, by their outcome, which is made whatever the day made. The last places that the day has go to
+  /// the hours with the most runs, then by the end and the hour: a dictionary's own order is another in each process.
+  mutating func addRuns() throws {
+    // lookup: what is added to an hour's row of `otherRuns`, found by its key
+    var others: [HourOfOthers: RunDurations] = [:]
+    let mostRunsFirst = hours.sorted {
+      (-$0.value.durations.runs, $0.key.end.rawValue, $0.key.hour)
+        < (-$1.value.durations.runs, $1.key.end.rawValue, $1.key.hour)
+    }
+    for (key, (outcome, durations)) in mostRunsFirst
+    where
+      try !tx.countRuns(durations, of: key.end, release: release, hour: key.hour, on: day)
+    {
+      stored.runsPastTheCounts += durations.runs
+      others[HourOfOthers(outcome: outcome, hour: key.hour), default: RunDurations()] += durations
+    }
+    let othersInOrder = others.sorted {
+      ($0.key.outcome.rawValue, $0.key.hour) < ($1.key.outcome.rawValue, $1.key.hour)
+    }
+    for (key, durations) in othersInOrder {
+      try tx.addRuns(
+        durations, of: try ends.endOfOthers(key.outcome, in: tx), release: release, hour: key.hour)
+    }
+    for (name, time) in newestOK.sorted(by: { $0.key.rawValue < $1.key.rawValue }) {
+      try tx.sawOK(of: name, at: time)
+    }
+  }
+
+  /// Keeps what the code says of a flow. A debug process's says nothing of what runs in production.
+  mutating func keep(_ planned: PlannedRule) throws {
+    guard batch.counts, case .server(let process) = batch.sender,
+      let name = try ends.flow(planned.flow, in: tx)
+    else { return }
+    try tx.setRule(planned.rule, of: name, saidByAProcessFrom: process.startedAt)
+  }
+
+  mutating func store(_ ready: ReadyReport) throws {
+    let report = ready.report
+    guard try !tx.read.hasReport(report.dedupeKey, of: service) else {
+      stored.duplicateReports += 1
+      return
+    }
+    if report.kind == .lines,
+      try !tx.read.hasRoomForKeptLines(
+        of: batch.instance, service: service, project: project, at: now)
+    {
+      stored.keptLinesLeftOut += 1
+      return
+    }
+    guard
+      let reportRelease = report.release == batch.release
+        ? release : try tx.appRelease(report.release, of: service, at: now)
+    else {
+      stored.newReleasesLeftOut += 1
+      return
+    }
+    var group: GroupID?
+    let content: ReportContent
+    var fileBytes = 0
+    switch ready.content {
+    case .counted(let read):
+      stored.pastDay += 1
+      try count(read, of: report, release: reportRelease)
+      return
+    case .serverError(let read, let key):
+      if batch.counts {
+        group = try count(1, of: key, release: reportRelease, at: report.at)
+      }
+      guard room.stores(isOfAProblem: true) else {
+        stored.pastDay += 1
+        return
+      }
+      content = .read(read)
+    case .waiting(let error):
+      content = .waitingError(String(decoding: error.body, as: UTF8.self))
+    case .file(let key, let data):
+      content =
+        report.kind == .lines
+        ? .lines(blobKey: key.rawValue) : .waitingFile(blobKey: key.rawValue)
+      fileBytes = data.count
+      named.append(key)
+    }
+    let bytes = try tx.insertReport(
+      ReportInput(
+        kind: report.kind, dedupeKey: report.dedupeKey, at: report.at, content: content,
+        traceID: report.traceID, spanID: report.spanID, requestID: report.requestID,
+        attributes: report.attributes, before: report.before, launch: try storedLaunch(),
+        group: group, counts: batch.counts),
+      service: service, release: reportRelease, instance: batch.instance, at: now)
+    guard let bytes else { throw StoreError.storedTwice(dedupeKey: report.dedupeKey) }
+    addRow(bytes + fileBytes)
+    stored.reports += 1
+  }
+
+  /// The launch of an app's batch, stored once for its reports.
+  private mutating func storedLaunch() throws -> BatchLaunchID? {
+    if let launch { return launch }
+    guard case .app(let sent) = batch.sender else { return nil }
+    let (id, bytes) = try tx.insertLaunch(
+      sent.launch, service: service, release: release, at: now)
+    addRow(bytes)
+    launch = id
+    return id
+  }
+
+  /// Counts an app's report that is not stored, as the worker counts one that it read.
+  private mutating func count(
+    _ read: Result<Resolved, Unresolved>?, of report: PlannedReport, release: ReleaseID
+  ) throws {
+    guard case .app(let sent) = batch.sender, let read else { return }
+    let resolved: Resolved
+    switch read {
+    case .failure(let unread):
+      stored.pastDayUnread.append(unread)
+      return
+    case .success(let read): resolved = read
+    }
+    var launch = sent.launch
+    if release != self.release, let own = try tx.read.appBinaries(of: release) {
+      launch.appBinaries = own
+    }
+    let symbolless = try tx.read.symbollessBinaries(project: project).map(\.name)
+    stored.debugIDsLeftOut += try tx.addDebugIDs(
+      appDebugIDs(
+        of: resolved, appBinaries: AppBinaries(launch.appBinaries), symbolless: symbolless
+      ).map(\.withItsNameBounded), to: release)
+    let counted = try tx.countReport(
+      resolved, release: release, appBinaries: launch.appBinaries,
+      symbolless: symbolless, at: report.at, on: day)
+    if case .inNoGroup = counted { stored.inNoGroup += 1 }
+  }
+
+  /// Counts the errors past those that a minute sends whole.
+  mutating func count(_ more: ReadyMoreErrors) throws {
+    _ = try count(more.count, of: more.key, release: release, at: more.at)
+  }
+
+  /// Counts a server's errors in their group, and answers it: nil where the day has no place for the group or its hour.
+  private mutating func count(
+    _ errors: Int, of key: GroupKey, release: ReleaseID, at time: Timestamp
+  ) throws -> GroupID? {
+    let group = try tx.group(
+      fingerprint: key.fingerprint, title: key.title, outcome: key.outcome, release: release,
+      on: day)
+    guard let group, try tx.countEvents(errors, in: group, release: release, at: time, on: day)
+    else {
+      stored.inNoGroup += errors
+      return nil
+    }
+    return group
+  }
+}
+
+/// Under what an app's report of a batch was counted.
+enum CountedReport {
+  case noError
+  /// An error whose deciding frames lack a symbol file, or whose group or hour would be one more than its day makes.
+  case inNoGroup
+  case group(GroupID)
+}
+
+extension WriteTx {
+  /// Counts a production report of an app that a batch brought, by the hour of `time`: the launch that it ended, and its
+  /// group's event. `day` is the one on which it arrived.
+  func countReport(
+    _ read: Resolved, release: ReleaseID, appBinaries: [String],
+    symbolless: [String], at time: Timestamp, on day: ArrivalDay
+  ) throws -> CountedReport {
+    if read.outcome.crashesItsLaunch {
+      try countLaunch(of: release, at: time, isCrashed: true, on: day)
+    }
+    switch grouped(read, appBinaries: AppBinaries(appBinaries), symbolless: symbolless) {
+    case .noError: return .noError
+    case .unsymbolicated: return .inNoGroup
+    case .group(let key):
+      let group = try group(
+        fingerprint: key.fingerprint, title: key.title, outcome: key.outcome, release: release,
+        on: day)
+      guard let group, try countEvents(1, in: group, release: release, at: time, on: day) else {
+        return .inNoGroup
+      }
+      return .group(group)
+    }
+  }
+}
+
+/// Reads a report's body by itself, with no symbol file: a frame that has one, uploaded or not, lacks it.
+func readWithNoSymbolFile(_ kind: ReportKind, body: Data, budget: inout WorkBudget)
+  throws(Unresolved) -> Resolved
+{
+  let sent = try Reports.read(kind, body: body, budget: &budget)
+  return try symbolicate(
+    sent, files: [:], budget: &budget, sharing: WorkBudget(bytes: 0, steps: 0)
+  ).resolved
+}
+
+extension NamedDebugID {
+  /// With its binary's name at `maxBinaryNameBytes` at the most, as it is stored.
+  var withItsNameBounded: NamedDebugID {
+    NamedDebugID(debugID, binary: binary.map { bounded($0, to: maxBinaryNameBytes) })
+  }
 }
 
 extension BlobKey {

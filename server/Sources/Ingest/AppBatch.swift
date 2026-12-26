@@ -4,9 +4,9 @@ import Foundation
 import Reports
 public import VigilWire
 
-/// What an app's timed batch writes, which arrived at `arrival`. Only what names the batch, its launch and its clock is refused.
+/// What an app's batch writes, which arrived at `arrival`. Only what names the batch, its launch and its clock is refused.
 public func plan(_ batch: API.SendBatch.Input, arrival: Timestamp) throws(IngestRefusal)
-  -> TimedBatch
+  -> PlannedBatch
 {
   let sent = batch.launch
   let batchID = try lowercaseUUID(batch.batchID, parameter: "batchID")
@@ -18,15 +18,15 @@ public func plan(_ batch: API.SendBatch.Input, arrival: Timestamp) throws(Ingest
   let (service, debugIDs, mapIDLeftOut, appBinaries) = try program(
     sent.platform, parameter: "launch.platform")
   let counts = isProduction(sent.environment.rawValue)
-  var leftOut = TimedLeftOut()
+  var leftOut = LeftOut()
   let startedAt = try clock.correctedIfTaken(sent.startedAt, parameter: "launch.startedAt")
   if batch.launchStart, startedAt == nil { leftOut.tooOld += 1 }
 
-  func before(_ lines: [API.LineBefore], _ leftOut: inout TimedLeftOut) -> [LineBefore] {
+  func before(_ lines: [API.LineBefore], _ leftOut: inout LeftOut) -> [LineBefore] {
     linesBefore(lines, most: maxLinesBeforeOfApp, leftOut: &leftOut) { line(of: $0, by: clock) }
   }
   var runs: [PlannedRun] = []
-  var reports: [TimedReport] = []
+  var reports: [PlannedReport] = []
   for (place, record) in batch.records.enumerated() {
     let parameter = "records[\(place)]"
     switch record {
@@ -42,7 +42,7 @@ public func plan(_ batch: API.SendBatch.Input, arrival: Timestamp) throws(Ingest
         leftOut.unreadable += 1
         continue
       }
-      let report = leftOut.reading { leftOut throws(IngestRefusal) -> TimedReport? in
+      let report = leftOut.reading { leftOut throws(IngestRefusal) -> PlannedReport? in
         try planned(
           record, key: "\(install):\(batchID):\(place)", install: install, launchRelease: release,
           clock: clock, before: before, leftOut: &leftOut, parameter: parameter)
@@ -60,16 +60,16 @@ public func plan(_ batch: API.SendBatch.Input, arrival: Timestamp) throws(Ingest
   leftOut.deviceTextsCut = [sent.osVersion, sent.deviceModel].count {
     $0.utf8.count > maxDeviceTextBytes
   }
-  return TimedBatch(
+  return PlannedBatch(
     batchID: batchID, service: service.rawValue, release: release, counts: counts,
     instance: install,
     sender: .app(
-      TimedLaunch(
+      PlannedLaunch(
         began: batch.launchStart ? startedAt : nil,
         launch: ReportLaunch(
           osVersion: beginning(of: sent.osVersion, atMost: maxDeviceTextBytes),
           deviceModel: beginning(of: sent.deviceModel, atMost: maxDeviceTextBytes),
-          appBinaries: kept, sampledAt: nil),
+          appBinaries: kept),
         debugIDs: debugIDs, mapIDLeftOut: mapIDLeftOut)),
     runs: runs, reports: reports, moreErrors: [], rules: [], leftOut: leftOut)
 }
@@ -103,14 +103,14 @@ private func planned(
 
 private func planned(
   _ record: API.AppRecord, key: String, install: String, launchRelease: ReleaseName,
-  clock: CorrectedClock, before: ([API.LineBefore], inout TimedLeftOut) -> [LineBefore],
-  leftOut: inout TimedLeftOut, parameter: String
-) throws(IngestRefusal) -> TimedReport? {
+  clock: CorrectedClock, before: ([API.LineBefore], inout LeftOut) -> [LineBefore],
+  leftOut: inout LeftOut, parameter: String
+) throws(IngestRefusal) -> PlannedReport? {
   func report(
     _ kind: ReportKind, of release: ReleaseName, key: String, at: Timestamp,
-    _ content: TimedReport.Content, before: [LineBefore]
-  ) -> TimedReport {
-    TimedReport(
+    _ content: PlannedReport.Content, before: [LineBefore]
+  ) -> PlannedReport {
+    PlannedReport(
       kind: kind, release: release, dedupeKey: key, at: at, content: content, traceID: nil,
       spanID: nil, requestID: nil, attributes: [], before: before)
   }

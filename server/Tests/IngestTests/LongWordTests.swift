@@ -22,7 +22,6 @@ private func marked(_ word: String) -> String {
 private let mostTime: Duration = .milliseconds(100)
 
 private let trace = "4bf92f3577b34da6a3ce929d0e0e4736"
-private let ofTheTrace = trace
 private let span = "00f067aa0ba902b7"
 private let arrival = Timestamp(rawValue: 1_765_400_000_000_000)
 private let id = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
@@ -47,43 +46,7 @@ private func isCut(_ name: String) -> Bool {
   (maxNameBytes - 3...maxNameBytes).contains(name.utf8.count) && name.hasSuffix("_bytes")
 }
 
-/// Whether it is of an unknown word of `parameter`, and repeats the word cut.
-private func isOfAWord(_ refusal: IngestRefusal?, _ parameter: String) -> Bool {
-  guard case .unknownWord(parameter, let value, _)? = refusal else { return false }
-  return isCut(value)
-}
-
 @Test func aLongWordOfAnAppsBatchIsUnknownWithoutAComparison() throws {
-  typealias API = VigilWire.API
-  let site = API.LogSite.swift(
-    API.SwiftSite(fileID: marked("a"), function: marked("f"), line: 1))
-  var threshold = androidBatch()
-  threshold.launch.threshold = API.LogSeverity(rawValue: marked("error"))
-  #expect(isOfAWord(try refusal { _ = try plan(threshold) }, "launch.threshold"))
-
-  var outcome = androidBatch()
-  outcome.records = [operation(outcome: API.OperationOutcome(rawValue: marked("ok")))]
-  #expect(isOfAWord(try refusal { _ = try plan(outcome) }, "records[0].operation.outcome"))
-
-  var severity = androidBatch()
-  severity.records = [loggedError(API.LogSeverity(rawValue: marked("error")), site: site)]
-  #expect(isOfAWord(try refusal { _ = try plan(severity) }, "records[0].loggedError.severity"))
-
-  // a line's costs the line alone, and an environment counts nothing; the names and the site are cut
-  var taken = androidBatch()
-  taken.launch.environment = API.Environment(rawValue: marked("production"))
-  taken.records = [
-    line(at: 1_765_400_000_000, API.LogSeverity(rawValue: marked("info")), "m"),
-    operation(marked("checkout")), loggedError(site: site),
-  ]
-  var planned: IngestPlan?
-  #expect(try refusal { planned = try plan(taken) } == nil)
-  #expect(planned?.unreadable == 1)
-  #expect(planned?.counts == false)
-  #expect(planned?.operations.map { isCut($0.name) } == [true])
-}
-
-@Test func aLongWordOfAnAppsTimedBatchIsUnknownWithoutAComparison() throws {
   typealias API = VigilWire.API
   let now = Date(timeIntervalSince1970: 1_765_400_000)
   let info = API.LineBefore(
@@ -114,7 +77,7 @@ private func isOfAWord(_ refusal: IngestRefusal?, _ parameter: String) -> Bool {
       .dropped(API.Dropped(at: now, what: API.DroppedKind(rawValue: marked("lines")), count: 3)),
       run(.ok, name: marked("checkout")), error(.fatal),
     ])
-  var planned: TimedBatch?
+  var planned: PlannedBatch?
   #expect(try refusal { planned = try plan(batch, arrival: arrival) } == nil)
   #expect(planned?.leftOut.unreadable == 3)
   #expect(planned?.leftOut.droppedLines == 0)
@@ -125,76 +88,6 @@ private func isOfAWord(_ refusal: IngestRefusal?, _ parameter: String) -> Bool {
 }
 
 @Test func aLongWordOfAServersBatchIsUnknownWithoutAComparison() throws {
-  typealias API = VigilServerWire.API
-  let site = API.ServerSite(fileID: marked("a"), function: marked("f"), line: 1)
-  func line(_ severity: API.ServerSeverity) -> API.ServerLine {
-    API.ServerLine(at: at(1_765_400_000_000), severity: severity, message: "m", attributes: [])
-  }
-  func batch(_ records: [API.ServerRecord], _ environment: API.ServerEnvironment = .production)
-    -> API.SendServerRecords.Input
-  {
-    API.SendServerRecords.Input(
-      batchID: id,
-      process: API.ServerProcess(
-        service: "shop-api", version: "1", environment: environment, instance: id, host: "web-1"),
-      records: records)
-  }
-  func trace(_ outcome: API.SpanOutcome, origin: String = "ios") -> API.ServerRecord {
-    .trace(
-      API.TracePart(
-        traceID: ofTheTrace, origin: origin, sampledAt: 1,
-        spans: [
-          API.Span(
-            spanID: span, parent: nil, name: marked("GET"), start: at(1_765_400_000_000),
-            durationMicroseconds: 1, outcome: outcome, reason: nil, isPastBudget: false,
-            attributes: [])
-        ], lines: []))
-  }
-  let long = API.ServerSeverity(rawValue: marked("error"))
-  let ofAWord = try refusal {
-    _ = try plan(batch([trace(API.SpanOutcome(rawValue: marked("ok")))]))
-  }
-  #expect(isOfAWord(ofAWord, "records[0].trace.spans[0].outcome"))
-  let ofALine = try refusal {
-    _ = try plan(
-      batch([.line(API.LooseLine(line: line(long), errorSite: site, sampledAt: nil, before: []))]))
-  }
-  #expect(isOfAWord(ofALine, "records[0].line.line.severity"))
-  let ofACount = try refusal {
-    _ = try plan(
-      batch([
-        .counted(
-          API.CountedProblems(
-            of: .loggedError(API.CountedError(site: site, severity: long, message: "m")), count: 1))
-      ]))
-  }
-  #expect(isOfAWord(ofACount, "records[0].counted.of.loggedError.severity"))
-
-  var planned: ServerPlan?
-  let taken = try refusal {
-    planned = try plan(
-      batch(
-        [
-          trace(.ok, origin: marked("ios")), .own(line(long)),
-          .counted(
-            API.CountedProblems(
-              of: .operation(API.CountedOperation(name: marked("GET"), origin: marked("ios"))),
-              count: 1)),
-        ], API.ServerEnvironment(rawValue: marked("production"))))
-  }
-  #expect(taken == nil)
-  #expect(planned?.unreadable == 1)
-  #expect(planned?.process.counts == false)
-  #expect(planned?.parts.map { isCut($0.origin) } == [true])
-  guard case .operation(let name, let origin)? = planned?.counted.first?.subject else {
-    Issue.record("no operation was counted")
-    return
-  }
-  #expect(isCut(name))
-  #expect(isCut(origin))
-}
-
-@Test func aLongWordOfAServersTimedBatchIsUnknownWithoutAComparison() throws {
   typealias API = VigilServerWire.API
   let now = Date(timeIntervalSince1970: 1_765_400_000)
   func run(_ change: (inout API.ServerOperation) -> Void) -> API.ServerSent {
@@ -241,7 +134,7 @@ private func isOfAWord(_ refusal: IngestRefusal?, _ parameter: String) -> Bool {
       },
       error(.fatal),
     ])
-  var planned: TimedBatch?
+  var planned: PlannedBatch?
   #expect(try refusal { planned = try plan(batch, arrival: arrival) } == nil)
   #expect(planned?.leftOut.unreadable == 6)
   #expect(planned?.leftOut.linesBefore == 1)

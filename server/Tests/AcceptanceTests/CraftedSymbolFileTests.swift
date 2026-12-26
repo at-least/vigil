@@ -69,7 +69,7 @@ private func send(_ crash: (Int32) -> API.AndroidExit, naming file: Data) async 
       )
     }
     came.readsSinceTheRestart = try await withServer(in: folder) { server in
-      try await waitForTheStartPasses(server)
+      try await waitForTheStartsSweep(server)
       try await send(server, key: shop, [javaCrash(pid: 3, message: "x")])
       return said(try await reads(server, 1))
     }

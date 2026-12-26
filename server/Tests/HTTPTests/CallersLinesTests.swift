@@ -114,8 +114,8 @@ private func wrongSums<Line: CallersLine>(_ line: Line, _ earlier: Line, newest:
 }
 
 @Test func eachNumberOfABatchsLineIsAddedUp() {
-  func line(_ one: Int) -> TimedBatchStored {
-    var stored = StoredTimedBatch()
+  func line(_ one: Int) -> BatchStored {
+    var stored = StoredBatch()
     stored.runs = one
     stored.reports = 2 * one
     stored.isLaunchCounted = true
@@ -127,7 +127,7 @@ private func wrongSums<Line: CallersLine>(_ line: Line, _ earlier: Line, newest:
     stored.newReleasesLeftOut = 8 * one
     stored.keptLinesLeftOut = 9 * one
     stored.debugIDsLeftOut = 10 * one
-    var leftOut = TimedLeftOut()
+    var leftOut = LeftOut()
     leftOut.unreadable = 11 * one
     leftOut.tooOld = 12 * one
     leftOut.linesBefore = 13 * one
@@ -139,14 +139,14 @@ private func wrongSums<Line: CallersLine>(_ line: Line, _ earlier: Line, newest:
     leftOut.releasesUnread = 19 * one
     leftOut.appBinaries = 20 * one
     leftOut.deviceTextsCut = 21 * one
-    let batch = TimedBatch(
+    let batch = PlannedBatch(
       batchID: "b", service: "ios", release: ReleaseName(version: "1", build: "1"), counts: true,
       instance: "i",
       sender: .server(
-        TimedProcess(
+        PlannedProcess(
           host: "web-1", startedAt: Timestamp(rawValue: 0), stoppedAt: nil)), runs: [],
       reports: [], moreErrors: [], rules: [], leftOut: leftOut)
-    var line = TimedBatchStored(stored, of: batch, project: "shop")
+    var line = BatchStored(stored, of: batch, project: "shop")
     line.calls = one
     return line
   }

@@ -5,11 +5,11 @@ import VigilServerWire
 @testable import AcceptanceFixtures
 
 /// A batch of each number a server's SDK sends.
-func serverSamples() -> [NumberSample] {
+func serverNumbers() -> [BatchOfANumber] {
   let time = at(runStartMilliseconds)
   let site = API.ServerSite(fileID: "Shop/Orders.swift", function: "place(_:)", line: 41)
-  func sample(_ field: String, _ records: [API.ServerSent], after: String = "") -> NumberSample {
-    NumberSample(field: field, path: API.SendServerBatch.path, after: after) { _ in
+  func batch(_ field: String, _ records: [API.ServerSent], after: String = "") -> BatchOfANumber {
+    BatchOfANumber(field: field, path: API.SendServerBatch.path, after: after) { _ in
       try OneRPCWire.json(
         of: API.SendServerBatch.Input(
           batchID: UUID().uuidString.lowercased(), sentAt: time, process: serverRun(),
@@ -41,20 +41,20 @@ func serverSamples() -> [NumberSample] {
       followedBy: [API.FollowRule(word: "asNew", flow: "welcome", withinSeconds: 600)]))
   let dropped = API.ServerSent.dropped(API.Dropped(at: time, what: .records, count: 1))
   return [
-    sample("Input.sentAt", [operation()]), sample("ServerProcessRun.startedAt", [operation()]),
-    sample("ServerOperation.start", [operation()]),
-    sample("ServerOperation.durationMicroseconds", [operation()]),
-    sample("ServerOperation.databaseMicroseconds", [operation()]),
-    sample("ServerOperation.outsideMicroseconds", [operation()]),
-    sample("ServerOperation.callsLeftOut", [operation()]),
-    sample("CallsMade.count", [operation([call])]),
-    sample("CallsMade.microseconds", [operation([call])]),
-    sample("ServerError.at", [error]), sample("ServerSite.line", [error]),
-    sample("ServerSite.line", [more]), sample("LineBefore.at", [warned], after: #""before":["#),
-    sample("MoreErrors.at", [more]), sample("MoreErrors.count", [more]),
-    sample("FlowRule.repeatedAfter", [rule]), sample("FlowRule.longestSilenceSeconds", [rule]),
-    sample("FollowRule.withinSeconds", [rule]),
-    sample("Stopped.at", [.stopped(API.Stopped(at: time))]),
-    sample("Dropped.at", [dropped]), sample("Dropped.count", [dropped]),
+    batch("Input.sentAt", [operation()]), batch("ServerProcessRun.startedAt", [operation()]),
+    batch("ServerOperation.start", [operation()]),
+    batch("ServerOperation.durationMicroseconds", [operation()]),
+    batch("ServerOperation.databaseMicroseconds", [operation()]),
+    batch("ServerOperation.outsideMicroseconds", [operation()]),
+    batch("ServerOperation.callsLeftOut", [operation()]),
+    batch("CallsMade.count", [operation([call])]),
+    batch("CallsMade.microseconds", [operation([call])]),
+    batch("ServerError.at", [error]), batch("ServerSite.line", [error]),
+    batch("ServerSite.line", [more]), batch("LineBefore.at", [warned], after: #""before":["#),
+    batch("MoreErrors.at", [more]), batch("MoreErrors.count", [more]),
+    batch("FlowRule.repeatedAfter", [rule]), batch("FlowRule.longestSilenceSeconds", [rule]),
+    batch("FollowRule.withinSeconds", [rule]),
+    batch("Stopped.at", [.stopped(API.Stopped(at: time))]),
+    batch("Dropped.at", [dropped]), batch("Dropped.count", [dropped]),
   ]
 }

@@ -307,7 +307,7 @@ private func deleteSymbolFiles(_ blobs: Blobs, unless isNamed: (BlobKey) throws 
 }
 
 /// A project's deletion goes through a folder whose files their uploads discard at that time, and through one whose bodies the
-/// worker deletes or that go with their day in the daily pass: so many that some go between the look at the folder and their own deletion.
+/// worker deletes or that go with their day in the daily sweep: so many that some go between the look at the folder and their own deletion.
 @Test func aProjectsFilesAreDeletedBesideWhoDeletesTheSameFiles() async throws {
   try await withFolder { root in
     let blobs = Blobs(root: root)

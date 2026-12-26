@@ -43,7 +43,7 @@ func waitForJournal(_ server: Server, _ text: String, count: Int = 1) async thro
   }
 }
 
-/// Waits until the start's passes ran.
-func waitForTheStartPasses(_ server: Server) async throws {
+/// Waits until the start's sweep ran.
+func waitForTheStartsSweep(_ server: Server) async throws {
   try await waitForJournal(server, #""msg":"serve: caught up""#)
 }
