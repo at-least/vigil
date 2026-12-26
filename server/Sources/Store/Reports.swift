@@ -175,17 +175,25 @@ extension ReadTx {
       let row = try db.row(
         """
         SELECT reports.id, projects.slug, services.name AS service, releases.version, releases.build, reports.instance,
-        reports.received_at, reports.logged_at, reports.trace_id, reports.group_id, reports.kind, reports.blob_key, reports.symbolication FROM reports
+        reports.received_at, reports.logged_at, reports.at, reports.trace_id, reports.group_id, reports.kind, reports.blob_key,
+        reports.logged, reports.request_id, reports.attributes, reports.before, reports.symbolication FROM reports
         JOIN services ON services.id = reports.service_id JOIN projects ON projects.id = services.project_id
         JOIN releases ON releases.id = reports.release_id WHERE reports.id = \(id.rawValue)
         """)
     else { return nil }
+    let logged: String? = try row["logged"]
     return StoredReport(
       id: try row.raw("id"), project: try row["slug"], service: try row["service"],
       version: try row["version"], build: try row["build"], instance: try row["instance"],
       receivedAt: try row.raw("received_at"), loggedAt: try row.rawIfAny("logged_at"),
-      traceID: try row["trace_id"], group: try row.rawIfAny("group_id"), kind: try row.raw("kind"),
+      at: try row.rawIfAny("at"), traceID: try row["trace_id"], group: try row.rawIfAny("group_id"),
+      kind: try row.raw("kind"),
       blobKey: try row["blob_key"],
+      texts: textsOfARow([
+        ("logged", logged),
+        ("requestID", try (row["request_id"] as String?).map { try storedJSON($0) }),
+        ("attributes", try row["attributes"]), ("before", try row["before"]),
+      ]), textsHoldTheError: logged != nil,
       symbolication: try row.json("symbolication"))
   }
 
@@ -215,6 +223,19 @@ extension ReadTx {
       try $0.raw("id")
     }
   }
+}
+
+/// Whether what a report was sent with is kept: its file, or, of a logged error that a timed batch brought, its texts in its
+/// row, a server's as long as the row.
+let isBodyKept: SQL = """
+  (reports.blob_key IS NOT NULL OR reports.logged IS NOT NULL
+  OR (reports.at IS NOT NULL AND reports.launch_id IS NULL))
+  """
+
+/// The JSON texts of a row's columns as one object, by their names, those that are not NULL: nil where none is.
+private func textsOfARow(_ columns: [(name: String, json: String?)]) -> String? {
+  let held = columns.compactMap { column in column.json.map { "\"\(column.name)\":\($0)" } }
+  return held.isEmpty ? nil : "{\(held.joined(separator: ","))}"
 }
 
 /// A row of `reports` that `ReadTx.keptUngroupedReports` reads, as the partial index over them says it: none of a timed batch's

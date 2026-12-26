@@ -2188,8 +2188,11 @@ write their lines.
 `SendBatch`, an app's, and `SendServerBatch`, a server's, send everything: no rate, no weight, no settings and no estimate stands
 between what happened and what is counted. They go beside today's two methods until every SDK sends them (NEXT.md), and what they
 bring goes into tables of its own (`runs`, `run_names`, `run_ends`, `run_hours`, `group_hours`, `launch_hours`, `sender_days`) and into
-`groups`, `reports`, `batch_launches`, `instances` and `releases`. It is in no count of today's, and no answer of today's shows it but
-for a group's own row: a rule that added a counted run to an estimated one would be of neither. Nothing is asked of the new tables yet.
+`groups`, `reports`, `batch_launches`, `instances` and `releases`. It is in no count of today's: a rule that added a counted run to an
+estimated one would be of neither. Nothing is asked of the new tables yet. Three of today's answers show a report that it brought,
+with when it happened beside when it arrived, and with what its row holds as its body where it has no file: `report` by its id,
+`groups --group` among the group's and `trace` among the trace's, at its own time. The events that these say of the group are
+those of today's methods alone, so a group that the two methods alone met has none.
 
 - **The door** is today's (6.1), with its bounds on a body and on a second's calls. Each method takes its own kind of key, by the
   schema's folder it stands in: an app's key is in every copy of the app, and must never write a server's run or a flow's rule.

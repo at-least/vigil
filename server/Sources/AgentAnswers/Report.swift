@@ -12,11 +12,11 @@ let maxFrameBytes = 300
 /// The most bytes of one part.
 let maxBodyPartBytes = 1 << 10
 
-/// What `report` answers: a report's frames as its symbol files named them, then the body its client sent, in parts. A
-/// later page, past `skipped` parts, holds parts alone.
+/// What `report` answers: a report's frames as its symbol files named them, then the body its client sent, in parts: its file,
+/// and then what its row holds as it was sent. A later page, past `skipped` parts, holds parts alone.
 public struct ReportAnswer: Sendable {
   public var report: StoredReport
-  /// Nil once it is no longer kept.
+  /// The file's bytes, nil of one that has none, or none any more.
   public var body: Data?
   public var skipped: Int
 
@@ -28,22 +28,28 @@ public struct ReportAnswer: Sendable {
 
   public var text: String {
     let id = report.id.rawValue
-    let rest = body == nil ? "no call answers the rest" : "the body has all as they were sent"
+    let holdsAll = body != nil || report.textsHoldTheError
+    let rest = holdsAll ? "the body has all as they were sent" : "no call answers the rest"
     var answer = Answer(
       "report",
       [
         .own("id", String(id)), .own("project", report.project), .own("service", report.service),
         .untrusted("release", releaseText(version: report.version, build: report.build)),
         .own("kind", report.kind.rawValue), .own("arrived", shown(report.receivedAt)),
-      ] + (report.loggedAt.map { [.own("logged", shown($0))] } ?? [])
+      ] + (report.at.map { [.own("happened", shown($0))] } ?? [])
+        + (report.loggedAt.map { [.own("logged", shown($0))] } ?? [])
         + [.own("instance", report.instance), .own("trace", report.traceID)]
         + (skipped > 0 ? [.own("skip", String(skipped))] : []))
     if skipped == 0 {
       addReading(to: &answer, rest: rest)
     }
-    let parts = body.map { bodyParts(String(decoding: $0, as: UTF8.self)) } ?? []
-    if body == nil {
-      answer.remark("its body is no longer kept")
+    let ofTheFile = body.map { bodyParts(String(decoding: $0, as: UTF8.self)) } ?? []
+    let parts = ofTheFile + (report.texts.map(bodyParts) ?? [])
+    if let words = wordsOfTheTexts(after: ofTheFile.count) { answer.remark(words) }
+    if body == nil, report.texts == nil {
+      answer.remark(
+        hadNoBody
+          ? "it was sent with no more than this, so it has no body" : "its body is no longer kept")
     } else if parts.isEmpty {
       answer.remark("its kept body is empty")
     } else if skipped >= parts.count {
@@ -66,6 +72,22 @@ public struct ReportAnswer: Sendable {
       "vigil report --id \(id) --skip \(skipped + $0)"
     }
     return answer.text(atMost: maxAnswerBytes)
+  }
+
+  /// Whether it is a server's logged error of a timed batch, whose site and message are read into its row, and that brought
+  /// neither a request's id nor attributes nor lines.
+  private var hadNoBody: Bool {
+    guard report.at != nil, report.kind == .loggedError, case .done = report.symbolication else {
+      return false
+    }
+    return true
+  }
+
+  /// What the parts of the body past those of its file are, nil where there are none.
+  private func wordsOfTheTexts(after file: Int) -> String? {
+    guard report.texts != nil else { return nil }
+    return (file > 0 ? "the parts of its body past \(file) are" : "its body is")
+      + " what its row holds as it was sent, as JSON, each `at` in microseconds since 1970"
   }
 
   /// What the server read of the report, or why it read nothing; `rest` says where what is cut of it is.

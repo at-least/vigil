@@ -190,7 +190,8 @@ public struct GroupAnswer: Sendable {
     answer.add(
       "reports", shownReports,
       [
-        .own("report") { String($0.id.rawValue) }, .own("arrived") { shown($0.receivedAt) },
+        .own("report") { String($0.id.rawValue) }, .own("happened") { $0.at.map(shown) },
+        .own("arrived") { shown($0.receivedAt) },
         .own("r") { String($0.release.rawValue) },
         .own("body") { $0.isBodyKept ? "kept" : "gone" }, .own("instance") { $0.instance },
         .own("trace") { $0.traceID },

@@ -351,6 +351,62 @@ private func error(
   }
 }
 
+/// An agent that reads a report which a timed batch brought days after it happened is told both times, and what the report's row
+/// holds of what was sent: by the report's id, among its group's and among what a trace has.
+@Test func aReportThatLayIsShownByItsOwnTimeWithWhatItsRowHolds() async throws {
+  try await withServer { server in
+    let appKey = try await createProject(server, "shop")
+    let key = try await createServerKey(server, "shop")
+    let agent = try await createToken(server, "daily-agent")
+    let now = try server.clock.milliseconds()
+    let ago = now - 6 * 24 * hourMilliseconds
+    let line = API.LineBefore(
+      at: at(ago - 7), severity: .info, message: "opened the cart", attributes: [])
+    try await store(
+      server, key: key,
+      try body(
+        [
+          error("cannot save", requestID: "req-7", at: ago, before: [line]),
+          .operation(operation(start: ago + 1_000)),
+        ], sentAt: now))
+    let sent = try await sendAppBatch(
+      server, key: appKey, try appBatchOfALoggedError(ago, sentAt: now))
+    #expect(sent.status == 200)
+    try await waitForTheWorker(server)
+    let happened = "happened=\(shownTime(ago))"
+    let ofTheServer = try await lines(server, token: agent, ["report", "--id", "1"])
+    #expect(ofTheServer.head.contains(happened), "\(ofTheServer.head)")
+    #expect(ofTheServer.head.contains("arrived=\(shownTime(now))"), "\(ofTheServer.head)")
+    let rowsTexts = "its body is what its row holds as it was sent, as JSON"
+    #expect(ofTheServer.head.contains(rowsTexts), "\(ofTheServer.head)")
+    let body = try ofTheServer.records("body").values("text").compactMap(\.self).joined()
+    for words in [#""requestID":"req-7""#, #""key":"shop""#, #""message":"opened the cart""#] {
+      #expect(body.contains(words), "\(words): \(body)")
+    }
+    let ofTheApp = try await lines(server, token: agent, ["report", "--id", "2"])
+    #expect(ofTheApp.head.contains(happened), "\(ofTheApp.head)")
+    let logged = try ofTheApp.records("body").values("text").compactMap(\.self).joined()
+    for words in [#""message":"cannot open""#, #""method":"save""#, #""message":"tapped""#] {
+      #expect(logged.contains(words), "\(words): \(logged)")
+    }
+
+    // the trace begins where the error happened, a second before the run
+    let traced = try await lines(
+      server, token: agent, ["trace", "--project", "shop", "--id", trace])
+    #expect(traced.head.contains("at_ms counts from \(shownTime(ago))"), "\(traced.head)")
+    #expect(try traced.records("errors").values("at_ms") == ["0"])
+
+    let group = try await lines(
+      server, token: agent,
+      ["groups", "--project", "shop", "--service", "shop-api", "--group", "1"]
+        + ["--from", shownTime(now - 1_000), "--to", shownTime(now + 1_000)])
+    let listed = group.records("reports")
+    #expect(try listed.values("happened") == [shownTime(ago)])
+    #expect(try listed.values("arrived") == [shownTime(now)])
+    #expect(try listed.values("body") == ["kept"])
+  }
+}
+
 /// The bounds of today's methods hold for these: a body's bytes, and a second's calls of a project's keys of one kind.
 @Test func theBoundsOfABodyAndOfASecondsCallsHold() async throws {
   try await withServer { server in

@@ -55,6 +55,22 @@ func sendAppBatch(_ server: Server, key: String, _ body: Data) async throws -> R
     body: body)
 }
 
+/// An app's logged error of a time, with a line before it.
+func appBatchOfALoggedError(_ time: Int64, sentAt: Int64) throws -> Data {
+  try appBatch(
+    [
+      .loggedError(
+        API.AppError(
+          at: at(time), severity: .error, message: "cannot open", count: 1,
+          site: .jvm(
+            API.JVMSite(
+              frames: [
+                API.JVMFrame(className: "app.shop.Cart", method: "save", file: "Cart.kt", line: 8)
+              ])), traceID: "0af7651916cd43dd8448eb211c80319c", spanID: "00f067aa0ba902b7",
+          before: [lineBefore("tapped", time)]))
+    ], sentAt: sentAt)
+}
+
 /// Sends a batch that is to be stored.
 private func store(_ server: Server, key: String, _ body: Data) async throws {
   let answer = try await sendAppBatch(server, key: key, body)

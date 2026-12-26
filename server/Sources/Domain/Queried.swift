@@ -69,17 +69,21 @@ public struct QueriedGroup: Equatable, Sendable {
 public struct GroupReport: Equatable, Sendable {
   public var id: ReportID
   public var receivedAt: Timestamp
+  /// When it happened, by its sender's corrected clock: nil of one whose batch did not say its own time.
+  public var at: Timestamp?
   public var release: ReleaseID
   public var instance: String
+  /// In a file, or in its row.
   public var isBodyKept: Bool
   public var traceID: String?
 
   public init(
-    id: ReportID, receivedAt: Timestamp, release: ReleaseID, instance: String, isBodyKept: Bool,
-    traceID: String?
+    id: ReportID, receivedAt: Timestamp, at: Timestamp?, release: ReleaseID, instance: String,
+    isBodyKept: Bool, traceID: String?
   ) {
     self.id = id
     self.receivedAt = receivedAt
+    self.at = at
     self.release = release
     self.instance = instance
     self.isBodyKept = isBodyKept
@@ -268,17 +272,25 @@ public struct StoredReport: Equatable, Sendable {
   public var receivedAt: Timestamp
   /// A logged error's own time, by its instance's clock.
   public var loggedAt: Timestamp?
+  /// When it happened, by its sender's corrected clock: nil of one whose batch did not say its own time.
+  public var at: Timestamp?
   public var traceID: String?
   public var group: GroupID?
   public var kind: ReportKind
-  /// Nil once the body is deleted.
+  /// Nil once the body is deleted, and of one that never had a file.
   public var blobKey: String?
+  /// What its row holds as it was sent, as one JSON object: an app's logged error, its request's id, its attributes and the lines
+  /// before it. Nil of one that has none of them.
+  public var texts: String?
+  /// Whether `texts` holds the error itself, and not only what came with it.
+  public var textsHoldTheError: Bool
   public var symbolication: Symbolication
 
   public init(
     id: ReportID, project: String, service: String, version: String, build: String,
-    instance: String, receivedAt: Timestamp, loggedAt: Timestamp?, traceID: String?,
-    group: GroupID?, kind: ReportKind, blobKey: String?, symbolication: Symbolication
+    instance: String, receivedAt: Timestamp, loggedAt: Timestamp?, at: Timestamp?,
+    traceID: String?, group: GroupID?, kind: ReportKind, blobKey: String?, texts: String?,
+    textsHoldTheError: Bool, symbolication: Symbolication
   ) {
     self.id = id
     self.project = project
@@ -288,10 +300,13 @@ public struct StoredReport: Equatable, Sendable {
     self.instance = instance
     self.receivedAt = receivedAt
     self.loggedAt = loggedAt
+    self.at = at
     self.traceID = traceID
     self.group = group
     self.kind = kind
     self.blobKey = blobKey
+    self.texts = texts
+    self.textsHoldTheError = textsHoldTheError
     self.symbolication = symbolication
   }
 }

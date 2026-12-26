@@ -36,7 +36,7 @@ func groupsQuery(service: ServiceID, window: Window, skip: Int, limit: Int) -> S
 /// The read of `ReadTx.groupReports`.
 func groupReportsQuery(_ group: GroupID, window: Window, skip: Int, limit: Int) -> SQL {
   """
-  SELECT id, received_at, release_id, instance, blob_key IS NOT NULL AS body_kept, trace_id FROM reports
+  SELECT id, received_at, at, release_id, instance, \(sql: isBodyKept) AS body_kept, trace_id FROM reports
   WHERE group_id = \(group.rawValue)
   AND received_at BETWEEN \(window.first.rawValue) AND \(window.last.rawValue)
   ORDER BY received_at DESC, id DESC LIMIT \(limit) OFFSET \(skip)
@@ -155,7 +155,8 @@ extension ReadTx {
     try db.rows(groupReportsQuery(group, window: window, skip: skip, limit: limit)).map { row in
       GroupReport(
         id: try row.raw("id"), receivedAt: try row.raw("received_at"),
-        release: try row.raw("release_id"), instance: try row["instance"],
+        at: try row.rawIfAny("at"), release: try row.raw("release_id"),
+        instance: try row["instance"],
         isBodyKept: try row["body_kept"], traceID: try row["trace_id"])
     }
   }
