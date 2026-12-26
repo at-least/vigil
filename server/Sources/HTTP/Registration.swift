@@ -68,11 +68,12 @@ extension Routes {
         throw words(error)
       }
     }
-    journal(
+    await callersLines.say(
       Registered(
         project: slug, service: serviceName, version: CallersText(version),
         build: CallersText(build),
-        commits: registered.commits.count, deploy: registered.deploy?.rawValue))
+        commits: registered.commits.count, deploy: registered.deploy?.rawValue),
+      of: .ofProject(slug))
     return jsonResponse(
       .ok,
       encoded(
@@ -105,7 +106,7 @@ extension Routes {
   }
 }
 
-struct Registered: JournalEvent {
+struct Registered: JournalEvent, CallersLine {
   var level: JournalLevel { .info }
   var msg = "releases: registered"
   var project: String
@@ -113,8 +114,16 @@ struct Registered: JournalEvent {
   var version: CallersText
   var build: CallersText
   var commits: Int
-  /// The deploy it made of an app's release that enough installs ran already.
+  /// The deploy it made of an app's release that enough installs ran already, or the newest that one of them made.
   var deploy: Int64?
+  /// How many calls the line stands for (`CallersLines`); nil of a call's own.
+  var calls: Int?
+
+  mutating func takeIn(_ earlier: Self) {
+    calls = together(calls, earlier.calls)
+    commits += earlier.commits
+    deploy = deploy ?? earlier.deploy
+  }
 }
 
 struct RegistrationAnswer: Encodable {

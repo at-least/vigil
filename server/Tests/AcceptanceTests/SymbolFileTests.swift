@@ -78,6 +78,18 @@ struct Uploaded: Decodable, Equatable {
   }
 }
 
+/// How many rows the tables of the server's database hold.
+private func rowsInAll(_ server: Server) throws -> Int {
+  func answer(_ sql: String) throws -> String {
+    try command(["sqlite3", "-bail", server.folder.appending(path: "vigil.db").path, sql])
+  }
+  let tables = try answer("SELECT name FROM sqlite_schema WHERE type = 'table'").split(
+    separator: "\n")
+  let counts = tables.map { "(SELECT COUNT(*) FROM \"\($0)\")" }.joined(separator: " + ")
+  let rows = try answer("SELECT \(counts)")
+  return try #require(Int(rows.trimmingCharacters(in: .whitespacesAndNewlines)), "\(rows)")
+}
+
 @Test func aDeletedProjectTakesItsFilesAndItsKeys() async throws {
   try await withServer { server in
     let key = try await createProject(server, "shop")
@@ -96,8 +108,23 @@ struct Uploaded: Decodable, Equatable {
     #expect(try await sendRecords(server, key: key, batch).status == 200)
     let kinds = Set(try blobFiles(server).map { $0.prefix { $0 != "/" } })
     #expect(kinds == ["reports", "symbols"])
+    try await waitForTheWorker(server)
+    let before = try rowsInAll(server)
     let deleted = try await server.run(["project", "delete", "shop"])
     #expect(deleted.end == .exited(0), "\(deleted.stderr)")
+    // what it begins and what it did, its project's own row aside
+    let said = deleted.stdout.split(separator: "\n").map(String.init)
+    #expect(said.count == 2, "\(said)")
+    #expect(
+      said.first
+        == "deleting shop: its reports' bodies, then its keys and rows, 2000 at a time, then its symbol files. This may take "
+        + "minutes")
+    let ended = try #require(
+      said.last?.wholeMatch(
+        of:
+          /deleted shop, its files, keys and rows: (rows=\d+ pages=\d+) duration_ms=\d+ longest_page_ms=\d+/
+      ), "\(said)")
+    #expect(ended.1 == "rows=\(before - (try rowsInAll(server)) - 1) pages=1", "\(said)")
     #expect(try blobFiles(server).isEmpty)
     #expect(try await sendRecords(server, key: key, batch).status == 401)
     #expect(try await uploadSymbolFile(server, ci: ci, project: "shop", Data()).status == 404)

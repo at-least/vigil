@@ -178,6 +178,8 @@ func aLostDatabaseIsSavedInOneCopyAndTakesNoReport(_ loss: Loss) async throws {
       .post, "/api/v1/findings/note", headers: bearer(agent),
       body: Data(#"{"id":"1","text":"x"}"#.utf8))
     #expect(note.status == 503)
+    // a refusal is JSON whole: the line on the loss, with which a read's answer begins, would leave it unread
+    #expect(try errors(note.body).map(\.code) == ["SERVICE_UNAVAILABLE"])
     // a read's answer stands, though its count is written no more
     let status = try await server.send(.get, "/api/v1/status", headers: bearer(agent))
     #expect(status.status == 200)

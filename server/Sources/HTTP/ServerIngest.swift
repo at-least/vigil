@@ -45,7 +45,7 @@ extension Routes {
         let answer = await oneRPCAnswer(
           verb: request.method.rawValue, path: request.uri.path, body: body,
           signedOut: NoSignedOutServerMethod(),
-          signedIn: ServerIngestHandler(service: service, time: time)
+          signedIn: ServerIngestHandler(service: service, lines: callersLines, time: time)
         ) { call throws(ServerBatchFailure) in await call(project) }
         switch answer.outcome {
         case .output:
@@ -66,6 +66,7 @@ extension Routes {
 /// journal; a settings call answered.
 struct ServerIngestHandler: OneRPCSignedInHandler {
   let service: Service
+  let lines: CallersLines
   let time: Timestamp
 
   func sendServerRecords(_ input: API.SendServerRecords.Input, as project: Project)
@@ -86,18 +87,21 @@ struct ServerIngestHandler: OneRPCSignedInHandler {
     }
     switch outcome {
     case .stored(let stored):
-      journal(
+      await lines.say(
         ServerBatchStored(
           project: project.slug, service: plan.process.service, batch: plan.batchID,
           lines: stored.lines, operations: stored.operations, reports: stored.reports,
           counted: stored.counted, pastKeep: stored.pastKeep, pastDay: stored.pastDay,
           roots: stored.roots,
           notHeld: stored.notHeld, leftOut: stored.leftOut, unreadable: plan.unreadable,
-          attributesLeftOut: plan.attributesLeftOut, deploy: stored.deploy?.rawValue))
+          attributesLeftOut: plan.attributesLeftOut, deploy: stored.deploy?.rawValue),
+        of: .ofProject(project.slug))
       journalDayReached(
         stored.dayReached, project: project, service: plan.process.service, batch: plan.batchID)
     case .alreadyStored:
-      journal(IngestAlreadyStored(project: project.slug, batch: plan.batchID))
+      await lines.say(
+        IngestAlreadyStored(project: project.slug, batch: plan.batchID),
+        of: .ofProject(project.slug))
     }
     return API.SendServerRecords.Output(batchID: plan.batchID, settings: serversWire(answer))
   }
@@ -114,12 +118,13 @@ struct ServerIngestHandler: OneRPCSignedInHandler {
     do {
       let (answer, deploy) = try await service.recordProcess(
         answeringSettingsFor: process, project: project.id, now: time)
-      journal(
+      await lines.say(
         SettingsAnswered(
           project: project.slug, service: process.service,
           version: CallersText(process.release.version),
           build: CallersText(process.release.build), counts: process.counts,
-          deploy: deploy?.rawValue))
+          deploy: deploy?.rawValue),
+        of: .ofProject(project.slug))
       return API.GetServerSettings.Output(settings: serversWire(answer))
     } catch {
       throw .unexpected(error)
@@ -146,7 +151,7 @@ private func serversWire(_ answer: ServerSettingsAnswer) -> API.ServerSettings {
     })
 }
 
-struct ServerBatchStored: JournalEvent {
+struct ServerBatchStored: JournalEvent, CallersLine {
   var level: JournalLevel { .info }
   var msg = "ingest: stored"
   var project: String
@@ -169,11 +174,30 @@ struct ServerBatchStored: JournalEvent {
   var leftOut: Int
   var unreadable: Int
   var attributesLeftOut: Int
+  /// The deploy it made, or the newest that one of them made.
   var deploy: Int64?
+  /// How many calls the line stands for (`CallersLines`); nil of a call's own.
+  var calls: Int?
+
+  mutating func takeIn(_ earlier: Self) {
+    calls = together(calls, earlier.calls)
+    lines += earlier.lines
+    operations += earlier.operations
+    reports += earlier.reports
+    counted += earlier.counted
+    pastKeep += earlier.pastKeep
+    pastDay += earlier.pastDay
+    roots += earlier.roots
+    notHeld += earlier.notHeld
+    leftOut += earlier.leftOut
+    unreadable += earlier.unreadable
+    attributesLeftOut += earlier.attributesLeftOut
+    deploy = deploy ?? earlier.deploy
+  }
 
   enum CodingKeys: String, CodingKey {
     case msg, project, service, batch, lines, operations, reports, counted, roots, unreadable,
-      deploy
+      deploy, calls
     case pastKeep = "past_keep"
     case pastDay = "past_day"
     case notHeld = "rate_not_held"

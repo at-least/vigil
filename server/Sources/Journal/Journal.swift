@@ -145,10 +145,9 @@ let longLineBytes = 4 << 10
 /// each in a line that is past `longLineBytes`.
 let maxCutTextBytes = 512
 
-/// A text that whoever calls writes as they like, in a line that they have written as often as they may call: it is cut here,
-/// whatever the line's length, as a version of some thousand bytes, sent as often as an app's key allows, would fill the
-/// journal by itself.
-public struct CallersText: Encodable {
+/// A text that whoever calls writes as they like, in a line that their calls have written each second: it is cut here,
+/// whatever the line's length, as a version of some thousand bytes, sent all day, would fill the journal by itself.
+public struct CallersText: Encodable, Sendable {
   private let text: String
 
   public init(_ text: String) {
@@ -166,13 +165,8 @@ public struct CallersText: Encodable {
 private func cut(_ text: String) -> String {
   func lost(_ bytes: Int) -> String { "…+\(bytes) bytes" }
   guard text.utf8.count > maxCutTextBytes else { return text }
-  // no number of lost bytes has more digits than the text's own; a character in the cut's midst is left out whole
-  let most = maxCutTextBytes - lost(text.utf8.count).utf8.count
-  var end = text.utf8.index(text.startIndex, offsetBy: most)
-  while end.samePosition(in: text.unicodeScalars) == nil {
-    end = text.utf8.index(before: end)
-  }
-  let kept = text[..<end]
+  // no number of lost bytes has more digits than the text's own
+  let kept = beginning(of: text, atMost: maxCutTextBytes - lost(text.utf8.count).utf8.count)
   return kept + lost(text.utf8.count - kept.utf8.count)
 }
 

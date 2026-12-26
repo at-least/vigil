@@ -119,10 +119,13 @@ func answeredSettings(_ response: Response) throws -> API.Settings {
       "checkout=800",
     ])
     #expect(set.end == .exited(0), "\(set.stderr)")
+    // a second's calls have a line each up to the bound of their kind (`linesOfAKindPerSecond` in HTTP)
+    try server.clock.advance(seconds: 1)
     for _ in 0..<5 {
       let debug = try await getSettings(server, key: key, settingsCall(environment: .debug))
       #expect(debug.status == 200)
     }
+    try server.clock.advance(seconds: 1)
     let answered = try answeredSettings(try await getSettings(server, key: key, settingsCall()))
     #expect(
       answered

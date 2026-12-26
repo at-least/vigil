@@ -142,15 +142,24 @@ public struct UnsettledFix: Equatable, Sendable, Codable {
     /// Its verdict came before the fix was declared or its release registered the commit, so it judged no fix.
     case decidedBefore
 
-    /// Itself without its numbers, which every deploy it is said of together shares.
-    var kind: Why {
+    /// A reason without its numbers, which every deploy it is said of together shares, in the order in which
+    /// `unsettledFixWords` says them.
+    enum Kind: CaseIterable {
+      case unsymbolicated, pastTheDaysGroups, pendingReports, tooFewUnits, tooFewOperations
+      case noWholeDay, tooFewRunsInItsDay, tooCloseToTell, decidedBefore
+    }
+
+    var kind: Kind {
       switch self {
-      case .unsymbolicated: .unsymbolicated(errors: 0)
-      case .pastTheDaysGroups: .pastTheDaysGroups(errors: 0)
-      case .pendingReports: .pendingReports(0)
-      case .tooFewUnits(let kind, _, _): .tooFewUnits(of: kind, have: 0, need: 0)
-      case .tooFewOperations, .noWholeDay, .tooFewRunsInItsDay, .tooCloseToTell, .decidedBefore:
-        self
+      case .unsymbolicated: .unsymbolicated
+      case .pastTheDaysGroups: .pastTheDaysGroups
+      case .pendingReports: .pendingReports
+      case .tooFewUnits: .tooFewUnits
+      case .tooFewOperations: .tooFewOperations
+      case .noWholeDay: .noWholeDay
+      case .tooFewRunsInItsDay: .tooFewRunsInItsDay
+      case .tooCloseToTell: .tooCloseToTell
+      case .decidedBefore: .decidedBefore
       }
     }
   }

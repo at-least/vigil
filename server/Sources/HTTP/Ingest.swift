@@ -25,30 +25,6 @@ actor IngestLimiter {
   }
 }
 
-/// The refusals that whoever likes makes as many of as they like, each kind with a line a second at most: `serve` owns the
-/// one count of each.
-actor StrangersCalls {
-  enum Kind: Hashable {
-    /// A batch sent to `oldFormatPath`.
-    case oldFormat
-    case body(BodyNotRead.Message)
-    case gaveWay(BodyShare)
-    case noRoom(BodyShare)
-    /// `path` is one of vigil's own, nil of what is none of them, and `project` the one the caller's key is of, never one
-    /// that the request names: whoever likes makes no kind more. None hides the refusal of another route, nor a 403 that
-    /// names another project. A 401 names nobody, so on one route a stranger's may stand for a release step's or another app's.
-    case refused(Refused.Message, status: Int, path: String?, project: String?)
-  }
-
-  // lookup: a kind's tally, one for each kind there is: vigil's routes and its projects bound them
-  private var tallies: [Kind: RefusalTally] = [:]
-
-  /// Counts a refusal answered in `second`, and answers the count to journal unless a line of that second said one.
-  func count(_ kind: Kind, at second: Int64) -> Int? {
-    tallies[kind, default: RefusalTally()].count(at: second)
-  }
-}
-
 /// The routes of sdk/swift/Schema/v1's methods, which the SDKs send every batch and settings call to: the paths
 /// OneRPC gives them.
 let sendRecordsPath = "/" + API.SendRecords.path
@@ -72,9 +48,7 @@ extension Routes {
         await say(end, path: request.uri.path)
       }
     }
-    if let answered = await strangersCalls.count(.oldFormat, at: clock().rawValue / 1_000_000) {
-      journal(OldFormatRefused(answered: answered))
-    }
+    await callersLines.say(OldFormatRefused(), of: .oldFormat)
     return APIError(
       status: .badRequest, code: .invalid,
       detail:
@@ -248,7 +222,7 @@ struct IngestHandler: OneRPCSignedInHandler {
       if stored.reports > 0 {
         routes.reportsStored()
       }
-      journal(
+      await routes.callersLines.say(
         IngestStored(
           project: project.slug, batch: plan.batchID, lines: stored.lines,
           operations: stored.operations, pastKeep: stored.pastKeep, pastDay: stored.pastDay,
@@ -262,11 +236,14 @@ struct IngestHandler: OneRPCSignedInHandler {
           appBinariesLeftOut: plan.appBinariesLeftOut, deviceTextsCut: plan.deviceTextsCut,
           attributesLeftOut: plan.attributesLeftOut,
           debugIDsLeftOut: stored.debugIDsLeftOut,
-          session: stored.session, deploy: stored.deploy?.rawValue))
+          session: stored.session, deploy: stored.deploy?.rawValue),
+        of: .ofProject(project.slug))
       journalDayReached(
         stored.dayReached, project: project, service: plan.service.rawValue, batch: plan.batchID)
     case .alreadyStored:
-      journal(IngestAlreadyStored(project: project.slug, batch: plan.batchID))
+      await routes.callersLines.say(
+        IngestAlreadyStored(project: project.slug, batch: plan.batchID),
+        of: .ofProject(project.slug))
     }
     return API.SendRecords.Output(batchID: plan.batchID, settings: wire(settings))
   }
@@ -283,11 +260,12 @@ struct IngestHandler: OneRPCSignedInHandler {
     do throws(IngestFailure) {
       let (settings, deploy) = try await routes.service.recordInstall(
         answeringSettingsFor: plan, project: project.id, now: time)
-      journal(
+      await routes.callersLines.say(
         SettingsAnswered(
           project: project.slug, service: plan.service.rawValue,
           version: CallersText(plan.release.version),
-          build: CallersText(plan.release.build), counts: plan.counts, deploy: deploy?.rawValue))
+          build: CallersText(plan.release.build), counts: plan.counts, deploy: deploy?.rawValue),
+        of: .ofProject(project.slug))
       return API.GetSettings.Output(settings: wire(settings))
     } catch {
       switch error {
@@ -441,7 +419,7 @@ struct RateLimited: JournalEvent {
   var detail = "past the requests a second; this second's further refusals are not logged"
 }
 
-struct IngestStored: JournalEvent {
+struct IngestStored: JournalEvent, CallersLine {
   var level: JournalLevel { .info }
   var msg = "ingest: stored"
   var project: String
@@ -465,11 +443,36 @@ struct IngestStored: JournalEvent {
   var deviceTextsCut: Int
   var attributesLeftOut: Int
   var debugIDsLeftOut: Int
+  /// Whether a session began with it, or with one of them.
   var session: Bool
+  /// The deploy it made, or the newest that one of them made.
   var deploy: Int64?
+  /// How many calls the line stands for (`CallersLines`); nil of a call's own.
+  var calls: Int?
+
+  mutating func takeIn(_ earlier: Self) {
+    calls = together(calls, earlier.calls)
+    lines += earlier.lines
+    operations += earlier.operations
+    pastKeep += earlier.pastKeep
+    pastDay += earlier.pastDay
+    pastDayUnread += earlier.pastDayUnread
+    let whys = (pastDayUnreadWhy ?? []) + (earlier.pastDayUnreadWhy ?? [])
+    pastDayUnreadWhy = whys.isEmpty ? nil : Set(whys).sorted()
+    reports += earlier.reports
+    duplicateReports += earlier.duplicateReports
+    unreadable += earlier.unreadable
+    releasesUnread += earlier.releasesUnread
+    appBinariesLeftOut += earlier.appBinariesLeftOut
+    deviceTextsCut += earlier.deviceTextsCut
+    attributesLeftOut += earlier.attributesLeftOut
+    debugIDsLeftOut += earlier.debugIDsLeftOut
+    session = session || earlier.session
+    deploy = deploy ?? earlier.deploy
+  }
 
   enum CodingKeys: String, CodingKey {
-    case msg, project, batch, lines, operations, reports, unreadable, session, deploy
+    case msg, project, batch, lines, operations, reports, unreadable, session, deploy, calls
     case pastKeep = "past_keep"
     case pastDay = "past_day"
     case pastDayUnread = "past_day_unread"
@@ -507,7 +510,7 @@ struct DayFull: JournalEvent {
 
 /// A settings call answered: the release it named, whether its environment counts (a production call counts its
 /// install among the release's), and the deploy that install made.
-struct SettingsAnswered: JournalEvent {
+struct SettingsAnswered: JournalEvent, CallersLine {
   var level: JournalLevel { .info }
   var msg = "settings: answered"
   var project: String
@@ -515,22 +518,40 @@ struct SettingsAnswered: JournalEvent {
   var version: CallersText
   var build: CallersText
   var counts: Bool
+  /// The deploy it made, or the newest that one of them made.
   var deploy: Int64?
+  /// How many calls the line stands for (`CallersLines`); nil of a call's own.
+  var calls: Int?
+
+  mutating func takeIn(_ earlier: Self) {
+    calls = together(calls, earlier.calls)
+    deploy = deploy ?? earlier.deploy
+  }
 }
 
-struct IngestAlreadyStored: JournalEvent {
+struct IngestAlreadyStored: JournalEvent, CallersLine {
   var level: JournalLevel { .info }
   var msg = "ingest: already stored"
   var project: String
   var batch: String
+  /// How many calls the line stands for (`CallersLines`); nil of a call's own.
+  var calls: Int?
+
+  mutating func takeIn(_ earlier: Self) {
+    calls = together(calls, earlier.calls)
+  }
 }
 
 /// Batches sent to `oldFormatPath`, each answered 400: one line a second at most.
-struct OldFormatRefused: JournalEvent {
+struct OldFormatRefused: JournalEvent, CallersLine {
   var level: JournalLevel { .notice }
   var msg = "ingest: old format refused"
   var path = oldFormatPath
   var status = 400
   /// How many were answered since the line before this one.
-  var answered: Int
+  var answered = 1
+
+  mutating func takeIn(_ earlier: Self) {
+    answered += earlier.answered
+  }
 }

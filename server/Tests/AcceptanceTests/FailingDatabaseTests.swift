@@ -455,20 +455,25 @@ func aStopInALookIsNoFailureInTheJournal(freeWrites: Int, lookFails: Bool) async
         let detail = try errors(Data(late.stdout.utf8)).first?.detail ?? late.stdout
         #expect((detail + "\n").contains(words), "\(arguments): \(detail)")
       }
-      // of a window that reaches past what is kept, less than what it read: a quarter of the 27 of the 30 kept days
-      // that lie before its end, counted from the server's clock, which is past the run's start
+      /// What begins the last quarter of the window, in milliseconds as the server's clock gives them.
+      func lastQuarter(from start: Int64, to end: Int64) -> String {
+        shownTime((3 * end + start) / 4)
+      }
+      // the clock stands still
+      let now = try server.clock.milliseconds()
+      // of a window that reaches past what is kept, less than what it read: a quarter of what lies between the first of the
+      // 30 kept days, counted from now, and its end
       let past = try await server.run(
         ["groups"] + ofShop + ["--from", before(24 * 200), "--to", to],
         environment: ["VIGIL_TOKEN=\(agent)"])
-      let quarter = try #require(try errors(Data(past.stdout.utf8)).first, "\(past.stdout)").detail
-      let narrowed = try #require(
-        quarter.firstMatch(
-          of: /ask it with --from (\S+), the last quarter of its window's kept days$/),
-        "\(quarter)")
+      let ofThePast = try #require(try errors(Data(past.stdout.utf8)).first, "\(past.stdout)")
+        .detail
+      let ofTheKeptDays = lastQuarter(from: now - 30 * 24 * hour, to: end)
       #expect(
-        (before(27 * 24 / 4)..<before(27 * 24 / 4 - 1)).contains(String(narrowed.1)), "\(quarter)")
+        ofThePast.hasSuffix(
+          "ask it with --from \(ofTheKeptDays), the last quarter of its window's kept days"),
+        "\(ofThePast)")
       // of a window that ends hours from now, what came before now: a quarter of the 4 hours, and none of the 12 to come
-      let now = runStartMilliseconds
       let today = try await server.run(
         ["operations"] + ofShop
           + [
@@ -478,10 +483,10 @@ func aStopInALookIsNoFailureInTheJournal(freeWrites: Int, lookFails: Bool) async
         environment: ["VIGIL_TOKEN=\(agent)"])
       let ofToday = try #require(try errors(Data(today.stdout.utf8)).first, "\(today.stdout)")
         .detail
-      let begun = try #require(
-        ofToday.firstMatch(of: /ask it with --from (\S+), the last quarter of its window$/),
+      #expect(
+        ofToday.hasSuffix(
+          "ask it with --from \(shownTime(now - hour)), the last quarter of its window"),
         "\(ofToday)")
-      #expect((shownTime(now - hour)..<shownTime(now)).contains(String(begun.1)), "\(ofToday)")
       let byMCP = try await mcpCall(
         server, token: agent,
         #"{"name":"groups","arguments":{"project":"shop","service":"android"}}"#)

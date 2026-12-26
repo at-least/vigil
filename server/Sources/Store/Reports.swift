@@ -178,19 +178,19 @@ extension ReadTx {
   }
 
   /// The project's newest reports the worker read that joined no group and kept their bodies, newest first, at
-  /// most `limit`: the unsymbolicated errors someone can still read. As many are read of each service, in the index's
-  /// order, and the newest of all of them kept.
+  /// most `limit`: the unsymbolicated errors someone can still read. A server's key names any number of services, so what
+  /// is held follows `limit` alone: the ids that each service's index holds, cut to `limit` after each, and then the
+  /// symbolications of those that stay.
   public func keptUngroupedReports(project: ProjectID, limit: Int) throws -> [(
     id: ReportID, symbolication: Symbolication
   )] {
-    let ofEachService = try services(project: project).flatMap { service in
-      try db.rows(keptUngroupedReportsQuery(service: service.id, limit: limit)).map { row in
-        let id: ReportID = try row.raw("id")
-        return (id: id, row: row)
-      }
+    var newest: [Int64] = []
+    for service in try services(project: project) {
+      newest += try db.values(newestKeptUngroupedQuery(service: service.id, limit: limit))
+      newest = Array(newest.sorted(by: >).prefix(limit))
     }
-    return try ofEachService.sorted { $0.id.rawValue > $1.id.rawValue }.prefix(limit).map {
-      ($0.id, try $0.row.json("symbolication"))
+    return try db.rows(symbolicationsQuery(of: newest)).map {
+      (try $0.raw("id"), try $0.json("symbolication"))
     }
   }
 
@@ -211,11 +211,19 @@ let isKeptUngrouped: SQL = """
   group_id IS NULL AND blob_key IS NOT NULL AND json_type(symbolication, '$.done') IS NOT NULL
   """
 
-/// The read of `ReadTx.keptUngroupedReports` for one service.
-func keptUngroupedReportsQuery(service: ServiceID, limit: Int) -> SQL {
+/// The ids that `ReadTx.keptUngroupedReports` asks of one service, newest first, which the index alone answers.
+func newestKeptUngroupedQuery(service: ServiceID, limit: Int) -> SQL {
   """
-  SELECT id, symbolication FROM reports WHERE service_id = \(service.rawValue) AND \(sql: isKeptUngrouped)
+  SELECT id FROM reports WHERE service_id = \(service.rawValue) AND \(sql: isKeptUngrouped)
   ORDER BY id DESC LIMIT \(limit)
+  """
+}
+
+/// What was read of the reports that `ReadTx.keptUngroupedReports` answers, newest first.
+func symbolicationsQuery(of reports: [Int64]) throws -> SQL {
+  """
+  SELECT id, symbolication FROM reports WHERE id IN (SELECT value FROM json_each(\(try storedJSON(reports))))
+  ORDER BY id DESC
   """
 }
 
