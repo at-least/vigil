@@ -107,7 +107,8 @@ internal class HttpSender(
                                 "http ${e.status}: $said",
                                 waitNamed(
                                     e.status,
-                                    transport.retryAfterSeconds ?: first?.meta?.retryAfterSeconds,
+                                    transport.retryAfterSeconds,
+                                    first?.meta?.retryAfterSeconds,
                                 ),
                             )
                     }
@@ -142,10 +143,14 @@ internal class HttpSender(
             Sent.Later(e.toString())
         }
 
-    /** The time a [status] that means later names by [seconds]; none that is no time to wait. */
-    private fun waitNamed(status: Int, seconds: Long?): Long? =
-        seconds
-            ?.takeIf { status in LATER_STATUSES && it > 0 }
+    /**
+     * The time a [status] that means later names, in its head or else in its body: the first of
+     * [headsSeconds] and [bodysSeconds] that is a time to wait.
+     */
+    private fun waitNamed(status: Int, headsSeconds: Long?, bodysSeconds: Long? = null): Long? =
+        listOf(headsSeconds, bodysSeconds)
+            .firstOrNull { it != null && it > 0 }
+            ?.takeIf { status in LATER_STATUSES }
             // what is longer than any backoff is cut to one by who waits
             ?.let { minOf(it, Int.MAX_VALUE.toLong()) * 1_000 }
 

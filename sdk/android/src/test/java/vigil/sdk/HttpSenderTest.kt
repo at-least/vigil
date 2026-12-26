@@ -106,9 +106,9 @@ class HttpSenderTest {
     }
 
     /**
-     * A 429 or a 503 names a time to wait in `Retry-After` or, where that is no number of seconds,
-     * in its error's `meta`: a proxy's page that is not vigil's too. One of another status is not a
-     * time to send again after.
+     * A 429 or a 503 names a time to wait in `Retry-After` or, where that is no number of seconds
+     * past 0, in its error's `meta`: a proxy's page that is not vigil's too. One of another status
+     * is not a time to send again after.
      */
     @Test
     fun theTimeToWaitIsTheAnswers() {
@@ -126,9 +126,15 @@ class HttpSenderTest {
             assertEquals("the header first", 2_000L, wait())
             errorBody = "<html>Busy</html>"
             assertEquals("a proxy's", 2_000L, wait())
-            for (none in listOf("0", "-5", "Wed, 21 Oct 2026 07:28:00 GMT")) {
+            val noTimes = listOf("0", "-5", "Wed, 21 Oct 2026 07:28:00 GMT")
+            for (none in noTimes) {
                 retryAfter = none
+                errorBody = "<html>Busy</html>"
                 assertEquals(none, null, wait())
+                errorBody = vigils(""","meta":{"retry_after_seconds":7}""")
+                assertEquals("$none hides none of the body's", 7_000L, wait())
+                errorBody = vigils(""","meta":{"retry_after_seconds":0}""")
+                assertEquals("$none and 0", null, wait())
             }
             retryAfter = "${Long.MAX_VALUE}"
             assertEquals(Int.MAX_VALUE * 1_000L, wait())
