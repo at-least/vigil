@@ -53,8 +53,8 @@ The new ones that are not built:
 
 | Table | Key | Holds |
 |---|---|---|
-| `problems` | `id`; unique `project_id`, `cause` | `rule` (which opened it first), `state`, `opened_at`, `release_id`, `facts`. **One row for a cause for good**: one that comes back is opened again, with its history |
-| `problem_log` | `id`, by `problem_id` | who, when, what: opened, marked, gone, back, noted |
+| `problems` | `id`; unique `project_id`, `cause` | `rule` (which opened it first), `state`, `opened_at`, `release_id`, `facts`, the service, and the group or the name that it is of, by which the sweep leaves those; and how often a rule that counts by no end and no group found it since its state began. **One row for a cause for good**: one that comes back is opened again, with its history. One exception, as an app's key is in every copy of the app: a problem of an app that nobody marked goes once nothing of it was met for the kept days |
+| `problem_log` | `id`, by `problem_id` | who, when, what: opened, joined by another rule, marked, gone, back, noted |
 
 - **Kept:** a problem, a name that one is of, and a release that a problem or a symbol file names, for as long as these stand.
 - **An answer says where `(other)` stands in it**, and that a day stored counts alone.
@@ -75,13 +75,18 @@ As a batch arrives: a new group of a crash or an error. Once a minute: the ends 
 | `more` | the share of a group's events or of an end's runs rose |
 | `slower` | the share of runs longer than the p95 of before rose, and the p95 is past 1.5 times that one |
 | `repeated` | one caller is refused `repeatedAfter` times in one flow with one word within 10 minutes. By the word, so that it is one problem with what else is found of that word; one whose words change is found a few refusals later |
-| `restarted` | a process started on a host, and the one before it there neither said `stopped` nor sent anything within 5 minutes of that start |
-| `silent` | a process sent nothing for 15 minutes and never said `stopped`; a flow passed its `longestSilenceSeconds`; a run was not followed as its rule says |
+| `restarted` | a process started on a host, and one that was heard there in the 15 minutes before never said `stopped` and sent nothing in the 5 minutes after that start: a live one sends in that time, as in a deploy that has both run for a while |
+| `silent` | a process sent nothing for 15 minutes, never said `stopped`, and none started after it on its host, which would be `restarted`'s to tell; a flow passed its `longestSilenceSeconds`; a run was not followed as its rule says. The last two count the time alone in which a process of the service lived, as else a server that went silent would open a problem for each of its flows |
 
 A fix is marked with a commit. Counted from then on are the runs of releases that hold it, and no others, as old versions
-of an app go on for months. It is `gone` when the test shows a fall and the share is under a fifth; it is `back` when it is met
-again in such a release; it is `quiet` after 30 days with none and too few runs to tell. A dismissed one opens again at twice
-the rate at which it was dismissed.
+of an app go on for months. It is `gone` when the test shows a fall and under a fifth is left of what the share was over the one
+before the problem: a refusal that rose from 5 in 100 to 10 never falls under a fifth of 10. It is `back` when it is met
+again in such a release, which for `more` and `slower` is that the share rose again over the one before the problem, as such an
+end is met in every release; it is `quiet` after 30 days with none and too few runs to tell. A dismissed one opens again at twice
+the rate at which it was dismissed, where chance would seldom have it so.
+
+One failure whose error comes in a later batch than the rule waited for opened a problem of its end: the error's group then takes
+that problem over, as it would have had it by coming first.
 
 ## The order
 
