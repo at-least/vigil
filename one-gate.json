@@ -253,7 +253,7 @@
         },
         {
           "step": "android-end-to-end",
-          "why": "an emulator of four cores and the build of an app, which starve every test beside them on a machine of four: it runs alone, once the others have ended. It reads what was counted by a query of RUNBOOK.md",
+          "why": "an emulator of four cores and the build of an app, which starve every test beside them on a machine of four: it runs alone, once the others have ended.",
           "swift-test": { "package": "server", "targets": ["AndroidEndToEndTests"], "build-system": "native" },
           "only-on": "linux",
           "reads": [
@@ -269,8 +269,7 @@
             "sdk/swift-server/Package.resolved",
             "sdk/swift-server/Package.swift",
             "sdk/swift-server/Sources",
-            "e2e/android",
-            "RUNBOOK.md"
+            "e2e/android"
           ]
         },
         {

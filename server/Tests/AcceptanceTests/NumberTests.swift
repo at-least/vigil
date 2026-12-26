@@ -161,8 +161,8 @@ private func timedAppSamples() -> [NumberSample] {
       field,
       .loggedError(
         API.AppError(
-          at: at(runStartMilliseconds), severity: .error, message: "no stock", count: 1, site: site,
-          traceID: nil, spanID: nil, before: [])))
+          at: at(runStartMilliseconds), severity: .error, message: "no stock", attributes: [],
+          count: 1, site: site, traceID: nil, spanID: nil, before: [])))
   }
   let swift = API.LogSite.swift(
     API.SwiftSite(fileID: "Shop/Cart.swift", function: "load()", line: 7))

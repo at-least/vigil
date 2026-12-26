@@ -11,6 +11,25 @@ let serverSDKFolder = "sdk/swift-server/Sources/VigilServer/"
 /// them), so what is written about one SDK is true of the other: the surface is every declaration an app can name in
 /// any source file of the SDK, and the severities are info, warn, error and fatal on both.
 func sdkSurfaces(_ files: [RepositoryFile]) -> [Finding] {
+  sdkSurfaces(files, alone: namesOfOneSDK)
+}
+
+/// The names that one app's SDK offers and the other does not, each sorted.
+struct NamesOfOneSDK: Sendable {
+  var android: [String] = []
+  var ios: [String] = []
+}
+
+/// Android's SDK sends by `SendBatch` and the Swift one by `SendRecords` still (NEXT.md): these are what an app calls
+/// otherwise of the two until it sends by `SendBatch` too, and the lists are then empty.
+private let namesOfOneSDK = NamesOfOneSDK(
+  android: [
+    "vigil.outcome.failed.word", "vigil.outcome.ok.word", "vigil.outcome.refused",
+    "vigil.outcome.refused.word", "vigil.sendlines", "vigil.word", "vigil.word.word",
+  ],
+  ios: ["vigil.operation.tracestate", "vigil.outcome.failed.reason"])
+
+func sdkSurfaces(_ files: [RepositoryFile], alone: NamesOfOneSDK) -> [Finding] {
   let kotlinFiles = files.filter {
     $0.path.hasPrefix(kotlinSDKFolder) && $0.fileExtension == ".kt"
   }
@@ -29,16 +48,17 @@ func sdkSurfaces(_ files: [RepositoryFile]) -> [Finding] {
   }
   let android = Set(kotlinFiles.flatMap { kotlinSurface($0.text) }).sorted()
   let ios = Set(swiftFiles.flatMap { swiftSurface($0.text) }).sorted()
-  if !android.contains("vigil.start") || android != ios {
-    let androidOnly = android.filter { !ios.contains($0) }
-    let iosOnly = ios.filter { !android.contains($0) }
+  let androidOnly = android.filter { !ios.contains($0) }
+  let iosOnly = ios.filter { !android.contains($0) }
+  if !android.contains("vigil.start") || androidOnly != alone.android || iosOnly != alone.ios {
     findings.append(
       Finding(
         place: "sdk",
         message:
           "Android's SDK alone offers \(androidOnly) and iOS's alone \(iosOnly), of \(android.count) and "
-          + "\(ios.count) names, want the same names on both, vigil.start among them: give the other SDK "
-          + "each name, or keep it from an app (Kotlin's internal or private; no public in Swift)"))
+          + "\(ios.count) names, want \(alone.android) and \(alone.ios) (namesOfOneSDK), else the same names on both, "
+          + "vigil.start among them: give the other SDK each name, or keep it from an app (Kotlin's internal or private; "
+          + "no public in Swift), and take a name that both offer out of namesOfOneSDK"))
   }
   let androidSeverities = files.first { $0.path.hasSuffix("/vigil/sdk/Vigil.kt") }.map {
     kotlinSeverities($0.text)

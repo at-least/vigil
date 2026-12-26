@@ -102,6 +102,7 @@ struct AppError {
   var at: Date
   var severity: ErrorSeverity   // an app sends no `warn`
   var message: String
+  var attributes: [Attribute]
   var count: Int
   var site: LogSite
   var traceID: String?
@@ -332,12 +333,13 @@ the rate at which it was dismissed.
 By the numbers of the plan; 0 and 1, mends of parts that stay, are not of this file. Each stage takes out what it makes
 needless.
 
-- **2.** The two apps' SDKs send by the new method, each by itself, with the lines for support. The server takes, counts and keeps
-  what comes by both already, today's beside them.
+- **2.** The Swift SDK sends by the new method, with the lines for support, and what the gate lists as one app's SDK's alone
+  (`namesOfOneSDK`, `linesOfOneSDK`) goes. The server takes, counts and keeps
+  what comes by it already, today's beside it.
 - **3.** The servers' SDK: the flow's call, the request's id, the split of time, the sign of life. Then today's methods,
   settings, sampling and the tables of both go.
-- **4.** What opens a problem, and a fix. When a release of an app is live is decided of what comes by the new method, as the
-  rules of this stage are the first to ask it. Verification, the daily pass and findings go.
+- **4.** What opens a problem, and a fix; and when a release of an app is live, decided of what comes by the new method, as these
+  rules are the first to ask it. Verification, the daily pass and findings go.
 - **5.** The five words `problems`, `problem`, `operations`, `show`, `mark`. Briefs, today's tools and MCP go.
 - **6.** The sweep and a project's deletion for `problems`, the copy and the restore. What served a lost database goes.
 - **7.** server/SPEC.md and RUNBOOK.md say what stands, and this file is gone.

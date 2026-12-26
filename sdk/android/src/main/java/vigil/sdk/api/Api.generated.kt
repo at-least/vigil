@@ -1114,6 +1114,8 @@ internal data class AppError(
     /** An app sends no `warn`. */
     @SerialName("severity") public val severity: ErrorSeverity,
     @SerialName("message") public val message: String,
+    /** What the app gave with the call, by key: its line, which has them too, stays on the phone. */
+    @SerialName("attributes") public val attributes: List<Attribute>,
     /** How many times the site logged one in the launch: shown, and counted in nothing. */
     @SerialName("count") @Serializable(with = OneRPCLongSerializer::class) public val count: Long,
     @SerialName("site") public val site: LogSite,

@@ -216,27 +216,29 @@ private func shared(_ what: String, _ files: [String: String]) throws -> [Findin
 @Test func aLineOneSDKWordsOtherwiseIsRefused() {
   func said(
     _ kotlin: String, _ swift: String,
+    alone: LinesOfOneSDK = LinesOfOneSDK(),
     server: String = #""vigil.queue status=full dropped_lines=\(lines) dropped_starts=\(starts)""#
   ) -> [String] {
-    sdkLines([
-      RepositoryFile(path: "sdk/android/src/main/java/vigil/sdk/Recorder.kt", text: kotlin),
-      RepositoryFile(path: "sdk/swift/Sources/VigilSDK/Recorder.swift", text: swift),
-      RepositoryFile(path: "sdk/swift-server/Sources/VigilServer/Queue.swift", text: server),
-    ]).map(\.place)
+    sdkLines(
+      [
+        RepositoryFile(path: "sdk/android/src/main/java/vigil/sdk/Recorder.kt", text: kotlin),
+        RepositoryFile(path: "sdk/swift/Sources/VigilSDK/Recorder.swift", text: swift),
+        RepositoryFile(path: "sdk/swift-server/Sources/VigilServer/Queue.swift", text: server),
+      ], alone: alone
+    ).map(\.place)
   }
   let kotlin = #"""
     "vigil.queue status=full dropped_lines=${dropped.lines} " +
         "dropped_starts=$starts",
-    "vigil.queue status=too_large dropped_batches=$dropped",
     """#
   let swift = #"""
     "vigil.queue status=full dropped_lines=\(dropped.lines) "
-      + "dropped_starts=\(dropped.starts)",
-    "vigil.queue status=too_large dropped_lines=\(records)"
+      + "dropped_starts=\(dropped.starts)"
     """#
   #expect(said(kotlin, swift) == [])
   #expect(
-    said(kotlin.replacing("dropped_starts", with: "starts"), swift) == ["sdk/swift-server", "sdk"])
+    said(kotlin.replacing("dropped_starts", with: "starts"), swift) == ["sdk"],
+    "a server's line is in the words of one of the apps' SDKs")
   #expect(said(kotlin, swift + "\n\"vigil.send status=refused reason=\\(reason)\"") == ["sdk"])
   #expect(said(kotlin, "") == ["sdk"])
   // a server's SDK logs a part of theirs, in their words
@@ -254,6 +256,14 @@ private func shared(_ what: String, _ files: [String: String]) throws -> [Findin
     """#
   #expect(said(kotlin + long, swift + called) == [])
   #expect(said(kotlin + long, swift + called.replacing("retry", with: "again")) == ["sdk"])
+  // a line said to be one SDK's is refused once it is not
+  let refused = LinesOfOneSDK(ios: ["vigil.send status=refused reason=*"])
+  let swiftRefuses = swift + "\n\"vigil.send status=refused reason=\\(reason)\""
+  #expect(said(kotlin, swiftRefuses, alone: refused) == [])
+  #expect(said(kotlin, swift, alone: refused) == ["sdk"])
+  #expect(
+    said(kotlin + "\n\"vigil.send status=refused reason=$reason\"", swiftRefuses, alone: refused)
+      == ["sdk"])
 }
 
 /// A number beside a constant's name is a second place for its value.

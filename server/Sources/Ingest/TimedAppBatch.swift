@@ -137,7 +137,9 @@ private func planned(
           atMilliseconds: at.milliseconds, severity: severity,
           message: bounded(sent.message, to: maxMessageBytes), count: count, site: site)),
       before: before(sent.before, &leftOut))
+    leftOut.attributes += max(0, sent.attributes.count - maxAttributes)
     (planned.traceID, planned.spanID) = (traceID, spanID)
+    planned.attributes = kept(sent.attributes)
     return planned
   case .androidExit(let sent):
     guard
@@ -192,10 +194,12 @@ private func line(of sent: API.LineBefore, by clock: CorrectedClock)
   return (
     LineBefore(
       at: at, severity: severity, message: bounded(sent.message, to: maxMessageBytes),
-      attributes: sent.attributes.prefix(maxAttributes).map {
-        bounded(key: $0.key, value: $0.value)
-      }), sent.attributes.count
+      attributes: kept(sent.attributes)), sent.attributes.count
   )
+}
+
+private func kept(_ attributes: [API.Attribute]) -> [Attribute] {
+  attributes.prefix(maxAttributes).map { bounded(key: $0.key, value: $0.value) }
 }
 
 /// A run's duration, which is no less than none and no more than `maxRunMicroseconds`.

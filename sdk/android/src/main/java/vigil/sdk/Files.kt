@@ -2,6 +2,7 @@ package vigil.sdk
 
 import java.io.File
 import java.io.IOException
+import java.io.RandomAccessFile
 
 /*
  * The calls of java.io.File that change files or list a folder, and answer a failure by a false or a null that a caller
@@ -35,3 +36,41 @@ internal fun writeAtomically(file: File, bytes: ByteArray) {
     tmp.writeBytes(bytes)
     renameOrThrow(tmp, file)
 }
+
+/**
+ * Takes away what follows the last newline of [file], one JSON a line: what a kill cut as it was
+ * written, to which the next line would else be joined. Returns whether there was any.
+ */
+internal fun cutAtLastNewline(file: File): Boolean {
+    if (!file.exists()) return false
+    RandomAccessFile(file, "rw").use { opened ->
+        val length = opened.length()
+        var end = length
+        val block = ByteArray(BLOCK_BYTES)
+        while (end > 0) {
+            val from = maxOf(0, end - BLOCK_BYTES)
+            opened.seek(from)
+            opened.readFully(block, 0, (end - from).toInt())
+            val newline = block.lastNewline(before = (end - from).toInt())
+            if (newline >= 0) {
+                end = from + newline + 1
+                break
+            }
+            end = from
+        }
+        if (end == length) return false
+        opened.setLength(end)
+        return true
+    }
+}
+
+/** The place of the last newline of the first [before] bytes, or -1. */
+internal fun ByteArray.lastNewline(before: Int): Int {
+    var at = before - 1
+    while (at >= 0 && this[at] != NEWLINE) at--
+    return at
+}
+
+internal const val NEWLINE = '\n'.code.toByte()
+
+private const val BLOCK_BYTES = 8_192

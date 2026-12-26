@@ -248,7 +248,7 @@ private func errors(_ answer: Response) throws -> [API.ErrorEntry] {
     records.append(
       .loggedError(
         API.AppError(
-          at: at(runStartMilliseconds), severity: .warn, message: "m", count: 1,
+          at: at(runStartMilliseconds), severity: .warn, message: "m", attributes: [], count: 1,
           site: .swift(API.SwiftSite(fileID: "a/b.swift", function: "f()", line: 1)), before: [])))
     records.append(
       .dropped(API.Dropped(at: at(runStartMilliseconds), what: .records, count: 12)))
@@ -352,7 +352,8 @@ func aPhonesClockIsSetRight(ahead: Int64) async throws {
     func error(_ message: String, _ time: Int64) -> API.AppRecord {
       .loggedError(
         API.AppError(
-          at: at(time), severity: .error, message: message, count: 40,
+          at: at(time), severity: .error, message: message,
+          attributes: [API.Attribute(key: "cart", value: "3 items")], count: 40,
           site: .jvm(
             API.JVMSite(
               frames: [
@@ -369,6 +370,7 @@ func aPhonesClockIsSetRight(ahead: Int64) async throws {
         ], sentAt: now))
     try await waitForTheWorker(server)
     let hour = ran / hourMilliseconds
+    let attributes = #"[{"key":"cart","value":"3 items"}]"#
     try requireRows(
       server,
       "SELECT outcome, hour, events FROM group_hours JOIN groups ON groups.id = group_id ORDER BY 1, 2",
@@ -378,12 +380,12 @@ func aPhonesClockIsSetRight(ahead: Int64) async throws {
       server,
       """
       SELECT kind, at / 1000, group_id IS NOT NULL, json_array_length(before), before ->> '$[0].message', span_id,
-      blob_key IS NOT NULL, logged ->> 'message' FROM reports ORDER BY id
+      blob_key IS NOT NULL, logged ->> 'message', attributes FROM reports ORDER BY id
       """,
       is: [
-        "crash|\(ran)|1|1|opened||1|".replacing("crash|", with: "androidExit|"),
-        "loggedError|\(ran)|1|50|line 11|00f067aa0ba902b7|0|cannot save 1",
-        "loggedError|\(ran + hourMilliseconds)|1|50|line 11|00f067aa0ba902b7|0|cannot save 2",
+        "crash|\(ran)|1|1|opened||1||".replacing("crash|", with: "androidExit|"),
+        "loggedError|\(ran)|1|50|line 11|00f067aa0ba902b7|0|cannot save 1|\(attributes)",
+        "loggedError|\(ran + hourMilliseconds)|1|50|line 11|00f067aa0ba902b7|0|cannot save 2|\(attributes)",
       ])
     #expect(try filledByToday(server) == [])
   }

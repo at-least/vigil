@@ -1151,8 +1151,8 @@ private func tests(swift: String, kotlin: String) -> [RepositoryFile] {
     await check([RepositoryFile(path: path, text: text)])
       .filter { $0.message.contains("a failure of the disk") }.map(\.place)
   }
-  let queue = folder + "LogQueue.kt"
+  let queue = folder + "BatchQueue.kt"
   #expect(await lines(in: queue) == ["\(queue):1", "\(queue):4", "\(queue):5"])
   #expect(await lines(in: folder + "Files.kt") == [])
-  #expect(await lines(in: "sdk/android/src/test/java/vigil/sdk/LogQueueTest.kt") == [])
+  #expect(await lines(in: "sdk/android/src/test/java/vigil/sdk/BatchQueueTest.kt") == [])
 }

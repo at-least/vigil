@@ -301,6 +301,8 @@ struct AppError {
   /// An app sends no `warn`.
   var severity: ErrorSeverity
   var message: String
+  /// What the app gave with the call, by key: its line, which has them too, stays on the phone.
+  var attributes: [Attribute]
   /// How many times the site logged one in the launch: shown, and counted in nothing.
   var count: Int
   var site: LogSite

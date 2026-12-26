@@ -111,7 +111,7 @@ private func line(_ message: String, _ severity: API.LogSeverity = .info, attrib
 @Test func aBatchHasAMostOfReports() throws {
   let error = API.AppRecord.loggedError(
     API.AppError(
-      at: ago(0), severity: .error, message: "m", count: 1,
+      at: ago(0), severity: .error, message: "m", attributes: [], count: 1,
       site: .swift(API.SwiftSite(fileID: "a/b.swift", function: "f()", line: 1)), before: []))
   let sent = Array(repeating: error, count: maxReportsPerBatch + 4) + [run()]
   let planned = try plan(batch(sent), arrival: arrival)
@@ -119,4 +119,21 @@ private func line(_ message: String, _ severity: API.LogSeverity = .info, attrib
   #expect(Set(planned.reports.map(\.dedupeKey)).count == maxReportsPerBatch)
   #expect(planned.leftOut.unreadable == 4)
   #expect(planned.runs.count == 1)
+}
+
+/// An error's own attributes are held to a line's bounds, as its line, which had them, stays on the phone.
+@Test func anErrorsAttributesAreBoundedAsALines() throws {
+  let long = String(repeating: "v", count: maxValueBytes + 1)
+  let sent = (0..<maxAttributes + 3).map { API.Attribute(key: "\($0)", value: long) }
+  let planned = try plan(
+    batch([
+      .loggedError(
+        API.AppError(
+          at: ago(0), severity: .error, message: "m", attributes: sent, count: 1,
+          site: .swift(API.SwiftSite(fileID: "a/b.swift", function: "f()", line: 1)), before: []))
+    ]), arrival: arrival)
+  let kept = try #require(planned.reports.first?.attributes)
+  #expect(kept.map(\.key) == (0..<maxAttributes).map { "\($0)" })
+  #expect(kept.allSatisfy { $0.value.utf8.count <= maxValueBytes && $0.value.hasSuffix("_bytes") })
+  #expect(planned.leftOut.attributes == 3)
 }

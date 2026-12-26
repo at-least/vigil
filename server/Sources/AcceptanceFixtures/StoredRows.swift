@@ -9,6 +9,13 @@ func runbookQueries() throws -> [String] {
   }
 }
 
+/// The rows of a query on the server's database, each its columns joined by `|`, as `sqlite3` prints them.
+func stored(_ server: Server, _ query: String) throws -> [String] {
+  try command([
+    "sqlite3", "-bail", server.folder.appending(path: "vigil.db").path, query,
+  ]).split(separator: "\n", omittingEmptySubsequences: false).dropLast().map(String.init)
+}
+
 /// The rows of each statement of the one query of RUNBOOK.md that holds `text`, on the server's own database: what an
 /// operator reads there and no agent's answer says, as the exposure of a release or the deploys before the newest.
 func runbookRows(_ server: Server, _ text: String, _ replacing: [(String, String)]) throws -> [Data]
