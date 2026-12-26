@@ -1065,6 +1065,93 @@ internal data class Settings(
     @SerialName("budgets") public val budgets: List<OperationBudget>,
 )
 
+/** What the launch that sealed the batch ran. */
+@Serializable
+internal data class AppLaunch(
+    /** A lowercase UUID the SDK keeps for the install: the caller of every operation of the app. */
+    @SerialName("installID") public val installID: String,
+    @SerialName("version") public val version: String,
+    @SerialName("build") public val build: String,
+    @SerialName("environment") public val environment: Environment,
+    @SerialName("osVersion") public val osVersion: String,
+    @SerialName("deviceModel") public val deviceModel: String,
+    @SerialName("platform") public val platform: Platform,
+    /** When the process started: the hour that the launch is counted in, however late its first batch comes. */
+    @SerialName("startedAt") @Serializable(with = OneRPCTimeSerializer::class) public val startedAt: kotlin.time.Instant,
+)
+
+/** A line that counts nothing: it is there for who reads the problem. At most 50 come with one, the newest. */
+@Serializable
+internal data class LineBefore(
+    @SerialName("at") @Serializable(with = OneRPCTimeSerializer::class) public val at: kotlin.time.Instant,
+    @SerialName("severity") public val severity: LogSeverity,
+    @SerialName("message") public val message: String,
+    @SerialName("attributes") public val attributes: List<Attribute>,
+)
+
+/** A named piece of the app's work, `Vigil.operation` to its `end`: every one is sent. */
+@Serializable
+internal data class AppOperation(
+    @SerialName("name") public val name: String,
+    /** 32 lowercase hex digits. */
+    @SerialName("traceID") public val traceID: String,
+    /** 16 lowercase hex digits. */
+    @SerialName("spanID") public val spanID: String,
+    @SerialName("parentSpanID") public val parentSpanID: String? = null,
+    @SerialName("start") @Serializable(with = OneRPCTimeSerializer::class) public val start: kotlin.time.Instant,
+    @SerialName("durationMicroseconds") @Serializable(with = OneRPCLongSerializer::class) public val durationMicroseconds: Long,
+    @SerialName("outcome") public val outcome: Outcome,
+    /** Nil of an `ok` that has no kinds, and of nothing else. */
+    @SerialName("word") public val word: String? = null,
+    /** Of a failed one alone. */
+    @SerialName("before") public val before: List<LineBefore>,
+)
+
+/** An error the app logged, sent once a launch for each site. */
+@Serializable
+internal data class AppError(
+    @SerialName("at") @Serializable(with = OneRPCTimeSerializer::class) public val at: kotlin.time.Instant,
+    /** An app sends no `warn`. */
+    @SerialName("severity") public val severity: ErrorSeverity,
+    @SerialName("message") public val message: String,
+    /** How many times the site logged one in the launch: shown, and counted in nothing. */
+    @SerialName("count") @Serializable(with = OneRPCLongSerializer::class) public val count: Long,
+    @SerialName("site") public val site: LogSite,
+    @SerialName("traceID") public val traceID: String? = null,
+    @SerialName("spanID") public val spanID: String? = null,
+    @SerialName("before") public val before: List<LineBefore>,
+)
+
+@Serializable
+internal data class AppExit(
+    @SerialName("exit") public val exit: AndroidExit,
+    @SerialName("before") public val before: List<LineBefore>,
+)
+
+@Serializable
+internal data class AppDiagnostic(
+    /** When the platform gave it to the app. The payload's own times are a day's bounds at the best. */
+    @SerialName("at") @Serializable(with = OneRPCTimeSerializer::class) public val at: kotlin.time.Instant,
+    @SerialName("diagnostic") public val diagnostic: MetricKitDiagnostic,
+    @SerialName("before") public val before: List<LineBefore>,
+)
+
+@Serializable
+internal data class KeptLines(
+    @SerialName("at") @Serializable(with = OneRPCTimeSerializer::class) public val at: kotlin.time.Instant,
+    @SerialName("lines") public val lines: List<LineBefore>,
+    /** How many more the phone had, which one batch had no room for. */
+    @SerialName("leftOut") @Serializable(with = OneRPCLongSerializer::class) public val leftOut: Long,
+)
+
+/** What the SDK threw away, by what it was: a file too old, a queue that was full. */
+@Serializable
+internal data class Dropped(
+    @SerialName("at") @Serializable(with = OneRPCTimeSerializer::class) public val at: kotlin.time.Instant,
+    @SerialName("what") public val what: DroppedKind,
+    @SerialName("count") @Serializable(with = OneRPCLongSerializer::class) public val count: Long,
+)
+
 /** The parameter the error is about. */
 @Serializable
 internal data class ErrorSource(
@@ -1132,6 +1219,46 @@ internal value class OperationOutcome(public val rawValue: String) {
 
         /** Every constant above, in the schema's order. */
         public val known: List<OperationOutcome> = listOf(ok, failed)
+    }
+}
+
+/** `ok`: who asked got what they asked for. `refused`: a rule said no. `failed`: we, or a service we need, could not. */
+@JvmInline
+@Serializable
+internal value class Outcome(public val rawValue: String) {
+    public companion object {
+        public val ok: Outcome = Outcome("ok")
+        public val refused: Outcome = Outcome("refused")
+        public val failed: Outcome = Outcome("failed")
+
+        /** Every constant above, in the schema's order. */
+        public val known: List<Outcome> = listOf(ok, refused, failed)
+    }
+}
+
+@JvmInline
+@Serializable
+internal value class ErrorSeverity(public val rawValue: String) {
+    public companion object {
+        public val warn: ErrorSeverity = ErrorSeverity("warn")
+        public val error: ErrorSeverity = ErrorSeverity("error")
+        public val fatal: ErrorSeverity = ErrorSeverity("fatal")
+
+        /** Every constant above, in the schema's order. */
+        public val known: List<ErrorSeverity> = listOf(warn, error, fatal)
+    }
+}
+
+@JvmInline
+@Serializable
+internal value class DroppedKind(public val rawValue: String) {
+    public companion object {
+        public val batches: DroppedKind = DroppedKind("batches")
+        public val records: DroppedKind = DroppedKind("records")
+        public val lines: DroppedKind = DroppedKind("lines")
+
+        /** Every constant above, in the schema's order. */
+        public val known: List<DroppedKind> = listOf(batches, records, lines)
     }
 }
 
@@ -1312,6 +1439,83 @@ internal sealed interface BatchRecord {
     }
 }
 
+/**
+ * One of an app's records. One that cannot be read, or that is of more than 7 days before its batch arrives, is left out
+ * and counted, and never costs its batch.
+ */
+@Serializable(with = AppRecord.OneRPCCases::class)
+internal sealed interface AppRecord {
+    public data class operation(public val value: AppOperation) : AppRecord
+
+    public data class loggedError(public val value: AppError) : AppRecord
+
+    public data class androidExit(public val value: AppExit) : AppRecord
+
+    public data class metricKitDiagnostic(public val value: AppDiagnostic) : AppRecord
+
+    /** The lines kept on the phone, sent as the person opens the mail to support. Alone in its batch. */
+    public data class lines(public val value: KeptLines) : AppRecord
+
+    public data class dropped(public val value: Dropped) : AppRecord
+
+    /** An object of one key, its case's name; one with none of them or two is refused. */
+    public object OneRPCCases : KSerializer<AppRecord> {
+        override val descriptor: SerialDescriptor =
+            buildClassSerialDescriptor("AppRecord") {
+                element("operation", serializer<AppOperation>().descriptor)
+                element("loggedError", serializer<AppError>().descriptor)
+                element("androidExit", serializer<AppExit>().descriptor)
+                element("metricKitDiagnostic", serializer<AppDiagnostic>().descriptor)
+                element("lines", serializer<KeptLines>().descriptor)
+                element("dropped", serializer<Dropped>().descriptor)
+            }
+
+        override fun serialize(encoder: Encoder, value: AppRecord) {
+            encoder.ofJson().encodeStructure(descriptor) {
+                when (value) {
+                    is AppRecord.operation -> encodeSerializableElement(descriptor, 0, serializer<AppOperation>(), value.value)
+                    is AppRecord.loggedError -> encodeSerializableElement(descriptor, 1, serializer<AppError>(), value.value)
+                    is AppRecord.androidExit -> encodeSerializableElement(descriptor, 2, serializer<AppExit>(), value.value)
+                    is AppRecord.metricKitDiagnostic -> encodeSerializableElement(descriptor, 3, serializer<AppDiagnostic>(), value.value)
+                    is AppRecord.lines -> encodeSerializableElement(descriptor, 4, serializer<KeptLines>(), value.value)
+                    is AppRecord.dropped -> encodeSerializableElement(descriptor, 5, serializer<Dropped>(), value.value)
+                }
+            }
+        }
+
+        override fun deserialize(decoder: Decoder): AppRecord =
+            decoder.ofJson().decodeStructure(descriptor) {
+                var read: AppRecord? = null
+                var first = CompositeDecoder.DECODE_DONE
+                var hasAnother = false
+                while (true) {
+                    val index = decodeElementIndex(descriptor)
+                    if (index == CompositeDecoder.DECODE_DONE) break
+                    if (read == null) {
+                        first = index
+                        read = decodeCase(index)
+                    } else {
+                        // a key written twice is read at its first, as Swift reads it
+                        decodeSerializableElement(descriptor, index, JsonElement.serializer())
+                        hasAnother = hasAnother || index != first
+                    }
+                }
+                read?.takeUnless { hasAnother }
+                    ?: throw decoder.notOneCase(descriptor, hasSeveral = read != null)
+            }
+
+        private fun CompositeDecoder.decodeCase(index: Int): AppRecord =
+            when (index) {
+                0 -> AppRecord.operation(decodeSerializableElement(descriptor, 0, serializer<AppOperation>()))
+                1 -> AppRecord.loggedError(decodeSerializableElement(descriptor, 1, serializer<AppError>()))
+                2 -> AppRecord.androidExit(decodeSerializableElement(descriptor, 2, serializer<AppExit>()))
+                3 -> AppRecord.metricKitDiagnostic(decodeSerializableElement(descriptor, 3, serializer<AppDiagnostic>()))
+                4 -> AppRecord.lines(decodeSerializableElement(descriptor, 4, serializer<KeptLines>()))
+                else -> AppRecord.dropped(decodeSerializableElement(descriptor, 5, serializer<Dropped>()))
+            }
+    }
+}
+
 internal object SendRecords {
     @Serializable
     public data class Input(
@@ -1352,6 +1556,27 @@ internal object GetSettings {
     )
 }
 
+internal object SendBatch {
+    @Serializable
+    public data class Input(
+        /** A lowercase UUID the SDK gives the batch when it seals it: a batch sent again is stored once. */
+        @SerialName("batchID") public val batchID: String,
+        /** The sender's clock as it sends, set anew at each try: what the clock is wrong by is taken off every time in the batch. */
+        @SerialName("sentAt") @Serializable(with = OneRPCTimeSerializer::class) public val sentAt: kotlin.time.Instant,
+        @SerialName("launch") public val launch: AppLaunch,
+        /** The launch's first batch: the server counts a launch by it. Sent at once at the start. */
+        @SerialName("launchStart") @Serializable(with = OneRPCBooleanSerializer::class) public val launchStart: Boolean,
+        @SerialName("records") public val records: List<AppRecord>,
+    )
+
+    /** What tells vigil's answer from a 200 of something in front of it, which an SDK must not take for a stored batch. */
+    @Serializable
+    public data class Output(
+        /** The stored batch's. */
+        @SerialName("batchID") public val batchID: String,
+    )
+}
+
 /**
  * A batch of one launch's records, sent with the project's `app` ingest key: answered once stored, or once stored
  * before (the same `batchID`).
@@ -1373,4 +1598,15 @@ internal suspend fun OneRPCSignedInTransport.getSettings(input: GetSettings.Inpu
         send(OneRPCRequest(OneRPCVerb.POST, "GetSettings", body(input, "GetSettings", serializer<GetSettings.Input>()))),
         "GetSettings",
         serializer<GetSettings.Output>(),
+    )
+
+/**
+ * A batch of one launch's records, sent with the project's `app` ingest key: answered once stored, or once stored before
+ * (the same `batchID`). It asks for no setting and answers none: an app sends all that it has.
+ */
+internal suspend fun OneRPCSignedInTransport.sendBatch(input: SendBatch.Input): SendBatch.Output =
+    answer(
+        send(OneRPCRequest(OneRPCVerb.POST, "SendBatch", body(input, "SendBatch", serializer<SendBatch.Input>()))),
+        "SendBatch",
+        serializer<SendBatch.Output>(),
     )

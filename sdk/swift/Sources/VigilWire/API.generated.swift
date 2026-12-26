@@ -444,6 +444,261 @@ public enum API: Sendable {
     }
   }
 
+  /// What the launch that sealed the batch ran.
+  public struct AppLaunch: Codable, Hashable, Sendable {
+    /// A lowercase UUID the SDK keeps for the install: the caller of every operation of the app.
+    public var installID: String
+    public var version: String
+    public var build: String
+    public var environment: Environment
+    public var osVersion: String
+    public var deviceModel: String
+    public var platform: Platform
+    /// When the process started: the hour that the launch is counted in, however late its first batch comes.
+    public var startedAt: Foundation.Date
+
+    public init(
+      installID: String,
+      version: String,
+      build: String,
+      environment: Environment,
+      osVersion: String,
+      deviceModel: String,
+      platform: Platform,
+      startedAt: Foundation.Date
+    ) {
+      self.installID = installID
+      self.version = version
+      self.build = build
+      self.environment = environment
+      self.osVersion = osVersion
+      self.deviceModel = deviceModel
+      self.platform = platform
+      self.startedAt = startedAt
+    }
+
+    enum CodingKeys: String, CodingKey {
+      case installID = "installID"
+      case version = "version"
+      case build = "build"
+      case environment = "environment"
+      case osVersion = "osVersion"
+      case deviceModel = "deviceModel"
+      case platform = "platform"
+      case startedAt = "startedAt"
+    }
+  }
+
+  /// A line that counts nothing: it is there for who reads the problem. At most 50 come with one, the newest.
+  public struct LineBefore: Codable, Hashable, Sendable {
+    public var at: Foundation.Date
+    public var severity: LogSeverity
+    public var message: String
+    public var attributes: [Attribute]
+
+    public init(
+      at: Foundation.Date,
+      severity: LogSeverity,
+      message: String,
+      attributes: [Attribute]
+    ) {
+      self.at = at
+      self.severity = severity
+      self.message = message
+      self.attributes = attributes
+    }
+
+    enum CodingKeys: String, CodingKey {
+      case at = "at"
+      case severity = "severity"
+      case message = "message"
+      case attributes = "attributes"
+    }
+  }
+
+  /// A named piece of the app's work, `Vigil.operation` to its `end`: every one is sent.
+  public struct AppOperation: Codable, Hashable, Sendable {
+    public var name: String
+    /// 32 lowercase hex digits.
+    public var traceID: String
+    /// 16 lowercase hex digits.
+    public var spanID: String
+    public var parentSpanID: String?
+    public var start: Foundation.Date
+    public var durationMicroseconds: Int64
+    public var outcome: Outcome
+    /// Nil of an `ok` that has no kinds, and of nothing else.
+    public var word: String?
+    /// Of a failed one alone.
+    public var before: [LineBefore]
+
+    public init(
+      name: String,
+      traceID: String,
+      spanID: String,
+      parentSpanID: String? = nil,
+      start: Foundation.Date,
+      durationMicroseconds: Int64,
+      outcome: Outcome,
+      word: String? = nil,
+      before: [LineBefore]
+    ) {
+      self.name = name
+      self.traceID = traceID
+      self.spanID = spanID
+      self.parentSpanID = parentSpanID
+      self.start = start
+      self.durationMicroseconds = durationMicroseconds
+      self.outcome = outcome
+      self.word = word
+      self.before = before
+    }
+
+    enum CodingKeys: String, CodingKey {
+      case name = "name"
+      case traceID = "traceID"
+      case spanID = "spanID"
+      case parentSpanID = "parentSpanID"
+      case start = "start"
+      case durationMicroseconds = "durationMicroseconds"
+      case outcome = "outcome"
+      case word = "word"
+      case before = "before"
+    }
+  }
+
+  /// An error the app logged, sent once a launch for each site.
+  public struct AppError: Codable, Hashable, Sendable {
+    public var at: Foundation.Date
+    /// An app sends no `warn`.
+    public var severity: ErrorSeverity
+    public var message: String
+    /// How many times the site logged one in the launch: shown, and counted in nothing.
+    public var count: Int
+    public var site: LogSite
+    public var traceID: String?
+    public var spanID: String?
+    public var before: [LineBefore]
+
+    public init(
+      at: Foundation.Date,
+      severity: ErrorSeverity,
+      message: String,
+      count: Int,
+      site: LogSite,
+      traceID: String? = nil,
+      spanID: String? = nil,
+      before: [LineBefore]
+    ) {
+      self.at = at
+      self.severity = severity
+      self.message = message
+      self.count = count
+      self.site = site
+      self.traceID = traceID
+      self.spanID = spanID
+      self.before = before
+    }
+
+    enum CodingKeys: String, CodingKey {
+      case at = "at"
+      case severity = "severity"
+      case message = "message"
+      case count = "count"
+      case site = "site"
+      case traceID = "traceID"
+      case spanID = "spanID"
+      case before = "before"
+    }
+  }
+
+  public struct AppExit: Codable, Hashable, Sendable {
+    public var exit: AndroidExit
+    public var before: [LineBefore]
+
+    public init(
+      exit: AndroidExit,
+      before: [LineBefore]
+    ) {
+      self.exit = exit
+      self.before = before
+    }
+
+    enum CodingKeys: String, CodingKey {
+      case exit = "exit"
+      case before = "before"
+    }
+  }
+
+  public struct AppDiagnostic: Codable, Hashable, Sendable {
+    /// When the platform gave it to the app. The payload's own times are a day's bounds at the best.
+    public var at: Foundation.Date
+    public var diagnostic: MetricKitDiagnostic
+    public var before: [LineBefore]
+
+    public init(
+      at: Foundation.Date,
+      diagnostic: MetricKitDiagnostic,
+      before: [LineBefore]
+    ) {
+      self.at = at
+      self.diagnostic = diagnostic
+      self.before = before
+    }
+
+    enum CodingKeys: String, CodingKey {
+      case at = "at"
+      case diagnostic = "diagnostic"
+      case before = "before"
+    }
+  }
+
+  public struct KeptLines: Codable, Hashable, Sendable {
+    public var at: Foundation.Date
+    public var lines: [LineBefore]
+    /// How many more the phone had, which one batch had no room for.
+    public var leftOut: Int
+
+    public init(
+      at: Foundation.Date,
+      lines: [LineBefore],
+      leftOut: Int
+    ) {
+      self.at = at
+      self.lines = lines
+      self.leftOut = leftOut
+    }
+
+    enum CodingKeys: String, CodingKey {
+      case at = "at"
+      case lines = "lines"
+      case leftOut = "leftOut"
+    }
+  }
+
+  /// What the SDK threw away, by what it was: a file too old, a queue that was full.
+  public struct Dropped: Codable, Hashable, Sendable {
+    public var at: Foundation.Date
+    public var what: DroppedKind
+    public var count: Int
+
+    public init(
+      at: Foundation.Date,
+      what: DroppedKind,
+      count: Int
+    ) {
+      self.at = at
+      self.what = what
+      self.count = count
+    }
+
+    enum CodingKeys: String, CodingKey {
+      case at = "at"
+      case what = "what"
+      case count = "count"
+    }
+  }
+
   /// The parameter the error is about.
   public struct ErrorSource: Codable, Hashable, Sendable {
     public var parameter: String
@@ -581,6 +836,64 @@ public enum API: Sendable {
     public static let known: [OperationOutcome] = [.ok, .failed]
   }
 
+  /// `ok`: who asked got what they asked for. `refused`: a rule said no. `failed`: we, or a service we need, could not.
+  public struct Outcome: RawRepresentable, Codable, Hashable, Sendable {
+    public let rawValue: String
+
+    public init(rawValue: String) {
+      self.rawValue = rawValue
+    }
+
+    public init(from decoder: any Decoder) throws {
+      rawValue = try OneRPCWire.knownValue(from: decoder)
+    }
+
+    public static let ok = Outcome(rawValue: "ok")
+    public static let refused = Outcome(rawValue: "refused")
+    public static let failed = Outcome(rawValue: "failed")
+
+    /// Every constant above, in the schema's order.
+    public static let known: [Outcome] = [.ok, .refused, .failed]
+  }
+
+  public struct ErrorSeverity: RawRepresentable, Codable, Hashable, Sendable {
+    public let rawValue: String
+
+    public init(rawValue: String) {
+      self.rawValue = rawValue
+    }
+
+    public init(from decoder: any Decoder) throws {
+      rawValue = try OneRPCWire.knownValue(from: decoder)
+    }
+
+    public static let warn = ErrorSeverity(rawValue: "warn")
+    public static let error = ErrorSeverity(rawValue: "error")
+    public static let fatal = ErrorSeverity(rawValue: "fatal")
+
+    /// Every constant above, in the schema's order.
+    public static let known: [ErrorSeverity] = [.warn, .error, .fatal]
+  }
+
+  public struct DroppedKind: RawRepresentable, Codable, Hashable, Sendable {
+    public let rawValue: String
+
+    public init(rawValue: String) {
+      self.rawValue = rawValue
+    }
+
+    public init(from decoder: any Decoder) throws {
+      rawValue = try OneRPCWire.knownValue(from: decoder)
+    }
+
+    public static let batches = DroppedKind(rawValue: "batches")
+    public static let records = DroppedKind(rawValue: "records")
+    public static let lines = DroppedKind(rawValue: "lines")
+
+    /// Every constant above, in the schema's order.
+    public static let known: [DroppedKind] = [.batches, .records, .lines]
+  }
+
   /// The platform the launch ran on, with what only its builds have.
   public enum Platform: Codable, Hashable, Sendable {
     case ios(IOSBuild)
@@ -601,6 +914,18 @@ public enum API: Sendable {
     case androidExit(AndroidExit)
     case metricKitDiagnostic(MetricKitDiagnostic)
     case loggedError(LoggedError)
+  }
+
+  /// One of an app's records. One that cannot be read, or that is of more than 7 days before its batch arrives, is left out
+  /// and counted, and never costs its batch.
+  public enum AppRecord: Codable, Hashable, Sendable {
+    case operation(AppOperation)
+    case loggedError(AppError)
+    case androidExit(AppExit)
+    case metricKitDiagnostic(AppDiagnostic)
+    /// The lines kept on the phone, sent as the person opens the mail to support. Alone in its batch.
+    case lines(KeptLines)
+    case dropped(Dropped)
   }
 
   public enum SendRecords: Sendable {
@@ -703,6 +1028,60 @@ public enum API: Sendable {
 
       enum CodingKeys: String, CodingKey {
         case settings = "settings"
+      }
+    }
+  }
+
+  public enum SendBatch: Sendable {
+    /// Relative to the server's base URL, as pathPrefix is.
+    public static let path = API.pathPrefix + "SendBatch"
+
+    public struct Input: Codable, Hashable, Sendable {
+      /// A lowercase UUID the SDK gives the batch when it seals it: a batch sent again is stored once.
+      public var batchID: String
+      /// The sender's clock as it sends, set anew at each try: what the clock is wrong by is taken off every time in the batch.
+      public var sentAt: Foundation.Date
+      public var launch: AppLaunch
+      /// The launch's first batch: the server counts a launch by it. Sent at once at the start.
+      public var launchStart: Bool
+      public var records: [AppRecord]
+
+      public init(
+        batchID: String,
+        sentAt: Foundation.Date,
+        launch: AppLaunch,
+        launchStart: Bool,
+        records: [AppRecord]
+      ) {
+        self.batchID = batchID
+        self.sentAt = sentAt
+        self.launch = launch
+        self.launchStart = launchStart
+        self.records = records
+      }
+
+      enum CodingKeys: String, CodingKey {
+        case batchID = "batchID"
+        case sentAt = "sentAt"
+        case launch = "launch"
+        case launchStart = "launchStart"
+        case records = "records"
+      }
+    }
+
+    /// What tells vigil's answer from a 200 of something in front of it, which an SDK must not take for a stored batch.
+    public struct Output: Codable, Hashable, Sendable {
+      /// The stored batch's.
+      public var batchID: String
+
+      public init(
+        batchID: String
+      ) {
+        self.batchID = batchID
+      }
+
+      enum CodingKeys: String, CodingKey {
+        case batchID = "batchID"
       }
     }
   }
@@ -824,6 +1203,172 @@ extension API.LoggedError {
   }
 }
 
+extension API.AppLaunch {
+  public init(from decoder: any Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    self.installID = try c.decode(String.self, forKey: .installID)
+    self.version = try c.decode(String.self, forKey: .version)
+    self.build = try c.decode(String.self, forKey: .build)
+    self.environment = try c.decode(API.Environment.self, forKey: .environment)
+    self.osVersion = try c.decode(String.self, forKey: .osVersion)
+    self.deviceModel = try c.decode(String.self, forKey: .deviceModel)
+    self.platform = try c.decode(API.Platform.self, forKey: .platform)
+    self.startedAt = try c.time(forKey: .startedAt)
+  }
+
+  public func encode(to encoder: any Encoder) throws {
+    var c = encoder.container(keyedBy: CodingKeys.self)
+    try c.encode(self.installID, forKey: .installID)
+    try c.encode(self.version, forKey: .version)
+    try c.encode(self.build, forKey: .build)
+    try c.encode(self.environment, forKey: .environment)
+    try c.encode(self.osVersion, forKey: .osVersion)
+    try c.encode(self.deviceModel, forKey: .deviceModel)
+    try c.encode(self.platform, forKey: .platform)
+    try c.encode(time: self.startedAt, forKey: .startedAt)
+  }
+}
+
+extension API.LineBefore {
+  public init(from decoder: any Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    self.at = try c.time(forKey: .at)
+    self.severity = try c.decode(API.LogSeverity.self, forKey: .severity)
+    self.message = try c.decode(String.self, forKey: .message)
+    self.attributes = try c.decode([API.Attribute].self, forKey: .attributes)
+  }
+
+  public func encode(to encoder: any Encoder) throws {
+    var c = encoder.container(keyedBy: CodingKeys.self)
+    try c.encode(time: self.at, forKey: .at)
+    try c.encode(self.severity, forKey: .severity)
+    try c.encode(self.message, forKey: .message)
+    try c.encode(self.attributes, forKey: .attributes)
+  }
+}
+
+extension API.AppOperation {
+  public init(from decoder: any Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    self.name = try c.decode(String.self, forKey: .name)
+    self.traceID = try c.decode(String.self, forKey: .traceID)
+    self.spanID = try c.decode(String.self, forKey: .spanID)
+    self.parentSpanID = try c.decodeIfPresent(String.self, forKey: .parentSpanID)
+    self.start = try c.time(forKey: .start)
+    self.durationMicroseconds = try c.decode(Int64.self, forKey: .durationMicroseconds)
+    self.outcome = try c.decode(API.Outcome.self, forKey: .outcome)
+    self.word = try c.decodeIfPresent(String.self, forKey: .word)
+    self.before = try c.decode([API.LineBefore].self, forKey: .before)
+  }
+
+  public func encode(to encoder: any Encoder) throws {
+    var c = encoder.container(keyedBy: CodingKeys.self)
+    try c.encode(self.name, forKey: .name)
+    try c.encode(self.traceID, forKey: .traceID)
+    try c.encode(self.spanID, forKey: .spanID)
+    try c.encodeIfPresent(self.parentSpanID, forKey: .parentSpanID)
+    try c.encode(time: self.start, forKey: .start)
+    try c.encode(self.durationMicroseconds, forKey: .durationMicroseconds)
+    try c.encode(self.outcome, forKey: .outcome)
+    try c.encodeIfPresent(self.word, forKey: .word)
+    try c.encode(self.before, forKey: .before)
+  }
+}
+
+extension API.AppError {
+  public init(from decoder: any Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    self.at = try c.time(forKey: .at)
+    self.severity = try c.decode(API.ErrorSeverity.self, forKey: .severity)
+    self.message = try c.decode(String.self, forKey: .message)
+    self.count = try c.decode(Int.self, forKey: .count)
+    self.site = try c.decode(API.LogSite.self, forKey: .site)
+    self.traceID = try c.decodeIfPresent(String.self, forKey: .traceID)
+    self.spanID = try c.decodeIfPresent(String.self, forKey: .spanID)
+    self.before = try c.decode([API.LineBefore].self, forKey: .before)
+  }
+
+  public func encode(to encoder: any Encoder) throws {
+    var c = encoder.container(keyedBy: CodingKeys.self)
+    try c.encode(time: self.at, forKey: .at)
+    try c.encode(self.severity, forKey: .severity)
+    try c.encode(self.message, forKey: .message)
+    try c.encode(self.count, forKey: .count)
+    try c.encode(self.site, forKey: .site)
+    try c.encodeIfPresent(self.traceID, forKey: .traceID)
+    try c.encodeIfPresent(self.spanID, forKey: .spanID)
+    try c.encode(self.before, forKey: .before)
+  }
+}
+
+extension API.AppDiagnostic {
+  public init(from decoder: any Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    self.at = try c.time(forKey: .at)
+    self.diagnostic = try c.decode(API.MetricKitDiagnostic.self, forKey: .diagnostic)
+    self.before = try c.decode([API.LineBefore].self, forKey: .before)
+  }
+
+  public func encode(to encoder: any Encoder) throws {
+    var c = encoder.container(keyedBy: CodingKeys.self)
+    try c.encode(time: self.at, forKey: .at)
+    try c.encode(self.diagnostic, forKey: .diagnostic)
+    try c.encode(self.before, forKey: .before)
+  }
+}
+
+extension API.KeptLines {
+  public init(from decoder: any Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    self.at = try c.time(forKey: .at)
+    self.lines = try c.decode([API.LineBefore].self, forKey: .lines)
+    self.leftOut = try c.decode(Int.self, forKey: .leftOut)
+  }
+
+  public func encode(to encoder: any Encoder) throws {
+    var c = encoder.container(keyedBy: CodingKeys.self)
+    try c.encode(time: self.at, forKey: .at)
+    try c.encode(self.lines, forKey: .lines)
+    try c.encode(self.leftOut, forKey: .leftOut)
+  }
+}
+
+extension API.Dropped {
+  public init(from decoder: any Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    self.at = try c.time(forKey: .at)
+    self.what = try c.decode(API.DroppedKind.self, forKey: .what)
+    self.count = try c.decode(Int.self, forKey: .count)
+  }
+
+  public func encode(to encoder: any Encoder) throws {
+    var c = encoder.container(keyedBy: CodingKeys.self)
+    try c.encode(time: self.at, forKey: .at)
+    try c.encode(self.what, forKey: .what)
+    try c.encode(self.count, forKey: .count)
+  }
+}
+
+extension API.SendBatch.Input {
+  public init(from decoder: any Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    self.batchID = try c.decode(String.self, forKey: .batchID)
+    self.sentAt = try c.time(forKey: .sentAt)
+    self.launch = try c.decode(API.AppLaunch.self, forKey: .launch)
+    self.launchStart = try c.decode(Bool.self, forKey: .launchStart)
+    self.records = try c.decode([API.AppRecord].self, forKey: .records)
+  }
+
+  public func encode(to encoder: any Encoder) throws {
+    var c = encoder.container(keyedBy: CodingKeys.self)
+    try c.encode(self.batchID, forKey: .batchID)
+    try c.encode(time: self.sentAt, forKey: .sentAt)
+    try c.encode(self.launch, forKey: .launch)
+    try c.encode(self.launchStart, forKey: .launchStart)
+    try c.encode(self.records, forKey: .records)
+  }
+}
+
 /// An object of one key, its case's name; one with none of them or two is refused.
 extension API.Platform {
   private enum CodingKeys: String, CodingKey {
@@ -914,6 +1459,45 @@ extension API.BatchRecord {
   }
 }
 
+/// An object of one key, its case's name; one with none of them or two is refused.
+extension API.AppRecord {
+  private enum CodingKeys: String, CodingKey {
+    case operation = "operation"
+    case loggedError = "loggedError"
+    case androidExit = "androidExit"
+    case metricKitDiagnostic = "metricKitDiagnostic"
+    case lines = "lines"
+    case dropped = "dropped"
+  }
+
+  public init(from decoder: any Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    guard let key = c.allKeys.first, c.allKeys.count == 1 else {
+      throw OneRPCWire.notOneCase(of: "operation, loggedError, androidExit, metricKitDiagnostic, lines, dropped", hasSeveral: !c.allKeys.isEmpty, at: c.codingPath)
+    }
+    switch key {
+    case .operation: self = .operation(try c.decode(API.AppOperation.self, forKey: .operation))
+    case .loggedError: self = .loggedError(try c.decode(API.AppError.self, forKey: .loggedError))
+    case .androidExit: self = .androidExit(try c.decode(API.AppExit.self, forKey: .androidExit))
+    case .metricKitDiagnostic: self = .metricKitDiagnostic(try c.decode(API.AppDiagnostic.self, forKey: .metricKitDiagnostic))
+    case .lines: self = .lines(try c.decode(API.KeptLines.self, forKey: .lines))
+    case .dropped: self = .dropped(try c.decode(API.Dropped.self, forKey: .dropped))
+    }
+  }
+
+  public func encode(to encoder: any Encoder) throws {
+    var c = encoder.container(keyedBy: CodingKeys.self)
+    switch self {
+    case .operation(let value): try c.encode(value, forKey: .operation)
+    case .loggedError(let value): try c.encode(value, forKey: .loggedError)
+    case .androidExit(let value): try c.encode(value, forKey: .androidExit)
+    case .metricKitDiagnostic(let value): try c.encode(value, forKey: .metricKitDiagnostic)
+    case .lines(let value): try c.encode(value, forKey: .lines)
+    case .dropped(let value): try c.encode(value, forKey: .dropped)
+    }
+  }
+}
+
 extension OneRPCSignedInTransport {
   /// A batch of one launch's records, sent with the project's `app` ingest key: answered once stored, or once stored
   /// before (the same `batchID`).
@@ -926,6 +1510,12 @@ extension OneRPCSignedInTransport {
   /// installs, which can make the release a deploy.
   public func getSettings(_ input: API.GetSettings.Input) async throws(OneRPCCallError<Failure>) -> API.GetSettings.Output {
     try await OneRPCCallError.answer(posting: input, to: "GetSettings", send: send)
+  }
+
+  /// A batch of one launch's records, sent with the project's `app` ingest key: answered once stored, or once stored before
+  /// (the same `batchID`). It asks for no setting and answers none: an app sends all that it has.
+  public func sendBatch(_ input: API.SendBatch.Input) async throws(OneRPCCallError<Failure>) -> API.SendBatch.Output {
+    try await OneRPCCallError.answer(posting: input, to: "SendBatch", send: send)
   }
 }
 
