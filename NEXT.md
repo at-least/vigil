@@ -66,6 +66,8 @@ struct AppLaunch {
   var osVersion: String
   var deviceModel: String
   var platform: Platform
+  /// When the process started: the hour that the launch is counted in, however late its first batch comes.
+  var startedAt: Date
 }
 
 enum AppRecord {
@@ -106,8 +108,16 @@ struct AppError {
   var spanID: String?
   var before: [LineBefore]
 }
-struct AppExit { var exit: AndroidExit; var before: [LineBefore] }
-struct AppDiagnostic { var diagnostic: MetricKitDiagnostic; var before: [LineBefore] }
+struct AppExit {
+  var exit: AndroidExit
+  var before: [LineBefore]
+}
+struct AppDiagnostic {
+  /// When the platform gave it to the app. The payload's own times are a day's bounds at the best.
+  var at: Date
+  var diagnostic: MetricKitDiagnostic
+  var before: [LineBefore]
+}
 
 enum ErrorSeverity: String { case warn, error, fatal }
 
@@ -118,10 +128,18 @@ struct LineBefore {
   var message: String
   var attributes: [Attribute]
 }
-struct KeptLines { var at: Date; var lines: [LineBefore]; var leftOut: Int }
+struct KeptLines {
+  var at: Date
+  var lines: [LineBefore]
+  var leftOut: Int
+}
 
 /// What the SDK threw away, by what it was: a file too old, a queue that was full.
-struct Dropped { var at: Date; var what: DroppedKind; var count: Int }
+struct Dropped {
+  var at: Date
+  var what: DroppedKind
+  var count: Int
+}
 enum DroppedKind: String { case batches, records, lines }
 ```
 
@@ -195,10 +213,18 @@ struct ServerOperation {
 enum OperationKind: String { case request, flow, work }
 
 /// Never a person's data: a device's id, a browser's mark, or a keyed hash of what is neither.
-struct Caller { var kind: CallerKind; var id: String }
+struct Caller {
+  var kind: CallerKind
+  var id: String
+}
 enum CallerKind: String { case device, browser, hash }
 
-struct CallsMade { var to: CallTarget; var name: String; var count: Int; var microseconds: Int64 }
+struct CallsMade {
+  var to: CallTarget
+  var name: String
+  var count: Int
+  var microseconds: Int64
+}
 enum CallTarget: String { case database, outside }
 
 struct ServerError {
@@ -213,8 +239,17 @@ struct ServerError {
   /// Of the same request; of the process, where the error is of none.
   var before: [LineBefore]
 }
-struct MoreErrors { var site: ServerSite; var severity: ErrorSeverity; var message: String; var count: Int }
-struct Stopped { var at: Date }
+struct MoreErrors {
+  /// Of the last of them: the hour they are counted in.
+  var at: Date
+  var site: ServerSite
+  var severity: ErrorSeverity
+  var message: String
+  var count: Int
+}
+struct Stopped {
+  var at: Date
+}
 
 struct FlowRule {
   var name: String
@@ -227,7 +262,11 @@ struct FlowRule {
   var followedBy: [FollowRule]
 }
 /// After an `ok` of the flow with this word, `flow` has an `ok` of the same subject within the time.
-struct FollowRule { var word: String?; var flow: String; var withinSeconds: Int64 }
+struct FollowRule {
+  var word: String?
+  var flow: String
+  var withinSeconds: Int64
+}
 ```
 
 A server refuses a record as today: what cannot be read is left out and counted, and never costs its batch. A record of
@@ -245,9 +284,9 @@ a new table has a name that none of today's has, as both are written until the l
 | `services` | loses `settings` |
 | `releases` | each commit gets its subject line |
 | `release_installs` | no more rows for a release than decide that it is live |
-| `instances` | gets `release_id`, `started_at`, `last_at`, `stopped_at` |
-| `batches` | kept for 8 days |
-| `groups`, `reports` | stay, for servers' errors too; `reports` gets `request_id`, `at` and the small texts |
+| `instances` | gets `release_id`, `started_at`, `last_at`, `stopped_at`, and `counts` (whether it runs in production, as a debug one that ends is no problem) |
+| `batches` | kept for 8 days; `is_timed` tells an id of the two new methods from one of today's, which is kept 30 days until they go |
+| `groups`, `reports` | stay, for servers' errors too; `reports` gets `request_id`, `at`, `span_id` and the small texts. Both, and `releases`, are kept for as long as hours are counted of them: `has_hours` marks such a group and release |
 | `operations`, `operation_names`, `operation_minutes` | go: `runs`, `run_names` with `run_ends`, `run_hours` |
 | `error_minutes`, `group_releases` | go: `group_hours` |
 | `exposure_minutes` | goes: `launch_hours`, and a server's exposure is its runs |
@@ -262,14 +301,14 @@ The new ones:
 | Table | Key | Holds |
 |---|---|---|
 | `run_names` | `id`; unique `service_id`, `name` | `kind` (a server's, or `app`), `rule` and `rule_from` (the flow's, and when the process that said it started: one that started earlier does not replace it, so two releases side by side do not turn it back and forth), `last_ok_at`. Bounded for each service, as today |
-| `run_ends` | `id`; unique `name_id`, `part`, `outcome`, `word` | one row for each way that a name ended. Bounded for each name; past it the word is `other`, and the answer says so. `part` and `word` are empty and never NULL where there is none, as a unique key takes each NULL for another |
+| `run_ends` | `id`; unique `name_id`, `part`, `outcome`, `word` | one row for each way that a name ended. The parts and the words are bounded for each name, each by itself; one past its bound is `(other)`, which no word of an enum can be, and the answer says so. `part` and `word` are empty and never NULL where there is none, as a unique key takes each NULL for another |
 | `runs` | `id` | `end_id`, `release_id`, `instance`, `at`, `duration_us`, `database_us`, `outside_us`, `calls`, `detail`, `caller`, `subject`, `request_id`, `trace_id`, `span_id`, `parent_span_id`, `before` (an app's failed one's lines), `counts` (whether its sender was in production). Ids of a trace and a span as BLOB. Indexes: `at`; `end_id`, `at`; `caller`, `at`; `subject`, `at`; `request_id`; `trace_id`; those on a column that may be NULL are partial |
 | `run_hours` | `end_id`, `release_id`, `hour`, WITHOUT ROWID | `runs`, and `durations`: for each bucket of duration that has any, its runs, its time in the database and outside |
 | `group_hours` | `group_id`, `release_id`, `hour`, WITHOUT ROWID | `events` |
 | `launch_hours` | `release_id`, `hour`, WITHOUT ROWID | `launches`, `crashed` |
 | `problems` | `id`; unique `project_id`, `cause` | `rule` (which opened it first), `state`, `opened_at`, `release_id`, `facts`. **One row for a cause for good**: one that comes back is opened again, with its history |
 | `problem_log` | `id`, by `problem_id` | who, when, what: opened, marked, gone, back, noted |
-| `sender_days` | `project_id`, `day`, `sender` (`app`, `server`) | rows, bytes, since when only problems and since when only counts are stored, new groups. Each sender has a bound of its own, so an app's key cannot fill a server's day |
+| `sender_days` | `project_id`, `day`, `sender` (`app`, `server`) | rows, bytes, since when only problems and since when only counts are stored, new groups. Each sender has a bound of its own, half of what a project's day has today, so an app's key cannot fill a server's day |
 
 - **The hour** is that in which a thing happened, by the corrected clock, and not that of its arrival. After 30 days a sweep
   adds a day's hours into its first one, which stays for a year: one table, one way to read it.
