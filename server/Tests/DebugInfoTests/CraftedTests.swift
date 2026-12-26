@@ -293,27 +293,34 @@ func anEntryIsDrawnForItsStringsAndItsListAsTheyAreHeld(_ heavy: Heavy) throws {
 }
 
 /// A string that is no UTF-8 is repaired in a string with room for four bytes for each of its own, made again without the
-/// room, and may be copied twice more as its runs of marks are cut: all are drawn while they are held, and what the last
-/// one holds stays drawn.
+/// room; and any string may be copied twice more as its runs of marks are cut. All are drawn while they are held, and what the
+/// last one holds stays drawn.
 @Test func aRepairIsDrawnForAllThatItHolds() throws {
   let count = 100_000
-  for (bytes, repaired) in [
-    ([UInt8](repeating: 0xff, count: count), 3 * count),
+  let ofRepairing = 4 * count + inString(3 * count)
+  let marks = Array(String(repeating: "\u{301}", count: count / 2).utf8)
+  for (bytes, whole, kept) in [
+    ([UInt8](repeating: 0xff, count: count), 3 * count, 3 * count),
     // a byte in ten, which is three once repaired
-    ((0..<count).map { $0 % 10 == 0 ? 0xff : 0x61 }, count / 10 * 12),
+    ((0..<count).map { $0 % 10 == 0 ? 0xff : 0x61 }, count / 10 * 12, count / 10 * 12),
+    ([UInt8](repeating: 0x61, count: count), count, count),
+    // one run of marks, of which 30 stay, 2 bytes each
+    (marks, count, 60), ([0xff] + marks.dropLast(2) + [0x61], count + 2, 3 + 60 + 1),
   ] {
-    let held = 7 * count
-    var small = WorkBudget(bytes: held, steps: .max)
+    let isRepaired = bytes.contains(0xff)
+    // the string and its two copies, where the repair held no more
+    let most = max(isRepaired ? ofRepairing : 0, 3 * inString(whole))
+    var small = WorkBudget(bytes: most - 1, steps: .max)
     do {
       _ = try string(decoding: bytes[...], budget: &small)
-      Issue.record("a repair that holds more than \(held) bytes was made within them")
+      Issue.record("a string whose making holds \(most) bytes was made within one less")
     } catch {
       guard case .tooMuchWork(let spent) = error else { throw error }
-      #expect(spent == TooMuchWork(resource: .bytes, limit: held))
+      #expect(spent == TooMuchWork(resource: .bytes, limit: most - 1))
     }
-    var budget = WorkBudget(bytes: 10 * count, steps: .max)
-    #expect(try string(decoding: bytes[...], budget: &budget).utf8.count == repaired)
-    #expect(budget.bytesSpent == inString(repaired))
+    var budget = WorkBudget(bytes: most, steps: .max)
+    #expect(try string(decoding: bytes[...], budget: &budget).utf8.count == kept)
+    #expect(budget.bytesSpent == inString(kept))
   }
 }
 
