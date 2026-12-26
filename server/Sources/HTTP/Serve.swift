@@ -10,16 +10,23 @@ public import Service
 /// Serves the API on `host`:`port` (0 for any free port) until SIGTERM or SIGINT, saying the bound port in the
 /// journal once it listens, and calling `listening` then; `reportsStored` is called after a batch stores a report, and
 /// `clock` says the time. `stopping` is called at the signal: the requests under way are then answered before this returns,
-/// one whose body still comes once that has ended, for which it has `bodyStretch`. An address it cannot listen on throws `ListenFailure`.
+/// one whose body still comes once that has ended, for which it has `bodyStretch`. `callerAddressHeader` names the address that a call
+/// with an app's key counts for; without one the journal says that calls are counted by project alone. An address it cannot listen on throws `ListenFailure`.
 public func serve(
   _ service: Service, host: String, port: Int, version: String,
-  clock: @escaping @Sendable () -> Timestamp, reportsStored: @escaping @Sendable () -> Void,
+  callerAddressHeader: CallerAddressHeader?, clock: @escaping @Sendable () -> Timestamp,
+  reportsStored: @escaping @Sendable () -> Void,
   listening: @escaping @Sendable () -> Void, stopping: @escaping @Sendable () -> Void
 ) async throws {
   let api = Routes(
-    service: service, version: version, reportsStored: reportsStored, clock: clock)
-  // it is cancelled as this function ends
+    service: service, version: version, callerAddressHeader: callerAddressHeader,
+    reportsStored: reportsStored, clock: clock)
+  if callerAddressHeader == nil {
+    journal(CallsCountedByProjectAlone())
+  }
+  // both are cancelled as this function ends
   async let _: Void = api.callersLines.keepSaying()
+  async let _: Void = api.limiter.keepForgetting(clock: clock)
   do {
     try await listen(
       host: host, port: port, most: maxConnections, idleTimeout: idleTimeout, clock: clock,

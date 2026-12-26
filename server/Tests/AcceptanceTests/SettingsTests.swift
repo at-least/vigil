@@ -220,6 +220,17 @@ let noDatabaseIsThere = ChildEnd.exited(66)
       (["WORKER_OFF=true"], ["WORKER_OFF is true, not 1: leave it out"]),
       (["DATABASE_FAILS_WHILE=relative"], ["DATABASE_FAILS_WHILE is relative, not an absolute"]),
       (["READING_HELD_WHILE=relative"], ["READING_HELD_WHILE is relative, not an absolute"]),
+      (
+        ["CALLER_ADDRESS_HEADER=Vigil Caller:"] + alone,
+        [
+          "CALLER_ADDRESS_HEADER is Vigil Caller:, which is no header's name: give the name",
+          "(Vigil-Caller; RUNBOOK.md, Install step 4), or leave it out",
+        ]
+      ),
+      (
+        ["CALLER_ADDRESS_HEADER=x-forwarded-for"] + alone,
+        ["CALLER_ADDRESS_HEADER is x-forwarded-for, which vigil does not read"]
+      ),
       (["LOG_LEVEL=verbose"], ["LOG_LEVEL is verbose, not one of trace, debug"]),
     ]
     let withNoDatabase = [

@@ -35,6 +35,8 @@ enum CallersKind: Hashable {
   /// that the request names. None hides the refusal of another route, nor a 403 that names another project. A 401 names
   /// nobody, so on one route a stranger's may stand for a release step's or another app's.
   case strangersRefusal(Refused.Message, status: Int, path: String?, project: String?)
+  /// Each way in which the proxy did not name a call's address.
+  case addressNotNamed(CallersAddressNotNamed.Fault)
 
   // of callers whose key or token vigil knows
 
@@ -48,7 +50,7 @@ enum CallersKind: Hashable {
 
   var linesPerSecond: Int {
     switch self {
-    case .oldFormat, .body, .gaveWay, .noRoom, .strangersRefusal: 1
+    case .oldFormat, .body, .gaveWay, .noRoom, .strangersRefusal, .addressNotNamed: 1
     case .ofProject, .refusal, .failure, .tool: linesOfAKindPerSecond
     }
   }

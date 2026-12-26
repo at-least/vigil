@@ -189,7 +189,8 @@ private func withListener(
     let service = Service(store: try await Store(path: path), blobs: Blobs(root: folder))
     let clock = { @Sendable () -> Timestamp in Timestamp(rawValue: 1_765_400_000_000_000) }
     let (_, key) = try await service.createProject(slug: "shop", now: clock())
-    let routes = Routes(service: service, version: "test", reportsStored: {}, clock: clock)
+    let routes = Routes(
+      service: service, version: "test", callerAddressHeader: nil, reportsStored: {}, clock: clock)
     let (ports, bound) = AsyncStream.makeStream(of: Int.self)
     try await withThrowingTaskGroup(of: Void.self) { group in
       group.addTask {

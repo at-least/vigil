@@ -24,7 +24,9 @@
         try await Store.make(at: path)
         let service = Service(store: try await Store(path: path), blobs: Blobs(root: folder))
         let now = Timestamp(rawValue: 1_765_400_000_000_000)
-        let routes = Routes(service: service, version: "test", reportsStored: {}, clock: { now })
+        let routes = Routes(
+          service: service, version: "test", callerAddressHeader: nil, reportsStored: {},
+          clock: { now })
         _ = try await service.createProject(slug: "shop", now: now)
         let ci = try await service.createToken(
           name: TokenName(rawValue: "release-step"), scope: .ci, now: now)

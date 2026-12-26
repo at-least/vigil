@@ -506,6 +506,28 @@ extension Settings {
     return (String(host), port)
   }
 
+  /// CALLER_ADDRESS_HEADER's header, nil where it is left out.
+  func callersHeader() throws(Mistake) -> CallerAddressHeader? {
+    guard let name = callerAddressHeader else { return nil }
+    let fix =
+      "give the name of the header in which the proxy in front of vigil writes the caller's address and nobody else can "
+      + "(Vigil-Caller; RUNBOOK.md, Install step 4), or leave it out, and calls are counted by project alone"
+    do {
+      return try CallerAddressHeader(name)
+    } catch {
+      switch error {
+      case .noHeadersName:
+        throw Mistake(
+          words: "CALLER_ADDRESS_HEADER is \(name), which is no header's name: \(fix)")
+      case .forwardedFor:
+        throw Mistake(
+          words:
+            "CALLER_ADDRESS_HEADER is \(name), which vigil does not read, as its addresses may be a network's in front of "
+            + "the proxy or the caller's own words: \(fix)")
+      }
+    }
+  }
+
   func requirePublicURL() throws(Mistake) -> String {
     try address(publicURL, setting: "PUBLIC_URL", of: "the address apps and CI reach vigil at")
   }
@@ -793,6 +815,7 @@ struct Serve: AsyncParsableCommand {
     _ service: Service, settings: Settings, ending: Ending, notifier: SystemdNotifier?
   ) async throws {
     let (host, port) = try settings.listenHostAndPort()
+    let callerAddressHeader = try settings.callersHeader()
     try settings.holdBlobs(of: service)
     if let copy = try settings.copyOfALostDatabase(
       beside: service.databasePath, orAnUnfinishedOne: true)
@@ -816,7 +839,8 @@ struct Serve: AsyncParsableCommand {
       group.addTask {
         defer { stop.finish() }
         try await HTTP.serve(
-          service, host: host, port: port, version: version, clock: now,
+          service, host: host, port: port, version: version,
+          callerAddressHeader: callerAddressHeader, clock: now,
           reportsStored: { wake.yield() },
           listening: {
             notify("READY=1", by: notifier)

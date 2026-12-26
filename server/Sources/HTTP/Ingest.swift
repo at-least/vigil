@@ -7,24 +7,6 @@ import Service
 import VigilWire
 import VigilWireServer
 
-/// One window per project and kind of key: the rate limit `serve` owns. Apart, so a flood sent with the app key any app
-/// binary holds shuts out no server of the project.
-actor IngestLimiter {
-  struct Caller: Hashable {
-    var project: ProjectID
-    var kind: IngestKeyKind
-  }
-  // lookup: a caller's window, found by its project and key's kind
-  private var windows: [Caller: RateWindow] = [:]
-
-  func admit(_ caller: Caller, at second: Int64) -> RateWindow.Admission {
-    var window = windows[caller] ?? RateWindow(second: second)
-    let admission = window.admit(at: second, limit: callsPerProjectPerSecond)
-    windows[caller] = window
-    return admission
-  }
-}
-
 /// The routes of sdk/swift/Schema/v1's methods, which the SDKs send every batch and settings call to: the paths
 /// OneRPC gives them.
 let sendRecordsPath = "/" + API.SendRecords.path
@@ -59,9 +41,10 @@ extension Routes {
 
   /// The project a batch or a settings call is of, its rate limit taken: read of the key before the body is, so a call
   /// of no project's, or with the key of the other kind, costs no read. The path tells the kind it takes.
-  func admitCaller(_ request: Request, kind wanted: IngestKeyKind, at time: Timestamp) async throws
-    -> Project
-  {
+  func admitCaller(
+    _ request: Request, on connection: CallersConnection, kind wanted: IngestKeyKind,
+    at time: Timestamp
+  ) async throws -> Project {
     guard let key = bearer(request) else {
       throw APIError(
         status: .unauthorized, code: .notAuthorized,
@@ -91,24 +74,49 @@ extension Routes {
         status: .forbidden, code: .forbidden, detail: detail, project: project.slug,
         isAStrangers: true)
     }
+    let address: CallersAddress? =
+      switch kind {
+      case .app: await callersAddress(request, on: connection)
+      case .server: nil
+      }
+    let bound: CallsBound
     switch await limiter.admit(
-      IngestLimiter.Caller(project: project.id, kind: kind), at: time.rawValue / 1_000_000)
+      IngestLimiter.Caller(project: project.id, kind: kind), from: address,
+      at: time.rawValue / 1_000_000)
     {
-    case .admitted:
-      return project
-    case .refusedFirst:
-      journal(
-        RateLimited(project: project.slug, key: kind.rawValue, limit: callsPerProjectPerSecond))
-      throw busy()
-    case .refused:
-      throw busy()
+    case .admitted: return project
+    case .refused(let past, let isFirst):
+      bound = past
+      if isFirst {
+        journal(
+          RateLimited(
+            project: project.slug, key: kind.rawValue, limit: bound.callsPerSecond,
+            detail: bound.wordsInTheJournal))
+      }
     }
+    throw busy(past: bound)
+  }
+
+  /// The address that a call with an app's key counts for, nil where `callerAddressHeader` is not set. The journal is told of a
+  /// call on which the proxy did not name it.
+  private func callersAddress(_ request: Request, on connection: CallersConnection) async
+    -> CallersAddress?
+  {
+    guard let callerAddressHeader else { return nil }
+    let (address, fault) = callerAddressHeader.address(
+      in: request.headers, onAConnectionFrom: connection.channel.remoteAddress)
+    if let fault {
+      await callersLines.say(
+        CallersAddressNotNamed(header: callerAddressHeader.name.rawName, found: fault),
+        of: .addressNotNamed(fault))
+    }
+    return address
   }
 
   /// An app's batch or settings call.
   func ingest(_ request: Request, on connection: CallersConnection) async throws -> Response {
     let time = clock()
-    let project = try await admitCaller(request, kind: .app, at: time)
+    let project = try await admitCaller(request, on: connection, kind: .app, at: time)
     return try await naming(project: project.slug) {
       try await withBatch(of: request, on: connection, owner: .app(of: project.id)) { body in
         let answer = await oneRPCAnswer(
@@ -129,12 +137,11 @@ extension Routes {
     }
   }
 
-  func busy() -> APIError {
+  func busy(past bound: CallsBound) -> APIError {
     APIError(
       status: .tooManyRequests, code: .busy,
-      detail:
-        "past \(callsPerProjectPerSecond) calls a second with this project's keys of this kind; send again after "
-        + "meta.retry_after_seconds", retryAfterSeconds: 1)
+      detail: "\(bound.wordsToTheCaller); send again after meta.retry_after_seconds",
+      retryAfterSeconds: 1)
   }
 
   /// Answers a batch or a settings call by its body's JSON, inflated when gzipped, at most `batchLimitBytes` either way.
@@ -415,8 +422,10 @@ struct RateLimited: JournalEvent {
   var project: String
   /// The kind of the key they came with.
   var key: String
+  /// The calls a second of the bound that it was past, the project's or one address's.
   var limit: Int
-  var detail = "past the requests a second; this second's further refusals are not logged"
+  /// Which of the two it was. An address's is said without the address.
+  var detail: String
 }
 
 struct IngestStored: JournalEvent, CallersLine {

@@ -15,16 +15,19 @@ struct Routes: Sendable {
   let callersLines: CallersLines
   let healthAnswers = HealthAnswers()
   let version: String
+  /// The header that names a call's address, nil where calls are counted by project alone.
+  let callerAddressHeader: CallerAddressHeader?
   let reportsStored: @Sendable () -> Void
   /// The time now: main reads the clock and hands it here.
   let clock: @Sendable () -> Timestamp
 
   init(
-    service: Service, version: String, reportsStored: @escaping @Sendable () -> Void,
-    clock: @escaping @Sendable () -> Timestamp
+    service: Service, version: String, callerAddressHeader: CallerAddressHeader?,
+    reportsStored: @escaping @Sendable () -> Void, clock: @escaping @Sendable () -> Timestamp
   ) {
     self.service = service
     self.version = version
+    self.callerAddressHeader = callerAddressHeader
     self.reportsStored = reportsStored
     self.clock = clock
     callersLines = CallersLines(clock: clock)
