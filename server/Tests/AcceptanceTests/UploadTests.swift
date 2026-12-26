@@ -128,6 +128,36 @@ private func lines(_ server: Server, _ msg: String) throws -> [String] {
   }
 }
 
+/// The file that an upload took the place of may not go: the upload is stored and answered so, and a line names what is left.
+@Test func anUploadWhoseReplacedFileStaysIsAnswered200AndTheFileIsNamed() async throws {
+  try await withUploads { server, ci in
+    #expect(
+      try await uploadSymbolFile(server, ci: ci, project: "shop", mapping("0a")).status == 200)
+    let files = FileManager.default
+    let replaced = try theSymbolFile(in: server.folder)
+    // a folder in its place, whose own folder gives nothing up
+    let held = replaced.appending(path: "held")
+    try files.removeItem(at: replaced)
+    try files.createDirectory(at: held.appending(path: "in"), withIntermediateDirectories: true)
+    try files.setAttributes([.posixPermissions: 0o555], ofItemAtPath: held.path)
+    defer { try? files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: held.path) }
+    let answer = try await uploadSymbolFile(server, ci: ci, project: "shop", mapping("0a"))
+    #expect(answer.status == 200)
+    #expect(
+      try JSONDecoder().decode(Uploaded.self, from: answer.body).symbolFiles == [
+        .init(kind: "r8Mapping", debugID: "0a")
+      ])
+    let said = try lines(server, "symbols: replaced file not deleted")
+    #expect(said.count == 1, "\(said)")
+    for part in [
+      #""level":"error""#, #""project":"shop""#, replaced.lastPathComponent, "Permission denied",
+    ] {
+      #expect(said.first?.contains(part) == true, "\(said)")
+    }
+    #expect(try lines(server, "symbols: stored").count == 2)
+  }
+}
+
 /// The limit of a symbol file (`symbolFileLimitBytes` in HTTP), of one that is sent in chunks and so declares no length: it is
 /// refused where it passes it, and nothing of it stays.
 @Test func aSymbolFileSentInChunksIsRefusedWhereItPassesTheLimit() async throws {
