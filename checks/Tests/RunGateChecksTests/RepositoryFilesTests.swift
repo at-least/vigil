@@ -206,7 +206,7 @@ func anUntrackedFolderWithNoRightToItIsRefused() throws {
 @Test func aFolderThatIsNoRepositoryIsRefused() throws {
   try withFolder { folder in
     let said = refusal(in: folder)
-    #expect(said.contains("run RunGateChecks from the repository's root. "), "\(said)")
+    #expect(said.contains("run this program from the repository's root. "), "\(said)")
     #expect(said.hasSuffix(". git ls-files -z --deleted ended with exit status 128"), "\(said)")
   }
 }
