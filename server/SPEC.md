@@ -348,6 +348,8 @@ deleted unsent. What the SDK throws away is counted in a record `dropped`, by wh
 MetricKit payload past a batch's limit and an operation never ended that began longer ago than vigil takes, whose batch would go with it (`records`), and a line that a kill cut or that was dropped so (`lines`).
 In the Android SDK such records alone seal no batch while the last call failed or the queue has no room for one, at a tick or in a crash's drain, as it would push out a batch that is counted in turn; they go with the
 next record, or once vigil answers. Those that a launch left alone are the next one's, under its release: they wait there as its own do, one of each kind (`writeCounts`).
+The Android SDK writes no record behind others that vigil is not sent, as they do not read or began too long ago (a launch left them, or the process stood still
+for days as the device slept): it would be deleted with them, so those are sealed first, by themselves (`append`).
 
 An app's event is the launch that met it: an app that fails in a loop would send thousands, and one device's loop would
 outweigh every other install's launches. A server counts occurrences instead (5.4), as its process lives for days.
@@ -362,7 +364,7 @@ batch goes again by its backoff, as behind a 5xx, so while such a proxy stands n
 either. None of the SDKs follows a redirect, as what answers at vigil's
 address may name any other, which would be sent the device's lines and the project's key: it is an answer that
 stored nothing, and the batch goes again. A 429 or a 503 that names a time to wait (`Retry-After`, or `retry_after_seconds` in its error) has the apps' SDKs try again after
-that time and not at a tick, at most after its longest backoff: vigil's own says a second, and a queue that waited half a minute for each would take an hour to go.
+that time (Android's after the first of the two that is more than 0) and not at a tick, at most after its longest backoff: vigil's own says a second, and a queue that waited half a minute for each would take an hour to go.
 
 **An answer before the body is read.** A server that answers without reading the body, as Caddy does by `respond` and as its proxy does where vigil refuses at once,
 closes the connection once some hundred KB of it are left unread, and the write of the rest breaks. On the JVM HttpURLConnection reads the
@@ -381,7 +383,7 @@ start's among them, seals what is pending, deletes the oldest batches past that 
 whether vigil answers, fails or has not answered yet, so neither an app that logs faster than its batches go nor
 launches that each end before their first answer fill a device. The batch being sent is never among them, as its answer
 alone deletes it, but its bytes count. The apps' SDKs read an answer up to `maxAnswerBytes` (`MAX_ANSWER_BYTES`), as what answers may be no vigil, and each SDK says at most
-`maxReasonBytes` of its words. An answer that comes slowly or never ends fails its send, as it would hold up every other of the launch, and so does a
+`maxReasonBytes` of its words. The Android SDK takes one that is longer for none of vigil's, whatever its status and whatever stands before the cut. An answer that comes slowly or never ends fails its send, as it would hold up every other of the launch, and so does a
 body that the network does not take. Both give a whole call `callTimeout` (`CALL_TIMEOUT_MS`), URLSession's own limit in Swift, and on Android a
 `disconnect()` from a thread beside the call, as HttpURLConnection has a limit of each read alone. Each SDK waits a failure's backoff out by a monotonic clock, so a device's date set
 back holds no send up, and makes no further call in the turn that took the failure, so a device that slept through the wait sends no later batch first, and awaits vigil's answer beside the queue or the thread that writes, one call at a time: a line,
@@ -542,7 +544,7 @@ break, a permission) is a failed send, said once a streak, and a batch refused w
 `vigil.send status=refused` line once a launch for each reason (a launch vigil refuses would otherwise send that line,
 refused in turn, at every tick), and a URL that is none or not http's or https's fails no
 `start`: every send waits; whatever else is thrown on the SDK's thread that writes or on the one that sends (Android's
-exceptions across IPC, an Error as the heap has no room left), stops recording for the launch with one line, as a disk failure does. A sealed batch file the SDK cannot decode is deleted unsent and counted. OneRPC decodes a file as it does a body, so one that lacks a field not written `T?` (an older SDK's) is
+exceptions across IPC, an Error as the heap has no room left), stops recording for the launch with one line, as a disk failure does. A batch that was picked and is not on its way yet as the recorder stops is not sent, and stays for the next launch. A sealed batch file the SDK cannot decode is deleted unsent and counted. OneRPC decodes a file as it does a body, so one that lacks a field not written `T?` (an older SDK's), or has a time outside the years that OneRPC takes, is
 such a file. The Android SDK reads each of its files by `oneRPCRead` and the Swift SDK by `OneRPCWire.read`, which refuse one nested past 64 levels before it
 is decoded and throw one kind of error for whatever does not read, and each says where and why it does not (Android on `System.err`, iOS by `os.Logger`),
 with none of its text.
@@ -824,7 +826,8 @@ of an error a minute had, what the code says of a flow (its rule), that the proc
 - **A request's id** in the server's own log (`Vigil.request(id:)`) goes on every record of the request as its batch is made, so what was recorded before the id was known has it too, but for what a batch
   took before. A lookup in that log is how an agent gets the lines that are not sent.
 - **An operation's time** is told in three: that in which at least one database call ran, that in which a call to another service ran and no database call,
-  and the rest, which is the process's own. Calls side by side are so never added up, and the three make the whole. A
+  and the rest, which is the process's own. Calls side by side are so never added up, and the three make the whole: each operation reads the clock under the
+  lock that orders its calls (`CallTimes`), its own start and end with them, so of two threads' readings the later never counts first. A
   statement is a call by `Vigil.database`, which a server writes in the one place that sends its statements, with the
   statement's name; a call elsewhere is a span of kind `client`, AsyncHTTPClient's by itself, or of kind `producer`, counted by the host that it asks
   (`server.address`, else `net.peer.name`, else the span's name, masked; a name with a `/` or a `?` in it may be the URL, with a password, a query or an id in its path, and goes as `unnamed`). Neither makes a row, as a request that asks ten of each would be twenty-one rows, of which
@@ -852,8 +855,10 @@ of an error a minute had, what the code says of a flow (its rule), that the proc
   their names, as swift-log's own words for it have them in another order in each process.
 - **The mask.** What is plainly a mail address, or plainly a phone number (`+` and as many digits as `phoneDigits` in Masking.swift has, the first no 0, as no country's code begins with one and `+0000` is a time's, or a Taiwanese mobile's, with single spaces or hyphens between),
   is `[mail]` or `[phone]` in a message, in an attribute's value and in a `detail` before it leaves the process: a person's data
-  there is a mistake of the server's code, and this keeps the plainest of it at home. It is one pass over the bytes, and reads no more of a text than its bound and
-  the longest address past it (`maxMaskedBytes`), as a line of any length is masked on a request's path: what begins before the bound is masked whole, so no part of it stands at the end.
+  there is a mistake of the server's code, and this keeps the plainest of it at home. An address is `[mail]` whole, whatever its name
+  holds, as a person's number is often in it, and of a number with spaces whose last digits are an address's name the others are `[phone]` before it.
+  It is one pass over the bytes, and reads no more of a text than its bound and
+  the longest number and address past it (`maxMaskedBytes`), as a line of any length is masked on a request's path: what begins before the bound is masked whole, so no part of it stands at the end.
   A text inside a list or a dictionary is masked before it is quoted, as a line's end before a number is a letter by then, and once more with all around it. A number
   that is part of a word, of a longer number or of one with hyphens stays, as an order's and an id are. An id, a caller, a
   subject, a name and a word are never masked, but the name of a call that its span gives: the code says what goes there, and one masked would name nothing.

@@ -856,6 +856,31 @@ class RecorderTest {
         assertEquals(emptyList<String>(), dir.names().filter { it.startsWith("crash-") })
     }
 
+    /**
+     * A time that is none, near the ends of what a Long holds, is of no crash: its stack goes, and
+     * rides in no record of its pid. A minute past the least, the slack that a crash's time is
+     * given is taken off with no overflow: as a time it is before every record, and its stack would
+     * ride in one.
+     */
+    @Test
+    fun aKeptStackWhoseTimeIsNoneIsDeletedAndInNoRecord() {
+        val times =
+            mapOf(
+                4711L to Long.MIN_VALUE,
+                4712L to Long.MIN_VALUE + 60_000,
+                4713L to Long.MAX_VALUE,
+            )
+        for ((pid, time) in times) {
+            File(dir, "crash-$pid").writeText("$time\njava.lang.Error")
+            val next = device.launch("220")
+            next.start()
+            next.reportExits { historyOf(exitOf(pid, device.nowMs, 4)) }
+            next.tickNow()
+            assertEquals(emptyList<String>(), dir.names().filter { it.startsWith("crash-") })
+        }
+        assertEquals(times.keys.map { it to null }, exits().map { it.pid to it.javaStackTrace })
+    }
+
     /** The root of a crash's chain is what its reader needs first, and it is printed last. */
     @Test
     fun aCrashsRootIsInItsRecordHoweverLongItsStack() {

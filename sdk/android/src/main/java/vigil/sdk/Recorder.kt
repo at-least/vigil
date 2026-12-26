@@ -205,7 +205,7 @@ internal class Recorder(
         val kept = crashFile(exit.pid)
         if (!kept.exists()) return exit
         val text = kept.readText()
-        val crashedAt = text.substringBefore("\n").toLongOrNull() ?: return exit
+        val crashedAt = crashTimeIn(text) ?: return exit
         return if (atMsOf(exit) >= crashedAt - CLOCK_SLACK_MS) {
             // as it was kept, where it was cut: a second cut may take the line on the causes left
             // out for a frame, and take frames for it
@@ -225,7 +225,7 @@ internal class Recorder(
         for (kept in filesIn(dir).filter { it.name.startsWith("crash-") }) {
             // a stack being written is a file beside its own, crash-<pid>.tmp
             val pid = kept.name.removePrefix("crash-").toLongOrNull() ?: continue
-            val crashedAt = kept.readText().substringBefore("\n").toLongOrNull()
+            val crashedAt = crashTimeIn(kept.readText())
             val taken =
                 crashedAt != null &&
                     exits.any { it.pid == pid && atMsOf(it) >= crashedAt - CLOCK_SLACK_MS }
@@ -234,6 +234,10 @@ internal class Recorder(
             }
         }
     }
+
+    /** The time on the first line of a kept stack's [text], or null where none reads there. */
+    private fun crashTimeIn(text: String): Long? =
+        readOrNull(text.substringBefore("\n"), TimeMsSerializer, "a crash's time", isSaid = false)
 
     private fun crashFile(pid: Long) = crashFile(dir, pid)
 
@@ -294,6 +298,7 @@ internal class Recorder(
                 ),
             ),
             at,
+            now(),
         )
         queue.sealIfFull()
     }
@@ -418,6 +423,7 @@ internal class Recorder(
             queue.append(
                 AppRecord.operation(begun.ended(end, durationMs, before)),
                 begun.startMs + durationMs,
+                now(),
             )
         }
         queue.ended(running.values)
@@ -456,7 +462,7 @@ internal class Recorder(
         val at = now()
         for ((what, count) in thrownAway) {
             val dropped = Dropped(Instant.fromEpochMilliseconds(at), what, count)
-            queue.append(AppRecord.dropped(dropped), at)
+            queue.append(AppRecord.dropped(dropped), at, nowMs = at)
             queue.sealIfFull()
         }
         thrownAway.clear()
@@ -493,6 +499,13 @@ internal class Recorder(
         sendNext()
     }
 
+    /**
+     * Whether the recorder stopped, for the thread that sends: asked of the one that writes, once
+     * that has done what it was given before, so that a batch picked before a stop is not sent
+     * after it.
+     */
+    private fun hasStopped(): Boolean = executor.submit(Callable { stopped }).get()
+
     /** Has the sending thread send the next batch, where one may go now, and take its answer. */
     private fun sendNext() {
         if (underWay != null) return
@@ -503,11 +516,13 @@ internal class Recorder(
         sending.execute {
             // whatever is thrown is caught: an exception that leaves the thread ends the app. The
             // clock is read as the call is made, as vigil sets each time in the batch right by it
-            val answer = runCatching { sender.send(batch.sentAt(now())) }
+            val answer = runCatching {
+                if (hasStopped()) null else sender.send(batch.sentAt(now()))
+            }
             executor.execute {
                 underWay = null
                 run {
-                    answer.onSuccess { take(it, file) }.onFailure(::halt)
+                    answer.onSuccess { if (it != null) take(it, file) }.onFailure(::halt)
                     // after a failure the next call is the next [send]'s, which lists the queue
                     // anew: read again here, the clock of a device that slept may be past the
                     // wait, and the batch that failed is no longer among those listed
