@@ -229,7 +229,8 @@ private func reading(_ frames: Int, of name: String) throws -> SymbolicatedRepor
 }
 
 /// A C++ name prints a char array's literals, each a number in the mangled name, as the bytes of a string, and a vendor's
-/// operator right after its operand: the marks of the one or the other stand in a row in the demangled name alone.
+/// operator right after its operand; a Swift name prints an identifier right after another, and the same again for each
+/// substitution: their marks stand in a row in the demangled name alone.
 @Test func aRunOfCombiningMarksMadeByDemanglingIsCut() throws {
   func marks(_ count: Int) -> String { String(repeating: "\u{301}", count: count) }
   func source(_ name: String) -> String { "\(name.utf8.count)\(name)" }
@@ -238,15 +239,17 @@ private func reading(_ frames: Int, of name: String) throws -> SymbolicatedRepor
     "_Z1fIXtlA63_c\(bytes)EEEvv",
     "_Z1fIXv2\(source("o\(marks(20))"))L_Z\(source("a\(marks(20))"))EL_Z\(source("b"))EEEvv",
     "_Z1fIXv2\(source(marks(20)))L_Z\(source("a\(marks(20))"))EL_Z\(source("b"))EEEvv",
+    "$s\(source(marks(30)))\(source(String(repeating: "\u{316}", count: 30)))A33a33B",
   ]
   var budget = WorkBudget(reading: 0)
   let read = try symbolicate(
-    try crash(at: [0x10, 0x20, 0x30]), files: [craftedLibrary: Crafted.elfFunctions(named: names)],
+    try crash(at: [0x10, 0x20, 0x30, 0x40]),
+    files: [craftedLibrary: Crafted.elfFunctions(named: names)],
     budget: &budget, sharing: allThereIs)
   #expect(
     nativeFrames(read.resolved).map(\.function) == [
       "f<\"x\(marks(30))\">()", "f<a\(marks(20))o\(marks(20))b>()",
-      "f<a\(marks(30))b>()",
+      "f<a\(marks(30))b>()", marks(30),
     ])
 }
 

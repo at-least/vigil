@@ -64,6 +64,10 @@ func aRustNameIsNotDemangled(_ language: Language) {
   let tooLong = Demangled.refused(why: "longer than 8192 bytes")
   #expect(demangleFunction("_Z9000\(long)v", language: .cpp) == tooLong)
   #expect(demangleFunction("$s\(long)", language: .swift) == tooLong)
+  // a name of any length that does not begin as a mangled one, as a Swift unit's C functions have
+  for language in [Language.swift, .cpp, .unknown] {
+    #expect(demangleFunction(long, language: language) == .notMangled)
+  }
   let printed = String(long.prefix(5_000))
   #expect(
     demangleFunction("_Z5000\(printed)v", language: .cpp)

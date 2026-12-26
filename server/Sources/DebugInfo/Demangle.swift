@@ -98,8 +98,14 @@ private func demangleCpp(_ name: String, budget: inout WorkBudget) -> Demangled 
 }
 
 private func demangleSwift(_ name: String, budget: inout WorkBudget) -> Demangled {
+  guard isSwiftSymbol(name) else {
+    return .notMangled
+  }
   do throws(SwiftDemangle.DemangleError) {
-    return .name(try SwiftDemangle.demangle(name, options: .simplifiedUI, budget: &budget))
+    // it prints an identifier right after another, and again for each substitution
+    return .name(
+      withoutLongMarkRuns(
+        try SwiftDemangle.demangle(name, options: .simplifiedUI, budget: &budget)))
   } catch {
     switch error {
     case .malformed: return .notMangled
