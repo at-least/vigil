@@ -80,34 +80,10 @@ internal class HttpSender(
 
     override fun send(batch: SendBatch.Input): Sent {
         val base = base ?: return Sent.Later("$url is not a URL")
-        return try {
-            answerTo(batch, Transport(base))
-        } catch (broken: BrokenCall) {
-            answerToNoBody(batch, base, broken)
-        }
+        return answerTo(batch, Transport(base))
     }
 
-    /**
-     * What answers at vigil's address to the call with no body, asked where a call broke once it
-     * was connected: a server that answers before it has read a body of some hundred KB, and
-     * closes, breaks the write of the rest, and on Android HttpURLConnection then gives no answer.
-     * That answer (a proxy's own, vigil's 429) goes by what the call is and not by its batch, so
-     * this one is the same. What only a call with a body is told, or none, says nothing of the
-     * batch: it is later for what [broken] says.
-     */
-    private fun answerToNoBody(
-        batch: SendBatch.Input,
-        base: String,
-        broken: BrokenCall,
-    ): Sent.Later =
-        try {
-            answerTo(batch, Transport(base, withBody = false)) as? Sent.Later
-                ?: Sent.Later("${broken.cause}")
-        } catch (again: BrokenCall) {
-            Sent.Later("${broken.cause}, and with no body: ${again.cause}")
-        }
-
-    /** The answer to [batch], or what failed the call; one that broke throws [BrokenCall]. */
+    /** The answer to [batch], or what failed the call. */
     private fun answerTo(batch: SendBatch.Input, transport: Transport): Sent =
         try {
             val stored = inPlace { transport.sendBatch(batch) }.batchID
@@ -147,9 +123,11 @@ internal class HttpSender(
                     )
                 }
             }
-        } catch (e: BrokenCall) {
-            throw e
         } catch (e: IOException) {
+            // among them a call that broke as what answered closed before it had read the body,
+            // whose answer Android's HttpURLConnection loses: no other call asks for it, as hardly
+            // a batch, sealed at a megabyte and gzipped, passes the 256 KB that a proxy reads of a
+            // body it answers early, and all it could tell is the time to wait that a 429 names
             Sent.Later(e.toString())
         } catch (e: RuntimeException) {
             // HttpURLConnection refuses a header or a permission this way: one failed send, said
@@ -165,15 +143,18 @@ internal class HttpSender(
             ?.let { minOf(it, Int.MAX_VALUE.toLong()) * 1_000 }
 
     /** The API's requests sent to [base]. */
-    private inner class Transport(private val base: String, private val withBody: Boolean = true) :
-        OneRPCSignedInTransport {
+    private inner class Transport(private val base: String) : OneRPCSignedInTransport {
         /** What the answer's `Retry-After` says, where it is a number of seconds. */
         var retryAfterSeconds: Long? = null
             private set
 
         override suspend fun send(request: OneRPCRequest): OneRPCResponse {
-            val zipped = if (withBody) zipped(request.body.orEmpty()) else ByteArray(0)
-            val (answer, retryAfter) = post(URL(base + request.path), request.verb.name, zipped)
+            val (answer, retryAfter) =
+                post(
+                    URL(base + request.path),
+                    request.verb.name,
+                    zipped(request.body.orEmpty()),
+                )
             retryAfterSeconds = retryAfter?.trim()?.toLongOrNull()
             return answer
         }
@@ -225,20 +206,12 @@ internal class HttpSender(
         c.setRequestProperty("Content-Type", "application/json")
         c.setRequestProperty("Content-Encoding", "gzip")
         c.setRequestProperty("Authorization", "Bearer $key")
-        c.connect()
-        return try {
-            c.outputStream.use { it.write(zipped) }
-            val status = c.responseCode
-            val body = (if (status < 400) c.inputStream else c.errorStream)
-            val read = body?.use { readAtMost(it, MAX_ANSWER_BYTES) }
-            val text = read?.toString(Charsets.UTF_8).orEmpty()
-            OneRPCResponse(status, text) to c.getHeaderField("Retry-After")
-        } catch (e: SocketTimeoutException) {
-            // nothing broke: it was waited for, and again it would be
-            throw e
-        } catch (e: IOException) {
-            throw BrokenCall(e)
-        }
+        c.outputStream.use { it.write(zipped) }
+        val status = c.responseCode
+        val body = (if (status < 400) c.inputStream else c.errorStream)
+        val read = body?.use { readAtMost(it, MAX_ANSWER_BYTES) }
+        val text = read?.toString(Charsets.UTF_8).orEmpty()
+        return OneRPCResponse(status, text) to c.getHeaderField("Retry-After")
     }
 
     private companion object {
@@ -253,9 +226,6 @@ internal class HttpSender(
         val LATER_STATUSES = setOf(429, 503)
     }
 }
-
-/** What failed a call that had its connection: whether it was answered is not known. */
-private class BrokenCall(cause: IOException) : IOException(cause)
 
 /** Ends [connection], whatever its call waits for. */
 private class Disconnect(private val connection: HttpURLConnection) : TimerTask() {

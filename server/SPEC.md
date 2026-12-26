@@ -544,9 +544,9 @@ that time and not at a tick, at most after its longest backoff: vigil's own says
 **An answer before the body is read.** A server that answers without reading the body, as Caddy does by `respond` and as its proxy does where vigil refuses at once,
 closes the connection once some hundred KB of it are left unread, and the write of the rest breaks. On the JVM HttpURLConnection reads the
 answer all the same (200 KB and 5 MB); on Android (API 34) it reads that to 200 KB, and that to 5 MB is lost, also when it is asked for after the
-broken write or by `Expect: 100-continue`. Such a batch would be sent again for days with nothing behind it going, and nobody told why. So where a call breaks that had its connection, the SDK makes it again with no body:
-what then says later, in whose words it is, is by the address and the key and not by the batch, and is taken with its time to wait. A refusal of it is of the
-body that it lacks, and is not taken. Caddy gives the answer to any caller where it reads the body first: `vars read {http.request.body}` before a `respond`, `request_buffers` with a batch's size in a
+broken write or by `Expect: 100-continue`. The SDK takes such a call for a failed send, which waits by the backoff, and asks for the answer by no other call:
+a batch is sealed at `SEAL_BYTES` and gzipped, so hardly one is past what such a server reads of it, and all that the answer could tell is the wait that a 429
+names. Caddy gives the answer to any caller where it reads the body first: `vars read {http.request.body}` before a `respond`, `request_buffers` with a batch's size in a
 `reverse_proxy` (seen with Caddy 2.7.6).
 
 Android sends gzipped (`java.util.zip`); iOS sends plain, as
