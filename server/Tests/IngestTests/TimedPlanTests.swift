@@ -158,3 +158,34 @@ private func line(_ message: String, _ severity: API.LogSeverity = .info, attrib
   expected.tooOld = 1
   #expect(planned.leftOut == expected)
 }
+
+/// The names of its binaries past their bound, the texts of the device that were cut and a diagnostic whose own release does
+/// not read are counted, and cost their batch nothing.
+@Test func whatIsCutOfALaunchIsCounted() throws {
+  let longest = String(repeating: "b", count: maxBinaryNameBytes)
+  let names = [longest + "b", longest] + (0..<maxAppBinaries).map { "Kit\($0)" }
+  func diagnostic(_ payload: String) -> API.AppRecord {
+    .metricKitDiagnostic(
+      API.AppDiagnostic(
+        at: ago(0), diagnostic: API.MetricKitDiagnostic(payloadJSON: payload), before: []))
+  }
+  // the first reads and names none
+  var sent = batch([diagnostic("{}"), diagnostic("no JSON"), run()])
+  sent.launch.platform = .ios(API.IOSBuild(executableUUID: UUID().uuidString, appBinaries: names))
+  sent.launch.osVersion = String(repeating: "1", count: maxDeviceTextBytes)
+  sent.launch.deviceModel = String(repeating: "購", count: 100)
+  let planned = try plan(sent, arrival: arrival)
+  guard case .app(let launch) = planned.sender else {
+    Issue.record("\(planned.sender) is no app")
+    return
+  }
+  #expect(launch.launch.appBinaries == Array(names[1...maxAppBinaries]))
+  #expect(launch.launch.deviceModel == String(repeating: "購", count: 85))
+  #expect(planned.reports.count == 2)
+  #expect(planned.runs.count == 1)
+  var expected = TimedLeftOut()
+  expected.appBinaries = 2
+  expected.deviceTextsCut = 1
+  expected.releasesUnread = 1
+  #expect(planned.leftOut == expected)
+}

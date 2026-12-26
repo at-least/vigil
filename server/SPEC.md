@@ -1576,7 +1576,7 @@ none).
   names, as the crash would else be another release's; only a payload with no crash is of the first release that one of its other
   diagnostics names, each read by itself. Where the crash's could not be read, or the payload could not, or it has no crash and
   names no release where one could not be read, nobody knows whose it is: it is stored under the release that sent it, the
-  journal's `ingest: stored` counts it (`releases_unread`), and the worker leaves it `raw(notAMetricKitPayload)`, so it is no
+  journal's `ingest: stored` or `ingest: batch stored` counts it (`releases_unread`), and the worker leaves it `raw(notAMetricKitPayload)`, so it is no
   crash of that release. What the decoder holds of a payload is drawn (`bytesPerJSONByteDecoded`), and its budget
   (`WorkBudget(decodingJSON:)`) has it for the longest that a batch may bring. The worker holds that for one report at a time,
   before it reads a symbol file; ingest decodes a payload too, to read its release, and again to count it on a day that

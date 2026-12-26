@@ -56,6 +56,10 @@ public func plan(_ batch: API.SendBatch.Input, arrival: Timestamp) throws(Ingest
   }
   let kept = Array(
     appBinaries.lazy.filter { $0.utf8.count <= maxBinaryNameBytes }.prefix(maxAppBinaries))
+  leftOut.appBinaries = appBinaries.count - kept.count
+  leftOut.deviceTextsCut = [sent.osVersion, sent.deviceModel].count {
+    $0.utf8.count > maxDeviceTextBytes
+  }
   return TimedBatch(
     batchID: batchID, service: service.rawValue, release: release, counts: counts,
     instance: install,
@@ -157,6 +161,7 @@ private func planned(
     else { return nil }
     guard let read = planDiagnostic(sent.diagnostic.payloadJSON, launchRelease: launchRelease)
     else { throw releaseTooLong("\(parameter).metricKitDiagnostic.diagnostic") }
+    if read.isReleaseUnread { leftOut.releasesUnread += 1 }
     return report(
       read.kind, of: read.release, key: read.dedupeKey, at: at, .file(read.body),
       before: before(sent.before, &leftOut))

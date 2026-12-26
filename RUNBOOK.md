@@ -1013,7 +1013,7 @@ made, and all else is the newest call's. The lines of the server's own work (`ve
   `maxErrorsPerServerBatch` with the lines before them, of which the servers' SDK sends none. `attributes_left_out` is as an app's.
 - `ingest: batch stored` (`project`, `service`, `batch`, `runs`, `reports`, `launches`, `duplicate_reports`, `past_day`, `past_day_unread`,
   `past_day_unread_why`?, `in_no_group`, `past_counts`, `unreadable`, `too_old`, `kept_lines_left_out`, `lines_before_left_out`, `attributes_left_out`, `rules_left_out`,
-  `debug_ids_left_out`, `dropped_batches`, `dropped_records`, `dropped_lines`, `calls`?): a batch of `SendBatch` or `SendServerBatch`,
+  `debug_ids_left_out`, `releases_unread`, `app_binaries_left_out`, `device_texts_cut`, `dropped_batches`, `dropped_records`, `dropped_lines`, `calls`?): a batch of `SendBatch` or `SendServerBatch`,
   which say their sender's clock. `runs` and `reports` are the rows it brought, and `launches` whether it was a launch's first;
   `past_day` the runs and reports that the sender's day had no room for (`ingest: sender's day full`), which are all counted, but for
   what a debug build sends and a phone's kept lines, and
@@ -1024,7 +1024,8 @@ made, and all else is the newest call's. The lines of the server's own work (`ve
   most are spent; `too_old`, records of more than 7 days before the batch came, by the sender's corrected clock, of which a phone
   that was long without a network has some; and `kept_lines_left_out`, a phone's lines for support that came within ten minutes of its
   last or past a day's `maxKeptLinesPerDay`. `lines_before_left_out`, `attributes_left_out` and `rules_left_out` are past the most
-  that a record is kept with. `dropped_batches`, `dropped_records` and `dropped_lines` are what the SDK itself threw away
+  that a record is kept with. `releases_unread`, `app_binaries_left_out` and `device_texts_cut` are an app's alone, and as
+  `ingest: stored` has them. `dropped_batches`, `dropped_records` and `dropped_lines` are what the SDK itself threw away
   before it sent, as it said.
 - `ingest: already stored` (`project`, `batch`, `calls`?): a batch sent again.
 - `settings: answered` (`project`, `service`, `version`, `build`, `counts`, `deploy`?, `calls`?): an install's

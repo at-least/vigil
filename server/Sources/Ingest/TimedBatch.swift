@@ -117,7 +117,7 @@ public struct PlannedRule: Equatable, Sendable {
   public var rule: FlowRule
 }
 
-/// What of a batch is not taken, which its journal line says.
+/// What of a batch is not taken as it was sent, which its journal line says.
 public struct TimedLeftOut: Equatable, Sendable {
   /// Records with a word, an id or a number that is none, and reports past a batch's most.
   public var unreadable = 0
@@ -129,6 +129,12 @@ public struct TimedLeftOut: Equatable, Sendable {
   public var attributes = 0
   /// Rules of a flow, and what a rule names, past their bounds.
   public var rules = 0
+  /// The names of an app's binaries past `maxAppBinaries` or longer than `maxBinaryNameBytes`.
+  public var appBinaries = 0
+  /// How many of an app's OS version and device model were cut to `maxDeviceTextBytes`.
+  public var deviceTextsCut = 0
+  /// The diagnostics whose own release could not be read, stored under the launch's and read as no crash of it.
+  public var releasesUnread = 0
   /// What the sender threw away before it sent, as it said.
   public var droppedBatches = 0
   public var droppedRecords = 0
