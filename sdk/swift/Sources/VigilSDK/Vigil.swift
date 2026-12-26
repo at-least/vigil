@@ -278,6 +278,9 @@ public enum Vigil: Sendable {
     public let traceparent: String
     public let tracestate: String?
     private let ended: @Sendable (Outcome) -> Void
+    /// An atomic, as `end` is called on any thread and cannot wait for the recorder's actor: asked there, each further
+    /// call would give the recorder's queue a piece of work, which no bound holds.
+    private let hasEnded = Atomic(false)
 
     init(
       traceparent: String, tracestate: String?,
@@ -288,10 +291,9 @@ public enum Vigil: Sendable {
       self.ended = ended
     }
 
-    /// Records the operation with `outcome` and its duration; a second call records nothing, as the recorder keeps
-    /// the operation until its first.
+    /// Records the operation with `outcome` and its duration; a second call does nothing.
     public func end(_ outcome: Outcome = .ok) {
-      ended(outcome)
+      if !hasEnded.exchange(true, ordering: .relaxed) { ended(outcome) }
     }
 
     /// An operation no launch records: its trace is unsampled, as nothing will send it.

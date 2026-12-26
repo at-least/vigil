@@ -198,7 +198,7 @@ final class Recorder: Sendable {
       tracestate: budgets.map { _ in tracestate(rate: launch.rate) }
     ) { outcome in
       // the end of one that waits or runs is dropped by no bound: it would stay running, and there are no more of them
-      // than of those
+      // than of those, as each ends once
       guard isGiven else { return }
       let record = begun.record(outcome, durationMs: self.elapsedMs() - startElapsedMs, count: 1)
       self.queue.async { self.run { try $0.ended(begun, record) } }
@@ -421,7 +421,7 @@ private actor Recording {
   /// problems alone, the first of each name a launch, held until the tick with the times its name was a problem
   /// meanwhile, as a logged error is.
   func ended(_ begun: Begun, _ record: API.Operation) throws {
-    // one refused never ran, and a second end finds it gone
+    // one refused never ran
     guard let index = running.firstIndex(where: { $0.spanID == begun.spanID }) else { return }
     running.remove(at: index)
     if launch.sampled {

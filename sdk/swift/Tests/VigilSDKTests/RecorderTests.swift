@@ -16,16 +16,15 @@ private struct Recording {
   func recorder(
     dir: URL? = nil, version: String = "2.2", limits: LogQueue.Limits = .app,
     tickInterval: TimeInterval = neverTicks, heldBy held: HeldSender? = nil,
-    uptime: Clock? = nil, timerIsCancelled: (@Sendable () -> Void)? = nil
+    elapsedMs: (@Sendable () -> Int64)? = nil, timerIsCancelled: (@Sendable () -> Void)? = nil
   ) throws -> Recorder {
     let clock = clock
-    let uptime = uptime ?? clock
     let said = said
     // a sampled launch at the rate 1 that has no settings kept: it asks for them first
     return endedBeforeItsFolderGoes(
       Recorder(
         dir: try dir ?? temporaryDirectory(), launch: launch(version), sender: held ?? sender,
-        now: { clock.now }, elapsedMs: { milliseconds(uptime.now) },
+        now: { clock.now }, elapsedMs: elapsedMs ?? { milliseconds(clock.now) },
         say: { said.append($0) }, kept: nil, budgets: nil, limits: limits,
         tickInterval: tickInterval, timerIsCancelled: timerIsCancelled))
   }
@@ -380,6 +379,30 @@ extension String {
   #expect(recording.sender.sent.last?.messages == ["the room is given back"])
 }
 
+/// An operation ends once: called again and again while the disk is slow, `end` gives the writing thread one piece of work,
+/// as an end is outside the bound of the calls that wait. Each piece reads the monotonic clock once as it is made, and
+/// nothing else does while that thread is held, so the readings count them.
+@Test(.ownFolder) func anOperationEndedManyTimesGivesTheWritingThreadOnePieceOfWork() async throws {
+  let recording = Recording()
+  let readings = Mutex(0)
+  let recorder = try recording.recorder(elapsedMs: {
+    readings.withLock { $0 += 1 }
+    return 0
+  })
+  recorder.start()
+  let operation = recorder.begin("checkout", attributes: [:])
+  await recorder.settle()
+  var pieces = 0
+  recorder.whileHeld {
+    let before = readings.withLock { $0 }
+    for n in 0..<1_000 { operation.end(.failed(reason: "end \(n)")) }
+    pieces = readings.withLock { $0 } - before
+  }
+  #expect(pieces == 1, "the pieces of work that 1,000 ends gave")
+  await recorder.tickNow()
+  #expect(recording.sender.sent.flatMap(\.operations).map(\.reason) == ["end 0"])
+}
+
 /// What the app asks of the recorder reaches its actor in the order it was asked, however much is asked at once: the lines
 /// are sent in that order, and those between an operation's begin and its end are its own.
 @Test(.ownFolder) func whatIsAskedIsWrittenInTheOrderItWasAsked() async throws {
@@ -667,7 +690,7 @@ extension String {
   for step in [-day, day] {
     let recording = Recording()
     let uptime = Clock()
-    let recorder = try recording.recorder(uptime: uptime)
+    let recorder = try recording.recorder(elapsedMs: { milliseconds(uptime.now) })
     recording.sender.answer = .later("unavailable")
     recorder.start()
     await recorder.settle()
