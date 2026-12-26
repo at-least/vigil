@@ -155,3 +155,22 @@ private func operation(_ change: (inout API.ServerOperation) -> Void = { _ in })
     }
   }
 }
+
+/// What a server's SDK threw away is a record like any other: one of a word, a count or a time that is none, or of too long
+/// ago, is left out and counted, and adds nothing to what was thrown away.
+@Test func whatAServerThrewAwayIsReadAsEveryRecord() throws {
+  func dropped(_ what: String, _ count: Int, _ time: Date = ago(0)) -> API.ServerSent {
+    .dropped(API.Dropped(at: time, what: API.DroppedKind(rawValue: what), count: count))
+  }
+  let batch = try planned([
+    dropped("records", 3), dropped("records", 4, ago(oldestRecordTaken)), dropped("lines", 0),
+    dropped("records", -1), dropped("phones", 1),
+    dropped("batches", 1, Date(timeIntervalSince1970: .infinity)),
+    dropped("batches", 5, ago(oldestRecordTaken + 1_000)),
+  ])
+  var expected = TimedLeftOut()
+  expected.droppedRecords = 7
+  expected.unreadable = 3
+  expected.tooOld = 1
+  #expect(batch.leftOut == expected)
+}

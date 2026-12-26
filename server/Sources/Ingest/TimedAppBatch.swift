@@ -49,7 +49,9 @@ public func plan(_ batch: API.SendBatch.Input, arrival: Timestamp) throws(Ingest
       }
       if let report { reports.append(report) }
     case .dropped(let dropped):
-      leftOut.count(dropped.what.rawValue, dropped.count)
+      leftOut.count(
+        dropped.what.rawValue, dropped.count, at: dropped.at, by: clock,
+        parameter: "\(parameter).dropped")
     }
   }
   let kept = Array(
@@ -203,17 +205,4 @@ func runLength(_ microseconds: Int64, parameter: String) throws(IngestRefusal) -
     throw .over(parameter: parameter, value: Int(microseconds), most: Int(maxRunMicroseconds))
   }
   return microseconds
-}
-
-extension TimedLeftOut {
-  /// Counts what the sender said that it threw away. A word that this build does not know is none of the three.
-  mutating func count(_ dropped: String, _ count: Int) {
-    let count = min(max(0, count), maxStoredCount)
-    switch dropped {
-    case "batches": droppedBatches += count
-    case "records": droppedRecords += count
-    case "lines": droppedLines += count
-    default: unreadable += 1
-    }
-  }
 }

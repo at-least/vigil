@@ -65,7 +65,9 @@ public func plan(_ batch: API.SendServerBatch.Input, arrival: Timestamp) throws(
       }
       process.stoppedAt = at ?? process.stoppedAt
     case .dropped(let dropped):
-      leftOut.count(dropped.what.rawValue, dropped.count)
+      leftOut.count(
+        dropped.what.rawValue, dropped.count, at: dropped.at, by: clock,
+        parameter: "\(parameter).dropped")
     }
   }
   planned.sender = .server(process)

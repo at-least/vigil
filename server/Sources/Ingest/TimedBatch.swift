@@ -211,7 +211,32 @@ func linesBefore<Sent>(
   }
 }
 
+/// What a sender's SDK threw away, as its record says it.
+private enum ThrownAway: String, CaseIterable {
+  case batches, records, lines
+}
+
 extension TimedLeftOut {
+  /// Counts what the sender said at `date` that it threw away: a record like any other, left out where it cannot be read or is
+  /// too old. A number that is more than a row holds is the most that one does.
+  mutating func count(
+    _ what: String, _ count: Int, at date: Date, by clock: CorrectedClock, parameter: String
+  ) {
+    let said = reading { _ throws(IngestRefusal) -> (what: ThrownAway, count: Int)? in
+      let what: ThrownAway = try word(
+        what, of: ThrownAway.allCases.map(\.rawValue), parameter: "\(parameter).what")
+      let count = min(maxStoredCount, try atLeast(0, count, parameter: "\(parameter).count"))
+      return try clock.correctedIfTaken(date, parameter: "\(parameter).at") == nil
+        ? nil : (what, count)
+    }
+    guard let said else { return }
+    switch said.what {
+    case .batches: droppedBatches += said.count
+    case .records: droppedRecords += said.count
+    case .lines: droppedLines += said.count
+    }
+  }
+
   /// Runs `read` of one record: what it refuses, or answers nil of as it is too old, is counted, and the batch's others go on.
   mutating func reading<Record>(
     _ read: (inout TimedLeftOut) throws(IngestRefusal) -> Record?
