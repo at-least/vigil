@@ -7,8 +7,8 @@ import Testing
 let testdata = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
   .deletingLastPathComponent().appending(path: "testdata/retrace")
 
-func read(_ path: String) throws -> Data {
-  try Data(contentsOf: testdata.appending(path: path))
+func read(_ path: String) throws -> [UInt8] {
+  Array(try Data(contentsOf: testdata.appending(path: path)))
 }
 
 func text(_ path: String) throws -> String {
@@ -16,9 +16,9 @@ func text(_ path: String) throws -> String {
 }
 
 /// A mapping parsed within the budget of its size, as the worker parses one.
-func parse(_ data: some Collection<UInt8>) throws(TooMuchWork) -> Mapping {
-  var budget = WorkBudget(reading: data.count)
-  return try Mapping(parsing: data, budget: &budget)
+func parse(_ mapping: [UInt8]) throws(TooMuchWork) -> Mapping {
+  var budget = WorkBudget(reading: mapping.count)
+  return try Mapping(parsing: mapping, budget: &budget)
 }
 
 /// Every frame through one `Remapper`, within a small report's budget.
@@ -47,7 +47,7 @@ func cut(_ line: String) -> (String, String) {
   return (String(line[..<range.lowerBound]), String(line[range.upperBound...]))
 }
 
-func retraceText(_ mappings: [Mapping], _ data: Data) throws -> String {
+func retraceText(_ mappings: [Mapping], _ stack: [UInt8]) throws -> String {
   // by scalars, and '.' takes "\r": only "\n" ends a line
   let traceLine = /\tat (.+)\.([^.(]+)\((.*?)(?::([0-9]+))?\)/.matchingSemantics(.unicodeScalar)
     .dotMatchesNewlines()
@@ -75,7 +75,7 @@ func retraceText(_ mappings: [Mapping], _ data: Data) throws -> String {
     }
     frames = []
   }
-  var bytes = Array(data)
+  var bytes = stack
   if bytes.last == UInt8(ascii: "\n") {
     bytes.removeLast()
   }
@@ -165,8 +165,8 @@ func stacksRetraceAsR8RetraceDoes(name: String) throws {
 
 @Test func aFrameIsRemappedByTheFirstMappingThatKnowsIt() throws {
   let mappings = [
-    try parse(try read("two-mappings/first.txt")),
-    try parse(try read("two-mappings/second.txt")),
+    try parse(read("two-mappings/first.txt")),
+    try parse(read("two-mappings/second.txt")),
   ]
   let got = try retraceText(mappings, read("two-mappings/stack.txt"))
   let want =
@@ -178,7 +178,7 @@ func stacksRetraceAsR8RetraceDoes(name: String) throws {
 }
 
 @Test func remapTellsAFrameNoMappingKnowsFromOneToLeaveOut() throws {
-  let mapping = try parse(try read("cases/synthesized/mapping.txt"))
+  let mapping = try parse(read("cases/synthesized/mapping.txt"))
   let got = try remapAll(
     [
       ObfuscatedFrame(className: "a", method: "c", line: nil),
@@ -273,7 +273,7 @@ func stacksRetraceAsR8RetraceDoes(name: String) throws {
 @Test func aHeadersRunOfEscapedCombiningMarksIsCut() throws {
   let escaped = String(repeating: #"\u0301"#, count: 31)
   let mapping = try parse(
-    Data(
+    Array(
       ("app.Cart -> a.b:\n" + #"# {"id":"sourceFile","fileName":"x\#(escaped).kt"}"#
         + "\n    1:1:void load():42:42 -> c\n").utf8))
   let remapped = try remapAll(

@@ -119,7 +119,7 @@ private func javaCrash(frames: [String]) throws -> SentReport {
 
 /// A mapping whose parse passes its budget is unreadable, with which of the two it passed and the limit.
 @Test func aFilePastItsBudgetIsSaidWithTheBudgetItPassed() throws {
-  let mapping = Crafted.mappingOfBlankLines(lines: 10_000, mapID: craftedID)
+  let mapping = Crafted.mappingOfEmptyHeaders(count: 300_000, mapID: craftedID)
   let steps = WorkBudget(reading: mapping.count).stepsLimit
   var budget = WorkBudget(reading: 0)
   let read = try symbolicate(
@@ -324,10 +324,10 @@ private func reading(_ frames: Int, of name: String) throws -> SymbolicatedRepor
       reason: 4,
       javaStackTrace: "java.lang.Error: x\n"
         + ids.map { "\tat a.a(r8-map-id-\($0):1)\n" }.joined()))
-  // each takes some 4 million steps of the 16 million a small file may
+  // each takes some 6 million steps of the 28 million that a file as large as all of them may
   let files = Dictionary(
     uniqueKeysWithValues: ids.map {
-      (DebugID(kind: .r8Mapping, id: $0), Crafted.mappingOfBlankLines(lines: 1_400, mapID: $0))
+      (DebugID(kind: .r8Mapping, id: $0), Crafted.mappingOfEmptyHeaders(count: 60_000, mapID: $0))
     })
   var budget = WorkBudget(reading: 0)
   let read = try symbolicate(report, files: files, budget: &budget, sharing: allThereIs)
@@ -420,7 +420,7 @@ private func crashInTwoLibraries() throws -> SentReport {
 
 /// A file as large as `maxSteps` is met by takes what any file may, and is not said to take more than its size needs.
 @Test func aFileThatTakesAllTheStepsThereAreIsSaidToHavePassedThose() throws {
-  let mapping = Crafted.mappingOfBlankLines(lines: 4_000, mapID: craftedID)
+  let mapping = Crafted.mappingOfEmptyHeaders(count: 300_000, mapID: craftedID)
   let own = WorkBudget(reading: mapping.count).stepsLimit
   func reason(sharing steps: Int) throws -> [String] {
     var budget = WorkBudget(reading: 0)

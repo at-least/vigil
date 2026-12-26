@@ -1,3 +1,4 @@
+import CraftedInputs
 import Foundation
 import Testing
 import VigilHarness
@@ -141,9 +142,9 @@ private func whyPastItsBudget(_ line: ReadLine) throws -> Substring {
   #expect(came.readsSinceTheRestart == ["worker: symbolicated 3"])
 }
 
-/// A mapping whose parse is past its budget, of lines each looked past to the end of all of them: the same.
+/// A mapping whose parse is past its budget, of headers that each take a decoder of JSON: the same.
 @Test func aMappingWhoseParsePassesTheBudgetIsUnreadableAndHoldsNoOtherReport() async throws {
-  let file = mapping("A -> a:\n    void m() -> a\n" + String(repeating: " \n", count: 1_000_000))
+  let file = Data(Crafted.mappingOfEmptyHeaders(count: 300_000, mapID: mapID))
   let came = try await send(obfuscatedCrash, naming: file)
   #expect(came.read.isRead)
   #expect(came.read.frames.count == 1)

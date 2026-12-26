@@ -566,15 +566,14 @@ public enum Crafted {
     return Array(text.utf8)
   }
 
-  /// An R8 mapping (`# pg_map_id: mapID`) of one class with one method and `lines` lines of white space after it, each of
-  /// which is looked past to its end for a record.
+  /// An R8 mapping (`# pg_map_id: mapID`) of one class with one method and `lines` lines of white space after it.
   public static func mappingOfBlankLines(lines: Int, mapID: String) -> [UInt8] {
     Array("# pg_map_id: \(mapID)\nA -> a:\n    void m() -> a\n".utf8)
       + Array(String(repeating: " \n", count: lines).utf8)
   }
 
   /// An R8 mapping (`# pg_map_id: mapID`) of one class and `count` headers after it, of the 3 bytes and a newline that a
-  /// decoder of JSON is made for.
+  /// decoder of JSON is made for: from some 250,000 on it takes more steps than a mapping of its size may.
   public static func mappingOfEmptyHeaders(count: Int, mapID: String) -> [UInt8] {
     Array("# pg_map_id: \(mapID)\nA -> a:\n".utf8)
       + Array(String(repeating: "#{}\n", count: count).utf8)

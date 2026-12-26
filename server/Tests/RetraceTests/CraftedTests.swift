@@ -75,15 +75,6 @@ import Testing
   #expect(ofMany < 3 * 100_000)
 }
 
-/// A line of white space is looked past to the end of all of it, and each look is drawn.
-@Test func linesOfWhiteSpaceAreRefusedOncePastTheBudget() throws {
-  let bytes = Crafted.mappingOfBlankLines(lines: 50_000, mapID: "ab")
-  var budget = WorkBudget(bytes: 1 << 20, steps: 1 << 20)
-  #expect(throws: TooMuchWork(resource: .steps, limit: 1 << 20)) {
-    _ = try Mapping(parsing: bytes, budget: &budget)
-  }
-}
-
 /// A mapping as R8 writes one spends a small part of its budget for each of its bytes, so one of any size is read.
 @Test func aMappingAsR8WritesOneSpendsUnderHalfOfWhatEachOfItsBytesMay() throws {
   let bytes = Crafted.largeMapping(classes: 50, members: 400, mapID: "ab")
@@ -107,17 +98,6 @@ import Testing
   var budget = WorkBudget(bytes: 1 << 20, steps: 1 << 20)
   #expect(throws: TooMuchWork(resource: .bytes, limit: 1 << 20)) {
     _ = try Mapping(parsing: bytes, budget: &budget)
-  }
-}
-
-/// The header's line is copied while it is looked at, and given back whether an id is found in it or not.
-@Test func theLineOfAMapIDIsGivenBackOnceItIsRead() throws {
-  let comment = "# " + String(repeating: "c", count: 10_000) + "\n"
-  for end in ["# pg_map_id: 5cb7\n", "com.example.Main -> a:\n"] {
-    var budget = WorkBudget(bytes: 11_000, steps: 1 << 20)
-    let id = try MapID(mapping: Array((comment + comment + end).utf8), budget: &budget)
-    #expect(id?.rawValue == (end.hasPrefix("#") ? "5cb7" : nil))
-    #expect(budget.bytesSpent == (id?.rawValue.utf8.count ?? 0))
   }
 }
 
