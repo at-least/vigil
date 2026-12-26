@@ -45,6 +45,45 @@ let at = Timestamp(rawValue: 1_765_400_000_000_000)
     try json(Verdict.inconclusive(reason: .baseline)) == #"{"inconclusive":{"reason":"baseline"}}"#)
 }
 
+/// What a report leaves out is summed as it is shown, so a stored count outside what a row holds is refused as its JSON is read,
+/// with its place, and none ends the process there.
+@Test(arguments: ["linesLeftOut", "methodsLeftOut", "framesLeftOut", "causesLeftOut"])
+func aStoredCountPastWhatARowHoldsIsRefusedAsItIsRead(_ field: String) throws {
+  func stored(_ count: Int) -> Data {
+    let form =
+      #"{"type":"a.E","framesLeftOut":0,"causesLeftOut":0,"frames":[{"javaChoice":{"_0":{"mayBeNone":false,"#
+      + #""methodsLeftOut":0,"naming":{"asSent":{}},"methods":[{"className":"a.A","file":"A.java","#
+      + #""lines":[7],"linesLeftOut":0,"method":"b"}]}}}]}"#
+    return Data(form.replacing("\"\(field)\":0", with: "\"\(field)\":\(count)").utf8)
+  }
+  for count in [0, maxStoredCount] {
+    let read = try JSONDecoder().decode(Thrown.self, from: stored(count))
+    guard case .javaChoice(let choice) = read.frames.first else {
+      Issue.record("\(read)")
+      return
+    }
+    let counts = [
+      "linesLeftOut": choice.methods.map(\.linesLeftOut), "methodsLeftOut": [choice.methodsLeftOut],
+      "framesLeftOut": [read.framesLeftOut], "causesLeftOut": [read.causesLeftOut],
+    ]
+    #expect(counts[field] == [count])
+    #expect(choice.words.contains("a.A.b"))
+  }
+  for count in [-1, maxStoredCount + 1, .max] {
+    let error = #expect(throws: DecodingError.self) {
+      try JSONDecoder().decode(Thrown.self, from: stored(count))
+    }
+    guard case .dataCorrupted(let context) = error else {
+      Issue.record("\(error.map { "\($0)" } ?? "none")")
+      continue
+    }
+    #expect(context.codingPath.last?.stringValue == field)
+    #expect(
+      context.debugDescription
+        == "\(count) is no count of a stored report, which is from 0 to \(maxStoredCount)")
+  }
+}
+
 /// A Java frame that is known, and one that is one of several, as a report's column holds them. The first has the form that
 /// each Java frame of a report had before there was a second, so such a report is read as it was.
 @Test func aReportsJavaFramesAreStoredAsThisJSON() throws {

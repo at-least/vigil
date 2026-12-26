@@ -162,6 +162,30 @@ public struct Thrown: Equatable, Sendable, Codable {
     self.message = message
     self.frames = frames
   }
+
+  public init(from decoder: any Decoder) throws {
+    let stored = try decoder.container(keyedBy: CodingKeys.self)
+    type = try stored.decode(String.self, forKey: .type)
+    message = try stored.decodeIfPresent(String.self, forKey: .message)
+    frames = try stored.decode([Frame].self, forKey: .frames)
+    framesLeftOut = try stored.storedCount(forKey: .framesLeftOut)
+    causesLeftOut = try stored.storedCount(forKey: .causesLeftOut)
+  }
+}
+
+extension KeyedDecodingContainer {
+  /// A count of a stored report, which is summed with others as the report is shown: one outside 0 to `maxStoredCount` is
+  /// refused here, as such a sum past what an Int holds would end the process.
+  fileprivate func storedCount(forKey key: Key) throws -> Int {
+    let count = try decode(Int.self, forKey: key)
+    guard (0...maxStoredCount).contains(count) else {
+      throw DecodingError.dataCorruptedError(
+        forKey: key, in: self,
+        debugDescription:
+          "\(count) is no count of a stored report, which is from 0 to \(maxStoredCount)")
+    }
+    return count
+  }
 }
 
 /// A frame as its platform names it, after its symbol file: an inlined call is a frame of its own.
@@ -231,6 +255,15 @@ public struct JavaChoice: Equatable, Sendable, Codable {
       self.lines = lines
       self.linesLeftOut = linesLeftOut
     }
+
+    public init(from decoder: any Decoder) throws {
+      let stored = try decoder.container(keyedBy: CodingKeys.self)
+      className = try stored.decode(String.self, forKey: .className)
+      method = try stored.decode(String.self, forKey: .method)
+      file = try stored.decode(String.self, forKey: .file)
+      lines = try stored.decode([Int].self, forKey: .lines)
+      linesLeftOut = try stored.storedCount(forKey: .linesLeftOut)
+    }
   }
 
   /// Each once, whatever its arguments, in the order that R8's retrace gives them: Retrace's `maxMethodsPerCall` at the most.
@@ -246,6 +279,14 @@ public struct JavaChoice: Equatable, Sendable, Codable {
     self.methodsLeftOut = methodsLeftOut
     self.mayBeNone = mayBeNone
     self.naming = naming
+  }
+
+  public init(from decoder: any Decoder) throws {
+    let stored = try decoder.container(keyedBy: CodingKeys.self)
+    methods = try stored.decode([Method].self, forKey: .methods)
+    methodsLeftOut = try stored.storedCount(forKey: .methodsLeftOut)
+    mayBeNone = try stored.decode(Bool.self, forKey: .mayBeNone)
+    naming = try stored.decode(Naming.self, forKey: .naming)
   }
 
   /// The choice in words. Of several methods they begin with the number of them, and where there may have been no call with
