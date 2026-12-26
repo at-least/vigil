@@ -546,7 +546,7 @@ start's among them, seals what is pending (but counts that wait, above), deletes
 whether vigil answers, fails or has not answered yet, so neither an app that logs faster than its batches go nor
 launches that each end before their first answer fill a device. The batch being sent is never among them, as its answer
 alone deletes it, but its bytes count. The apps' SDKs read an answer up to `maxAnswerBytes` (`MAX_ANSWER_BYTES`), as what answers may be no vigil, and each SDK says at most
-`maxReasonBytes` of its words. An answer that comes slowly or never ends fails its send, as it would hold up every other of the launch, and so does a
+`maxReasonBytes` of its words. The apps' SDKs take one that is longer for none of vigil's, whatever its status and whatever stands before the cut. An answer that comes slowly or never ends fails its send, as it would hold up every other of the launch, and so does a
 body that the network does not take. Both give a whole call `callTimeout` (`CALL_TIMEOUT_MS`), URLSession's own limit in Swift, and on Android a
 `disconnect()` from a thread beside the call, as HttpURLConnection has a limit of each read alone. Each SDK waits a failure's backoff out by a monotonic clock, so a device's date set
 back holds no send up, and makes no further call in the turn that took the failure, so a device that slept through the wait sends no later batch first, and awaits vigil's answer beside the queue or the thread that writes, one call at a time: a line,
