@@ -1146,13 +1146,17 @@ private func tests(swift: String, kotlin: String) -> [RepositoryFile] {
     files.forEach(File::delete)
     deleteOrThrow(a)
     val list = queue.listed()
+    val all = page.list
+    show(page.list, page.list)
+    val found = dir.list()
+    val lists = dirs.map(File::list)
     """
   func lines(in path: String) async -> [String] {
     await check([RepositoryFile(path: path, text: text)])
       .filter { $0.message.contains("a failure of the disk") }.map(\.place)
   }
   let queue = folder + "BatchQueue.kt"
-  #expect(await lines(in: queue) == ["\(queue):1", "\(queue):4", "\(queue):5"])
+  #expect(await lines(in: queue) == [1, 4, 5, 10, 11].map { "\(queue):\($0)" })
   #expect(await lines(in: folder + "Files.kt") == [])
   #expect(await lines(in: "sdk/android/src/test/java/vigil/sdk/BatchQueueTest.kt") == [])
 }

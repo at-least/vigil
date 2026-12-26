@@ -229,7 +229,8 @@ func kotlinSurface(_ source: String) -> [String] {
 }
 
 /// Every declaration of `source` an app can name, by its enclosing types' names and its own, in lower case, with its
-/// line: public unless it or a declaration around it says otherwise.
+/// line, that of its first modifier for a property of a constructor: public unless it or a declaration around it says
+/// otherwise.
 func kotlinDeclarations(_ source: String) -> [(name: String, line: Int)] {
   // a line that declares: its annotations and modifiers, then `object`, which may take no name, or a keyword and the
   // name it declares, with the type parameters before a function's name or after a class's (two levels of brackets
@@ -263,7 +264,8 @@ func kotlinDeclarations(_ source: String) -> [(name: String, line: Int)] {
     guard type.isOpen, let close = closingParenthesis(rest) else { return }
     for property in rest[..<close].matches(of: constructorProperty)
     where property.output.1.firstMatch(of: hidden) == nil {
-      names.append(("\(type.name).\(property.output.2.lowercased())", number))
+      let line = number + rest[..<property.range.lowerBound].count { $0 == "\n" }
+      names.append(("\(type.name).\(property.output.2.lowercased())", line))
     }
   }
   for line in code.split(separator: "\n", omittingEmptySubsequences: false) {
@@ -453,9 +455,11 @@ func swiftSurface(_ source: String) -> [String] {
 /// line: one that says `public` or `open`, or sits in a public extension or protocol, and a public enum's cases with the
 /// names of their values, as Kotlin's enum entries and a sealed type's classes with their properties are. A module
 /// imported by `@_exported`, whose every name is given on, is one by its own name. `conformances` are what each type, public
-/// or not, and each extension names after its colon, as it is written there.
+/// or not, and each extension names after its colon, as it is written there. `docs` are the doc comments of `names`, each
+/// with the line it begins on.
 func swiftDeclarations(_ source: String) -> (
-  names: [(name: String, line: Int)], conformances: [(type: String, name: String, line: Int)]
+  names: [(name: String, line: Int)], conformances: [(type: String, name: String, line: Int)],
+  docs: [(name: String, text: String, line: Int)]
 ) {
   let tree = Parser.parse(source: source)
   let surface = SwiftSurface(viewMode: .sourceAccurate)
@@ -463,12 +467,17 @@ func swiftDeclarations(_ source: String) -> (
   let converter = SourceLocationConverter(fileName: "", tree: tree)
   return (
     surface.names.map { ($0.name, converter.location(for: $0.position).line) },
-    surface.conformances.map { ($0.type, $0.name, converter.location(for: $0.position).line) }
+    surface.conformances.map { ($0.type, $0.name, converter.location(for: $0.position).line) },
+    surface.names.compactMap { name in
+      name.declaration.flatMap { swiftDoc(of: $0, by: converter) }
+        .map { (name.name, $0.text, $0.line) }
+    }
   )
 }
 
 private final class SwiftSurface: SyntaxVisitor {
-  var names: [(name: String, position: AbsolutePosition)] = []
+  /// `declaration` is the whole one that a name stands in, a case's for the label of its value.
+  var names: [(name: String, position: AbsolutePosition, declaration: DeclSyntax?)] = []
   var conformances: [(type: String, name: String, position: AbsolutePosition)] = []
   /// The enclosing types' names, whether a member that says no access is public there, and whether the type is a
   /// public enum, whose cases are.
@@ -484,10 +493,12 @@ private final class SwiftSurface: SyntaxVisitor {
 
   /// Adds the member `name` of the enclosing types, which `token` declares.
   func append(_ name: String, at token: TokenSyntax) {
+    var declaration = token.parent
+    while let node = declaration, !node.is(DeclSyntax.self) { declaration = node.parent }
     names.append(
       (
         (scopes.map(\.name) + [name]).joined(separator: "."),
-        token.positionAfterSkippingLeadingTrivia
+        token.positionAfterSkippingLeadingTrivia, declaration?.as(DeclSyntax.self)
       ))
   }
 

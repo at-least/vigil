@@ -8,13 +8,14 @@
 # ("run() (in SwiftApp.dSYM) (main.swift:181)"; an address with no line under
 # it is one atos answered with nothing). lookupAnswersAsAtosDoes compares DebugInfo
 # with them. Run it again, on a Mac, when a fixture is rebuilt or the
-# llvm-symbolizer files change.
+# llvm-symbolizer files change. Each file is replaced once it is whole: where a
+# step fails, it stays as it was.
 set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p atos
 # atos opens a path ending in .dSYM as a bundle and fails on a bare DWARF
 # file of that name: it is given the file under a name without the suffix
-links=$(mktemp -d)
+links=$(mktemp -d "$PWD/recording.XXXXXX")
 trap 'rm -rf "$links"' EXIT
 version="atos of $(xcodebuild -version | tr '\n' ' ' | sed 's/ $//')"
 record() {
@@ -22,7 +23,7 @@ record() {
   name=$file${arch:+.$arch}
   ln -s "$PWD/$file" "$links/${file%.dSYM}"
   grep '^0x' "llvm-symbolizer/$name.txt" >"$links/addresses"
-  printf '# %s on %s%s\n' "$version" "$file" "${arch:+, $arch}" >"atos/$name.txt"
+  printf '# %s on %s%s\n' "$version" "$file" "${arch:+, $arch}" >"$links/recorded"
   # with -i atos ends each address's answer with an empty line, and where it
   # knows the image but no function its answer is an empty line itself (two
   # in all): such an address is written with no function under it. The END
@@ -39,9 +40,10 @@ record() {
       { printf "\t%s\n", $0 }
       END {
         if (!failed && (state != "" || (getline address < addresses) > 0)) { print "fewer answers than addresses" > "/dev/stderr"; exit 1 }
-      }' >>"atos/$name.txt"
+      }' >>"$links/recorded"
   rm "$links/${file%.dSYM}"
-  echo "atos/$name.txt: $(grep -c '^0x' "atos/$name.txt") addresses"
+  mv "$links/recorded" "atos/$name.txt"
+  echo "wrote atos/$name.txt: $(grep -c '^0x' "atos/$name.txt") addresses"
 }
 record names.dSYM arm64
 record names.dSYM x86_64

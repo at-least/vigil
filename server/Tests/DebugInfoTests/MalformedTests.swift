@@ -167,15 +167,14 @@ private let lineHeader: [UInt8] =
   // no include directory, no file
   let header = lineHeader + [0, 0]
   #expect(try lineTable(version: 4, header: header) != nil)
-  let refusal = #expect(throws: ParseError.self) {
-    try lineTable(version: 4, header: header, headerLength: 0xffff_fff6)
-  }
+  let wanted = "a header of 4294967286 bytes"
+  let came = Result { try lineTable(version: 4, header: header, headerLength: 0xffff_fff6) }
   // the bytes run as a program are refused too, for what they happen to hold
-  guard case .malformed(let reason)? = refusal else {
-    Issue.record("refused for its work: \(String(describing: refusal))")
+  guard case .failure(ParseError.malformed(let reason)) = came else {
+    Issue.record("came: \(came), wanted: a refusal as malformed, which names \(wanted)")
     return
   }
-  #expect(reason.contains("a header of 4294967286 bytes"), "\(reason)")
+  #expect(reason.contains(wanted), "\(reason)")
 }
 
 /// DWARF 5 names a file by its path and its directory's index, and an absolute path is whole without the directory.

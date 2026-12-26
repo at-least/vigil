@@ -52,4 +52,29 @@ private func withRepository<Made>(_ files: [String: String], _ work: (String) th
     }
     #expect(read == 1)
   }
+
+  /// A script is read before it is added, and one that is deleted is not, before that is staged; one that git ignores is not
+  /// the repository's.
+  @Test func aNewScriptIsReadAndADeletedOneIsNot() throws {
+    let files = [
+      "server/testdata/deleted.sh": "#!/bin/sh\n", "server/testdata/sound.sh": "#!/bin/sh\n",
+      ".gitignore": "ignored.sh\n",
+    ]
+    try withRepository(files) { repository in
+      let environment = environmentOfATestsGit()
+      try FileManager.default.removeItem(atPath: "\(repository)/server/testdata/deleted.sh")
+      #expect(try shellCheckTestdata(of: repository, environment: environment) == 1)
+      let faulty = "#!/bin/sh\necho $1\n"
+      try Data(faulty.utf8).write(
+        to: URL(fileURLWithPath: "\(repository)/server/testdata/ignored.sh"))
+      #expect(try shellCheckTestdata(of: repository, environment: environment) == 1)
+      try Data(faulty.utf8).write(to: URL(fileURLWithPath: "\(repository)/server/testdata/new.sh"))
+      let refused = #expect(throws: Refused.self) {
+        try shellCheckTestdata(of: repository, environment: environment)
+      }
+      let words = try #require(refused).description
+      #expect(words.contains("In server/testdata/new.sh line 2:"), "\(words)")
+      #expect(words.contains("over 2 scripts"), "\(words)")
+    }
+  }
 #endif

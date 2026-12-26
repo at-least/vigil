@@ -313,7 +313,7 @@ private func readLLVMCaseInputs() throws -> [String] {
   #expect(
     demangled("_ZN3app5twiceIiEET_S1_", includingReturnType: false)
       == .success("app::twice<int>(int)"))
-  // under a method's qualifiers, a clone suffix and an enable_if
+  // under a method's qualifiers, a clone suffix, an enable_if and a requires clause
   #expect(
     demangled("_ZNK3app1A5twiceIiEET_T_", includingReturnType: false)
       == .success("app::A::twice<int>(int) const"))
@@ -323,6 +323,12 @@ private func readLLVMCaseInputs() throws -> [String] {
   #expect(
     demangled("_Z1fIiEUa9enable_ifIXLi1EEET_S0_", includingReturnType: false)
       == .success("f<int>(int) [enable_if:1]"))
+  #expect(
+    demangled("_ZN3app5twiceIiEET_S1_Q5smallIiE", includingReturnType: false)
+      == .success("app::twice<int>(int) requires small<int>"))
+  #expect(
+    demangled("_ZNK3app1A5twiceIiEET_S2_Q5smallIiE", includingReturnType: false)
+      == .success("app::A::twice<int>(int) const requires small<int>"))
 }
 
 @Test func aGlobalConstructorsKeyThatIsNoMangledNameIsPrintedAsItStands() {

@@ -209,6 +209,12 @@ private func changed(_ text: String, _ old: String, _ new: String) -> String {
     #expect(!findings.isEmpty, "\(new)")
     #expect(findings.allSatisfy { $0.place.hasPrefix("RUNBOOK.md:") }, "\(new): \(findings)")
   }
+  // a unit of time that only ends in an s is told whole
+  let inMilliseconds = runbook(files(unit: changed(unit, "RestartSec=2s", "RestartSec=2ms")))
+  #expect(
+    inMilliseconds.map(\.message) == [
+      "shows 2, and deploy/vigil.service sets RestartSec=2ms: write the unit's value"
+    ])
   // each place is read, so one right place hides no wrong one
   for (old, new, line) in [
     ("SQLite /var/lib/vigil/", "SQLite /var/lib/other/", 1),
@@ -319,6 +325,21 @@ private func changed(_ text: String, _ old: String, _ new: String) -> String {
       database, database + "; sudo install copy.db /var/lib/vigil/vigil.db",
       ["gives /var/lib/vigil/vigil.db to whoever runs it"]
     ),
+    // a folder that is not named
+    (
+      database, database + "; `install -d -o vigil -g vigil`",
+      ["`install -d -o vigil -g vigil` names no path"]
+    ),
+    (database, database + "; install -d -o vigil -g vigil", ["names no path"]),
+    // options after the operands, in a sentence as in code
+    (
+      folders, folders + "; install x /opt/vigil/bin/vigil -o vigil -g vigil",
+      ["gives /opt/vigil/bin/vigil to vigil:vigil"]
+    ),
+    (
+      folders, folders + "; `install x /opt/vigil/bin/vigil -o vigil -g vigil`",
+      ["gives /opt/vigil/bin/vigil to vigil:vigil"]
+    ),
   ] {
     let findings = runbook(files(runbook: changed(catalog, old, new)))
     #expect(findings.map(\.place) == said.map { _ in "RUNBOOK.md:2" }, "\(new): \(findings)")
@@ -336,6 +357,11 @@ private func changed(_ text: String, _ old: String, _ new: String) -> String {
   for text in [
     "`chown`", "`ssh -t`", "`sudo -n true`", "ssh -p 22 root@vigil.example.com ls", "`install`",
     "install the binary into /opt/vigil/bin", "a code (install /opt/vigil/bin by hand)",
+    "install the binary into /opt/vigil/bin - by hand - and start it",
+    // a package manager's word
+    "ssh -p 22 root@vigil.example.com apt-get install jq",
+    "`ssh -p 22 root@vigil.example.com apt-get install -y jq`", "`sudo -n apt install jq`",
+    "ssh root@vigil.example.com sudo -n apt-get -y install jq",
   ] {
     let findings = runbook(files(runbook: changed(catalog, binary, "\(binary); \(text)")))
     #expect(findings == [], "\(text)")
@@ -364,4 +390,7 @@ private func changed(_ text: String, _ old: String, _ new: String) -> String {
   #expect(
     runbook(files().filter { $0.path != "deploy/vigil.service" }).map(\.place)
       == ["deploy/vigil.service"])
+  let withNoCodes = runbook(files().filter { $0.path != "server/Sources/HTTP/Errors.swift" })
+  #expect(withNoCodes.map(\.place) == ["server/Sources/HTTP/Errors.swift"], "\(withNoCodes)")
+  #expect(withNoCodes.first?.message.hasPrefix("is not among the files read") == true)
 }
