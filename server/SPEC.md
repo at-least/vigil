@@ -751,14 +751,22 @@ with none of its text.
   its own file, and the other ids of the earlier one are read from there as before (section 4 has when a file is deleted).
   An upload whose rows are refused replaces nothing; one whose project was deleted meanwhile leaves no file and is
   answered 404.
-  At most `mostUploads` are under way at once (`Uploads`): their bodies come side by side, and one at a time has its ids read, as
-  that holds the whole file in memory. The others, whole on the disk, wait for that in the order they came whole. No body waits
+  At most `mostUploads` are under way at once (`Uploads`): their bodies come side by side, and then each waits for its turn to have
+  its ids read, as that holds the whole file in memory. There is one turn (`ReadingTurn`, server/Sources/Service/ReadingTurn.swift),
+  of the uploads and of the worker's readings of a report's symbol files together: they have it one at a time, in the order they
+  asked, and each asks again for its next, so neither keeps the other out. A report that names no stored symbol file takes none.
+  What was freed goes back to the system before the next has the turn (`giveBackFreedMemory`). An upload waits
+  `longestWaitToBeRead` at the most, by which its answer comes before a proxy in front commonly gives up on it. No body waits
   unread, as its connection would be idle and closed after `idleTimeout`, and nobody would learn that its caller went away.
-  One past them is answered 429 (`BUSY`, `Retry-After`) unread, and so is one that still waits to be read at a stop; the words tell who
+  One past `mostUploads` is answered 429 (`BUSY`, `Retry-After`) unread, and so are one whose turn did not come in time and one that
+  still waits at a stop, of both of which nothing is stored; the words say which of the three it was, and tell who
   runs the release step to run it again, as its curl ends with the answer printed. An upload that stalls, that is not whole
   within `wholeUploadTime` or whose caller goes away in its midst, loses its place, the first by the least rate of every body
   (6.1), so no body holds a place for longer than that time. The reading of its ids comes after it, and its caller may
   take a place again.
+  The answer has `symbol_files`, the ids that were read, and past `percentNearLimit` of `symbolFileLimitBytes` `near_limit` too, words
+  with the file's bytes and the limit, which the release step prints and the line `symbols: stored` has as well: the file is taken as
+  any other, and who releases the app knows of the limit before a file is refused. Nothing takes a file past it.
   A proxy in front of vigil may take less than vigil does and answer a large file with a 413 of its own: no answer of
   vigil's to an upload is a 413, its own refusal of a file past the limit being a 400, so nothing in the journal tells
   of it. `project create` says so beside the call it prints, and RUNBOOK.md's Install step 4 gives the way past the
@@ -1582,11 +1590,12 @@ none).
   crash of that release. What the decoder holds of a payload is drawn (`bytesPerJSONByteDecoded`), and its budget
   (`WorkBudget(decodingJSON:)`) has it for the longest that a batch may bring. The worker holds that for one report at a time,
   before it reads a symbol file; ingest decodes a payload too, to read its release, and again to count it on a day that
-  stores counts alone (6.3), each time one of all that its calls bring (`PayloadDecoder`), as all that `appBytesHeld` has room for would take a gigabyte together. Those seen are of 20 and 30 KB.
+  stores counts alone (6.3), each time one of all that its calls bring (`PayloadDecoder`), as all that `appBytesHeld` has room for would take half a gigabyte together. Those seen are of 20 and 30 KB.
 - What serve holds at its most fits the memory that RUNBOOK.md asks of the box, held by
-  `whatServeMayHoldFitsTheMemoryThatTheRunbookAsks`, which has the sum: the files of the report being read (`maxBytes`), the
-  report and its lookups (`baseBytes`) beside them, one upload (`maxBytes`), one payload that ingest decodes, the bodies of every share, and
-  a reserve, a guess, for the rest: the process itself, SQLite's caches, the connections' buffers, the calls' and the daily pass's rows.
+  `whatServeMayHoldFitsTheMemoryThatTheRunbookAsks`, which has the sum under the unit's `MemoryMax=`: the files of the one report or upload being
+  read with what is made of them (`maxBytes`), the report itself, one payload that ingest decodes, the bodies of every share, and
+  the rest, which was measured (`MemorySum`, server/Tests/HTTPTests/MemorySumTests.swift, says of each part how). What was freed goes back to
+  the system (server/Sources/Service/FreedMemory.swift), held by `readingsAndBatchesTogetherStayWithinTheSumAndGiveTheirMemoryBack`, as the sum would else hold of a new process alone.
 - A logged error is read as one exception: its type is its severity, its message the instance's, its frames its site,
   a Swift site (an app's or a server's) one frame that needs no symbol file and a JVM site's frames retraced as a
   Java stack's (a missing mapping leaves it unsymbolicated, as a crash's).
@@ -2380,8 +2389,8 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     that was read holds of it what its table or its mapping does, all that was made to read it being let go
     (`SymbolTable(reading:)`; each name and path that its table keeps is counted once, however many functions share it),
     and one that was refused holds nothing; the steps of either are spent. An upload
-    is held once, read from its file once it is whole, and it and what its reading makes of it hold `maxBytes` at the most, of
-    one upload at a time. Work is shared rather than
+    is held once, read from its file once it is whole, and it and what its reading makes of it hold `maxBytes` at the most, and no
+    report's files are read beside it (5.2). Work is shared rather than
     repeated: an ELF or Mach-O string table's string (a symbol's or a section's name) is decoded once however many names
     point at it, the symbols' sort ranks each name's string once, a section name longer than any DWARF section's is not
     copied, and an entry of the DWARF is drawn for what it holds at each decode, its list of attributes and its strings,
@@ -2905,11 +2914,14 @@ What the server or an SDK needs is taken in this order:
     `anUploadReplacesAFileThatIsGone`, `theReplacedFilesThatStayAreToldOfAndTheUploadIsStored`,
     `aDeletionTakesTheSymbolFilesOnceNoRowNamesThem`, `theSymbolFilesThatADeletionLeavesAreDeletedAtTheNextStart`,
     `anUploadWhoseProjectIsDeletedAsItComesLeavesNoFile`, `anUploadIsStoredBesideOneThatStillComes`,
-    `uploadsAreReadOneAtATimeInTheOrderTheyCameWhole`,
+    `readingsHaveTheirTurnOneAtATimeInTheOrderTheyAsked`, `aQueueOfReportsAndUploadsAreReadInTurns`,
+    `aReportOfNoStoredFileWaitsForNoTurnAndAnotherReadsTheFileThatStandsAtItsTurn`,
+    `anUploadWaitsNoLongerThanItsBoundAndLeavesNoFile`, `anUploadIsToldOfTheLimitPastItsShareAlone`,
     `eachUploadThatFindsNoPlaceHasItsOwnLineUpToTheBound`,
     `anUploadPastTheMostIsToldToComeAgainAndThoseWhoseCallersGoLeaveTheirPlaces`,
     `aStopEndsTheWaitsOfTheUploadsAndStoresTheOneThatIsRead`,
     `anUploadIsOnTheDiskAndNotInMemoryWhileItComes`, `uploadsSentAtOnceTakeTheMemoryOfOne`,
+    `readingsAndBatchesTogetherStayWithinTheSumAndGiveTheirMemoryBack`,
     `aDeletedProjectTakesItsFilesAndItsKeys`.
 11. **Reports read and symbolicated.** `Tombstone` (its own reader of protobuf's wire format for the dozen fields
     of `tombstone.proto` it reads, at one AOSP tag: a package and its generated code for them would be most of the

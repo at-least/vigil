@@ -117,7 +117,7 @@ public let baseSteps = 16 << 20
 /// calls, 514 million, draws 824 MiB at its most, 6.9 bytes a byte, and leaves a table of 249 MiB, of which it holds 238.
 /// An R8 mapping of 64 MB, synthesized as R8 writes one and no real app's: its
 /// 32,540 classes and 390,480 methods, with their names, types, lines and headers, spend 1.8 bytes and 1.9 steps a byte,
-/// 109 of the 1,044 MiB, where the process grew by 67, and 125 million of the 531 million steps it has.
+/// 109 of the 512 MiB, where the process grew by 67, and 125 million of the 531 million steps it has.
 public let bytesPerByteRead = 16
 public let stepsPerByteRead = 8
 /// The most any input may hold, whatever its size, and a report's symbol files with what is made of them: one of them is read at a

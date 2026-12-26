@@ -83,7 +83,7 @@ let package = Package(
         .define(
           "VIGIL_VERSION", to: "\"\(Context.environment["VIGIL_VERSION"] ?? "dev")\"")
       ]),
-    // glibc's malloc_trim, which Swift's Glibc module lacks; nothing on macOS
+    // glibc's malloc_trim and mallopt, which Swift's Glibc module lacks; nothing on macOS
     .target(name: "CFreedMemory"),
     .target(name: "Domain", swiftSettings: strict),
     .testTarget(
@@ -196,8 +196,8 @@ let package = Package(
     .testTarget(
       name: "HTTPTests",
       dependencies: [
-        "HTTP", "Blobs", "Budget", "Domain", "Ingest", "Service", "Store", "Symbolicate",
-        "VigilHarness",
+        "HTTP", "AcceptanceFixtures", "Blobs", "Budget", "CraftedInputs", "Domain", "Ingest",
+        "Service", "Store", "Symbolicate", "VigilHarness",
         .product(name: "VigilWire", package: "swift"),
         .product(name: "HTTPTypes", package: "swift-http-types"),
         .product(name: "HummingbirdCore", package: "hummingbird"),

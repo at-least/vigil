@@ -126,23 +126,3 @@ private func planned(_ id: String) -> IngestPlan {
     await service.close()
   }
 }
-
-/// Every part that a bound holds, each at its most at once, and `rest` for what none does.
-@Test func whatServeMayHoldFitsTheMemoryThatTheRunbookAsks() async throws {
-  let runbook = try String(
-    contentsOf: URL(filePath: #filePath).appending(path: "../../../../RUNBOOK.md").standardized,
-    encoding: .utf8)
-  #expect(runbook.contains("\nMemory: 5 GiB free for vigil"))
-  // by the comment on `appBytesHeld`, of the smallest records and of one long text
-  let (ofRecords, ofOneText) = (11, 3)
-  let worker = maxBytes + baseBytes + ofOneText * batchLimitBytes
-  let upload = maxBytes
-  let payload = batchLimitBytes * bytesPerJSONByteDecoded
-  let bodies = ofRecords * (appBytesHeld + keyedBytesHeld) + oldFormatBytesHeld
-  // the process itself, of which an idle one takes some 60 MiB, SQLite's caches, some 2 MiB for each of the store's five
-  // connections, the calls' connections' buffers, the rows of the calls and of the daily pass, and what the allocator does
-  // not give back: a guess, measured on no box under load
-  let rest = 512 << 20
-  let most = worker + upload + payload + bodies + rest
-  #expect(most < 5 << 30, "\(most >> 20) MiB")
-}

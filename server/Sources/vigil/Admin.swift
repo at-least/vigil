@@ -812,6 +812,7 @@ struct Serve: AsyncParsableCommand {
     abstract: "Serve the API on LISTEN_ADDR until SIGTERM.")
 
   func run() async throws {
+    keepLittleFreedMemory()
     // a journal whose reader has gone answers a write with EPIPE, which `journal` drops, not with a signal that ends
     // serve
     signal(SIGPIPE, SIG_IGN)

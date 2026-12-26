@@ -88,7 +88,7 @@ func nativeFrames(_ resolved: Resolved) -> [NativeFrame] {
 }
 
 /// Symbol files that hold more bytes together than the report's allowance leave it tooMuchWork, as files past
-/// `maxBytes` (1.5 GiB) do in the worker: the allowance is the entry's parameter, so a byte past it is a small test.
+/// `maxBytes` do in the worker: the allowance is the entry's parameter, so a byte past it is a small test.
 @Test func symbolFilesPastTheAllowanceTogetherLeaveTheReportTooMuchWork() throws {
   let report = try readReport(
     .androidExit, body: exitBody(reason: 5, trace: read("android/tombstone.pb")))

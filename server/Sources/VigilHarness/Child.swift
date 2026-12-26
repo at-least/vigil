@@ -185,15 +185,19 @@ final class Child: Sendable {
       return .seconds(1) * (ticks[0] + ticks[1]) / ticksASecond
     }
 
-    func peakMemory() throws -> Int {
+    func peakMemory() throws -> Int { try memory("VmHWM") }
+
+    func residentMemory() throws -> Int { try memory("VmRSS") }
+
+    private func memory(_ field: String) throws -> Int {
       let status = try String(contentsOfFile: "/proc/\(pid)/status", encoding: .utf8)
       // "VmHWM:    51234 kB"
-      let peak = status.split(separator: "\n").first { $0.hasPrefix("VmHWM:") }?
+      let kibibytes = status.split(separator: "\n").first { $0.hasPrefix("\(field):") }?
         .split(separator: " ").dropFirst().first.flatMap { Int($0) }
-      guard let peak else {
-        throw HarnessError(description: "/proc/\(pid)/status says no VmHWM: \(status)")
+      guard let kibibytes else {
+        throw HarnessError(description: "/proc/\(pid)/status says no \(field): \(status)")
       }
-      return peak << 10
+      return kibibytes << 10
     }
 
     func writtenBytes() throws -> Int {

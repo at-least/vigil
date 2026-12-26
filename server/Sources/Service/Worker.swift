@@ -21,7 +21,7 @@ public enum WorkerStep: Equatable, Sendable {
 }
 
 /// How many readings of a report may end vigil before it is given up as `neverEnded`. One may be ended by something else (a
-/// kill, a power cut, uploads that took the memory), so it loses no crash; and there are fewer than the starts systemd makes
+/// kill, a power cut, a box that ran out of memory), so it loses no crash; and there are fewer than the starts systemd makes
 /// in a row (`StartLimitBurst` in deploy/vigil.service), so vigil gets past such a report before it is left stopped.
 public let maxUnendedReadings = 3
 

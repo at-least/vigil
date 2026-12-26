@@ -35,27 +35,29 @@ debian/packages.txt says why each package is there: the run section is what the 
 check holds the binary to it), the server section what this runbook's commands use. Swift's runtime is inside the
 binary.
 
-Memory: 5 GiB free for vigil, beside what the box's other services take, read a crash and an upload at once whatever
-their sizes. A symbol file is read whole for each report that names it, and let go with it. What
-reading one took beside the file itself, for the sizes measured, stands beside `bytesPerByteRead`
-(server/Sources/Budget/WorkBudget.swift). The most is `maxBytes`, in the same file, for the files of the one report read at a time with what
-is made of them, and as much again for the one symbol file whose ids are read at a time, itself counted. An upload that is still
-coming, or waits for another's ids to be read, is on the disk alone, of which `mostUploads`
-(server/Sources/HTTP/Symbols.swift) take `symbolFileLimitBytes` each at the most, beside the files that are kept. The bodies of every other call are bounded together,
-however many come: `appBytesHeld` of the apps', `keyedBytesHeld` of the servers', the agents' and the release steps', and
-`oldFormatBytesHeld` of `/v1/batches`, which no batch of a present SDK is sent to
-(server/Sources/HTTP/Bodies.swift, which says what each byte of them takes in memory while its answer is made), a MetricKit
-payload among them decoded one at a time (`PayloadDecoder`, server/Sources/Service/PayloadDecoder.swift), and
-connections by `maxConnections` (server/Sources/HTTP/Connections.swift). A reserve for all else, the process
-itself first of it and SQLite's caches in it, is the rest (`whatServeMayHoldFitsTheMemoryThatTheRunbookAsks` has the sum).
-A box with less serves until a file needs it. Then Linux kills
-vigil, and `journalctl -u vigil` has systemd's `Failed with result 'oom-kill'`; systemd starts it again after 2 s, and the
-new vigil writes `worker: reading did not end` with the report and how many of its readings ended so, and reads it again.
+Memory: 2 GiB available for vigil, beside what the box's other services take: `free -m` has it under `available`. vigil holds some
+50 MiB while nothing comes and 1.5 GiB at the most whatever comes, to which `MemoryMax=` of deploy/vigil.service holds it, and a
+command of `vigil-admin` beside it takes under 100 MiB of the rest and has the same bound for itself. What vigil holds is bounded by its parts, whose sum
+`whatServeMayHoldFitsTheMemoryThatTheRunbookAsks` (server/Tests/HTTPTests/MemorySumTests.swift) keeps under that line: it prints each part and how it was
+measured. The largest is a symbol file, which is read whole for each report that names it: one report's files, or one upload's, are read at a time, and take `maxBytes`
+(server/Sources/Budget/WorkBudget.swift) at the most with what is made of them, themselves counted. What a reading took goes back to the system after it. An upload that is still
+coming, or waits for its turn, is on the disk alone, of which `mostUploads`
+(server/Sources/HTTP/Symbols.swift) take `symbolFileLimitBytes` each at the most, beside the files that are kept.
+
+At the bound Linux kills vigil and no other program of the box. No input is known that brings it there, so it is a fault of vigil's, or a line of the box's drop-in
+that lowers the bound. `journalctl -u vigil` then has systemd's `Failed with result 'oom-kill'`; systemd starts vigil again after 2 s, and what was answered 2xx is
+stored. Where a report was being read, the new vigil writes `worker: reading did not end` with the report and how many of its readings ended so, and reads it again.
 After `maxUnendedReadings` (server/Sources/Service/Worker.swift) of them the report is given up (`worker: not read`, reason
-`neverEnded`), its body deleted, and the next is read. That takes seconds where a reading ends vigil at once, so the report is
-mostly lost before anybody can act, and more memory later does not bring it back: size the box beforehand, and at such a
-line give it more memory or swap for the reports to come, then `systemctl restart vigil`. Where several reports are
-too large for the box and their starts come close enough together (`StartLimitBurst` of them in `StartLimitIntervalSec`,
+`neverEnded`), its body deleted, and the next is read. The same comes of a box that runs out as a whole, where Linux takes vigil before the
+other programs (`OOMScoreAdjust=`): then `journalctl -k` names what else was large, and the box needs more memory. `systemctl show -p MemoryCurrent,MemoryPeak vigil`
+prints what vigil holds and the most that it held since its start, with the files that Linux keeps in memory for it and gives back.
+
+A box with more memory lets vigil read larger files by a build of its own, in one change: `maxBytes`, by which a native file's crash has its names, and
+`symbolFileLimitBytes`, past which an upload is refused, and `MemoryMax=` in deploy/vigil.service by as much as `maxBytes`
+grew. For more callers at once it is `appBytesHeld` and `keyedBytesHeld` (server/Sources/HTTP/Bodies.swift, which says how many bytes
+each byte of them takes), with as much more in `MemoryMax=`. The test of the sum says where the line is too low for the constants. The line alone, in a drop-in, brings nothing.
+
+Where the starts of vigil come close enough together (`StartLimitBurst` of them in `StartLimitIntervalSec`,
 deploy/vigil.service), systemd gives up (`Start request repeated too quickly`) and vigil stays down until
 `systemctl reset-failed vigil && systemctl restart vigil`.
 
@@ -133,7 +135,7 @@ ExecStart=
 ExecStart=<binary> serve
 ```
 
-`vigil-admin` takes the user and group, the settings file, the binary and the state directory with its mode from the
+`vigil-admin` takes the user and group, the settings file, the binary, the state directory with its mode and the bounds of the memory from the
 unit as systemd has it, so they are written in the drop-in alone. `systemctl cat vigil` prints the unit with its drop-ins.
 
 How long vigil's lines are kept is the machine's to say, for every program on it: vigil writes them to its journal, and sets and
@@ -964,8 +966,10 @@ made, and all else is the newest call's. The lines of the server's own work (`ve
   for each `status` and `path`, and one for all the paths that vigil has not. A 429 of `/health` is such a line too: as many calls as may
   (`mostWaitingForHealth`, server/Sources/HTTP/Health.swift) waited for the database's writer. A 429 of `/api/v1/symbols` is none of these: it has the
   step's `token`, and a line of its own up to the bound of its kind. As many uploads as may be (`mostUploads`,
-  server/Sources/HTTP/Symbols.swift) were under way, or vigil stopped while this one waited for others' ids to be read, and nothing of it is stored: its
-  release step is run again. Such a 429 that goes on for longer than a release step takes to upload its files means that uploads that come
+  server/Sources/HTTP/Symbols.swift) were under way, or this one, whole on the disk, waited for its turn to be read until vigil stopped or for
+  `longestWaitToBeRead` (server/Sources/Service/ReadingTurn.swift), and nothing of it is stored: its
+  release step is run again. The `detail` says which. The last means that symbol files before it, other uploads' and those of crashes, were read all
+  that time: the `worker:` and `symbols: stored` lines of that minute are of these. A 429 of the first kind that goes on for longer than a release step takes to upload its files means that uploads that come
   slowly hold the places: as root, `find /var/lib/vigil/blobs/symbols -type f -mmin -1 -ls` lists the files
   written in the last minute, each with its size and, as its folder, its project's id; the first query under "Diagnosis: the
   database" gives the project of an id. One that has grown when the command is given again, a `bodyStretch` or more later, is
@@ -1032,8 +1036,10 @@ made, and all else is the newest call's. The lines of the server's own work (`ve
 - `settings: answered` (`project`, `service`, `version`, `build`, `counts`, `deploy`?, `calls`?): an install's
   settings, or a server's process's (its `build` empty); `counts` whether it was a production call, `deploy` when it
   made one.
-- `symbols: stored` (`project`, `symbol_files`, `calls`?): an upload, with the id of each symbol file it held; with `calls`, those of
-  the newest alone, and the table `symbol_files` has all.
+- `symbols: stored` (`project`, `symbol_files`, `near_limit`?, `calls`?): an upload, with the id of each symbol file it held; with `calls`, those of
+  the newest alone, and the table `symbol_files` has all. `near_limit` says of a file past `percentNearLimit`
+  of `symbolFileLimitBytes` (server/Sources/HTTP/Symbols.swift) how large it is and what the limit is, as the release step was told: a later
+  one of that app may be refused. With `calls` it is of one of the uploads that the line stands for.
 - `releases: registered` (`project`, `service`, `version`, `build`, `commits`, `deploy`?, `calls`?): CI's registration, with how
   many commits, and the `deploy` it made of an app's release that enough installs ran already.
 - `worker: symbolicated` (`report`, `outcome`, `named`, `unnamed`, `unreadable`, `no_symbol_file`, `unread_trace`?,
@@ -1062,7 +1068,7 @@ made, and all else is the newest call's. The lines of the server's own work (`ve
       it be read; where they hold much, the report's files are too large together, and each may be read in a report
       that names it alone. A release build's files come to this bound before the steps: the
       sizes measured, of one file and of several together, stand beside `maxBytes` and `maxSteps`. Raising `maxBytes`
-      costs as much memory for the worker's read, and as much again for an upload's beside it.
+      costs as much memory, and asks for a higher `MemoryMax=` with it (Install, step 1, "Memory:").
     - `passes the` number of `steps a report's symbol files share`: the file is right where the build wrote it, and `the
       others took` says how much of the steps was theirs. The number is what one file as large as all of them may take,
       `maxSteps` (beside `maxBytes`) at the most, and grows with the files where it is less. Where `the others took` much,
