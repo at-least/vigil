@@ -1570,6 +1570,17 @@ none).
   from it, which is shown and grouped with its own lines alone. The messages count for nothing in it,
   as a crash's frames, and so its group, would then turn on the length of what its message says. A build that gives the
   frames names of another length may still move where the copies stop, in a trace past the bound.
+- **A Java frame that may be either of several methods is one frame that says so.** R8 gives one name to several methods of a
+  class, and a frame with no line, or whose line no entry of the mapping holds, may be any of them; one entry may stand for many
+  lines of a method. Retrace answers as R8's `retrace` does (`Remapped`, server/Sources/Retrace/Retrace.swift), whose `<OR>` lines are the measure and
+  whose order is kept: the calls that the frame was, each inlined into the next, and of each call the methods, or the lines
+  of one, of which it is one. Where the choices are themselves inlined calls there is a choice at each place of the chain,
+  and where one chain is shorter the call says that there may have been none. Of these two retrace marks each call of the longer chain as
+  one choice of a single frame, which would lose who called whom, so vigil answers otherwise there
+  (server/testdata/retrace/cases/choices-of-chains). The stored frame (`JavaChoice`, server/Sources/Domain/Report.swift) holds
+  the first `maxMethodsPerCall` methods, the first `maxLinesPerMethod` lines of each and the number of the rest, so however many
+  they are they push no true caller out of the report. Its words are made there alone, for `report`, a brief and a group's title:
+  they begin with `one of <n> methods:`, so that a text cut at its end still says it.
 - The worker reads the symbol files of the app's own binaries alone (a Java frame's mapping; a native frame's
   binary the app ships, as grouping tells it): a file uploaded under the id of a platform's binary names no frame, so
   a platform's frame is its binary and offset, or the unwinder's name, in every report.
@@ -1592,6 +1603,8 @@ none).
 - A report is symbolicated once. A symbol file that arrives later does not touch stored reports: re-symbolicating would
   regroup a report after its counts were taken, and the first batch of the release already named the missing file.
   Errors that arrive after it are named and grouped as usual.
+  A version of vigil that names a frame otherwise does not touch them either: a stored report keeps its frames and its group, and the next error
+  of the kind may open a group of its own, as after one that tells a frame of several methods as one and not as calls of one another.
 - **An unsymbolicated error makes no group.** A fingerprint is its frames' names, and a frame's name changes when its
   symbol file arrives (a library's offset becomes a function, an obfuscated class its original): grouped before the
   file and after it, one crash would be two groups, and a fix of the first would be verified while the second went on.
@@ -1611,7 +1624,9 @@ none).
   the tombstone's crashing thread (its frames in the app's own libraries, under `/data/app/`, when it has any); an ANR
   by its dump's main thread; a logged error by its site alone: a Swift site, an app's or a server's, by `fileID` and `function` (no
   line, so an edit above it keeps the group), a JVM site by its frames as a crash's are, past the Kotlin SDK's own (a retrace names
-  `vigil.sdk` first where R8 inlined the SDK's `log` into its caller). A logged error's message is in its title,
+  `vigil.sdk` first where R8 inlined the SDK's `log` into its caller). A frame that may be either of several methods is
+  one of the frames that decide, told by all its methods, sorted, each once, and by the number of those that are not kept; at
+  one of several lines of one method it is that method's; and it is the SDK's own where every choice is. A logged error's message is in its title,
   `<site>: <message's first line>`, never in its fingerprint: it carries ids, addresses and the device's language,
   which would make one bug many groups. A group's `outcome` (crash, hang, loggedError) is its errors'; it is in the
   fingerprint, so a crash and a logged error at one site are two groups. A kill opens no group. A report of a launch
@@ -2247,7 +2262,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     each drawn with its names' bytes before they are made and the file guessed of a class made once for its frames. A number from outside is checked before
     arithmetic or a subscript uses it: a universal Mach-O's slices are at most `maxUniversalSlices` and apart, an ELF's compressed
     sections inflate to `maxInflatedSectionBytes` together, units read `.debug_abbrev` once, a LEB128 is at most `maxLEB128Bytes`, CxxDemangle
-    prints at most `maxOutputBytes`, a GNU build id is at most `maxBuildIDBytes`, one obfuscated frame retraces to at most `maxFramesPerFrame` and an exception keeps at most
+    prints at most `maxOutputBytes`, a GNU build id is at most `maxBuildIDBytes`, one obfuscated frame retraces to at most `maxFramesPerFrame` calls inlined into one another, each of at most `maxMethodsPerCall` methods, and an exception keeps at most
     `maxFramesPerException` frames. Held by a test of each bound; by the inputs once crafted to abort or
     hang a reader (`CraftedInputs`), each read by a test, or by `ReaderFuzz` alone, which holds its time and its memory and not what it draws; and by the gate: a swift-syntax check refuses a
     `for`, `while` or `repeat` loop in DebugInfo, Retrace, Reports, Symbolicate or the Tombstone reader whose body does

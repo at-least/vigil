@@ -114,15 +114,14 @@ public let baseSteps = 16 << 20
 /// takes 1.4 steps a byte, 211 of the 1,272 million it has, and draws 644 MiB at its most, 4.3 bytes a byte, where the
 /// process grew by as much, and the table it leaves 151. A release build of the same tests, 107.5 MB of debug sections
 /// and symbols without the code and the sections that are not read, takes 4.1 steps a byte for its inlined calls, 441
-/// million, and leaves a table of 239 MiB. An R8 mapping of 65 MB, synthesized as R8 writes one and no real app's, was
-/// read once: its 32,540 classes and 390,480 methods, with their names, arguments, lines and headers, spend 3.1 bytes
-/// and 1.8 steps a byte, 191 of the 1,062 MiB, where the process grew by 130, and 119 million of the 540 million steps
-/// it has.
+/// million, and leaves a table of 239 MiB. An R8 mapping of 64 MB, synthesized as R8 writes one and no real app's: its
+/// 32,540 classes and 390,480 methods, with their names, types, lines and headers, spend 1.8 bytes and 1.9 steps a byte,
+/// 109 of the 1,044 MiB, where the process grew by 67, and 125 million of the 531 million steps it has.
 public let bytesPerByteRead = 16
 public let stepsPerByteRead = 8
 /// The most any input may hold, whatever its size, and a report's symbol files with what is made of them: the server's
 /// worker and upload must fit beside each other in a few GiB. A native file at 6.1 bytes a byte passes it past some
-/// 225 MB, and one as this package's past some 300 MB; a mapping at 3.1 past some 390 MB.
+/// 225 MB, and one as this package's past some 300 MB; a mapping at 1.8 past some 570 MB.
 public let maxBytes = 1_536 << 20
 /// The most steps any input may take, whatever its size, and a report's symbol files together, so that crafted ones
 /// hold the worker half a minute at the most however large they are: in a release build the files crafted to make a

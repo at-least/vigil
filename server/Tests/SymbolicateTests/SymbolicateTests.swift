@@ -211,17 +211,64 @@ func nativeFrames(_ resolved: Resolved) -> [NativeFrame] {
     ])
 }
 
+/// Each frame is one of 600 methods, or at one of 600 lines of a method: one frame still, so that the frames that called it
+/// are kept.
+@Test func theChoicesOfOneFramePushNoCallerOut() throws {
+  let id = String(repeating: "ab", count: 32)
+  let r8 = DebugID(kind: .r8Mapping, id: id)
+  let methods = (0..<600).map { "    void m\($0)() -> m\n" }.joined()
+  let mapping = Array(
+    ("# pg_map_id: \(id)\na.A -> a:\n\(methods)a.B -> b:\n    void n():1:600 -> n\n"
+      + "    1:1:void main():9:9 -> o\n").utf8)
+  let stack = """
+    java.lang.Error: x
+    \tat a.m(r8-map-id-\(id):5)
+    \tat a.m(r8-map-id-\(id):6)
+    \tat b.n(r8-map-id-\(id):7)
+    \tat b.o(r8-map-id-\(id):1)
+
+    """
+  let report = try readReport(.androidExit, body: exitBody(reason: 4, javaStackTrace: stack))
+  let resolved = try resolve(report, files: [r8: mapping])
+  func ofA(line: Int) -> Frame {
+    .javaChoice(
+      JavaChoice(
+        methods: ["m0", "m1", "m10", "m100"].map {
+          JavaChoice.Method(
+            className: "a.A", method: $0, file: "A.java", lines: [line], linesLeftOut: 0)
+        }, methodsLeftOut: 596, mayBeNone: false, naming: .named(by: r8)))
+  }
+  #expect(
+    resolved.exceptions.map(\.frames) == [
+      [
+        ofA(line: 5), ofA(line: 6),
+        .javaChoice(
+          JavaChoice(
+            methods: [
+              JavaChoice.Method(
+                className: "a.B", method: "n", file: "B.java", lines: [1, 2, 3, 4],
+                linesLeftOut: 596)
+            ], methodsLeftOut: 0, mayBeNone: false, naming: .named(by: r8))),
+        .java(
+          JavaFrame(
+            className: "a.B", method: "main", file: "B.java", line: 9, naming: .named(by: r8))),
+      ]
+    ])
+  #expect(resolved.framesLeftOut == 0)
+  #expect(Namings(resolved).named == 4)
+}
+
 @Test func anExceptionIsSymbolicatedUpToItsBoundOfFrames() throws {
-  let id = "5cb7076925f9237da96d422c5ca8b86b05a41c0103bed12bbbb794f42b022cf5"
-  let members = String(repeating: "    void m():1:600 -> m\n", count: 2)
-  let mapping = Array("# pg_map_id: \(id)\na.A -> a:\n\(members)".utf8)
+  let id = String(repeating: "ab", count: 32)
+  let inlined = (1...600).map { "    1:1:void m\($0)():\($0) -> m\n" }.joined()
+  let mapping = Array("# pg_map_id: \(id)\na.A -> a:\n\(inlined)".utf8)
   let stack =
-    "java.lang.Error: x\n" + String(repeating: "\tat a.m(r8-map-id-\(id):5)\n", count: 3)
+    "java.lang.Error: x\n" + String(repeating: "\tat a.m(r8-map-id-\(id):1)\n", count: 3)
   let report = try readReport(.androidExit, body: exitBody(reason: 4, javaStackTrace: stack))
   let resolved = try resolve(report, files: [DebugID(kind: .r8Mapping, id: id): mapping])
   #expect(resolved.exceptions.map(\.frames.count) == [maxFramesPerException])
-  // one frame alone is retraced to as many: the other two are not named, and each counts as the one that it was sent as
-  #expect(resolved.framesLeftOut == 2)
+  // of the second frame's 600 calls 424 are kept, and the third is not named: it counts as the one that it was sent as
+  #expect(resolved.framesLeftOut == 176 + 1)
 }
 
 /// What a report's reader left out is said of it still once its frames are named.

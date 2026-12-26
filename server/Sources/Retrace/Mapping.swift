@@ -81,17 +81,18 @@ public struct Mapping: Sendable {
   ) throws(TooMuchWork) -> OpenMember {
     // an array of one member, its header with it, is the most a member takes
     try budget.allocate(32 + inArray(Member.self) + inTable(NameID.self, [Member].self))
-    var originalClass: NameID?
+    var className = className
     if let written = line.originalClass {
-      originalClass = try names.add(written, budget: &budget)
+      className = try names.add(written, budget: &budget)
     }
     let key = MethodKey(
-      className: originalClass ?? className, name: try names.add(line.name, budget: &budget),
+      className: className, name: try names.add(line.name, budget: &budget),
       arguments: try names.add(line.arguments, budget: &budget))
     return OpenMember(
       obfuscated: try names.add(line.obfuscated, budget: &budget),
       member: Member(
-        key: key, originalClass: originalClass, minified: line.minified, original: line.original,
+        key: key, returnType: try names.add(line.returnType, budget: &budget),
+        minified: line.minified, original: line.original,
         outlineCallsites: [:], rewriteRules: []))
   }
 
@@ -139,7 +140,8 @@ private struct OpenMember {
       var lines: [Int: Int] = [:]
       for (position, line) in positions {
         try budget.step(1 + position.utf8.count)
-        if let position = decimal(position.utf8), let line = Int(exactly: line.value) {
+        // a line of 0 is none
+        if let position = decimal(position.utf8), let line = Int(exactly: line.value), line > 0 {
           lines[position] = line
         }
       }
@@ -172,21 +174,33 @@ struct MappedClass: Sendable {
 
 struct Member: Sendable {
   var key: MethodKey
-  /// nil: the frame's own class.
-  var originalClass: NameID?
+  var returnType: NameID
   var minified: MinifiedLines
-  /// One line where the mapping gives one.
+  /// One line where the mapping gives one, 0 for a call whose line it does not know; nil where it gives none, and the
+  /// frame's own is right.
   var original: ClosedRange<Int>?
   // lookup: read by outline position
   var outlineCallsites: [Int: Int]
   var rewriteRules: [RewriteRule]
 }
 
-/// An entry with no lines, or 0:0, stands for every line, and retrace answers each of the two its own way.
+/// The lines of the obfuscated method that an entry is about.
 enum MinifiedLines: Equatable, Sendable {
+  /// It stands for a frame whose line no other entry of the name holds.
   case unwritten
+  /// 0:0
   case zero
+  /// From 0 on, it is also about a frame that says no line.
   case lines(ClosedRange<Int>)
+
+  /// Whether they hold `line`, nil for a frame that says none, which stands at 0 of a mapping: 0:0 holds that alone.
+  func hold(_ line: Int?) -> Bool {
+    switch self {
+    case .unwritten: false
+    case .zero: line == nil
+    case .lines(let lines): lines.contains(line ?? 0)
+    }
+  }
 
   var lines: ClosedRange<Int>? {
     if case .lines(let lines) = self {

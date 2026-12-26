@@ -1,0 +1,12 @@
+java.lang.Error: message
+	at app.ShorterFirst.zoo(ShorterFirst.java:30)
+	<OR> at x.I.in1(I.java:10)
+	at x.I.in2(I.java:11)
+	at app.ShorterFirst.foo(ShorterFirst.java:20)
+	at a.I.in1(I.java:10)
+	at app.OneInlinedCall.foo(OneInlinedCall.java:20)
+	<OR> at app.OneInlinedCall.zoo(OneInlinedCall.java:30)
+	at app.NoLine.bar(NoLine.java)
+	<OR> at app.NoLine.baz(NoLine.java)
+	<OR> at x.I.in(I.java)
+	at app.NoLine.foo(NoLine.java)

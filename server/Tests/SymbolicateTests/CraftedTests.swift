@@ -14,15 +14,16 @@ let craftedID = String(repeating: "ab", count: 32)
 /// What the worker gives a report's symbol files.
 let allThereIs = WorkBudget(bytes: maxBytes, steps: maxSteps)
 
-/// A stack's frames each name a method that 200,000 methods of a mapping share.
+/// A stack's frames each name 1,024 calls inlined into one another.
 @Test func anExceptionsFramesAreRetracedUpToItsBound() throws {
   let stack =
     "java.lang.Error: x\n"
-    + String(repeating: "\tat a.a(r8-map-id-\(craftedID))\n", count: maxFramesPerException)
+    + String(repeating: "\tat a.a(r8-map-id-\(craftedID):1)\n", count: maxFramesPerException)
   let report = try readReport(.androidExit, body: exitBody(reason: 4, javaStackTrace: stack))
-  let mapping = Crafted.mappingOfOneName(count: 200_000, mapID: craftedID)
+  let mapping = Crafted.mappingOfLongName(length: 10, mapID: craftedID)
   let resolved = try resolve(report, files: [DebugID(kind: .r8Mapping, id: craftedID): mapping])
   #expect(resolved.exceptions.map(\.frames.count) == [maxFramesPerException])
+  #expect(resolved.framesLeftOut == maxFramesPerException - 1)
 }
 
 /// 64 causes name one mapping, whose parse is nearly all the work: a parse of it for each would take 65 times the one

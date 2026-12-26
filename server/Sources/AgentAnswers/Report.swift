@@ -288,6 +288,8 @@ public func frameText(_ frame: Frame) -> String {
     // R8 names every file by its mapping's whole id, which the frame's symbol file is named by already
     let file = java.file.map { $0.hasPrefix("r8-map-id-") ? "r8" : $0 }
     return "\(java.className).\(java.method)" + place(file, java.line.map(Int64.init))
+  case .javaChoice(let choice):
+    return choice.words
   case .native(let native):
     return "\(native.binary) +0x\(String(native.offset, radix: 16))"
       + (native.function.map { " " + $0 } ?? "") + place(native.file, native.line.map(Int64.init))

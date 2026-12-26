@@ -452,18 +452,34 @@ private func retraced(
     switch answer {
     case .unknown:
       frames.append(.java(JavaFrame(frame, naming: .unnamed(id))))
-    case .known(let originals):
-      let kept = originals.prefix(maxFramesPerException - frames.count)
-      leftOut += originals.count - kept.count
-      frames += kept.map {
-        .java(
-          JavaFrame(
-            className: $0.className, method: $0.method, file: $0.file, line: $0.line,
-            naming: .named(by: id)))
-      }
+    case .leftOut:
+      break
+    case .calls(let calls, let past):
+      let kept = calls.prefix(maxFramesPerException - frames.count)
+      leftOut += past + calls.count - kept.count
+      frames += kept.map { named($0, by: id) }
     }
   }
   return thrown(exception, type: type, frames, leftOut: leftOut)
+}
+
+/// A frame of the one method at the one line that the call was, or of what it may have been.
+private func named(_ call: OriginalCall, by id: DebugID) -> Frame {
+  if let method = call.methods.first, call.methods.count + call.methodsLeftOut == 1,
+    !call.mayBeNone, method.lines.count + method.linesLeftOut <= 1
+  {
+    return .java(
+      JavaFrame(
+        className: method.className, method: method.name, file: method.file,
+        line: method.lines.first, naming: .named(by: id)))
+  }
+  return .javaChoice(
+    JavaChoice(
+      methods: call.methods.map {
+        JavaChoice.Method(
+          className: $0.className, method: $0.name, file: $0.file, lines: $0.lines,
+          linesLeftOut: $0.linesLeftOut)
+      }, methodsLeftOut: call.methodsLeftOut, mayBeNone: call.mayBeNone, naming: .named(by: id)))
 }
 
 extension JavaFrame {

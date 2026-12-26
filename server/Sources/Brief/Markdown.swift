@@ -626,8 +626,8 @@ func isKnownAsTheApps(_ frame: Frame, appBinaries: AppBinaries) -> Bool {
   case (.source, _), (_, .named), (_, .unnamed), (_, .unreadable): true
   case (.native(let native), .asSent), (.native(let native), .noSymbolFile):
     isAppOwn(binary: native.binary, appBinaries: appBinaries)
-  case (.java, .noSymbolFile): true
-  case (.java, .asSent): false
+  case (.java, .noSymbolFile), (.javaChoice, .noSymbolFile): true
+  case (.java, .asSent), (.javaChoice, .asSent): false
   }
 }
 

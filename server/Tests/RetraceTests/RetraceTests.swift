@@ -21,11 +21,11 @@ func parse(_ mapping: [UInt8]) throws(MappingError) -> Mapping {
   return try Mapping(parsing: mapping, budget: &budget)
 }
 
-let anID = MapID(rawValue: "ab")!
+func anID() throws -> MapID { try #require(MapID(rawValue: "ab")) }
 
 /// Every frame through one `Remapper`, within a small report's budget.
 func remapAll(_ frames: [ObfuscatedFrame], thrown: String?, by mapping: Mapping)
-  throws(TooMuchWork) -> [Remapped]
+  throws -> [Remapped]
 {
   var budget = WorkBudget(reading: 0)
   let original = try thrown.flatMap { (thrown) throws(TooMuchWork) in
@@ -34,7 +34,7 @@ func remapAll(_ frames: [ObfuscatedFrame], thrown: String?, by mapping: Mapping)
   var remapper = try Remapper(thrown: original, budget: &budget)
   var remapped: [Remapped] = []
   for frame in frames {
-    remapped.append(try remapper.remap(frame, by: mapping, named: anID, budget: &budget))
+    remapped.append(try remapper.remap(frame, by: mapping, named: anID(), budget: &budget))
   }
   return remapped
 }
@@ -52,6 +52,14 @@ func cut(_ line: String) -> (String, String) {
   return (String(line[..<range.lowerBound]), String(line[range.upperBound...]))
 }
 
+/// A call of the one method.
+func call(_ className: String, _ method: String, _ file: String, _ lines: [Int]) -> OriginalCall {
+  OriginalCall(methods: [
+    OriginalCall.Method(className: className, name: method, file: file, lines: lines)
+  ])
+}
+
+/// What retrace prints for the stack; where a call is one of several, it marks the second and later.
 func retraceText(_ mapping: Mapping, _ stack: [UInt8]) throws -> String {
   // by scalars, and '.' takes "\r": only "\n" ends a line
   let traceLine = /\tat (.+)\.([^.(]+)\((.*?)(?::([0-9]+))?\)/.matchingSemantics(.unicodeScalar)
@@ -63,19 +71,25 @@ func retraceText(_ mapping: Mapping, _ stack: [UInt8]) throws -> String {
     for (frame, remapped) in zip(
       frames, try remapAll(frames.map(\.frame), thrown: thrown, by: mapping))
     {
-      let answered: [OriginalFrame]
+      let calls: [OriginalCall]
       switch remapped {
       case .unknown:
-        answered = [
-          OriginalFrame(
-            className: frame.frame.className, method: frame.frame.method, file: frame.file,
-            line: frame.frame.line.flatMap { $0 > 0 ? $0 : nil })
+        let line = frame.frame.line.flatMap { $0 > 0 ? $0 : nil }
+        calls = [
+          call(frame.frame.className, frame.frame.method, frame.file, line.map { [$0] } ?? [])
         ]
-      case .known(let known):
-        answered = known
+      case .leftOut:
+        calls = []
+      case .calls(let answered, _):
+        calls = answered
       }
-      for f in answered {
-        out.append("\tat \(f.className).\(f.method)(\(f.file)\(f.line.map { ":\($0)" } ?? ""))")
+      for call in calls {
+        let choices = call.methods.flatMap { method in
+          (method.lines.isEmpty ? [""] : method.lines.map { ":\($0)" }).map {
+            "at \(method.className).\(method.name)(\(method.file)\($0))"
+          }
+        }
+        out.append("\t" + choices.joined(separator: "\n\t<OR> "))
       }
     }
     frames = []
@@ -109,18 +123,13 @@ func retraceText(_ mapping: Mapping, _ stack: [UInt8]) throws -> String {
   return out.joined(separator: "\n") + "\n"
 }
 
-/// Where remap answers otherwise than retrace 9.4.14; none gives a frame a wrong method.
+/// Where remap answers otherwise than retrace; none gives a frame a wrong method.
 let knownDifferences: [String: String] = {
-  let order = "a frame that may be either of two methods: the same methods, in another order"
   let file =
     "a class the mapping names no source file for: its file is guessed from the calling class's, .kt beside a Kotlin caller, where retrace always guesses .java"
   let cause =
     "a \"Caused by\" exception: retrace neither gives its class back nor applies a rewrite rule for it, and remap is told each exception with its own stack"
   return [
-    "rp-r8-ambiguous-ambiguous-stacktrace": order,
-    "rp-r8-ambiguous-ambiguous-missing-line-stacktrace": order,
-    "rp-r8-ambiguous-ambiguous-multiple-inline-stacktrace": order,
-    "rp-r8-method-overloading-retrace-mapping-with-overloads-api-has-2-candidates": order,
     "rp-r8-source-file-edge-cases-composable-singletons-inlined-lambda-stacktrace": file,
     "rp-r8-ambiguous-distinct-ranges-no-line-number-stacktrace": file,
     "rp-r8-inline-inline-source-file-context": file,
@@ -128,8 +137,8 @@ let knownDifferences: [String: String] = {
     "rp-r8-inline-inline-file-name": file,
     "rp-r8-rewrite-frame-complex-stacktrace": cause,
     "rp-r8-exception-handling-obfuscated-exception-class-stacktrace": cause,
-    "rp-r8-ambiguous-ambiguous-inline-frames-stacktrace":
-      "one obfuscated line standing for three original lines: remap answers the first, retrace all three",
+    "choices-of-chains":
+      "a frame that may be either of two chains of calls: retrace marks the further calls of the longer one as choices of the innermost call, and leaves out the second of two that begin with one call, where remap answers each place of the chains with its own choices",
   ]
 }()
 
@@ -156,8 +165,7 @@ func stacksRetraceAsR8RetraceDoes(name: String) throws {
   let dir = "cases/\(name)"
   let got = try retraceText(
     try parse(read("\(dir)/mapping.txt")), read("\(dir)/stack.txt"))
-  // retrace marks the second and later of the methods a frame may be; remap lists them
-  let want = try text("\(dir)/retraced.txt").replacingOccurrences(of: "\t<OR> at ", with: "\tat ")
+  let want = try text("\(dir)/retraced.txt")
   guard let why = knownDifferences[name] else {
     #expect(got == want, "\(dir)")
     return
@@ -177,15 +185,15 @@ func stacksRetraceAsR8RetraceDoes(name: String) throws {
     var budget = WorkBudget(reading: 0)
     var remapper = try Remapper(thrown: nil, budget: &budget)
     let outline = ObfuscatedFrame(className: "a", method: "a", line: 1)
-    #expect(try remapper.remap(outline, by: mapping, named: anID, budget: &budget) == .known([]))
+    #expect(try remapper.remap(outline, by: mapping, named: anID(), budget: &budget) == .leftOut)
     let caller = ObfuscatedFrame(className: "b", method: "s", line: 27)
     guard
-      case .known(let frames) = try remapper.remap(
+      case .calls(let calls, _) = try remapper.remap(
         caller, by: mapping, named: id, budget: &budget)
     else { return -1 }
-    return frames.first?.line
+    return calls.first?.methods.first?.lines.first
   }
-  #expect(try lineOfTheCaller(named: anID) == 98)
+  #expect(try lineOfTheCaller(named: anID()) == 98)
   #expect(try lineOfTheCaller(named: other) == nil)
 }
 
@@ -197,15 +205,13 @@ func stacksRetraceAsR8RetraceDoes(name: String) throws {
       ObfuscatedFrame(className: "java.lang.Thread", method: "run", line: 1012),
     ], thrown: nil, by: mapping)
   #expect(
-    got == [.known([]), .unknown],
-    "the synthesized a.c known with no frames, java.lang.Thread.run not known")
+    got == [.leftOut, .unknown],
+    "the synthesized a.c left out, java.lang.Thread.run not known")
 }
 
 @Test func aLineBelowOneIsNoLine() throws {
   let mapping = try parse(Array("com.example.Main -> a:\n    1:3:void main():7:9 -> a\n".utf8))
-  let main = Remapped.known([
-    OriginalFrame(className: "com.example.Main", method: "main", file: "Main.java", line: nil)
-  ])
+  let main = Remapped.calls([call("com.example.Main", "main", "Main.java", [])], leftOut: 0)
   for line in [0, -1, nil] {
     let got = try remapAll(
       [ObfuscatedFrame(className: "a", method: "a", line: line)], thrown: nil, by: mapping)
@@ -224,7 +230,7 @@ func stacksRetraceAsR8RetraceDoes(name: String) throws {
     let frames = try remapAll(
       [ObfuscatedFrame(className: "a", method: "a", line: 1)],
       thrown: "java.lang.NullPointerException", by: mapping)
-    #expect((frames == [.known([])]) == removes, "\(encoding)")
+    #expect((frames == [.leftOut]) == removes, "\(encoding)")
   }
 }
 
@@ -236,14 +242,15 @@ func stacksRetraceAsR8RetraceDoes(name: String) throws {
     Array("com.example.Main -> a:\n    1:1:void main():7:7 -> a\n\(header)\n".utf8))
   let frames = [ObfuscatedFrame(className: "a", method: "a", line: 1)]
   #expect(
-    try remapAll(frames, thrown: "java.lang.NullPointerException", by: mapping) == [.known([])]
+    try remapAll(frames, thrown: "java.lang.NullPointerException", by: mapping) == [.leftOut]
   )
   #expect(
     try remapAll(frames, thrown: nil, by: mapping)
       == [
-        .known([
-          OriginalFrame(className: "com.example.Main", method: "main", file: "Main.java", line: 7)
-        ])
+        .calls(
+          [
+            call("com.example.Main", "main", "Main.java", [7])
+          ], leftOut: 0)
       ])
 }
 
@@ -258,27 +265,33 @@ func stacksRetraceAsR8RetraceDoes(name: String) throws {
     ObfuscatedFrame(className: "e\u{301}", method: "\u{E9}", line: 1),
   ]
   let want: [Remapped] = [
-    .known([
-      OriginalFrame(className: "com.example.Main", method: "main", file: "Main.java", line: 7)
-    ]),
-    .known([
-      OriginalFrame(className: "com.example.Main", method: "e\u{301}", file: "Main.java", line: 1)
-    ]),
+    .calls(
+      [
+        call("com.example.Main", "main", "Main.java", [7])
+      ], leftOut: 0),
+    .calls(
+      [
+        call("com.example.Main", "e\u{301}", "Main.java", [1])
+      ], leftOut: 0),
     .unknown,
   ]
   #expect(try remapAll(frames, thrown: nil, by: mapping) == want)
 }
 
-@Test func aFrameBecomesAtMostItsBoundOfFrames() throws {
-  let members = String(repeating: "    void m():1:65535 -> m\n", count: 3)
-  let mapping = try parse(Array(("a.A -> a:\n" + members).utf8))
+/// The entries of one line are calls inlined into one another, of which the outermost past the bound are counted.
+@Test func aFrameBecomesAtMostItsBoundOfCalls() throws {
+  let inlined = (0..<maxFramesPerFrame + 5).map { "    1:1:void m\($0)():\($0 + 1) -> a\n" }
+    .joined()
+  let mapping = try parse(Array("a.A -> a:\n\(inlined)".utf8))
   let got = try remapAll(
-    [ObfuscatedFrame(className: "a", method: "m", line: 5)], thrown: nil, by: mapping)
-  guard case .known(let frames)? = got.first else {
-    Issue.record("a.m is not known: \(got)")
+    [ObfuscatedFrame(className: "a", method: "a", line: 1)], thrown: nil, by: mapping)
+  guard case .calls(let calls, let leftOut)? = got.first else {
+    Issue.record("a.a is not known: \(got)")
     return
   }
-  #expect(frames.count == maxFramesPerFrame)
+  #expect(calls.count == maxFramesPerFrame)
+  #expect(leftOut == 5)
+  #expect(calls.last?.methods.first?.name == "m\(maxFramesPerFrame - 1)")
 }
 
 /// A header's JSON is cut as it is read, as the cut of an uploaded mapping's text sees no mark in an escape.
@@ -292,10 +305,9 @@ func stacksRetraceAsR8RetraceDoes(name: String) throws {
     [ObfuscatedFrame(className: "a.b", method: "c", line: 1)], thrown: nil, by: mapping)
   #expect(
     remapped == [
-      .known([
-        OriginalFrame(
-          className: "app.Cart", method: "load",
-          file: "x\(String(repeating: "\u{301}", count: 30)).kt", line: 42)
-      ])
+      .calls(
+        [
+          call("app.Cart", "load", "x\(String(repeating: "\u{301}", count: 30)).kt", [42])
+        ], leftOut: 0)
     ])
 }

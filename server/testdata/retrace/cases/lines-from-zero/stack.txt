@@ -1,0 +1,13 @@
+java.lang.Error: message
+	at a.a(SourceFile)
+	at a.a(SourceFile:0)
+	at a.a(SourceFile:5)
+	at a.b(SourceFile)
+	at a.b(SourceFile:5)
+	at b.a(SourceFile)
+	at b.a(SourceFile:5)
+	at b.a(SourceFile:7)
+	at b.b(SourceFile)
+	at b.b(SourceFile:5)
+	at b.c(SourceFile)
+	at b.c(SourceFile:4)

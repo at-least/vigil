@@ -370,6 +370,7 @@ let fixtures: [Input] = [
   ("debuginfo/SwiftApp.dSYM", .symbolFile), ("debuginfo/SwiftShapes.dSYM", .symbolFile),
   ("symbolicate/libcrasher.so", .symbolFile), ("symbolicate/app-arm64.dwarf", .symbolFile),
   ("symbolicate/mapping.txt", .mapping), ("retrace/two-mappings/first.txt", .mapping),
+  ("retrace/cases/choices/mapping.txt", .mapping),
   ("android/tombstone.pb", .tombstone), ("ios/crash-diagnostic.json", .metricKit),
 ].map { Input(kind: $1, name: $0, bytes: fixture($0)) }
 

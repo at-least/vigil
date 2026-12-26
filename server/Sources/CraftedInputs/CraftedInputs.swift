@@ -555,11 +555,13 @@ public enum Crafted {
     return Array(text.utf8)
   }
 
-  /// An R8 mapping (`# pg_map_id: mapID`) of one class `a` with a name of `length` bytes, whose method `a` stands for
-  /// 1,024 original lines: a frame of it becomes as many frames, each with the class's name and a file's made of it.
+  /// An R8 mapping (`# pg_map_id: mapID`) of one class `a` with a name of `length` bytes, whose method `a` stands at line 1
+  /// for 1,024 calls inlined into one another: a frame of it becomes as many, each with the class's name and a file's made
+  /// of it.
   public static func mappingOfLongName(length: Int, mapID: String) -> [UInt8] {
     Array("# pg_map_id: \(mapID)\n".utf8) + [UInt8](repeating: UInt8(ascii: "A"), count: length)
-      + Array(" -> a:\n    void m():1:1024 -> a\n".utf8)
+      + Array(" -> a:\n".utf8)
+      + Array(String(repeating: "    1:1:void m():1:1 -> a\n", count: 1_024).utf8)
   }
 
   /// An R8 mapping (`# pg_map_id: mapID`) of one class `a` with a name of `length` bytes and `methods` methods, each of

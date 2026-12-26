@@ -14,25 +14,48 @@ public struct ObfuscatedFrame: Equatable, Sendable {
   }
 }
 
-public struct OriginalFrame: Equatable, Sendable {
-  public var className: String
-  public var method: String
-  public var file: String
-  public var line: Int?
+/// A call that a frame stands for. With several `methods` it is one of them: they are alternatives, and none called another.
+public struct OriginalCall: Equatable, Sendable {
+  public struct Method: Equatable, Sendable {
+    public var className: String
+    public var name: String
+    public var file: String
+    /// It is at one of these and of `linesLeftOut` more; none where the line is not known.
+    public var lines: [Int]
+    public var linesLeftOut: Int
 
-  public init(className: String, method: String, file: String, line: Int?) {
-    self.className = className
-    self.method = method
-    self.file = file
-    self.line = line
+    public init(
+      className: String, name: String, file: String, lines: [Int], linesLeftOut: Int = 0
+    ) {
+      self.className = className
+      self.name = name
+      self.file = file
+      self.lines = lines
+      self.linesLeftOut = linesLeftOut
+    }
+  }
+
+  /// In the order that R8's retrace gives them.
+  public var methods: [Method]
+  public var methodsLeftOut: Int
+  /// Whether there may be no call here: of what the frame is one of, some holds more calls inlined into one another than the
+  /// rest.
+  public var mayBeNone: Bool
+
+  public init(methods: [Method], methodsLeftOut: Int = 0, mayBeNone: Bool = false) {
+    self.methods = methods
+    self.methodsLeftOut = methodsLeftOut
+    self.mayBeNone = mayBeNone
   }
 }
 
 public enum Remapped: Equatable, Sendable {
-  /// No mapping knows the frame's class: it stays as it is.
+  /// The mapping does not know the frame's class: it stays as it is.
   case unknown
-  /// Innermost first; none for an outline, a synthesized method or a frame a rewrite rule removes.
-  case known([OriginalFrame])
+  /// The frame is of R8's making, or one that a rewrite rule removes: an outline, a synthesized method.
+  case leftOut
+  /// What the frame is, innermost first, each inlined into the next, and how many more there are outside them.
+  case calls([OriginalCall], leftOut: Int)
 }
 
 /// The first mapping that knows the class wins.
@@ -74,11 +97,11 @@ public struct Remapper {
     outline = nil
   }
 
-  /// Draws the bytes of the names of each frame it answers before it makes them.
+  /// Draws the bytes of the names of each call it answers before it makes them.
   public mutating func remap(
     _ frame: ObfuscatedFrame, by mapping: Mapping, named id: MapID, budget: inout WorkBudget
   ) throws(TooMuchWork) -> Remapped {
-    var position = outline.flatMap { $0.mapping == id ? $0.position : nil }
+    let position = outline.flatMap { $0.mapping == id ? $0.position : nil }
     let thrown = thrownDescriptor
     passOver()
     guard
@@ -89,6 +112,7 @@ public struct Remapper {
     let lookup = Lookup(
       className: className,
       method: try mapping.names.id(of: Array(frame.method.utf8)[...], budget: &budget),
+      // 0, and what a caller may send below it, is no line
       line: frame.line.flatMap { $0 > 0 ? $0 : nil })
     // nil where the mapping holds no such name, so no rule of it is about the class
     var descriptor: NameID?
@@ -96,50 +120,59 @@ public struct Remapper {
       descriptor = try mapping.names.id(of: thrown[...], budget: &budget)
     }
     switch try mapping.remap(
-      lookup, rewritingFor: descriptor, outlinePosition: &position, budget: &budget)
+      lookup, rewritingFor: descriptor, outlinePosition: position, budget: &budget)
     {
-    case .outline:
-      thrownDescriptor = thrown
-      outline = position.map { (id, $0) }
-      return .known([])
     case .unknown:
       return .unknown
-    case .known(let frames):
-      return .known(try mapping.originals(of: frames, sentAs: frame.method, budget: &budget))
+    case .outline:
+      thrownDescriptor = thrown
+      outline = lookup.line.map { (id, $0) }
+      return .leftOut
+    case .leftOut:
+      return .leftOut
+    case .calls(let calls, let leftOut):
+      return .calls(
+        try mapping.originals(of: calls, sentAs: frame.method, budget: &budget), leftOut: leftOut)
     }
   }
 }
 
 extension Mapping {
-  /// `frames` with their names written out, a method the mapping does not know as it was sent.
+  /// `calls` with their names written out, a method the mapping does not know as it was sent.
   fileprivate func originals(
-    of frames: [MappedFrame], sentAs method: String, budget: inout WorkBudget
-  ) throws(TooMuchWork) -> [OriginalFrame] {
+    of calls: [MappedCall], sentAs method: String, budget: inout WorkBudget
+  ) throws(TooMuchWork) -> [OriginalCall] {
     // lookup: a file's name, by what it is made of
     var files: [SourceFile: String] = [:]
-    var originals: [OriginalFrame] = []
-    for frame in frames {
+    var originals: [OriginalCall] = []
+    for call in calls {
       try budget.step()
-      // retrace leaves out a method the compiler synthesized
-      if frame.isSynthesized {
-        continue
+      var methods: [OriginalCall.Method] = []
+      for one in call.methods {
+        try budget.step()
+        let file: String
+        if let made = files[one.file] {
+          file = made
+        } else {
+          file = try name(of: one.file, budget: &budget)
+          files[one.file] = file
+        }
+        let className = names[one.method.className]
+        let original = one.method.name.map { names[$0] }
+        let bytes = className.count + (original?.count ?? method.utf8.count) + file.utf8.count
+        try budget.allocate(
+          MemoryLayout<OriginalCall.Method>.stride + one.lines.first.count * inArray(Int.self)
+            + bytes)
+        methods.append(
+          OriginalCall.Method(
+            className: String(decoding: className, as: UTF8.self),
+            name: original.map { String(decoding: $0, as: UTF8.self) } ?? method, file: file,
+            lines: one.lines.first, linesLeftOut: one.lines.leftOut))
       }
-      let file: String
-      if let made = files[frame.file] {
-        file = made
-      } else {
-        file = try name(of: frame.file, budget: &budget)
-        files[frame.file] = file
-      }
-      let className = names[frame.className]
-      let original = frame.method.map { names[$0] }
-      let bytes = className.count + (original?.count ?? method.utf8.count) + file.utf8.count
-      try budget.allocate(MemoryLayout<OriginalFrame>.stride + bytes)
+      try budget.allocate(inArray(OriginalCall.self))
       originals.append(
-        OriginalFrame(
-          className: String(decoding: className, as: UTF8.self),
-          method: original.map { String(decoding: $0, as: UTF8.self) } ?? method, file: file,
-          line: frame.line.flatMap { $0 > 0 ? $0 : nil }))
+        OriginalCall(
+          methods: methods, methodsLeftOut: call.methodsLeftOut, mayBeNone: call.mayBeNone))
     }
     return originals
   }

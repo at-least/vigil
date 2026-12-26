@@ -124,11 +124,12 @@ private func whyPastItsBudget(_ line: ReadLine) throws -> Substring {
   return files[0].dropFirst(start.count)
 }
 
-/// A mapping of 2 MB whose one frame becomes 1,024 of 4 MB each: it is unreadable, with the budget it passed, and the
-/// report is stored.
+/// A mapping of 2 MB whose one frame becomes 1,024 calls inlined into one another, of 4 MB each: it is unreadable, with
+/// the budget it passed, and the report is stored.
 @Test func aMappingWhoseFramesPassTheBudgetIsUnreadableAndHoldsNoOtherReport() async throws {
   let file = mapping(
-    String(repeating: "A", count: 2_000_000) + " -> a:\n    void m():1:1024 -> a\n")
+    String(repeating: "A", count: 2_000_000) + " -> a:\n"
+      + String(repeating: "    1:1:void m():1:1 -> a\n", count: 1_024))
   let came = try await send(obfuscatedCrash, naming: file)
   #expect(came.read.isRead)
   #expect(came.read.frames.count == 1)
