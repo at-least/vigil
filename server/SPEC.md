@@ -150,10 +150,12 @@ ends, whatever comes back to the path, as that lacks what was written since. Fro
   by what is a database too it may succeed and lack rows, and so it may where another file has the database's path, as a program that
   opened that file may have moved the log's rows into it. So the line of the copy says a `doubt` but in one state, that the database's
   file is gone from its path with no other in its place, with it its `-shm` only where the log is gone too, no other log or `-shm` lies there, and no read or
-  write failed (`DatabaseLost.doubt`), and the paths are looked at once more when the copy is made (`Store.doubtOfTheCopy`): a file that came and
-  went between the two looks nothing tells, nor that a program opened the moved file where it is now.
+  write failed (`DatabaseLost.doubt`), and the paths are looked at once more when the copy is made (`Store.doubtOfTheCopy`): three things
+  nothing tells, by each of which the copy can lack rows with no doubt said, and RUNBOOK.md asks whoever runs the box for them: that another file came to the path and
+  went between two looks; that the log or the `-shm` went while the database's file still stood, and a program opened that file and changed it, before
+  the file went too and vigil looked; and that a program opened the moved file where it is now.
 - Such a copy goes back in one state alone, that no doubt is said of it, no serve listened since and no other file whose name
-  begins with saved- lies there, as it then has all that was answered 2xx. In any other, but where files were only moved or a failed copy can be made again, vigil's maintainer is asked,
+  begins with saved- lies there, and that whoever runs the box knows of none of the three things that nothing tells, as it then has all that was answered 2xx. In any other, but where files were only moved or a failed copy can be made again, vigil's maintainer is asked,
   as no file's date, check or newest batch tells which of several has the rows (RUNBOOK.md, "A log without its database").
 - A copy that lies beside the database may be the last to have rows, and these may name files of `BLOB_DIR` that the database's do
   not: each start says so (`database: copy not restored`) and deletes no symbol file, `project delete` is refused, as its id may be
@@ -1005,8 +1007,8 @@ none).
   named. A server's release is not counted, as an app's key names none.
 - 429 (`BUSY`) past `callsPerProjectPerSecond` requests a second per project and kind of key (a flood with the key any
   app binary holds shuts out no server), from an actor `serve` owns; the first refusal of a second past each bound is logged: the project's,
-  an address's part, and the part of the callers whose address is not known (below). A call's second is read before its key is looked
-  up, so one of the second before that comes after one of the next counts in the next's window; any other second begins anew.
+  an address's part, and the part of the callers whose address is not known (below). A call counts in the second
+  that runs as it has its turn there, by the clock that the actor reads itself, and each other second begins the counts anew.
   - Of an app's key's calls one address takes `callsPerAddressPerSecond` of these at the most, so one machine with a key taken out
     of an app does not use up the calls of the project's phones. A call past the part is answered 429 as one past the bound is, in
     words that say which it was, and takes nothing of the bound. A server's key has no such part.
@@ -2002,6 +2004,8 @@ What the server or an SDK needs is taken in this order:
     `readingsHaveTheirTurnOneAtATimeInTheOrderTheyAsked`, `aQueueOfReportsAndUploadsAreReadInTurns`,
     `aReportOfNoStoredFileWaitsForNoTurnAndAnotherReadsTheFileThatStandsAtItsTurn`,
     `anUploadWaitsNoLongerThanItsBoundAndLeavesNoFile`, `anUploadIsToldOfTheLimitPastItsShareAlone`,
+    `anUploadThatWaitedToItsBoundIsToldToComeAgainAndLeavesNothing`,
+    `anUploadNearTheLimitIsToldSoInItsAnswerAndInTheJournalAndOneBelowItIsNot`,
     `eachUploadThatFindsNoPlaceHasItsOwnLineUpToTheBound`,
     `anUploadPastTheMostIsToldToComeAgainAndThoseWhoseCallersGoLeaveTheirPlaces`,
     `aStopEndsTheWaitsOfTheUploadsAndStoresTheOneThatIsRead`,

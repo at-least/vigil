@@ -261,7 +261,7 @@ CALLER_ADDRESS_HEADER=Vigil-Caller
      network's header is taken from anybody.
 - A proxy in front of vigil may take smaller bodies than vigil does, and then answers a large symbol file with a 413
   before vigil has seen it: curl prints the proxy's page, and the journal says nothing. Cloudflare's limit is 100 MB on
-  its Free and Pro plans, 200 MB on Business
+  its Free and Pro plans, a little less than vigil's `symbolFileLimitBytes` (server/Sources/HTTP/Symbols.swift), and more on the others
   (https://developers.cloudflare.com/support/troubleshooting/http-status-codes/4xx-client-error/error-413/). vigil's own
   refusal is a 400 that names its limit. A machine that has ssh to the box sends the file past the proxy: while `ssh -N
   -o ExitOnForwardFailure=yes -L 9003:127.0.0.1:9003 root@vigil.example.com` runs there, the call that `project create`
@@ -644,9 +644,11 @@ gone. Where no vigil runs and none has served since, it is mounted, and The way 
 
 **The copy goes back** where the journal's last `database:` line is `database: copied` with no `doubt`, no `serve: listening`
 stands after it, no other file whose name begins with saved- lies in /var/lib/vigil, and whoever runs the box, its backups and its
-deploys knows of no other file that was at the database's path since the loss, not for a moment either, and of no program that opened a
-moved vigil.db where it is now: the first can have taken rows of the log, which vigil sees only while the file is there, and the second
-can have changed rows of the file, which vigil never sees. The copy has then all that was answered 2xx. It is
+deploys, asked for each of these three, knows of none: another file that was at the database's path since the loss, not for a moment either; a
+vigil.db-wal or a vigil.db-shm that went while vigil.db still stood, not for a moment either; and a program that opened a moved vigil.db
+where it is now. By each of them another program can have taken rows of the log, or changed rows of the file, which the copy then
+lacks. vigil sees the first only while that file is there, the second only where it looks before vigil.db goes too, and the third
+never. The copy has then all that was answered 2xx. It is
 brought to /root, which prints `brought`:
 
 ```

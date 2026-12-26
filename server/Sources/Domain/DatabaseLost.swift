@@ -33,6 +33,11 @@ public struct DatabaseLost: Error, Equatable, Sendable, CustomStringConvertible 
   /// program deletes the log as it closes hangs on the program, and says nothing of the rows. A log or a `-shm` that is another than
   /// vigil's was made by a program that opened the path while a file was there. So was it, maybe, where the `-shm` went and the log did
   /// not: by an index of its own that program writes over rows in the log.
+  ///
+  /// So nil says what the files show as they are looked at, and not that the copy has every row. Three things they do not show, and
+  /// RUNBOOK.md asks whoever runs the box for them: another file that came to the path and went again; a log or a `-shm` that went while the
+  /// database's file still stood, where a program changed that file before it went too, as all are missing then; and a program that opened the
+  /// moved file where it is now.
   public var doubt: String? {
     let log = files.first { $0.name.hasSuffix("-wal") }?.loss
     let index = files.first { $0.name.hasSuffix("-shm") }?.loss
