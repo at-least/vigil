@@ -5,7 +5,7 @@ plugins {
 }
 
 // The SDK's module of this build also holds the end-to-end trace's test, whose Kotlin takes the SDK's internals: the
-// server's acceptance test `anAppsFailedRequestAndTheServersLinesAreOneTrace` runs it, and the gate's check
+// server's acceptance test `anAppsFailedRequestAndTheServersErrorAreOneTrace` runs it, and the gate's check
 // `compile-end-to-end` builds it. The module is built in a folder of this build's: sdk/android/build is that of the
 // SDK's own build, where the gate counts the tests by their JUnit reports, and the trace's would lie among them.
 project(':vigil-sdk') {

@@ -23,19 +23,22 @@ error the app logs with where it was logged, and operations: a named piece of
 work (a purchase, a sign-in) with its outcome and duration. An app's log lines
 stay on the device, and are sent with a problem they came before, or as its user
 writes to support.
+An app says that second sending beside the button that opens the support mail, in
+Traditional Chinese by this sentence: 「開啟這封信時，App 會把這支裝置上最近的使用紀錄傳給我們，用來查明問題。」
+("As this mail opens, the app sends us the latest records of its use on this device, to
+find out what went wrong."). How long they are kept stands in the app's privacy policy.
 Servers carry the servers' SDK (`sdk/swift-server`), which sends the same vigil
-their log lines and the spans of each request, and a request an app makes
-carries its trace, so the app's failure and the server's lines of that request
-read as one. Each SDK is taken by this repository's git URL at a tag; a server
+every request with how it ended, and each error they log with the lines of its
+request before it, and a request an app makes carries its trace, so the app's
+failure and the server's error of that request read as one. Each SDK is taken by this repository's git URL at a tag; a server
 also enables the package trait `Server`, which is off by default, so that an app
 gets none of the packages the servers' SDK takes (DESIGN.md has the lines).
 
-An app sends every operation and every problem, which vigil stores and
-counts. Three of its answers (`report`, `groups` of one group and `trace`) show
-the problems; none shows the operations or the counts yet. From a server it takes
-enough to judge, not every record: normal traffic is sampled where it starts, at
-a rate vigil sets, while a problem (a crash, an error, a failed or too slow
-operation) is always sent with the lines that led to it.
+An app sends every operation and every problem, and a server every request and
+every error, which vigil stores and counts. Three of its answers (`report`,
+`groups` of one group and `trace`) show the problems; none shows the operations,
+the requests or the counts yet. A problem (a crash, an error, an app's failed
+operation) comes with the lines that led to it.
 That keeps a whole cluster in one SQLite file. A project also stores no more
 than a set amount in a day, whatever sends to it: past that everything is
 still counted, and `vigil status` says since when and what to lower.
@@ -71,7 +74,7 @@ a deploy ────► verification (the new release vs the ones before)
 ```
 Android apps (vigil SDK)   ──every operation and problem─────┐
 iOS apps (vigil SDK)       ──every operation and problem─────┤
-servers (vigil SDK)        ──sampled traces, every problem───┼──► vigil ──► SQLite, files
+servers (vigil SDK)        ──every request and error─────────┼──► vigil ──► SQLite, files
 release and deploy steps       ──symbol files, commits───────────┘        ▲
                                                                           │ status, findings, briefs, queries
                                                an agent in a Claude Code session (MCP or the CLI)

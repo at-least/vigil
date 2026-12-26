@@ -1010,7 +1010,7 @@ made, and all else is the newest call's. The lines of the server's own work (`ve
   `rate_not_held` those sampled at a rate, or by a service, vigil does not hold, taken as outside it. That is above 0 for a
   process cut off from vigil for longer than `rateHeldFor` while `service set` changed a rate, until its next batch is answered.
   `unreadable` counts the lines that were left out: those of a severity this vigil does not know, and logged errors past
-  `maxErrorsPerServerBatch` with the lines before them, of which the servers' SDK sends none. `attributes_left_out` is as an app's.
+  `maxErrorsPerServerBatch` with the lines before them. No SDK of this version sends such a batch. `attributes_left_out` is as an app's.
 - `ingest: batch stored` (`project`, `service`, `batch`, `runs`, `reports`, `launches`, `duplicate_reports`, `past_day`, `past_day_unread`,
   `past_day_unread_why`?, `in_no_group`, `past_counts`, `unreadable`, `too_old`, `kept_lines_left_out`, `lines_before_left_out`, `attributes_left_out`, `rules_left_out`,
   `debug_ids_left_out`, `releases_unread`, `app_binaries_left_out`, `device_texts_cut`, `dropped_batches`, `dropped_records`, `dropped_lines`, `calls`?): a batch of `SendBatch` or `SendServerBatch`,

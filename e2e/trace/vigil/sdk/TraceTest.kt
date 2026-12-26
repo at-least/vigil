@@ -11,7 +11,7 @@ import org.junit.Test
 
 /**
  * The app's side of the end-to-end trace, which the server's acceptance test
- * `anAppsFailedRequestAndTheServersLinesAreOneTrace` runs, having written [GIVEN]: a vigil, its app
+ * `anAppsFailedRequestAndTheServersErrorAreOneTrace` runs, having written [GIVEN]: a vigil, its app
  * key, a server that carries the servers' SDK, and the file the traces' ids go to.
  */
 class TraceTest {

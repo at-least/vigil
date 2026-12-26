@@ -1,0 +1,13 @@
+-Xcc -fmodule-map-file=server/.build/checkouts/swift-numerics/Sources/_NumericsShims/include/module.modulemap
+-Xcc -fmodule-map-file=server/.build/checkouts/swift-atomics/Sources/_AtomicsShims/include/module.modulemap
+-Xcc -fmodule-map-file=server/.build/checkouts/swift-system/Sources/CSystem/include/module.modulemap
+-Xcc -fmodule-map-file=server/.build/checkouts/swift-system/Sources/CSystemStatFS/module.modulemap
+-Xcc -fmodule-map-file=server/.build/checkouts/swift-nio/Sources/CNIOAtomics/include/module.modulemap
+-Xcc -fmodule-map-file=server/.build/checkouts/swift-nio/Sources/CNIOLinux/include/module.modulemap
+-Xcc -fmodule-map-file=server/.build/checkouts/swift-nio/Sources/CNIODarwin/include/module.modulemap
+-Xcc -fmodule-map-file=server/.build/checkouts/swift-nio/Sources/CNIOOpenBSD/include/module.modulemap
+-Xcc -fmodule-map-file=server/.build/checkouts/swift-nio/Sources/CNIOPosix/include/module.modulemap
+-Xcc -fmodule-map-file=server/.build/checkouts/swift-nio/Sources/CNIOWindows/include/module.modulemap
+-Xcc -fmodule-map-file=server/.build/checkouts/swift-nio/Sources/CNIOLLHTTP/include/module.modulemap
+-Xcc -fmodule-map-file=server/.build/debug/CNIOExtrasZlib.build/module.modulemap
+-Xcc -fmodule-map-file=server/.build/debug/CAsyncHTTPClient.build/module.modulemap

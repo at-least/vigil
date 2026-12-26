@@ -62,7 +62,8 @@ func sdkSurfaces(_ files: [RepositoryFile]) -> [Finding] {
 /// setup), each as often as it is declared: one with other parameters is written again. Behind them, what a type of them
 /// says it conforms to: `Codable` alone gives a server an `encode(to:)` that writes the configuration's key.
 let serverSDKDeclarations = [
-  "Vigil", "Vigil.run", "Vigil.stopTimeout", "Vigil.tracer", "Vigil.logHandler",
+  "Vigil", "Vigil.run", "Vigil.stopTimeout", "Vigil.tracer", "Vigil.logHandler", "Vigil.database",
+  "Vigil.flow", "Vigil.request", "Vigil.request", "Vigil.sendingNothing",
   "Vigil.Configuration", "Vigil.Configuration.init", "Vigil.Configuration.url",
   "Vigil.Configuration.key", "Vigil.Configuration.service", "Vigil.Configuration.version",
   "Vigil.Configuration.environment", "Vigil.Configuration.host",
@@ -77,7 +78,17 @@ let serverSDKDeclarations = [
   "SetUpRefusal.description",
   "SetUpRefusal.Setting", "SetUpRefusal.Setting.key", "SetUpRefusal.Setting.version",
   "SetUpRefusal.Setting.host",
-  "Vigil: Sendable",
+  "Flow", "Flow.name", "Flow.rule", "FlowRule", "FlowRule.init",
+  "Word", "Word.word", "Word.word", "Never.word", "NoWord", "NoWord.none", "NoWord.word",
+  "Ended", "Ended.ok", "Ended.ok", "Ended.ok.detail", "Ended.ok.subject",
+  "Ended.refused", "Ended.refused.detail", "Ended.refused.subject",
+  "Ended.failed", "Ended.failed.detail", "Ended.failed.subject",
+  "Thrown", "Thrown.refused", "Thrown.refused.detail", "Thrown.refused.subject",
+  "Thrown.failed", "Thrown.failed.detail", "Thrown.failed.subject", "Followed", "Followed.init",
+  "Caller", "Caller.device", "Caller.browser", "Caller.hash",
+  "Vigil: Sendable", "Flow: Sendable", "FlowRule: Sendable", "Word: Sendable", "NoWord: Word",
+  "Ended: Sendable",
+  "Thrown: Sendable", "Followed: Sendable", "Caller: Sendable",
   "Vigil.Configuration: Sendable", "Vigil.Configuration: CustomStringConvertible",
   "Vigil.Configuration: CustomDebugStringConvertible", "Vigil.Configuration: CustomReflectable",
   "Vigil.Configuration.Environment: Sendable",

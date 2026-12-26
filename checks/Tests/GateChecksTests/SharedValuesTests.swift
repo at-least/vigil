@@ -215,16 +215,13 @@ private func shared(_ what: String, _ files: [String: String]) throws -> [Findin
 /// One query reads both platforms' lines of the SDK's own, so their words are one.
 @Test func aLineOneSDKWordsOtherwiseIsRefused() {
   func said(
-    _ kotlin: String, _ swift: String,
-    alone: [String] = [],
-    server: String = #""vigil.queue status=full dropped_lines=\(lines) dropped_starts=\(starts)""#
+    _ kotlin: String, _ swift: String
   ) -> [String] {
     sdkLines(
       [
         RepositoryFile(path: "sdk/android/src/main/java/vigil/sdk/Recorder.kt", text: kotlin),
         RepositoryFile(path: "sdk/swift/Sources/VigilSDK/Recorder.swift", text: swift),
-        RepositoryFile(path: "sdk/swift-server/Sources/VigilServer/Queue.swift", text: server),
-      ], alone: alone
+      ]
     ).map(\.place)
   }
   let kotlin = #"""
@@ -239,12 +236,6 @@ private func shared(_ what: String, _ files: [String: String]) throws -> [Findin
   #expect(said(kotlin.replacing("dropped_starts", with: "starts"), swift) == ["sdk"])
   #expect(said(kotlin, swift + "\n\"vigil.send status=refused reason=\\(reason)\"") == ["sdk"])
   #expect(said(kotlin, "") == ["sdk"])
-  // a server's SDK logs a part of theirs, in their words
-  #expect(said(kotlin, swift, server: "") == ["sdk/swift-server"])
-  #expect(
-    said(kotlin, swift, server: #""vigil.queue status=full dropped=\(lines)""#) == [
-      "sdk/swift-server"
-    ])
   // a third literal, and an interpolation with a call in it
   let long = #"""
     "vigil.send status=refused " + "reason=${reason.take(10)} " + "retry=no"
@@ -254,15 +245,6 @@ private func shared(_ what: String, _ files: [String: String]) throws -> [Findin
     """#
   #expect(said(kotlin + long, swift + called) == [])
   #expect(said(kotlin + long, swift + called.replacing("retry", with: "again")) == ["sdk"])
-  // a line said to be the servers' alone is refused once it is not
-  let settings = #""vigil.settings status=refused reason=\(reason)""#
-  let alone = ["vigil.settings status=refused reason=*"]
-  #expect(said(kotlin, swift, alone: alone, server: settings) == [])
-  #expect(said(kotlin, swift, server: settings) == ["sdk/swift-server"])
-  #expect(said(kotlin, swift, alone: alone) == ["sdk/swift-server"])
-  #expect(
-    said(kotlin + settings, swift + settings, alone: alone, server: settings)
-      == ["sdk/swift-server"])
 }
 
 /// A number beside a constant's name is a second place for its value.

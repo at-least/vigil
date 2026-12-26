@@ -4,8 +4,8 @@ import VigilServerWire
 /// The most bytes a batch holds as it is sent, ingest's limit on a body: one past it is refused and its records lost.
 let batchLimitBytes = 5 << 20
 
-/// The bytes of a batch that are its own fields' and no record's: its id and its process, whose version and host are of
-/// `maxSetUpBytes` at most, each byte of them six where JSON escapes it.
+/// The bytes of a batch that no record of the queue takes: its id, its clock and its process, whose version and host are of
+/// `maxSetUpBytes` at most, each byte of them six where JSON escapes it, and what was dropped and that the process stops.
 let batchFieldsBytes = 16 << 10
 
 /// The most bytes of the version and the host a server sets up. A commit's hash has 64 at most and a host's name
@@ -13,53 +13,46 @@ let batchFieldsBytes = 16 << 10
 /// full one would then be past `batchLimitBytes`, and refused for good.
 let maxSetUpBytes = 1_024
 
-/// The most attributes a line or a span keeps, as an app's SDK does.
+/// The most attributes a line keeps, as an app's SDK does.
 let maxAttributes = 32
 
-/// The most bytes of a span's name or an attribute's key, as an app's SDK does.
+/// The most bytes of an operation's name, of each short text of its row, and of an attribute's key, as an app's SDK does.
 let maxNameBytes = 128
 
-/// The most bytes of an attribute's value, as an app's SDK does, or of a failure's reason.
+/// The most bytes of an attribute's value, as an app's SDK does.
 let maxValueBytes = 1_024
 
 /// The most bytes of a line's message: a guess, measured on no server.
 let maxMessageBytes = 64 << 10
 
-/// The lines of the process before a logged error written in no span that go with it.
-let contextLines = 50
+/// The most lines before an error that go with it, vigil's own number (`maxLinesBeforeOfServer`): it leaves out the others.
+let maxLinesBefore = 20
 
 /// The most bytes of those lines as they are sent: past it the oldest are left out. A guess, measured on no server.
-let maxContextBytes = 1 << 20
+let maxBytesBefore = 1 << 20
 
-/// How long a trace is held while its local root runs, and how long its sampling is followed by the trace's other requests
-/// here: a client may name one trace for all it asks, whose requests never cease to overlap. A guess, measured on no
-/// server.
-let maxHeldTrace: Duration = .seconds(60)
+/// The most bytes of the lines held of the requests that run, for an error of theirs that may come: past it those of the
+/// request whose lines are held longest go. A guess, measured on no server.
+let maxHeldLineBytes = 16 << 20
 
-/// The most spans and lines of a trace held: a guess, measured on no server.
-let maxHeldRecords = 1_000
+/// The errors of one site that a minute sends whole: the further ones go as a count. A guess, measured on no server.
+let maxErrorsPerSiteAndMinute = 5
 
-/// The most bytes of a trace held, as they are sent, which with one record more stays far under a batch's limit: a guess,
+/// The most names of calls that an operation sends, vigil's own number: it leaves out the others.
+let maxCallsNamed = 3
+
+/// The most names of calls that an operation tells apart while it runs: those past them are one, `otherCalls`. A guess,
 /// measured on no server.
-let maxHeldBytes = 1 << 20
+let maxCallNamesPerOperation = 100
 
-/// The traces a minute sent whole, from outside the sample, for one site's logged errors, and for one operation's
-/// problems: a guess, measured on no server.
-let problemTracesPerMinute = 5
+/// The name of the calls past those that are told apart.
+let otherCalls = "(other)"
 
-/// The most operations whose problems of a minute are told apart, each once for each origin it has: far over a real
-/// server's. A guess, measured on no server.
-let maxProblemOperations = 1_000
-
-/// The name of the operations past `maxProblemOperations` where they are counted, vigil's own for those past the names it
-/// keeps of a service: it judges none by it.
-let otherOperations = "(other)"
-
-/// The most bytes of what a process records and has not yet sent, as they are sent: its held traces and its queue together,
-/// the batch on its way among it. Beside it are kept the last `contextLines` lines of the process, and the counts
-/// of the minute's problems, of `maxProblemOperations` operations and of the sites the program's code has, with the first
-/// message of a site past its cap, cut to `maxValueBytes`. A guess, measured on no server.
-let maxRecorderBytes = 64 << 20
+/// The most bytes of the records that wait to be sent, as they are sent, the batch on its way among them. With
+/// `maxHeldLineBytes` it is what a process holds for vigil at the most, but for the last `maxLinesBefore` lines of the
+/// process and the counts of the minute's errors, of which there are as many as the program's code has sites. A guess,
+/// measured on no server.
+let maxQueueBytes = 48 << 20
 
 /// How often the queue is sent: a guess, measured on no server.
 let sendInterval: Duration = .seconds(5)
@@ -74,11 +67,12 @@ let requestTimeout: Duration = .seconds(10)
 /// before it serves.
 let bootstrapWait: Duration = .seconds(60)
 
-/// The age of vigil's last answer past which the settings are asked for again, where no batch's answer brought them.
-let settingsMaxAge: Duration = .seconds(24 * 60 * 60)
+/// How long nothing is sent until an empty batch goes, by which vigil knows that the process lives: the wire form's number.
+let signOfLifeInterval: Duration = .seconds(5 * 60)
 
-/// How long vigil takes a rate after it replaced it: settings answered longer ago are none.
-let rateHeldFor: Duration = .seconds(2 * 24 * 60 * 60)
+/// The longest wait that an answer may name: vigil names no longer one, as it never counts past the day. What stands in
+/// front of it may name any.
+let maxNamedWait: Duration = .seconds(24 * 60 * 60)
 
 /// The most bytes of an answer's words that a line of the SDK's own holds: a proxy's page is said as it is, cut short. Of
 /// bytes, as one Character may be a letter with any number of marks.
@@ -111,12 +105,32 @@ func isName(_ text: String) -> Bool {
 /// `text` in at most `limit` bytes of UTF-8: of a longer one its beginning and how many bytes were left out,
 /// `+N_bytes`, as vigil itself cuts one, which so cuts none of these again (`sdk/testdata/cuts.json`). A name is cut by
 /// `cutBytes`, with nothing after it.
-func bounded(_ text: String, to limit: Int) -> String {
-  let bytes = text.utf8.count
-  guard bytes > limit else { return text }
+func bounded(_ text: String, to limit: Int) -> String { bounded(CutText(text: text), to: limit) }
+
+/// The same of a text that was cut before.
+func bounded(_ cut: CutText, to limit: Int) -> String {
+  let bytes = cut.text.utf8.count + cut.leftOut
+  guard bytes > limit || cut.leftOut > 0 else { return cut.text }
   // no note is longer than the one of all its bytes
-  let kept = cutBytes(text, to: limit - "+\(bytes)_bytes".utf8.count)
+  let kept = cutBytes(cut.text, to: limit - "+\(bytes)_bytes".utf8.count)
   return kept + "+\(bytes - kept.utf8.count)_bytes"
+}
+
+/// A text of which bytes may have been left out already, as no more of a long one is read than can be sent.
+struct CutText: Equatable, Sendable {
+  var text: String
+  var leftOut = 0
+}
+
+/// `text`, which may be of any length, as it leaves the process: masked, and in at most `limit` bytes.
+func sentText(_ text: String, to limit: Int) -> String {
+  sentText(CutText(text: text), to: limit)
+}
+
+private func sentText(_ given: CutText, to limit: Int) -> String {
+  var sent = masked(given.text, first: limit)
+  sent.leftOut += given.leftOut
+  return bounded(sent, to: limit)
 }
 
 /// `text` cut to at most `limit` bytes of UTF-8, at a code point's start, as an app's SDK cuts.
@@ -133,12 +147,14 @@ func cutBytes(_ text: String, to limit: Int) -> String {
 }
 
 /// The first `maxAttributes` of `pairs` ordered by their keys' scalars, unnormalized, as an app's SDK orders them (a
-/// dictionary gives its pairs in another order in each process), each key and value cut to its bytes.
-func attributes(of pairs: some Sequence<(key: String, value: String)>) -> [API.ServerAttribute] {
+/// dictionary gives its pairs in another order in each process), each value masked, and each key and value cut to its
+/// bytes.
+func attributes(of pairs: some Sequence<(key: String, value: CutText)>) -> [API.ServerAttribute] {
   pairs.sorted { $0.key.unicodeScalars.lexicographicallyPrecedes($1.key.unicodeScalars) }
     .prefix(maxAttributes).map {
       API.ServerAttribute(
-        key: cutBytes($0.key, to: maxNameBytes), value: bounded($0.value, to: maxValueBytes))
+        key: cutBytes($0.key, to: maxNameBytes), value: sentText($0.value, to: maxValueBytes)
+      )
     }
 }
 
@@ -149,14 +165,18 @@ func date(nanoseconds: UInt64) -> Date {
 
 // MARK: - A record's size
 
-/// The most bytes a value takes in a batch's JSON: what the queue, a held trace and a batch are measured by. It is read
+/// The most bytes a value takes in a batch's JSON: what the queue, the held lines and a batch are measured by. It is read
 /// off the strings and never encoded, as it is taken on a request's path.
 protocol Sized {
   var wireBytes: Int { get }
 }
 
-/// The bytes of a record's keys, brackets, ids, numbers and times, more than any record's take.
+/// The bytes of a line's or an error's keys, brackets, ids, numbers and times, more than any takes.
 private let frameBytes = 512
+/// Those of an operation, which has more of them.
+private let operationFrameBytes = 768
+/// Those of one of its `calls`.
+private let callFrameBytes = 128
 
 extension String: Sized {
   var wireBytes: Int {
@@ -172,6 +192,10 @@ extension String: Sized {
   }
 }
 
+extension Optional: Sized where Wrapped: Sized {
+  var wireBytes: Int { self?.wireBytes ?? 0 }
+}
+
 extension Sequence where Element: Sized {
   var wireBytes: Int { reduce(0) { $0 + $1.wireBytes } }
 }
@@ -185,40 +209,43 @@ extension API.ServerSite: Sized {
   var wireBytes: Int { fileID.wireBytes + function.wireBytes }
 }
 
-extension API.ServerLine: Sized {
+extension API.LineBefore: Sized {
   var wireBytes: Int { frameBytes + message.wireBytes + attributes.wireBytes }
 }
 
-extension API.SpanLine: Sized {
-  var wireBytes: Int { line.wireBytes + (errorSite?.wireBytes ?? 0) }
+extension API.CallsMade: Sized {
+  var wireBytes: Int { callFrameBytes + name.wireBytes }
 }
 
-extension API.ContextLine: Sized {
-  var wireBytes: Int { line.wireBytes }
-}
-
-extension API.Span: Sized {
+extension API.ServerOperation: Sized {
   var wireBytes: Int {
-    frameBytes + name.wireBytes + (reason?.wireBytes ?? 0) + attributes.wireBytes
+    operationFrameBytes + name.wireBytes + part.wireBytes + word.wireBytes + detail.wireBytes
+      + (caller?.id).wireBytes + subject.wireBytes + requestID.wireBytes + calls.wireBytes
   }
 }
 
-extension API.ServerRecord: Sized {
+extension API.ServerError: Sized {
+  var wireBytes: Int {
+    frameBytes + message.wireBytes + attributes.wireBytes + site.wireBytes + requestID.wireBytes
+      + before.wireBytes
+  }
+}
+
+extension API.FlowRule: Sized {
+  var wireBytes: Int {
+    frameBytes + name.wireBytes + faults.wireBytes + faults.count
+      + followedBy.reduce(0) { $0 + callFrameBytes + $1.word.wireBytes + $1.flow.wireBytes }
+  }
+}
+
+extension API.ServerSent: Sized {
   var wireBytes: Int {
     switch self {
-    case .trace(let part):
-      frameBytes + part.origin.wireBytes + part.spans.wireBytes + part.lines.wireBytes
-    case .line(let loose):
-      frameBytes + loose.line.wireBytes + (loose.errorSite?.wireBytes ?? 0)
-        + loose.before.wireBytes
-    case .counted(let problems):
-      switch problems.of {
-      case .loggedError(let error): frameBytes + error.site.wireBytes + error.message.wireBytes
-      case .operation(let operation):
-        frameBytes + operation.name.wireBytes + operation.origin.wireBytes
-      }
-    case .own(let line):
-      line.wireBytes
+    case .operation(let operation): operation.wireBytes
+    case .loggedError(let error): error.wireBytes
+    case .moreErrors(let more): frameBytes + more.site.wireBytes + more.message.wireBytes
+    case .flow(let rule): rule.wireBytes
+    case .stopped, .dropped: frameBytes
     }
   }
 }

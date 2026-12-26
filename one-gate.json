@@ -112,6 +112,98 @@
           "fix": "keep the closure of Store.write synchronous"
         },
         {
+          "check": "flow-with-its-ends-builds",
+          "why": "the plant of the check after this one is refused for its missing end alone; the compiler looks for one as it makes SIL and not as it checks types; the file it reads its arguments from names the C modules that VigilServer's packages load",
+          "run": [
+            "swiftc",
+            "-emit-sil",
+            "-o",
+            "/dev/null",
+            "-swift-version",
+            "6",
+            "-warnings-as-errors",
+            "-module-name",
+            "Plant",
+            "-I",
+            "server/.build/debug/Modules",
+            "@server/testdata/plants/vigilserver-modules.resp",
+            "server/testdata/plants/flow-path-without-an-end.swift"
+          ],
+          "only-on": "linux",
+          "fix": "mend the plant, as it has to build without PLANT; where a required module is missing, name its map in vigilserver-modules.resp"
+        },
+        {
+          "check": "flow-path-without-an-end",
+          "why": "a flow's body says on each path how the run ended, so one that names no end does not build",
+          "run": [
+            "swiftc",
+            "-emit-sil",
+            "-o",
+            "/dev/null",
+            "-swift-version",
+            "6",
+            "-warnings-as-errors",
+            "-module-name",
+            "Plant",
+            "-I",
+            "server/.build/debug/Modules",
+            "@server/testdata/plants/vigilserver-modules.resp",
+            "server/testdata/plants/flow-path-without-an-end.swift",
+            "-D",
+            "PLANT"
+          ],
+          "only-on": "linux",
+          "must-fail": true,
+          "prints": [
+            "flow-path-without-an-end.swift:21:3: error: missing return in closure expected to return 'Ended<LinkPhone, Int>'"
+          ],
+          "fix": "keep Ended as what the body of Vigil.flow returns"
+        },
+        {
+          "check": "flow-rules-build",
+          "why": "the plant of the check after this one is refused for its three wrong rules alone",
+          "run": [
+            "swiftc",
+            "-typecheck",
+            "-swift-version",
+            "6",
+            "-module-name",
+            "Plant",
+            "-I",
+            "server/.build/debug/Modules",
+            "@server/testdata/plants/vigilserver-modules.resp",
+            "server/testdata/plants/flow-rule-that-is-wrong.swift"
+          ],
+          "only-on": "linux",
+          "fix": "mend the plant, as it has to build without PLANT"
+        },
+        {
+          "check": "flow-rule-that-is-wrong",
+          "why": "what a flow's rule says by a misspelt label, by a value of another type or not at all would count by a default without a word",
+          "run": [
+            "swiftc",
+            "-typecheck",
+            "-swift-version",
+            "6",
+            "-module-name",
+            "Plant",
+            "-I",
+            "server/.build/debug/Modules",
+            "@server/testdata/plants/vigilserver-modules.resp",
+            "server/testdata/plants/flow-rule-that-is-wrong.swift",
+            "-D",
+            "PLANT"
+          ],
+          "only-on": "linux",
+          "must-fail": true,
+          "prints": [
+            "flow-rule-that-is-wrong.swift:8:37: error: incorrect argument label in call (have 'repeatAfter:', expected 'repeatedAfter:')",
+            "flow-rule-that-is-wrong.swift:17:54: error: cannot convert value of type 'Int' to expected argument type 'Duration'",
+            "note: protocol requires property 'rule' with type 'FlowRule<NoRule>'"
+          ],
+          "fix": "keep the rule of a Flow one member with no default, and what it says the labels of FlowRule.init"
+        },
+        {
           "check": "held-double-builds",
           "why": "hazard 18: the plant of the check after this one is refused for its conversions alone",
           "run": [
