@@ -29,7 +29,7 @@ class TraceTest {
         fun given(key: String): String =
             checkNotNull(properties.getProperty(key)) { "$file gives no `$key`" }
         val server = given("server")
-        val traceIDs = File(given("traces"))
+        val traceIds = File(given("traces"))
         val http = HttpSender(given("vigil"), given("key"))
         val answers = CopyOnWriteArrayList<Sent>()
         val sender =
@@ -68,7 +68,7 @@ class TraceTest {
             emptyList<Sent>(),
             answers.filter { it !is Sent.Stored },
         )
-        traceIDs.writeText(traces.joinToString("\n") { it.first })
+        traceIds.writeText(traces.joinToString("\n") { it.first })
     }
 
     /** A launch as `Vigil.start` opens it, in which [work] runs, and whose tick then sends. */

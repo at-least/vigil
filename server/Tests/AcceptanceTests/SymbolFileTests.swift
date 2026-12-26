@@ -93,13 +93,9 @@ private func isRegistration(_ line: String) -> Bool {
     let ci = try await createToken(server, "release-step", scope: "ci")
     // an Android SDK of one program, which says what aapt2 reads in the APK
     let sdk = server.folder.appending(path: "sdk")
-    let tools = sdk.appending(path: "build-tools/36.0.0")
-    try FileManager.default.createDirectory(at: tools, withIntermediateDirectories: true)
-    let aapt2 = tools.appending(path: "aapt2")
-    try Data(
-      "#!/bin/sh\necho \"package: name='app.shop' versionCode='212' versionName='2.0'\"\n".utf8
-    ).write(to: aapt2)
-    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: aapt2.path)
+    try writeProgram(
+      "#!/bin/sh\necho \"package: name='app.shop' versionCode='212' versionName='2.0'\"\n",
+      to: sdk.appending(path: "build-tools/36.0.0/aapt2"))
     let libraries = server.folder.appending(path: "libraries")
     try FileManager.default.createDirectory(at: libraries, withIntermediateDirectories: true)
     let mapping = server.folder.appending(path: "mapping.txt")

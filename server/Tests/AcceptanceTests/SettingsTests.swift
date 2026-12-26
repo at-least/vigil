@@ -741,11 +741,9 @@ func everyCommandRefusesALogWithoutItsDatabaseAndKeepsIt(
       lost.stderr.firstMatch(of: /`(runuser -u <user> -- [^`]+)`/), "\(lost.stderr)")
     // root's program, which runs what is given to it as the user: the tests' account stands for vigil's here
     let bin = elsewhere.appending(path: "bin")
-    try files.createDirectory(at: bin, withIntermediateDirectories: false)
-    let runuser = bin.appending(path: "runuser").path
-    try Data("#!/bin/sh\n[ \"$1 $2 $3\" = '-u vigil --' ] || exit 9\nshift 3\nexec \"$@\"\n".utf8)
-      .write(to: URL(filePath: runuser))
-    try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: runuser)
+    try writeProgram(
+      "#!/bin/sh\n[ \"$1 $2 $3\" = '-u vigil --' ] || exit 9\nshift 3\nexec \"$@\"\n",
+      to: bin.appending(path: "runuser"))
     let ran = try run(
       "/bin/sh", ["-c", String(command.1).replacing("<user>", with: "vigil")],
       environment: ["PATH=\(bin.path):/usr/bin:/bin"], in: elsewhere)
@@ -754,6 +752,46 @@ func everyCommandRefusesALogWithoutItsDatabaseAndKeepsIt(
     #expect(mode == 0o750)
     let mended = try await server.run(["token", "list"], environment: besideIt)
     #expect(mended.end == .exited(0), "\(mended.stderr)")
+  }
+}
+
+/// The two settings may write one folder in two ways, and a path that leads into the database's folder and out of it again
+/// passes a name that vigil's user can make a link of.
+@Test func aLostBlobDirectoryIsInTheDatabasesFolderByWhateverLinksThePathsGo() async throws {
+  try await withServer { server in
+    let files = FileManager.default
+    // by its real path, as the folder of the run may itself be reached by a link
+    let base = server.folder.resolvingSymlinksInPath().path
+    let (own, link, elsewhere) = ("\(base)/own", "\(base)/link", "\(base)/elsewhere")
+    for folder in [own, elsewhere] {
+      try files.createDirectory(atPath: folder, withIntermediateDirectories: false)
+    }
+    try files.createSymbolicLink(atPath: link, withDestinationPath: own)
+    try files.createSymbolicLink(atPath: "\(own)/out", withDestinationPath: elsewhere)
+    try files.createSymbolicLink(atPath: "\(own)/up", withDestinationPath: base)
+    let made = ["DATABASE_PATH=\(own)/vigil.db", "BLOB_DIR="]
+    #expect(try await server.run(["init"], environment: made).end == .exited(0))
+    try files.removeItem(atPath: "\(own)/blobs")
+
+    for (database, blobs, isVigilsUsers) in [
+      (link, "\(own)/bodies", true), (own, "\(link)/bodies", true),
+      (link, "\(own)/not/made/bodies", true), (own, "\(link)/not/made/bodies", true),
+      (own, "\(own)/out/bodies", true), (link, "\(elsewhere)/not/../../own/bodies", true),
+      (link, "\(elsewhere)/bodies", false), (own, "\(link)-beside/bodies", false),
+      (own, "\(base)/bodies", false), ("\(own)/up/own", "\(elsewhere)/bodies", false),
+    ] {
+      let refused = try await server.run(
+        ["token", "list"],
+        environment: ["DATABASE_PATH=\(database)/vigil.db", "BLOB_DIR=\(blobs)"])
+      let said = "\(database), \(blobs): \(refused.stderr)"
+      #expect(refused.end == .exited(2), "\(said)")
+      let command =
+        isVigilsUsers
+        ? "as the user vigil runs as, who can write \(database), so that root writes nothing there; from a root "
+          + "shell: `runuser -u <user> -- mkdir -p -m 0750 \(blobs)`"
+        : "as root, with the user and the group vigil runs as: `install -d -o <user> -g <group> -m 0750 \(blobs)`"
+      #expect(refused.stderr.contains(command), "\(said)")
+    }
   }
 }
 

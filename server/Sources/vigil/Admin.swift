@@ -38,11 +38,9 @@ extension Settings {
     let place = blobPlace(beside: path)
     guard files.fileExists(atPath: place.root.path) else {
       try refuseObstacle(at: place)
-      let folder = URL(filePath: path).deletingLastPathComponent().standardizedFileURL
-      let isInTheDatabases = place.root.standardizedFileURL.pathComponents.starts(
-        with: folder.pathComponents)
+      let folder = URL(filePath: path).deletingLastPathComponent()
       let making =
-        isInTheDatabases
+        leads(place.root, through: folder)
         // root would follow a link that this user made there, and give its target away
         ? "as the user vigil runs as, who can write \(folder.path), so that root writes nothing there; from a root shell: "
           + "`runuser -u <user> -- mkdir -p -m 0750 \(shellWord(place.root.path))`"
@@ -260,6 +258,36 @@ extension Settings {
     var found = stat()
     return unsafe lstat(file, &found) == 0
       && (found.st_mode & S_IFMT != S_IFREG || found.st_size > 0)
+  }
+
+  /// Whether a name on the way to `place` is looked up in `folder`, or in a folder inside it, by whatever links and `..`
+  /// the two are written with: who can write `folder` can put a link under that name, also where one there leads out again.
+  private func leads(_ place: URL, through folder: URL) -> Bool {
+    let wanted = placesOnTheWay(to: folder).last ?? []
+    return placesOnTheWay(to: place).dropLast().contains { $0.starts(with: wanted) }
+  }
+
+  /// The real path of each place on the way from the root to `place`, `place` last, by its names. What does not exist has
+  /// no link in it, and stands under the real path of what does.
+  private func placesOnTheWay(to place: URL) -> [[String]] {
+    var ways = [["/"]]
+    for name in place.pathComponents.dropFirst() {
+      let folder = ways.last ?? []
+      // a real path has no link, so its `..` is the folder it is written in
+      ways.append(
+        name == ".."
+          ? Array(folder.prefix(max(1, folder.count - 1))) : realPath(of: folder + [name]))
+    }
+    return ways
+  }
+
+  /// `names` where nothing is found by them.
+  private func realPath(of names: [String]) -> [String] {
+    guard let path = unsafe realpath(NSString.path(withComponents: names), nil) else {
+      return names
+    }
+    defer { unsafe free(path) }
+    return unsafe URL(filePath: String(cString: path)).pathComponents
   }
 
   private func refuseObstacle(at place: (root: URL, setting: String)) throws {
