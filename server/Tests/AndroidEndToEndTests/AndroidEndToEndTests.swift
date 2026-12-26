@@ -245,6 +245,9 @@ private func processesHeld(in dump: String) -> [Substring]? {
           let port = "tcp:\(serverPort)"
           try command(adb + ["reverse", port, port])
           func launch(_ extra: [String] = []) throws {
+            // a second of its own on the server's clock, which stands still: past `linesOfAKindPerSecond` (HTTP) in one, a
+            // batch has no line of its own
+            try server.clock.advance(seconds: 1)
             try command(
               adb + [
                 "shell", "am", "start", "-W", "-S", "-n",

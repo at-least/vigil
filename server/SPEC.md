@@ -1332,16 +1332,28 @@ one more is answered 429 (`BUSY`) at once, which says that vigil answers and its
 Each refusal and decision is one JSON journal line (`ingest: refused` with the `project` once its key named
 one, `ingest: old format refused`, `api: refused` with the `token`'s name once it was read and the `project` the request
 named, `verdict`, `untracked`, `sweep`; `serve: caught up` once the start's passes ran), so a run can be explained from
-the journal. What a caller with no key or token that vigil knows, or with a project's key of the other kind, is refused has
-one line a second of each kind, as journald drops every line of the unit, verdicts too, past its rate. The kind is the
-`msg`, the `status`, the path where it is one of vigil's own routes and the project where the key is one's, so a
-refusal of another route, and a 403 of another project, are never hidden. A 401 names nobody: on one route a stranger's may
-stand for a release step's or another app's. The kind of a body not read whole is its `msg` alone, and the
-share where the room was full. A line stands for all of its kind since the line
-before it (`calls`), however long ago that was, and says the newest's words; those that no line has said when vigil stops are
-said by none. A caller's
-version, build, path or project is cut in any line (`CallersText` in Journal), as the caller has a line written for each call. A
-line past `longLineBytes` has each of its texts cut where it is written, and one that is past what
+the journal. What calls from outside have written goes one way (`CallersLines` in server/Sources/HTTP/CallersLines.swift), which bounds the
+lines a second of each kind, as journald drops every line of the unit, verdicts too, past its rate, and deletes the oldest lines
+of every program of the machine for the newest:
+- What a caller with no key or token that vigil knows, or with a project's key of the other kind, is refused has one line a
+  second of each kind, and so has a body not read whole. The kind of a refusal is the `msg`, the `status`, the path where it is
+  one of vigil's own routes and the project where the key is one's, so a refusal of another route, and a 403 of another project,
+  are never hidden. A 401 names nobody: on one route a stranger's may stand for a release step's or another app's. The kind of
+  a body not read whole is its `msg` alone, and the share where the room was full.
+- What a caller with a key or a token that vigil knows has written has `linesOfAKindPerSecond` of each kind, as an app's key is
+  in every copy of the app. Up to it each call has a line of its own. The kind is the `msg` and the project of what was stored or
+  answered; of a refusal and of `api: unexpected`, the path, the project of the key or the token, and the `status`; and of a
+  tool's call the tool, the token and the `outcome`.
+- Past its bound a kind's calls are counted, and one line stands for them (`calls`): it adds up what the line counts and
+  has else the newest's words. It is written with the next call of the kind, or once their second has passed, or as vigil
+  stops; a kill loses it.
+- No other line goes that way, so none of the server's own (a verdict, a pass, a failed read, a lost database) is held back by a
+  flood. What a report's reading writes is one of these: the worker reads one report after another, and `rowsPerProjectDay`
+  bounds the reports of a day. The unit has journald's last bound (`LogRateLimitBurst=` in deploy/vigil.service), well above
+  what the calls' lines come to: past it journald drops whichever lines come.
+
+A caller's version, build, path or project is cut in any line (`CallersText` in Journal), as its calls have lines written each
+second. A line past `longLineBytes` has each of its texts cut where it is written, and one that is past what
 journald takes as one entry even so (`maxLineBytes`) keeps its `time`, `level` and `msg`. No line holds a
 character that a terminal acts on: it is written through what an answer is (`shownJSON`). Every line on stdout is JSON with `time` (UTC to the millisecond, `2026-12-11T07:27:18.123Z`, so the lines
 of one second keep their order), `level` and `msg`; a line the journal does not take (a full disk, a reader gone) is
@@ -2736,6 +2748,8 @@ What the server or an SDK needs is taken in this order:
    `aRegistrationAtTheLimitIsTakenAndOnePastItIsToldWhatToSend`, `aPassThatDoesNotReturnIsNamedInTheJournal`, `aProjectsAndATokensNameAreLettersDigitsAndHyphens`,
    `aRefusalInTheJournalNamesItsProjectAndItsToken`,
    `healthAnswers503WhileTheWriterFailsThoughReadersAnswer`, `aDatabaseLeverThatIsNoAbsolutePathIsRefused`,
+   `aFloodOfBatchesHasItsLinesUpToTheBoundAndOneThatSumsTheRest`, `eachKindOfLineThatACallHasWrittenHasTheBound`,
+   `aVerdictHasItsLineWhileAFloodWaits`, `aStopSaysTheCallsThatNoLineHasSaid`,
    `aStopIsNoFailureInTheJournal`, `theTestLeversSetAreAWarningAtStart`, `aLogLevelThatIsNoLevelIsRefused`,
    `serveGoesOnWhenItsJournalsReaderIsGone`, `serveGoesOnWhenItsJournalCannotBeWritten`.
 10. **Symbol files.** `POST /api/v1/symbols`, reading each kind's id, refusing a mapping without `pg_map_id`.

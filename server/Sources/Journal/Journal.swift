@@ -145,10 +145,9 @@ let longLineBytes = 4 << 10
 /// each in a line that is past `longLineBytes`.
 let maxCutTextBytes = 512
 
-/// A text that whoever calls writes as they like, in a line that they have written as often as they may call: it is cut here,
-/// whatever the line's length, as a version of some thousand bytes, sent as often as an app's key allows, would fill the
-/// journal by itself.
-public struct CallersText: Encodable {
+/// A text that whoever calls writes as they like, in a line that their calls have written each second: it is cut here,
+/// whatever the line's length, as a version of some thousand bytes, sent all day, would fill the journal by itself.
+public struct CallersText: Encodable, Sendable {
   private let text: String
 
   public init(_ text: String) {
