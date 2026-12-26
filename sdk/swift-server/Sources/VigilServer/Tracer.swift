@@ -271,7 +271,7 @@ let unnamedWord = "unnamed"
 func typeName(of error: any Error) -> String { String(describing: type(of: error)) }
 
 /// A row's `detail` as it is sent.
-func detailText(_ text: String) -> String { bounded(masked(text), to: maxNameBytes) }
+func detailText(_ text: String) -> String { sentText(text, to: maxNameBytes) }
 
 /// The present name's, else the older one's.
 private func httpStatus(_ attributes: SpanAttributes) -> Int64? {

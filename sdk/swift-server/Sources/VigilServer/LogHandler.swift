@@ -40,7 +40,7 @@ struct VigilLogHandler: LogHandler {
     let line = LoggedLine(
       line: API.LineBefore(
         at: recorder.date(), severity: severity,
-        message: bounded(masked(event.message.description), to: maxMessageBytes),
+        message: sentText(event.message.description, to: maxMessageBytes),
         attributes: attributes(
           of: pairs.compactMap { key, value in
             sentValue(ofMetadata: value, under: key).map { (key, $0) }
@@ -56,9 +56,9 @@ struct VigilLogHandler: LogHandler {
 /// What is sent of a line's metadata under `key`, nil where nothing is: the server's own words as they are, whatever the
 /// key, but for the two that Hummingbird's `LogRequestsMiddleware` writes of each request: its whole URI, its query with
 /// it, and the headers it is told to.
-private func sentValue(ofMetadata value: Logger.Metadata.Value, under key: String) -> String? {
+private func sentValue(ofMetadata value: Logger.Metadata.Value, under key: String) -> CutText? {
   switch key {
-  case "hb.request.path": throughPath(value.description)
+  case "hb.request.path": CutText(text: throughPath(value.description))
   case "hb.request.headers": loggedHeaders(value)
   default: words(of: value)
   }

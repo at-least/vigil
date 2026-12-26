@@ -1177,7 +1177,7 @@ of an error a minute had, that the process stopped as it was told to, and how mu
   and the rest, which is the process's own. Calls side by side are so never added up, and the three make the whole. A
   statement is a call by `Vigil.database`, which a server writes in the one place that sends its statements, with the
   statement's name; a call elsewhere is a span of kind `client`, AsyncHTTPClient's by itself, counted by the host that it asks
-  (`server.address`, else the span's name). Neither makes a row, as a request that asks ten of each would be twenty-one rows, of which
+  (`server.address`, else the span's name, masked; a name with a `/` or a `?` in it may be the URL, with a password, a query or an id in its path, and goes as `unnamed`). Neither makes a row, as a request that asks ten of each would be twenty-one rows, of which
   nobody asks for twenty. A call is of each operation around it, the request as the work inside it. One that still runs as its operation ends counts up to that end. The
   `maxCallsNamed` names that took most go with the row, each with its count and the sum of its calls' own times, and how many names were left out; an operation tells
   `maxCallNamesPerOperation` names apart (a guess, measured on no server), and the calls past them are one, `(other)`, or a name with an id in it would hold as many as a job makes.
@@ -1200,11 +1200,13 @@ of an error a minute had, that the process stopped as it was told to, and how mu
   any case, and that is sent with every other header as it is. A value there that is no dictionary has no names to go by
   and is left out whole. A dictionary among the metadata, those headers' too, is written with its pairs in the order of
   their names, as swift-log's own words for it have them in another order in each process.
-- **The mask.** What is plainly a mail address, or plainly a phone number (`+` and the 8 to 15 digits of one, or a Taiwanese mobile's, with single spaces or hyphens between),
+- **The mask.** What is plainly a mail address, or plainly a phone number (`+` and the 8 to 15 digits of one, the first no 0, as no country's code begins with one and `+0000` is a time's, or a Taiwanese mobile's, with single spaces or hyphens between),
   is `[mail]` or `[phone]` in a message, in an attribute's value and in a `detail` before it leaves the process: a person's data
-  there is a mistake of the server's code, and this keeps the plainest of it at home. It is one pass over the bytes. A number
+  there is a mistake of the server's code, and this keeps the plainest of it at home. It is one pass over the bytes, and reads no more of a text than its bound and
+  the longest address past it (`maxMaskedBytes`), as a line of any length is masked on a request's path: what begins before the bound is masked whole, so no part of it stands at the end.
+  A text inside a list or a dictionary is masked before it is quoted, as a line's end before a number is a letter by then, and once more with all around it. A number
   that is part of a word, of a longer number or of one with hyphens stays, as an order's and an id are. An id, a caller, a
-  subject, a name and a word are never masked: the code says what goes there, and one masked would name nothing.
+  subject, a name and a word are never masked, but the name of a call that its span gives: the code says what goes there, and one masked would name nothing.
 - **A trace goes on under its caller's id**: a request that comes with a `traceparent` is of that trace, its parent the caller's span, and
   each request that the server makes in it carries the trace on, its flag `01`, as vigil takes every trace whatever
   its caller's flag says. The caller's `tracestate` goes on with the other vendors' entries as they came and without

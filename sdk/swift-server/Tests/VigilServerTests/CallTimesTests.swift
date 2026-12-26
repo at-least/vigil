@@ -64,6 +64,25 @@ private func split(_ operation: API.ServerOperation) -> String {
       == "66, 30, 30, database orders.byAccount 2x 30, outside mail.example 1x 30")
 }
 
+/// A library may name its span by the URL it asks, in which a password, a query or an id may stand: with no host beside it the call is
+/// counted under no name of its own, and any other name goes masked.
+@Test(arguments: [
+  ("https://bob:k3yword@pay.example/v1/cards/4711?token=abc", "unnamed"),
+  ("GET /accounts/4711", "unnamed"), ("cards?token=abc", "unnamed"), ("", "unnamed"),
+  ("mail.send", "mail.send"), ("mail to ann@example.com", "mail to [mail]"),
+  (String(repeating: "é", count: 5_000), String(repeating: "é", count: maxNameBytes / 2)),
+])
+func aCallWithNoHostNeverSendsAURL(_ name: String, _ wanted: String) throws {
+  let calls = Calls()
+  calls.tracer.withSpan("GET /orders", ofKind: .server) { _ in
+    calls.tracer.withSpan(name, ofKind: .client) { _ in calls.pass(1) }
+    // still running as the request ends
+    _ = calls.tracer.startSpan(name, ofKind: .client)
+  }
+  let sent = try #require(calls.recorder.sent().operations.first)
+  #expect(sent.calls.map(\.name) == [wanted])
+}
+
 /// Side by side, two calls take no longer than the longer: each part is a time in which something ran, and not a sum.
 @Test func callsSideBySideAreNotAddedUp() async throws {
   let calls = Calls()

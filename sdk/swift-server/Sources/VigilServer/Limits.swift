@@ -105,12 +105,32 @@ func isName(_ text: String) -> Bool {
 /// `text` in at most `limit` bytes of UTF-8: of a longer one its beginning and how many bytes were left out,
 /// `+N_bytes`, as vigil itself cuts one, which so cuts none of these again (`sdk/testdata/cuts.json`). A name is cut by
 /// `cutBytes`, with nothing after it.
-func bounded(_ text: String, to limit: Int) -> String {
-  let bytes = text.utf8.count
-  guard bytes > limit else { return text }
+func bounded(_ text: String, to limit: Int) -> String { bounded(CutText(text: text), to: limit) }
+
+/// The same of a text that was cut before.
+func bounded(_ cut: CutText, to limit: Int) -> String {
+  let bytes = cut.text.utf8.count + cut.leftOut
+  guard bytes > limit || cut.leftOut > 0 else { return cut.text }
   // no note is longer than the one of all its bytes
-  let kept = cutBytes(text, to: limit - "+\(bytes)_bytes".utf8.count)
+  let kept = cutBytes(cut.text, to: limit - "+\(bytes)_bytes".utf8.count)
   return kept + "+\(bytes - kept.utf8.count)_bytes"
+}
+
+/// A text of which bytes may have been left out already, as no more of a long one is read than can be sent.
+struct CutText: Equatable, Sendable {
+  var text: String
+  var leftOut = 0
+}
+
+/// `text`, which may be of any length, as it leaves the process: masked, and in at most `limit` bytes.
+func sentText(_ text: String, to limit: Int) -> String {
+  sentText(CutText(text: text), to: limit)
+}
+
+private func sentText(_ given: CutText, to limit: Int) -> String {
+  var sent = masked(given.text, first: limit)
+  sent.leftOut += given.leftOut
+  return bounded(sent, to: limit)
 }
 
 /// `text` cut to at most `limit` bytes of UTF-8, at a code point's start, as an app's SDK cuts.
@@ -129,11 +149,11 @@ func cutBytes(_ text: String, to limit: Int) -> String {
 /// The first `maxAttributes` of `pairs` ordered by their keys' scalars, unnormalized, as an app's SDK orders them (a
 /// dictionary gives its pairs in another order in each process), each value masked, and each key and value cut to its
 /// bytes.
-func attributes(of pairs: some Sequence<(key: String, value: String)>) -> [API.ServerAttribute] {
+func attributes(of pairs: some Sequence<(key: String, value: CutText)>) -> [API.ServerAttribute] {
   pairs.sorted { $0.key.unicodeScalars.lexicographicallyPrecedes($1.key.unicodeScalars) }
     .prefix(maxAttributes).map {
       API.ServerAttribute(
-        key: cutBytes($0.key, to: maxNameBytes), value: bounded(masked($0.value), to: maxValueBytes)
+        key: cutBytes($0.key, to: maxNameBytes), value: sentText($0.value, to: maxValueBytes)
       )
     }
 }

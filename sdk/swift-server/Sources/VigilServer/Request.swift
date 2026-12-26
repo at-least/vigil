@@ -30,13 +30,13 @@ func throughPath(_ url: String) -> String {
 
 /// What is sent of the headers a server logs of a request, by their names in any case: all but `signInHeaders`. Nil of a
 /// value that is no dictionary, as Hummingbird's is one and swift-log's own another: it has no names to go by.
-func loggedHeaders(_ value: Logger.Metadata.Value) -> String? {
-  let headers: [(name: String, value: String)]
+func loggedHeaders(_ value: Logger.Metadata.Value) -> CutText? {
+  let headers: [(name: String, value: CutText)]
   // lookup: Hummingbird's dictionary, written in the order of its names below
   switch value {
   case .dictionary(let given): headers = given.map { ($0.key, elementWords(of: $0.value)) }
   case .stringConvertible(let given as [String: String]):
-    headers = given.map { ($0.key, String(reflecting: $0.value)) }
+    headers = given.map { ($0.key, quoted($0.value)) }
   default: return nil
   }
   return dictionaryWords(
@@ -46,31 +46,46 @@ func loggedHeaders(_ value: Logger.Metadata.Value) -> String? {
 }
 
 /// A value of a line's metadata, in swift-log's own words for it (its `description`), but for the order of a
-/// dictionary's pairs, which is another in each process there: here it is that of their names.
-func words(of value: Logger.Metadata.Value) -> String {
+/// dictionary's pairs, which is another in each process there: here it is that of their names. Each text inside it is masked
+/// before it is quoted, as a line's end before a number is the letter `n` by then.
+func words(of value: Logger.Metadata.Value) -> CutText {
   switch value {
   case .dictionary(let pairs): dictionaryWords(pairs.map { ($0.key, elementWords(of: $0.value)) })
-  case .array(let values): "[\(values.map(elementWords).joined(separator: ", "))]"
-  case .string, .stringConvertible: value.description
+  case .array(let values): inBrackets(values.map(elementWords))
+  case .string, .stringConvertible: CutText(text: value.description)
   }
 }
 
 /// The words of a value inside another: a text's are quoted there.
-private func elementWords(of value: Logger.Metadata.Value) -> String {
+private func elementWords(of value: Logger.Metadata.Value) -> CutText {
   switch value {
-  case .string, .stringConvertible: String(reflecting: value.description)
+  case .string, .stringConvertible: quoted(value.description)
   case .array, .dictionary: words(of: value)
   }
 }
 
+/// No more of the text than an attribute's value may have, masked, and then in quotes.
+private func quoted(_ text: String) -> CutText {
+  let sent = masked(text, first: maxValueBytes)
+  return CutText(text: String(reflecting: sent.text), leftOut: sent.leftOut)
+}
+
+private func inBrackets(_ words: [CutText]) -> CutText {
+  CutText(
+    text: "[\(words.map(\.text).joined(separator: ", "))]",
+    leftOut: words.reduce(0) { $0 + $1.leftOut })
+}
+
 /// As Swift writes a dictionary of the pairs, whose names differ, in the order of the names' UTF-8 bytes: as Strings, two
 /// names with a run of combining marks take the square of its length to compare. Each value is given as it is to stand.
-private func dictionaryWords(_ pairs: [(name: String, value: String)]) -> String {
-  guard !pairs.isEmpty else { return "[:]" }
-  let written = pairs.sorted { $0.name.utf8.lexicographicallyPrecedes($1.name.utf8) }.map {
-    "\(String(reflecting: $0.name)): \($0.value)"
-  }
-  return "[\(written.joined(separator: ", "))]"
+private func dictionaryWords(_ pairs: [(name: String, value: CutText)]) -> CutText {
+  guard !pairs.isEmpty else { return CutText(text: "[:]") }
+  return inBrackets(
+    pairs.sorted { $0.name.utf8.lexicographicallyPrecedes($1.name.utf8) }.map {
+      let name = quoted($0.name)
+      return CutText(
+        text: "\(name.text): \($0.value.text)", leftOut: name.leftOut + $0.value.leftOut)
+    })
 }
 
 /// The methods a request's name may begin with: those IANA registers for HTTP, but `PRI`, which no request has. Any other

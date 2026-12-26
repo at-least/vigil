@@ -165,15 +165,19 @@ final class RunningCall: Sendable {
   }
 }
 
-/// The name that a call is counted under: the other service's host, else the span's own name.
+/// The name that a call is counted under: the other service's host, else the span's own name, masked. A name with a `/` or a `?` in
+/// it may be the URL that was asked, with a password, a query or an id in its path, and is not sent.
 func callName(_ name: String, _ attributes: SpanAttributes) -> String {
   func text(_ key: String) -> String? {
     guard case .string(let value) = attributes.get(key), !value.isEmpty else { return nil }
     return value
   }
-  let host = text("server.address") ?? text("net.peer.name")
-  let given = host ?? name
-  return given.isEmpty ? unnamedWord : cutBytes(given, to: maxNameBytes)
+  if let host = text("server.address") ?? text("net.peer.name") {
+    return cutBytes(host, to: maxNameBytes)
+  }
+  let mayBeAURL = name.utf8.contains { $0 == UInt8(ascii: "/") || $0 == UInt8(ascii: "?") }
+  if name.isEmpty || mayBeAURL { return unnamedWord }
+  return cutBytes(masked(name, first: maxNameBytes).text, to: maxNameBytes)
 }
 
 extension Vigil {

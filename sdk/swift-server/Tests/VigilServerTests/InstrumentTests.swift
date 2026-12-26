@@ -141,7 +141,7 @@ func aRequestsLoggedHeadersAreSentWithoutThoseThatSignAUserIn(_ header: String) 
       #expect(attributes == ["hb.request.headers": wanted], "\(line)")
     }
   }
-  #expect(loggedHeaders(.dictionary([:])) == "[:]")
+  #expect(loggedHeaders(.dictionary([:]))?.text == "[:]")
 }
 
 /// A dictionary a server logs under a key of its own, one inside another and in a list among them.
@@ -152,13 +152,13 @@ func aRequestsLoggedHeadersAreSentWithoutThoseThatSignAUserIn(_ header: String) 
   let wanted = "[" + names.map { #""\#($0)": "a \"b\"""# }.joined(separator: ", ") + "]"
   let sentWords = try sent("cart", .dictionary(pairs), beside: [:]).map(\.attributes)
   #expect(sentWords == Array(repeating: ["cart": wanted], count: 3))
-  #expect(words(of: .dictionary(["cart": .dictionary(pairs)])) == "[\"cart\": \(wanted)]")
-  #expect(words(of: .array([.dictionary(pairs), "7"])) == "[\(wanted), \"7\"]")
+  #expect(words(of: .dictionary(["cart": .dictionary(pairs)])).text == "[\"cart\": \(wanted)]")
+  #expect(words(of: .array([.dictionary(pairs), "7"])).text == "[\(wanted), \"7\"]")
   // the words are swift-log's own where no order is another's
   for value: Logger.MetadataValue in [
     "a\nb", ["1", ["2", []]], [:], ["a": ["b": ["c"]]], .stringConvertible(7),
   ] {
-    #expect(words(of: value) == value.description)
+    #expect(words(of: value) == CutText(text: value.description))
   }
 }
 
@@ -166,7 +166,7 @@ func aRequestsLoggedHeadersAreSentWithoutThoseThatSignAUserIn(_ header: String) 
 @Test func aLoggedDictionarysNamesAreOrderedByTheirBytes() {
   let wanted = "[\"e\u{301}\": \"1\", \"f\": \"2\"]"
   let pairs: Logger.Metadata = ["f": "2", "e\u{301}": "1"]
-  for sent in [words(of: .dictionary(pairs)), loggedHeaders(.dictionary(pairs))] {
+  for sent in [words(of: .dictionary(pairs)).text, loggedHeaders(.dictionary(pairs))?.text] {
     // by scalars, as two Strings of the same letters are equal however their marks are written
     #expect(sent.map { Array($0.unicodeScalars) } == Array(wanted.unicodeScalars), "\(sent ?? "")")
   }
@@ -182,10 +182,10 @@ func aRequestsLoggedHeadersAreSentWithoutThoseThatSignAUserIn(_ header: String) 
   for (what, given, words) in [
     ("the look for a sign-in's headers", alone, loggedHeaders),
     ("the order of the names", both, { words(of: $0) }),
-  ] as [(String, Logger.MetadataValue, (Logger.MetadataValue) -> String?)] {
-    var sent: String?
+  ] as [(String, Logger.MetadataValue, (Logger.MetadataValue) -> CutText?)] {
+    var sent: CutText?
     let taken = processorTime { sent = words(given) }
-    #expect((sent?.utf8.count ?? 0) > one.utf8.count, "\(what): the name is sent")
+    #expect((sent?.leftOut ?? 0) > one.utf8.count / 2, "\(what): the name is sent, cut")
     #expect(taken * 4 < ofAHash, "\(what): \(taken), and \(ofAHash) for one hash")
   }
 }
@@ -270,6 +270,35 @@ func aRequestsLoggedHeadersAreSentWithoutThoseThatSignAUserIn(_ header: String) 
   let before = try #require(error.before.first)
   #expect(before.message == "sending to [mail]")
   #expect(before.attributes == [API.ServerAttribute(key: "phone", value: "[phone]")])
+}
+
+/// In quotes a line's end is the letter `n` behind a stroke, and a tab the letter `t`, behind which a number would be the rest of a word.
+@Test func aPersonsNumberBehindALinesEndIsMaskedInAListToo() throws {
+  let list: Logger.MetadataValue = .array(["Ann\n0912345678", .array(["\t0912345678"])])
+  let pairs: [String: String] = ["note": "tel\t+886912345678", "a\n0912345678": "b"]
+  let maskedPairs = #"["a\n[phone]": "b", "note": "tel\t[phone]"]"#
+  for (key, given, wanted) in [
+    ("asked", list, #"["Ann\n[phone]", ["\t[phone]"]]"#),
+    ("asked", .dictionary(pairs.mapValues { .string($0) }), maskedPairs),
+    ("hb.request.headers", .stringConvertible(pairs), maskedPairs),
+    ("hb.request.headers", .dictionary(pairs.mapValues { .string($0) }), maskedPairs),
+  ] {
+    for (line, attributes) in try sent(key, given, beside: [:]) {
+      #expect(attributes == [key: wanted], "\(line)")
+    }
+  }
+}
+
+/// Of a long text in a list no more is read than an attribute may have, and what went is counted all the same.
+@Test func aLongTextInAListSaysHowManyOfItsBytesWent() throws {
+  let (long, end) = (String(repeating: "x", count: 5_000), String(repeating: "y", count: 10))
+  for (_, attributes) in try sent("asked", .array([.string(long), .string(end)]), beside: [:]) {
+    let sent = try #require(attributes["asked"])
+    #expect(sent.utf8.count == maxValueBytes)
+    // the quotes, the comma and the brackets are of it
+    let left = 5_010 + 8 - (maxValueBytes - "+4007_bytes".utf8.count)
+    #expect(sent.hasSuffix("x+\(left)_bytes"), "\(sent.suffix(30))")
+  }
 }
 
 /// By `withSpan`, as a framework and a library make theirs: a line in one names it, and a request made in it carries it.
