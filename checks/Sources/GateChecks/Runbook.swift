@@ -484,8 +484,11 @@ private let unitValuesShown:
     ("StateDirectory", { $0 }, [#"/var/lib/(\w+)"#]),
     ("StateDirectoryMode", { $0 }, [#"/var/lib/\w+ \((\d+)\)"#]),
     ("WatchdogSec", { $0 }, [#"after (\d+) s without a tick"#]),
-    // `2s`, and any other unit stands as it is, which the runbook's number of seconds is not
-    ("RestartSec", { $0.hasSuffix("s") ? $0.dropLast() : $0 }, [#"starts it again after (\d+) s"#]),
+    // the 2 of `2s`, and any other unit stands as it is (`2ms`, `2min`), which the runbook's number of seconds is not
+    (
+      "RestartSec", { $0.wholeMatch(of: /(\d+)s/)?.output.1 ?? $0 },
+      [#"starts it again after (\d+) s"#]
+    ),
   ]
 
 /// The paths, the account and the modes of the unit that the runbook's commands are written with: each in

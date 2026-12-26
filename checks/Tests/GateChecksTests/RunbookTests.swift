@@ -209,6 +209,12 @@ private func changed(_ text: String, _ old: String, _ new: String) -> String {
     #expect(!findings.isEmpty, "\(new)")
     #expect(findings.allSatisfy { $0.place.hasPrefix("RUNBOOK.md:") }, "\(new): \(findings)")
   }
+  // a unit of time that only ends in an s is told whole
+  let inMilliseconds = runbook(files(unit: changed(unit, "RestartSec=2s", "RestartSec=2ms")))
+  #expect(
+    inMilliseconds.map(\.message) == [
+      "shows 2, and deploy/vigil.service sets RestartSec=2ms: write the unit's value"
+    ])
   // each place is read, so one right place hides no wrong one
   for (old, new, line) in [
     ("SQLite /var/lib/vigil/", "SQLite /var/lib/other/", 1),
