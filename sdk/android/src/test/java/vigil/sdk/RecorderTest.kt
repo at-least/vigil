@@ -623,6 +623,24 @@ class RecorderTest {
     }
 
     /**
+     * A held problem that a killed launch left broken is said once, at its send: with the count it
+     * was written with it is renamed, and not read.
+     */
+    @Test
+    fun aHeldFileThatCannotBeReadIsSaidOnceAtItsSend() {
+        File(dir, "%013d-0-1-0-x.batch.held".format(Locale.ROOT, 1)).writeText("{")
+        recorder.start()
+        recorder.tickNow()
+        assertEquals(
+            listOf(
+                "vigil could not read the batch 0000000000001-0-1-0-x.batch: not JSON: it ends " +
+                    "too early",
+            ),
+            errLines(),
+        )
+    }
+
+    /**
      * A file of the SDK's own that does not read (cut, an older SDK's, nested past what is read) is
      * said on System.err at each read, with what is wrong in it and none of its text, and the
      * launch records on.

@@ -417,8 +417,8 @@ internal class LogQueue(
             deleteOrThrow(held)
             return
         }
-        val batch = read(held)
-        if (batch == null || count == 1L) {
+        val batch = if (count == 1L) null else read(held)
+        if (batch == null) {
             // as it was written; one that cannot be read is refused at its send, as any such file
             renameOrThrow(held, sealed)
             return
