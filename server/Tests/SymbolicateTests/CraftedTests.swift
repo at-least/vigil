@@ -26,6 +26,55 @@ let allThereIs = WorkBudget(bytes: maxBytes, steps: maxSteps)
   #expect(resolved.framesLeftOut == maxFramesPerException - 1)
 }
 
+/// What a stack overflow brings: `maxFramesPerException` frames of one obfuscated name, each at the line that `line` gives it.
+private func overflow(line: (Int) -> Int?) throws -> SentReport {
+  let frames = (1...maxFramesPerException).map {
+    "\tat a.a(r8-map-id-\(craftedID)\(line($0).map { ":\($0)" } ?? ""))\n"
+  }
+  return try readReport(
+    .androidExit,
+    body: exitBody(
+      reason: 4, javaStackTrace: "java.lang.StackOverflowError: x\n" + frames.joined()))
+}
+
+/// Every method of a class may have the one obfuscated name, thousands of them: what is only worked with for a frame is
+/// given back, and no frame of a stack overflow is past the budget.
+@Test func aStackOverflowInANameOfManyMethodsIsNamedWhole() throws {
+  let methods = (1...4_500).map {
+    "    \($0):\($0):void onCheckoutStep\($0)(int):\($0):\($0) -> a\n"
+  }
+  let mapping = Array("# pg_map_id: \(craftedID)\nshop.Cart -> a:\n\(methods.joined())".utf8)
+  // no two frames are at one line, so no answer is another's
+  let report = try overflow { $0 }
+  let resolved = try resolve(report, files: [craftedMapping: mapping])
+  #expect(
+    resolved.exceptions.map(\.frames) == [
+      (1...maxFramesPerException).map {
+        .java(
+          JavaFrame(
+            className: "shop.Cart", method: "onCheckoutStep\($0)", file: "Cart.java", line: $0,
+            naming: .named(by: craftedMapping)))
+      }
+    ])
+}
+
+/// The frames of a stack overflow with no line are each one of all the methods of their name.
+@Test func aStackOverflowWithNoLinesIsNamedWhole() throws {
+  let methods = (0..<600).map { "    void onCheckoutStep\($0)(int) -> a\n" }
+  let mapping = Array("# pg_map_id: \(craftedID)\nshop.Cart -> a:\n\(methods.joined())".utf8)
+  let resolved = try resolve(try overflow { _ in nil }, files: [craftedMapping: mapping])
+  let choice = JavaChoice(
+    methods: [0, 1, 10, 100].map {
+      JavaChoice.Method(
+        className: "shop.Cart", method: "onCheckoutStep\($0)", file: "Cart.java", lines: [],
+        linesLeftOut: 0)
+    }, methodsLeftOut: 596, mayBeNone: false, naming: .named(by: craftedMapping))
+  #expect(
+    resolved.exceptions.map(\.frames) == [
+      Array(repeating: .javaChoice(choice), count: maxFramesPerException)
+    ])
+}
+
 /// 64 causes name one mapping, whose parse is nearly all the work: a parse of it for each would take 65 times the one
 /// measured here, on a slow machine as on a fast one.
 @Test func aMappingIsParsedOnceForAReport() throws {

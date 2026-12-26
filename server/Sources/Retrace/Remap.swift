@@ -15,7 +15,7 @@ let maxMethodsPerCall = 4
 let maxLinesPerMethod = 4
 
 /// A frame's names as a mapping knows them.
-struct Lookup {
+struct Lookup: Hashable {
   /// The obfuscated class.
   var className: NameID
   /// Nil for a method the mapping has no name of.
@@ -62,15 +62,32 @@ enum Answer {
   case leftOut
   /// Innermost first, each called by the next, and how many more there are outside them.
   case calls([MappedCall], leftOut: Int)
+
+  /// What it holds: its calls, and the lists of the methods of each and of their lines.
+  var held: Int {
+    guard case .calls(let calls, _) = self else {
+      return 0
+    }
+    // bounded: at most maxFramesPerFrame calls, each of maxMethodsPerCall methods
+    return calls.reduce(bytesPerObject) { sum, call in
+      sum + inArray(MappedCall.self) + bytesPerObject
+        + call.methods.count
+        * (inArray((method: MappedCall.Method, file: SourceFile, lines: MappedLines).self)
+          + bytesPerObject + maxLinesPerMethod * inArray(Int.self))
+    }
+  }
 }
 
 extension Mapping {
   /// `rewritingFor`: the thrown class's descriptor while rewrite rules apply; `outlinePosition`: where the outline that the
-  /// frame called stood in itself. Draws a step for each member of the method's name, each of which it weighs.
+  /// frame called stood in itself. Draws a step for each member of the method's name, each of which it weighs, and the bytes
+  /// of all that it works with, which it gives back: what the answer holds is its caller's to draw.
   func remap(
     _ frame: Lookup, rewritingFor thrownDescriptor: NameID?, outlinePosition: Int?,
     budget: inout WorkBudget
   ) throws(TooMuchWork) -> Answer {
+    let before = budget.bytesSpent
+    defer { budget.letGo(budget.bytesSpent - before) }
     guard let mapped = classes[frame.className] else {
       return .unknown
     }

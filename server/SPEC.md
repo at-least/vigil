@@ -2257,7 +2257,8 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     and tells a file that passed the bound its size gives (`UploadRefusal.tooMuchWork`) from one too large for what the
     server may hold (`tooLarge`), which uploading it again does not mend; a symbol file the
     worker parses, within a budget of its own size, names no frame (`unreadable`), and one that parsed names none from
-    the frame on whose lookup passes the budget that the lookups of the report share, of the steps of the body's size and `baseBytes`; a report whose body costs more than
+    the frame on whose lookup passes the budget that the lookups of the report share, of the steps of the body's size and `baseBytes`, of which a Java frame's
+    lookup gives back what it only works with and keeps what its answer holds; a report whose body costs more than
     such a budget is `raw(tooMuchWork)`. Either way the report is stored, so no later pass reads it again, each
     frame with which kind of reason left it unread (`Unreadable`), and the journal says what was found. A report's symbol files and their
     parsing share `maxBytes`, and the steps of one file as large as all of them, `maxSteps` at the most
@@ -2279,7 +2280,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     one name only the last is read; a tombstone's mappings are indexed once; a mapping is parsed once a report, each of
     its names is kept and hashed once and stands in a key as its number (`NameID`), so a class's long name costs the
     same however many its methods are, and its frames are remapped one at a time until an exception's frames are kept,
-    each drawn with its names' bytes before they are made and the file guessed of a class made once for its frames. A number from outside is checked before
+    one asked for again by the answer that was made then (`Remapper`), each drawn with its names' bytes before they are made and the file guessed of a class made once for its frames. A number from outside is checked before
     arithmetic or a subscript uses it: a universal Mach-O's slices are at most `maxUniversalSlices` and apart, an ELF's compressed
     sections inflate to `maxInflatedSectionBytes` together, units read `.debug_abbrev` once, a LEB128 is at most `maxLEB128Bytes`, CxxDemangle
     prints at most `maxOutputBytes`, a GNU build id is at most `maxBuildIDBytes`, one obfuscated frame retraces to at most `maxFramesPerFrame` calls inlined into one another, each of at most `maxMethodsPerCall` methods, and an exception keeps at most

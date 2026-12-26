@@ -76,8 +76,20 @@ public func originalClass(of className: String, in mappings: [Mapping], budget: 
 
 /// Remaps one exception's frames in turn, innermost first, each by the mapping that its file names, so its caller can stop
 /// once it keeps enough of them: what one frame leaves for the next (an outline's position, whether a rewrite rule may
-/// still apply) is kept here.
+/// still apply) is kept here. So is each answer, until `letGo`: a stack overflow asks for few frames a thousand times, and
+/// each of a name that many methods share takes the work of weighing and sorting them all.
 public struct Remapper {
+  /// All that an answer hangs on.
+  private struct Question: Hashable {
+    let mapping: MapID
+    let frame: Lookup
+    let thrown: NameID?
+    let outlinePosition: Int?
+  }
+
+  // lookup: a frame's answer, by what was asked
+  private var answers: [Question: Answer] = [:]
+  private var heldByAnswers = 0
   /// The thrown class's, nil once rewrite rules no longer apply: only the first frame that is no outline can be rewritten.
   private var thrownDescriptor: [UInt8]?
   /// Where an outline that was called stood in itself, for the frame that called it, which is of the same mapping.
@@ -97,7 +109,13 @@ public struct Remapper {
     outline = nil
   }
 
-  /// Draws the bytes of the names of each call it answers before it makes them.
+  /// Gives back what the answers kept for the frames to come hold. The calls stay with who took them.
+  public consuming func letGo(budget: inout WorkBudget) {
+    budget.letGo(heldByAnswers)
+  }
+
+  /// Draws the bytes of the names of each call it answers before it makes them, and they stay drawn. What it only works with
+  /// is given back, all of it where it throws; the steps never are.
   public mutating func remap(
     _ frame: ObfuscatedFrame, by mapping: Mapping, named id: MapID, budget: inout WorkBudget
   ) throws(TooMuchWork) -> Remapped {
@@ -119,9 +137,9 @@ public struct Remapper {
     if let thrown {
       descriptor = try mapping.names.id(of: thrown[...], budget: &budget)
     }
-    switch try mapping.remap(
-      lookup, rewritingFor: descriptor, outlinePosition: position, budget: &budget)
-    {
+    let question = Question(
+      mapping: id, frame: lookup, thrown: descriptor, outlinePosition: position)
+    switch try answer(to: question, by: mapping, budget: &budget) {
     case .unknown:
       return .unknown
     case .outline:
@@ -135,11 +153,40 @@ public struct Remapper {
         try mapping.originals(of: calls, sentAs: frame.method, budget: &budget), leftOut: leftOut)
     }
   }
+
+  private mutating func answer(
+    to question: Question, by mapping: Mapping, budget: inout WorkBudget
+  ) throws(TooMuchWork) -> Answer {
+    if let known = answers[question] {
+      return known
+    }
+    let answer = try mapping.remap(
+      question.frame, rewritingFor: question.thrown, outlinePosition: question.outlinePosition,
+      budget: &budget)
+    let held = inTable(Question.self, Answer.self) + answer.held
+    try budget.allocate(held)
+    heldByAnswers += held
+    answers[question] = answer
+    return answer
+  }
 }
 
 extension Mapping {
-  /// `calls` with their names written out, a method the mapping does not know as it was sent.
+  /// `calls` with their names written out, a method the mapping does not know as it was sent. Where it throws, what it had
+  /// drawn is given back with what it had made.
   fileprivate func originals(
+    of calls: [MappedCall], sentAs method: String, budget: inout WorkBudget
+  ) throws(TooMuchWork) -> [OriginalCall] {
+    let before = budget.bytesSpent
+    do throws(TooMuchWork) {
+      return try drawnOriginals(of: calls, sentAs: method, budget: &budget)
+    } catch {
+      budget.letGo(budget.bytesSpent - before)
+      throw error
+    }
+  }
+
+  private func drawnOriginals(
     of calls: [MappedCall], sentAs method: String, budget: inout WorkBudget
   ) throws(TooMuchWork) -> [OriginalCall] {
     // lookup: a file's name, by what it is made of

@@ -460,6 +460,9 @@ private func retraced(
       frames += kept.map { named($0, by: id) }
     }
   }
+  if let remapper {
+    remapper.letGo(budget: &files.lookups)
+  }
   return thrown(exception, type: type, frames, leftOut: leftOut)
 }
 
