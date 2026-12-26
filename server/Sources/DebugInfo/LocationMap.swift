@@ -14,19 +14,12 @@ struct FunctionRecord {
 
 struct SourceLocation {
   var file: String?
-  /// Nil where no line row covers the address: a function's or a symbol's start alone.
+  /// Nil where no line row covers the address, a function's or a symbol's start alone, and where the row's line is past
+  /// what 32 bits hold, which no tool writes.
   var line: UInt32?
   var function: FunctionRecord
   /// The call site this location's function was inlined at, an index into the map's call locations.
   var inlinedInto: Int?
-
-  var cleanedPath: String? {
-    guard let file else {
-      return nil
-    }
-    let path = cleanPath(file)
-    return path.isEmpty ? nil : path
-  }
 }
 
 /// All of a call site's location, its two texts by their bytes, which nothing bounds: a look for it draws a step for each.
@@ -56,6 +49,9 @@ struct LocationMap {
     case end
   }
 
+  /// The addresses from the image's base, sorted. They are 32 bits wide as a Mach-O or ELF image is below 4 GiB, its code
+  /// reached by offsets of 32 bits; a table holds an address for each line row of a build, and half of what 64 would
+  /// take. What lies past them in a crafted file is left out.
   private let starts: [UInt32]
   private let slots: [Slot]
   private let callLocations: [SourceLocation]
@@ -203,7 +199,7 @@ struct LocationMap {
             callIndex += 1
           }
           let location = SourceLocation(
-            file: line.file, line: line.line.map { UInt32(truncatingIfNeeded: $0) },
+            file: line.file, line: line.line.flatMap { UInt32(exactly: $0) },
             function: record,
             inlinedInto: current.location)
           var address = start
@@ -227,7 +223,7 @@ struct LocationMap {
           }
           lineIndex += 1
           while lineIndex < f.lines.count,
-            UInt32(truncatingIfNeeded: f.lines[lineIndex].address) < address
+            f.lines[lineIndex].address < UInt64(address)
           {
             try budget.draw()
             lineIndex += 1

@@ -4,7 +4,7 @@
 import Budget
 import MarkRuns
 
-struct AddressRange: Equatable {
+struct AddressRange: Hashable {
   var begin: UInt64
   var end: UInt64
 }
@@ -45,7 +45,7 @@ struct LineTable {
   let sequences: [Sequence]
   /// The greatest end of the sequences up to each, by start: a range's sequence is found without a scan of those before.
   private let endsSoFar: [UInt64]
-  /// Each file's path as a row names it: the line program's, with a "<compiler-generated>" name undone.
+  /// Each file's path as a row and a frame show it: the line program's, cleaned, with a "<compiler-generated>" name undone.
   private let files: [String?]
 
   /// Nil for a unit with no line program.
@@ -80,7 +80,7 @@ struct LineTable {
       try budget.draw(steps: 1 + (file?.utf8.count ?? 0))
       try budget.draw(bytes: inArray(String?.self))
       heldByPaths += inString(file?.utf8.count ?? 0)
-      paths.append(file.map(lineFilePath).flatMap { $0.isEmpty ? nil : $0 })
+      paths.append(file.map { cleanPath(lineFilePath($0)) }.flatMap { $0.isEmpty ? nil : $0 })
     }
     sequences = try sequencesOfRows(
       entries, files: paths, isRelocatable: isRelocatable, budget: &budget)
@@ -586,110 +586,23 @@ private func lineEntries(of program: ByteCursor, header: LineTableHeader, budget
   return (rows, files)
 }
 
-private func isAbsolute(_ path: String) -> Bool {
-  let rest = splitDrive(Array(path.utf8)).rest
-  return rest.first == UInt8(ascii: "/") || rest.first == UInt8(ascii: "\\")
-}
-
-/// `dirname` may be a DOS path; a Unix one is joined and cleaned. Draws the joined path's bytes, and those of the copies
-/// it is made through while it is made.
-private func joinDWARFPath(_ dirname: String, _ filename: String, budget: inout WorkBudget)
+/// A relative `path` under `directory`, cleaned by who keeps it. Draws the joined path's bytes, and those of the copies it
+/// is made through while it is made.
+private func joinDWARFPath(_ directory: String, _ path: String, budget: inout WorkBudget)
   throws(ParseError) -> String
 {
-  if dirname.isEmpty {
-    return filename
+  if directory.isEmpty || path.isEmpty {
+    return directory + path
   }
-  let count = dirname.utf8.count + 1 + filename.utf8.count
+  let count = directory.utf8.count + 1 + path.utf8.count
   try budget.draw(bytes: inString(count) + 2 * count)
   defer { budget.letGo(2 * count) }
-  let (drive, directory) = splitDrive(Array(dirname.utf8))
+  let (drive, rest) = splitDrive(Array(path.utf8))
   if drive.isEmpty {
-    return string(
-      cleanUnixPath(directory + (filename.isEmpty ? [] : [UInt8(ascii: "/")] + filename.utf8)))
+    return "\(directory)/\(path)"
   }
-  let (fileDrive, file) = splitDrive(Array(filename.utf8))
-  if !fileDrive.isEmpty && string(drive).lowercased() != string(fileDrive).lowercased() {
-    // different drives: the directory is no use
-    return string(fileDrive + file)
-  }
-  var dir = directory
-  if !dir.isEmpty && dir.last != UInt8(ascii: "/") && dir.last != UInt8(ascii: "\\") {
-    dir.append(dir.first == UInt8(ascii: "/") ? UInt8(ascii: "/") : UInt8(ascii: "\\"))
-  }
-  return string(drive + dir + file)
-}
-
-private func splitDrive(_ path: [UInt8]) -> (drive: [UInt8], rest: [UInt8]) {
-  if path.count >= 2, path[1] == UInt8(ascii: ":") {
-    let c = path[0] | 0x20
-    if c >= UInt8(ascii: "a") && c <= UInt8(ascii: "z") {
-      return (Array(path[..<2]), Array(path[2...]))
-    }
-  }
-  let isSlash = { (c: UInt8) in c == UInt8(ascii: "/") || c == UInt8(ascii: "\\") }
-  if path.count > 3, isSlash(path[0]), isSlash(path[1]) {
-    if let slash1 = path[2...].firstIndex(where: isSlash), slash1 > 2,
-      let slash2 = path[(slash1 + 1)...].firstIndex(where: isSlash)
-    {
-      return (Array(path[..<slash2]), Array(path[slash2...]))
-    }
-  }
-  return ([], path)
-}
-
-/// Unlike cleanPath, a ".." at the root is dropped.
-private func cleanUnixPath(_ path: [UInt8]) -> [UInt8] {
-  let slash = UInt8(ascii: "/")
-  let dot = UInt8(ascii: ".")
-  if path.isEmpty {
-    return [dot]
-  }
-  let rooted = path[0] == slash
-  let n = path.count
-  var out: [UInt8] = []
-  var r = 0
-  var dotdot = 0
-  if rooted {
-    out.append(slash)
-    r = 1
-    dotdot = 1
-  }
-  // bounded: one pass over a path whose bytes its caller drew
-  while r < n {
-    if path[r] == slash {
-      r += 1
-    } else if path[r] == dot && (r + 1 == n || path[r + 1] == slash) {
-      r += 1
-    } else if path[r] == dot && path[r + 1] == dot && (r + 2 == n || path[r + 2] == slash) {
-      r += 2
-      if out.count > dotdot {
-        var w = out.count - 1
-        // bounded: back over what this pass wrote
-        while w > dotdot && out[w] != slash {
-          w -= 1
-        }
-        out.removeSubrange(w...)
-      } else if !rooted {
-        if !out.isEmpty {
-          out.append(slash)
-        }
-        out += [dot, dot]
-        dotdot = out.count
-      }
-    } else {
-      if rooted && out.count != 1 || !rooted && !out.isEmpty {
-        out.append(slash)
-      }
-      // bounded: the same pass
-      while r < n && path[r] != slash {
-        out.append(path[r])
-        r += 1
-      }
-    }
-  }
-  return out.isEmpty ? [dot] : out
-}
-
-private func string(_ bytes: [UInt8]) -> String {
-  String(decoding: bytes, as: UTF8.self)
+  let own = splitDrive(Array(directory.utf8)).drive
+  // a path of another drive has no use for the directory
+  return own.map(lowercased) == drive.map(lowercased)
+    ? "\(directory)/\(String(decoding: rest, as: UTF8.self))" : path
 }

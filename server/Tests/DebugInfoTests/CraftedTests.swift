@@ -368,14 +368,15 @@ func anEntryIsDrawnForItsStringsAndItsListAsTheyAreHeld(_ heavy: Heavy) throws {
 /// shown in the one it is in.
 @Test func callSitesOfNamesOfOtherBytesStayApart() throws {
   var budget = WorkBudget(reading: 1 << 20)
-  var function = FunctionBuilder(name: "f", language: .c, address: 0, size: 0x20)
+  var function = FunctionBuilder(name: "f", language: .unmangled, address: 0, size: 0x20)
   let names = ["\u{e9}", "e\u{301}"]
   for (i, name) in names.enumerated() {
     let start = UInt64(0x10 * i)
     for (depth, name, address) in [(0, name, start), (1, "inner", start + 4)] {
       try function.addInlinee(
         Inlinee(
-          depth: depth, name: name, language: .c, address: address, size: depth == 0 ? 0x10 : 4,
+          depth: depth, name: name, language: .unmangled, address: address,
+          size: depth == 0 ? 0x10 : 4,
           callFile: "/src/a.c", callLine: 7), budget: &budget)
     }
     try function.addLine(
@@ -458,22 +459,20 @@ func symbolsSharingANameAreSortedWithoutComparingItForEach() throws {
   #expect(symbols.last?.name.utf8.count == 99_999)
 }
 
-/// 1,024 calls inlined one after another: what a push or a pop moves in the heap that orders them is its depth, 10 at
-/// its fullest.
+/// 1,024 calls inlined one after another: each is sorted, and moves by a pop and a push at most, as far as the heap that
+/// orders them is deep, 10 at its fullest.
 @Test func anInlinedCallIsDrawnForTheDepthItMovesInTheHeap() throws {
-  var builder = FunctionBuilder(name: "f", language: .c, address: 0, size: 4_096)
+  var builder = FunctionBuilder(name: "f", language: .unmangled, address: 0, size: 4_096)
   var budget = WorkBudget(reading: 1 << 20)
   var depths = 0
   for i in 0..<1_024 {
     depths += Int.bitWidth - i.leadingZeroBitCount
     try builder.addInlinee(
-      Inlinee(depth: 0, name: nil, language: .c, address: UInt64(4 * i), size: 4),
+      Inlinee(depth: 0, name: nil, language: .unmangled, address: UInt64(4 * i), size: 4),
       budget: &budget)
   }
-  #expect(budget.stepsSpent >= depths)
-  let added = budget.stepsSpent
   #expect(try builder.build(budget: &budget).nodes.count == 1_025)
-  #expect(budget.stepsSpent - added >= 2 * depths)
+  #expect(budget.stepsSpent >= 3 * depths)
 }
 
 /// Each of 1,000 calls of two attributes walks a chain of 32 entries for its language and again for its name.

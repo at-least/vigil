@@ -40,7 +40,7 @@ private func demangleFunction(_ name: String, language: Language) -> Demangled {
 }
 
 /// No app that reports here holds Rust, so no Rust demangler is carried.
-@Test(arguments: [Language.unknown, .rust])
+@Test(arguments: [Language.unknown, Language(dwarf: 0x1c)])
 func aRustNameIsNotDemangled(_ language: Language) {
   #expect(
     demangleFunction("_ZN4core3fmt5write17h0123456789abcdefE", language: language)

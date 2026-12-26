@@ -190,15 +190,70 @@ private let lineHeader: [UInt8] =
   #expect(table.file(1) == "/src/app/main.c")
 }
 
+/// One file of a DWARF 5 line table in a directory of its own, and what a frame shows of its path.
+@Test(arguments: [
+  ("/src", "/foo/../../b.c", "/b.c"), ("/foo", "../../b.c", "/b.c"),
+  ("/src/", "./a//b.c", "/src/a/b.c"),
+  ("src", "../../b.c", "../b.c"), ("src", "../a/./b.c", "a/b.c"),
+  ("/", "<compiler-generated>", "<compiler-generated>"),
+  ("//src", "b.c", "/src/b.c"), (#"C:\src"#, #"..\..\b.c"#, #"C:\b.c"#),
+  (#"C:/src/"#, "a/b.c", #"C:\src\a\b.c"#),
+  (#"C:\src"#, #"D:\b.c"#, #"D:\b.c"#), (#"\\host\share\src"#, #"..\..\b.c"#, #"\\host\share\b.c"#),
+  (#"src\a"#, #"..\b.c"#, #"src\b.c"#),
+])
+func aPathIsOneTextHoweverItsLineTableHoldsIt(directory: String, name: String, path: String) throws
+{
+  let text: [UInt8] = [1, 0x08]
+  let directoryIndex: [UInt8] = [2, 0x0b]
+  let header =
+    lineHeader + [1] + text + [1] + Array(directory.utf8) + [0]
+    + [2] + text + directoryIndex + [1] + Array(name.utf8) + [0, 0]
+  #expect(try #require(try lineTable(version: 5, header: header)).file(0) == path)
+}
+
+/// A line that 32 bits do not hold is no line a tool writes, and none is shown: cut to them it would be another line.
+@Test func aLinePast32BitsIsNoLine() throws {
+  var budget = WorkBudget(reading: 1_000)
+  var function = FunctionBuilder(name: "f", language: .unmangled, address: 0, size: 8)
+  let lines: [UInt64] = [UInt64(UInt32.max), 1 << 32 + 7]
+  for (i, line) in lines.enumerated() {
+    try function.addLine(
+      LineInfo(address: UInt64(4 * i), size: 4, file: "a.c", line: line), budget: &budget)
+  }
+  let map = try locationMap(of: [function], budget: &budget)
+  #expect(try map.locations(at: 0, budget: &budget).map(\.line) == [UInt32.max])
+  #expect(try map.locations(at: 4, budget: &budget).map(\.line) == [nil])
+}
+
+/// Of calls inlined at one address and one depth, the one that the debug info lists first is shown, however many there are
+/// and though another call comes before them.
+@Test func ofInlinedCallsAtOnePlaceTheFirstIsShown() throws {
+  for count in 2...9 {
+    var budget = WorkBudget(reading: 1_000)
+    var function = FunctionBuilder(name: "f", language: .unmangled, address: 0, size: 8)
+    try function.addLine(
+      LineInfo(address: 0, size: 8, file: "a.c", line: 1), budget: &budget)
+    try function.addInlinee(
+      Inlinee(depth: 0, name: "before", language: .unmangled, address: 0, size: 4), budget: &budget)
+    for i in 0..<count {
+      try function.addInlinee(
+        Inlinee(depth: 0, name: "g\(i)", language: .unmangled, address: 4, size: 4), budget: &budget
+      )
+    }
+    let map = try locationMap(of: [function], budget: &budget)
+    #expect(try map.locations(at: 4, budget: &budget).map(\.function.name) == ["g0", "f"])
+  }
+}
+
 /// Addresses past 4 GiB are not looked up, and a function that ends there has no end in the map: cut to 32 bits its end
 /// would fall inside a function at the file's start and cut that one short.
 @Test func aFunctionThatEndsPast4GiBCutsNoOther() throws {
   var budget = WorkBudget(reading: 1_000)
-  var first = FunctionBuilder(name: "first", language: .c, address: 0, size: 0x100)
+  var first = FunctionBuilder(name: "first", language: .unmangled, address: 0, size: 0x100)
   try first.addLine(
     LineInfo(address: 0, size: 0x100, file: "a.c", line: 1), budget: &budget)
   // ends at 0x1_0000_0010
-  let long = FunctionBuilder(name: "long", language: .c, address: 0x1000, size: 0xffff_f010)
+  let long = FunctionBuilder(name: "long", language: .unmangled, address: 0x1000, size: 0xffff_f010)
   let map = try locationMap(of: [first, long], budget: &budget)
   #expect(try map.locations(at: 0x20, budget: &budget).map(\.function.name) == ["first"])
   #expect(try map.locations(at: 0x2000, budget: &budget).map(\.function.name) == ["long"])
@@ -234,12 +289,12 @@ private let lineHeader: [UInt8] =
   let depth = 100_000
   var budget = WorkBudget(bytes: maxBytes, steps: WorkBudget(reading: depth).stepsLimit)
   var builder = FunctionBuilder(
-    name: "f", language: .c, address: 0x1000, size: UInt64(2 * depth + 2))
+    name: "f", language: .unmangled, address: 0x1000, size: UInt64(2 * depth + 2))
   // each call starts a byte after its caller and ends a byte before it
   for d in 0..<depth {
     try builder.addInlinee(
       Inlinee(
-        depth: d, name: "g\(d)", language: .c, address: 0x1001 + UInt64(d),
+        depth: d, name: "g\(d)", language: .unmangled, address: 0x1001 + UInt64(d),
         size: UInt64(2 * (depth - d)), callFile: "a.c", callLine: UInt64(d)), budget: &budget)
   }
   try builder.addLine(

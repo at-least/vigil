@@ -22,7 +22,7 @@ func dwarfFunctions(
     loadAddress: loadAddress, isRelocatable: isRelocatable,
     unitLanguages: try unitLanguages(dwarf, budget: &budget))
   // lookup: membership of ranges already given
-  var seenRanges: Set<[UInt64]> = []
+  var seenRanges: Set<AddressRange> = []
   func give(_ function: FunctionTree, budget: inout WorkBudget) throws(ParseError) {
     try take(function, &budget)
     budget.letGo(function.held)
@@ -132,8 +132,8 @@ private struct OpenEntry {
     case noCode
     /// `builders` index the reader's builder stack, one per address range of the function.
     case function(builders: Range<Int>, language: Language)
-    /// `owner` indexes the open-entry stack.
-    case inlined(Inlined, owner: Int, language: Language)
+    /// `builders` are those of the function it is inlined into, however deep.
+    case inlined(Inlined, builders: Range<Int>, language: Language)
   }
 
   struct Inlined {
@@ -177,7 +177,7 @@ private struct FunctionReader {
   // lookup: membership of ranges already given
   func functions(
     in entries: inout EntryCursor, language: Language, lines: LineTable?,
-    seenRanges: inout Set<[UInt64]>, budget: inout WorkBudget, give: FunctionSink
+    seenRanges: inout Set<AddressRange>, budget: inout WorkBudget, give: FunctionSink
   ) throws(ParseError) {
     var open: [OpenEntry] = []
     var builders: [(range: AddressRange, builder: FunctionBuilder)] = []
@@ -206,10 +206,7 @@ private struct FunctionReader {
         }
         builders.removeLast(range.count)
         budget.letGo(held)
-      case .inlined(let inlined, let owner, let language):
-        guard case .function(let range, _) = open[owner].kind else {
-          fatalError("the open DWARF entry that owns an inlined call is no function")
-        }
+      case .inlined(let inlined, let range, let language):
         for callRange in inlined.ranges {
           try budget.draw()
           let i = builders[range].partitioningIndex { $0.range.end > callRange.begin }
@@ -241,22 +238,20 @@ private struct FunctionReader {
           try push(OpenEntry(kind: .noCode, entryDepth: entryDepth))
         }
       } else if e.tag == .inlinedSubroutine, let parent = open.last {
-        let owner: Int
-        let parentLanguage: Language
+        let kind: OpenEntry.Kind
         switch parent.kind {
         case .noCode:
           return
-        case .function(_, let language):
-          owner = open.count - 1
-          parentLanguage = language
-        case .inlined(_, let parentOwner, let language):
-          owner = parentOwner
-          parentLanguage = language
+        case .function(let builders, let language):
+          kind = try inlinedSubroutine(
+            e, depth: 0, builders: builders, parentLanguage: language, lines: lines,
+            budget: &budget)
+        case .inlined(let caller, let builders, let language):
+          kind = try inlinedSubroutine(
+            e, depth: caller.depth + 1, builders: builders, parentLanguage: language, lines: lines,
+            budget: &budget)
         }
-        try push(
-          try inlinedSubroutine(
-            e, depth: open.count - (owner + 1), owner: owner, parentLanguage: parentLanguage,
-            lines: lines, entryDepth: entryDepth, budget: &budget))
+        try push(OpenEntry(kind: kind, entryDepth: entryDepth))
       }
     }
     var depth = 1
@@ -300,17 +295,16 @@ private struct FunctionReader {
   /// No builders where none of its ranges is left: no code, or code another unit already gave.
   // lookup: membership of ranges already given
   private func subprogram(
-    _ e: Entry, unitLanguage: Language, seenRanges: inout Set<[UInt64]>, budget: inout WorkBudget
+    _ e: Entry, unitLanguage: Language, seenRanges: inout Set<AddressRange>,
+    budget: inout WorkBudget
   ) throws(ParseError) -> (
     builders: [(range: AddressRange, builder: FunctionBuilder)]?, language: Language
   ) {
     let (ranges, _, _) = try codeRanges(e, budget: &budget)
-    try budget.draw(
-      bytes: ranges.count
-        * (inTable([UInt64].self, Void.self) + bytesPerObject + inArray(UInt64.self)))
+    try budget.draw(bytes: ranges.count * inTable(AddressRange.self, Void.self))
     // the same function in two units (link-time deduplication) is kept once
     let kept = ranges.filter {
-      seenRanges.insert([relative($0.begin), $0.end &- $0.begin]).inserted
+      seenRanges.insert(AddressRange(begin: relative($0.begin), end: relative($0.end))).inserted
     }
     guard let first = kept.first else {
       return (nil, unitLanguage)
@@ -333,19 +327,18 @@ private struct FunctionReader {
   }
 
   private func inlinedSubroutine(
-    _ e: Entry, depth: Int, owner: Int, parentLanguage: Language, lines: LineTable?,
-    entryDepth: Int, budget: inout WorkBudget
-  ) throws(ParseError) -> OpenEntry {
+    _ e: Entry, depth: Int, builders: Range<Int>, parentLanguage: Language, lines: LineTable?,
+    budget: inout WorkBudget
+  ) throws(ParseError) -> OpenEntry.Kind {
     let (ranges, callFile, callLine) = try codeRanges(e, budget: &budget)
     if ranges.isEmpty {
-      return OpenEntry(kind: .noCode, entryDepth: entryDepth)
+      return .noCode
     }
     let language = try functionLanguage(e, budget: &budget) ?? parentLanguage
     let inlined = OpenEntry.Inlined(
       depth: depth, ranges: ranges, name: try functionName(e, budget: &budget),
       callFile: callFile.flatMap { lines?.file($0) }, callLine: callLine)
-    return OpenEntry(
-      kind: .inlined(inlined, owner: owner, language: language), entryDepth: entryDepth)
+    return .inlined(inlined, builders: builders, language: language)
   }
 
   /// The language of the unit an abstract origin lies in, where that is another unit with a language; following a

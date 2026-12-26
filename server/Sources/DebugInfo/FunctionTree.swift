@@ -2,27 +2,21 @@
 
 import Budget
 
+/// A unit's language, by what is done with the names of its functions.
 enum Language: Hashable {
-  /// A DWARF language code this reader does not list, C++17 and later among them.
+  /// Told by each name's own form: the code is none listed here, C++17 and later among them, or there is none.
   case unknown
-  case c
+  /// C, Objective-C, D and Go: a name is shown as it stands.
+  case unmangled
+  /// C++, Objective-C++ and Rust, whose older mangling is C++'s by its form.
   case cpp
-  case d
-  case go
-  case objC
-  case objCpp
-  case rust
   case swift
 
+  /// `code` is DWARF's (DW_LANG).
   init(dwarf code: Int64) {
     switch code {
-    case 0x0001, 0x0002, 0x000c, 0x001d: self = .c
-    case 0x0004, 0x0019, 0x001a, 0x0021: self = .cpp
-    case 0x0013: self = .d
-    case 0x0016: self = .go
-    case 0x0010: self = .objC
-    case 0x0011: self = .objCpp
-    case 0x001c: self = .rust
+    case 0x0001, 0x0002, 0x000c, 0x0010, 0x0013, 0x0016, 0x001d: self = .unmangled
+    case 0x0004, 0x0011, 0x0019, 0x001a, 0x001c, 0x0021: self = .cpp
     case 0x001e: self = .swift
     default: self = .unknown
     }
@@ -102,10 +96,6 @@ struct Inlinee {
   var size: UInt64
   var callFile: String?
   var callLine: UInt64?
-
-  func precedes(_ other: Inlinee) -> Bool {
-    (address, depth) < (other.address, other.depth)
-  }
 }
 
 struct FunctionBuilder {
@@ -113,7 +103,8 @@ struct FunctionBuilder {
   private let language: Language
   private let address: UInt64
   private let size: UInt64
-  private var inlinees = InlineeHeap()
+  /// In the order they were added.
+  private var inlinees: [Inlinee] = []
   private var lines: [LineInfo] = []
 
   init(name: String?, language: Language, address: UInt64, size: UInt64) {
@@ -127,8 +118,7 @@ struct FunctionBuilder {
   private static let bytesPerLine =
     inArray(LineInfo.self) + inSort((offset: Int, element: LineInfo).self)
     + MemoryLayout<LineInfo>.stride
-  /// What is drawn for each inlinee: the heap's, and its copy's that is emptied.
-  private static let bytesPerInlinee = 2 * inArray(Inlinee.self)
+  private static let bytesPerInlinee = inArray(Inlinee.self)
 
   /// What was drawn for the lines and the inlinees: who lets the builder go gives it back.
   var held: Int { lines.count * Self.bytesPerLine + inlinees.count * Self.bytesPerInlinee }
@@ -139,8 +129,7 @@ struct FunctionBuilder {
       return
     }
     try budget.draw(bytes: Self.bytesPerInlinee)
-    try budget.draw(steps: inlinees.depth)
-    inlinees.push(inlinee)
+    inlinees.append(inlinee)
   }
 
   /// One starting before the function is left out.
@@ -244,19 +233,23 @@ struct FunctionBuilder {
 /// What `properlyNested` draws for each inlinee it answers, its end among the open ones' included: the caller lets it go.
 private let bytesPerNested = inArray(Inlinee.self) + inArray(UInt64.self)
 
-/// Drops or trims an inlinee that overlaps its earlier sibling or reaches past its caller.
-private func properlyNested(_ heap: InlineeHeap, budget: inout WorkBudget) throws(ParseError)
+/// Drops or trims an inlinee that overlaps its earlier sibling or reaches past its caller. Of two that begin at one
+/// address and one depth, the one added first is the earlier.
+private func properlyNested(_ inlinees: [Inlinee], budget: inout WorkBudget) throws(ParseError)
   -> [Inlinee]
 {
-  var heap = heap
+  let sorting = inlinees.count * (inArray(Piece.self) + inSort(Piece.self))
+  try budget.draw(bytes: sorting)
+  try budget.draw(steps: comparisons(sorting: inlinees.count))
+  var heap = PieceHeap(inlinees)
   var result: [Inlinee] = []
   var endStack: [UInt64] = []
-  while var inlinee = heap.pop() {
+  while var piece = heap.pop() {
     // what moves in the heap with the pop, and with a push after it
     try budget.draw(steps: 2 * heap.depth)
-    let depth = inlinee.depth
-    let start = inlinee.address
-    let (sum, overflow) = start.addingReportingOverflow(inlinee.size)
+    let depth = piece.depth
+    let start = piece.address
+    let (sum, overflow) = start.addingReportingOverflow(piece.size)
     if overflow || endStack.count < depth {
       continue
     }
@@ -267,9 +260,9 @@ private func properlyNested(_ heap: InlineeHeap, budget: inout WorkBudget) throw
         continue
       }
       if start < previousSiblingEnd {
-        inlinee.address = previousSiblingEnd
-        inlinee.size = end - previousSiblingEnd
-        heap.push(inlinee)
+        piece.address = previousSiblingEnd
+        piece.size = end - previousSiblingEnd
+        heap.push(piece)
         continue
       }
     }
@@ -279,82 +272,84 @@ private func properlyNested(_ heap: InlineeHeap, budget: inout WorkBudget) throw
         continue
       }
       if end > callerEnd {
-        var split = inlinee
-        split.address = callerEnd
-        split.size = end - callerEnd
-        heap.push(split)
-        inlinee.size = callerEnd - start
+        var rest = piece
+        rest.address = callerEnd
+        rest.size = end - callerEnd
+        heap.push(rest)
         end = callerEnd
       }
     }
     try budget.draw(bytes: bytesPerNested)
+    var inlinee = inlinees[piece.place]
+    inlinee.address = start
+    inlinee.size = end - start
     result.append(inlinee)
     endStack.append(end)
   }
+  budget.letGo(sorting)
   return result
 }
 
-/// Its exact sift order decides the order in which inlinees that compare equal pop, which the answers depend on.
-private struct InlineeHeap {
-  private var items: [Inlinee] = []
+/// What is not placed yet of an inlinee.
+private struct Piece {
+  var address: UInt64
+  var size: UInt64
+  let depth: Int
+  /// The inlinee's among those of its function, in the order they were added.
+  let place: Int
 
-  var count: Int { items.count }
+  /// A total order, so what a heap answers does not hang on how it sifts: a place is one inlinee's, and a heap holds one
+  /// piece of it at a time.
+  func precedes(_ other: Piece) -> Bool {
+    (address, depth, place) < (other.address, other.depth, other.place)
+  }
+}
 
-  /// How many of its items a push or a pop may move: who pushes or pops draws as many steps.
-  var depth: Int { max(1, Int.bitWidth - items.count.leadingZeroBitCount) }
+/// A binary heap, the first piece at its root.
+private struct PieceHeap {
+  private var pieces: [Piece]
 
-  private static func isOrderedBefore(_ a: Inlinee, _ b: Inlinee) -> Bool { !a.precedes(b) }
-
-  mutating func push(_ inlinee: Inlinee) {
-    items.append(inlinee)
-    siftUp(from: items.count - 1)
+  init(_ inlinees: [Inlinee]) {
+    // an array in order is a heap
+    pieces = inlinees.enumerated().map {
+      Piece(address: $1.address, size: $1.size, depth: $1.depth, place: $0)
+    }.sorted { $0.precedes($1) }
   }
 
-  private mutating func siftUp(from position: Int) {
-    var pos = position
-    let element = items[pos]
-    // bounded: the heap's depth, drawn by who pushes or pops
-    while pos > 0 {
-      let parent = (pos - 1) / 2
-      if Self.isOrderedBefore(element, items[parent]) {
-        break
-      }
-      items[pos] = items[parent]
-      pos = parent
+  /// How many of its pieces a push or a pop may move: who pushes or pops draws as many steps.
+  var depth: Int { max(1, Int.bitWidth - pieces.count.leadingZeroBitCount) }
+
+  mutating func push(_ piece: Piece) {
+    pieces.append(piece)
+    var i = pieces.count - 1
+    // bounded: the heap's depth, drawn by who pushes
+    while i > 0, pieces[i].precedes(pieces[(i - 1) / 2]) {
+      pieces.swapAt(i, (i - 1) / 2)
+      i = (i - 1) / 2
     }
-    items[pos] = element
   }
 
-  mutating func pop() -> Inlinee? {
-    guard var item = items.popLast() else {
+  mutating func pop() -> Piece? {
+    guard let first = pieces.first, let last = pieces.popLast() else {
       return nil
     }
-    if !items.isEmpty {
-      swap(&item, &items[0])
-      siftDownToBottom()
+    guard !pieces.isEmpty else {
+      return first
     }
-    return item
-  }
-
-  private mutating func siftDownToBottom() {
-    let end = items.count
-    var pos = 0
-    let element = items[pos]
-    var child = 1
+    pieces[0] = last
+    var i = 0
     // bounded: the heap's depth, drawn by who pops
-    while end >= 2, child <= end - 2 {
-      if Self.isOrderedBefore(items[child], items[child + 1]) {
+    while 2 * i + 1 < pieces.count {
+      var child = 2 * i + 1
+      if child + 1 < pieces.count, pieces[child + 1].precedes(pieces[child]) {
         child += 1
       }
-      items[pos] = items[child]
-      pos = child
-      child = 2 * pos + 1
+      guard pieces[child].precedes(pieces[i]) else {
+        break
+      }
+      pieces.swapAt(i, child)
+      i = child
     }
-    if child == end - 1 {
-      items[pos] = items[child]
-      pos = child
-    }
-    items[pos] = element
-    siftUp(from: pos)
+    return first
   }
 }
