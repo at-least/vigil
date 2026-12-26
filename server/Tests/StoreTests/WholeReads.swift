@@ -13,7 +13,7 @@ func refusingWholeReads<T>(
   on store: Store, _ body: () async throws -> T
 ) async throws -> T {
   var ended: Result<T, any Error>?
-  let statements = try await statementsWithPlans(runOn: store.database) {
+  let statements = try await statementsThatRan(on: store.database) {
     // a body that runs nothing is no mistake here
     _ = try await store.read { tx in try tx.count("SELECT 0") }
     do { ended = .success(try await body()) } catch { ended = .failure(error) }

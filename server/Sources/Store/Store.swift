@@ -95,11 +95,12 @@ public final class Store: Sendable {
     }
   }
 
-  /// Deletes what a making that failed left: the file, and then the log, which the close may leave, as on a full disk. The
+  /// Deletes what a making that failed left: the file, and then the log, which the close may leave, as on a full disk. Where no file
+  /// is there none was made, as an open is refused before that for what lies beside the path: that stays. The
   /// log goes only once the file is gone: a log alone is refused by the next open, while a file whose log was deleted can
   /// open as if it were whole.
   static func deleteHalfMade(at path: String) {
-    guard unsafe unlink(path) == 0 || errno == ENOENT else { return }
+    guard unsafe unlink(path) == 0 else { return }
     unsafe unlink(path + "-wal")
   }
 

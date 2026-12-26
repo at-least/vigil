@@ -1618,7 +1618,7 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
       }
     }
     var answered: [Int64] = []
-    let ran = try await statementsWithPlans(runOn: store.database) {
+    let ran = try await statementsThatRan(on: store.database) {
       answered = try await store.read { tx in
         try tx.keptUngroupedReports(project: project, limit: limit).map(\.id.rawValue)
       }
@@ -1783,10 +1783,10 @@ final class QueryEnd: Sendable {
   }
 }
 
-@Test func aDatabaseHalfMadeLeavesNoFile() async throws {
+@Test func aMakingBesideAFolderInItsLogsPlaceLeavesNoFile() async throws {
   try await withFolder { folder in
     let path = folder.appending(path: "vigil.db").path
-    // a directory where SQLite keeps its log: the file is made, and the tables are not
+    // a directory where SQLite keeps its log
     try FileManager.default.createDirectory(
       atPath: path + "-wal", withIntermediateDirectories: false)
     let failed = await #expect(throws: SQLiteError.self) { try await Store.make(at: path) }
@@ -1796,9 +1796,20 @@ final class QueryEnd: Sendable {
       )
       return
     }
-    // SQLITE_IOERR: the log is no file
-    #expect(failure.code == 10, "\(failure)")
+    // SQLITE_CANTOPEN: the log is no file, which the open sees before it makes one
+    #expect(failure.code == 14, "\(failure)")
     #expect(!FileManager.default.fileExists(atPath: path))
+  }
+}
+
+/// A making that is refused before it made a file has made nothing beside it either: what lies there is somebody else's.
+@Test func aMakingThatMadeNoFileDeletesNothing() async throws {
+  try await withFolder { folder in
+    let path = folder.appending(path: "vigil.db").path
+    // a pipe where SQLite keeps its log
+    try #require(unsafe mkfifo(path + "-wal", 0o600) == 0)
+    await #expect(throws: SQLiteError.self) { try await Store.make(at: path) }
+    #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["vigil.db-wal"])
   }
 }
 
@@ -1834,6 +1845,7 @@ final class QueryEnd: Sendable {
     Store.deleteHalfMade(at: path)
     #expect(files.fileExists(atPath: path + "-wal"))
     try files.removeItem(atPath: path)
+    try Data("the file".utf8).write(to: URL(filePath: path))
     Store.deleteHalfMade(at: path)
     #expect(!files.fileExists(atPath: path + "-wal"))
   }
