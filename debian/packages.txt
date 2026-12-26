@@ -19,3 +19,5 @@ libc6 libstdc++6 libgcc-s1 zlib1g ca-certificates
 # server
 # the CLI RUNBOOK.md's backup and queries use
 sqlite3
+# what RUNBOOK.md's check of the proxy's header sees it with
+tcpdump

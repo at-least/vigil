@@ -176,8 +176,9 @@ CALLER_ADDRESS_HEADER=Vigil-Caller
   `callsPerAddressPerSecond` (server/Sources/Domain/Ingest.swift) of the calls that a project's app keys make in a second, so that one machine with a
   key taken out of an app does not use up the calls of all its phones (server/SPEC.md 6.1). Without the setting calls are counted
   by project alone, and each start says so (`serve: calls counted by project alone`). The proxy writes the header on every
-  request, in place of what the caller sent under that name. vigil reads it on a connection from this machine alone, so the proxy
-  runs on the box: from a proxy elsewhere all callers count as the one address of that proxy. Change the site block first and
+  request, in place of what the caller sent under that name. vigil reads it on a connection from 127.0.0.0/8 or ::1 alone, so the proxy
+  runs on the box and reaches vigil at 127.0.0.1 or ::1. From a proxy elsewhere, or one on the box that reaches vigil by another address
+  of the box, all callers count as the one address that the proxy calls from, and no line of the journal says so: check b below shows it. Change the site block first and
   the setting after it, as calls that come without the header share the part of one address. Both forms change one site, and no
   global option of Caddy's.
 
@@ -212,18 +213,50 @@ CALLER_ADDRESS_HEADER=Vigil-Caller
   }
   ```
 
-  Once vigil runs and has a project (step 6), this shows that a value sent from outside does not count. It is run on the box as
-  root, in bash, and sends one call that stores nothing with a value that is no address:
+  Once vigil runs and has a project (step 6), two checks show that the setting is in force and that a value sent from outside does not
+  count. Each sends calls that store nothing, with a value that is no address, in bash.
+
+  a. The setting is in force. On the box, as root, past the proxy, to vigil's own port. The cursor is the place in the journal where the
+     look begins, so no line of a call before is in it; the first `sleep` lets such a line, which may come a second late, be written:
 
   ```bash
-  curl -sS -o /dev/null -w '%{http_code}\n' -H 'Vigil-Caller: rubbish' -H @<(printf 'Authorization: Bearer <the app ingest key>\n') -d '{}' https://vigil.example.com/v1/SendRecords && sleep 2 && journalctl -u vigil --since=-10s -o cat | grep -c "caller's address not named"
+  sleep 2; seen=$(mktemp); journalctl -u vigil -n 1 --cursor-file="$seen" > /dev/null
+  curl -sS -o /dev/null -w '%{http_code}\n' -H 'Vigil-Caller: rubbish' -H @<(printf 'Authorization: Bearer <the app ingest key>\n') -d '{}' http://127.0.0.1:9003/v1/SendRecords
+  sleep 2; journalctl -u vigil --cursor-file="$seen" -o cat | grep '"found":"noAddress"'; rm "$seen"
   ```
 
-  It prints 400 and then 0: the call was admitted, and the proxy had replaced the value. A count above 0 means that the value, or
-  none, reached vigil: `header_up` is missing in the site block that took the call. Any other status says that the call was not
-  counted at all, and shows nothing. Behind a content network give it once more with `-H 'CF-Connecting-IP: rubbish' --resolve
-  vigil.example.com:443:<the box's address>` after `curl`, which goes past the network: 0 again shows that its header is not taken
-  from others.
+     It prints 400 and a line with `"found":"noAddress"` and `"header":"Vigil-Caller"`. No line means that the setting is not in force: it is
+     not in vigil.env, or vigil was not started again since. Another header in the line is the one that the proxy has to write. A 401 or 403 says
+     that the key is no app's key of this vigil, a 429 that the second's calls were used up: neither shows anything, so mend the key or
+     give it again.
+
+  b. What the proxy writes. On the box, as root (`tcpdump` is of debian/packages.txt's `# server`), this shows the header as it goes to vigil
+     over loopback. It shows the addresses of all callers on the terminal, so its output is kept nowhere, and it is ended (Ctrl-C)
+     after the one call:
+
+  ```bash
+  tcpdump -l -i lo -A 'tcp dst port 9003 and (src net 127.0.0.0/8 or src host ::1)' | grep --line-buffered -aiE '^(user-agent: header-check|vigil-caller:)'
+  ```
+
+     While it runs, one call is sent from another machine whose public address is known (with `-4` or `-6` where that is known of one
+     kind alone):
+
+  ```bash
+  curl -sS -o /dev/null -w '%{http_code}\n' -A header-check -H 'Vigil-Caller: rubbish' -H @<(printf 'Authorization: Bearer <the app ingest key>\n') -d '{}' https://vigil.example.com/v1/SendRecords
+  ```
+
+     curl prints 400, and the box shows `User-Agent: header-check` and beside it `Vigil-Caller:` once, with that machine's address. Else:
+     - nothing at all, though curl printed 400: the proxy does not reach vigil from 127.0.0.0/8 or ::1, so all callers count as one. Have its
+       `reverse_proxy` name 127.0.0.1:9003;
+     - `rubbish`, or no `Vigil-Caller:` beside it: the site block that took the call has no `header_up` of that header;
+     - `Vigil-Caller:` twice: the header is added (`+Vigil-Caller`) and not set;
+     - an address of the content network: the first site block is used where the second belongs, or the network's addresses in the second are
+       not today's;
+     - an empty `Vigil-Caller:`: the network does not send the header that the second site block names.
+
+     Behind a content network it is done once more past the network, with `-H 'CF-Connecting-IP: rubbish' --resolve
+     vigil.example.com:443:<the box's address>` after `curl`: it shows that machine's address again. `rubbish` there means that the
+     network's header is taken from anybody.
 - A proxy in front of vigil may take smaller bodies than vigil does, and then answers a large symbol file with a 413
   before vigil has seen it: curl prints the proxy's page, and the journal says nothing. Cloudflare's limit is 100 MB on
   its Free and Pro plans, 200 MB on Business
