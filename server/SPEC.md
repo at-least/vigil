@@ -200,8 +200,9 @@ ends, whatever comes back to the path, as that lacks what was written since. Fro
   that it writes then say what is done of a vigil that has ended. Of a file whose pages are gone the copy fails, and no rows are read out of what is left. Of one that was written over
   by what is a database too it may succeed and lack rows, and so it may where another file has the database's path, as a program that
   opened that file may have moved the log's rows into it. So the line of the copy says a `doubt` but in one state, that the database's
-  file is gone from its path with no other in its place and no read or write failed (`DatabaseLost.doubt`), and the paths are looked
-  at once more when the copy is made (`Store.doubtOfTheCopy`): a file that came and went between the two looks nothing tells.
+  file is gone from its path with no other in its place, with it its `-shm` only where the log is gone too, no other log or `-shm` lies there, and no read or
+  write failed (`DatabaseLost.doubt`), and the paths are looked at once more when the copy is made (`Store.doubtOfTheCopy`): a file that came and
+  went between the two looks nothing tells, nor that a program opened the moved file where it is now.
 - Such a copy goes back in one state alone, that no doubt is said of it, no serve listened since and no other file whose name
   begins with saved- lies there, as it then has all that was answered 2xx. In any other, but where files were only moved or a failed copy can be made again, vigil's maintainer is asked,
   as no file's date, check or newest batch tells which of several has the rows (RUNBOOK.md, "A log without its database").

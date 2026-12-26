@@ -25,17 +25,29 @@ public struct DatabaseLost: Error, Equatable, Sendable, CustomStringConvertible 
     self.error = error
   }
 
-  /// Why a copy of what vigil has open may lack rows. Nil in one state alone: the database's file is gone from its path with no
-  /// other in its place, and no read or write failed. One that is still there somebody may have written over, and nothing tells
+  /// Why a copy of what vigil has open may lack rows, by the rule of OneSQLite's README (`aCopyCanLackRows(after:)`) and by a read or
+  /// a write that failed. Nil in one state alone: the database's file is gone from its path with no other in its place, and what is
+  /// beside it tells of no program that opened it there before it went. One that is still there somebody may have written over, and nothing tells
   /// it. Another in its place is read by the program that opens it with vigil's log, whose rows a checkpoint moves into that file:
   /// the log's index is one memory for both programs, so vigil takes these rows for ones that its own file has. Whether that
-  /// program deletes the log as it closes hangs on the program, and says nothing of the rows.
+  /// program deletes the log as it closes hangs on the program, and says nothing of the rows. A log or a `-shm` that is another than
+  /// vigil's was made by a program that opened the path while a file was there. So was it, maybe, where the `-shm` went and the log did
+  /// not: by an index of its own that program writes over rows in the log.
   public var doubt: String? {
-    switch files.first(where: { !$0.name.hasSuffix("-wal") && !$0.name.hasSuffix("-shm") })?.loss {
+    let log = files.first { $0.name.hasSuffix("-wal") }?.loss
+    let index = files.first { $0.name.hasSuffix("-shm") }?.loss
+    return
+      switch files.first(where: { !$0.name.hasSuffix("-wal") && !$0.name.hasSuffix("-shm") })?.loss
+    {
     case nil, .emptied:
       "the database's file is still at its path and may have been written over or cut"
     case .replaced:
       "another file is at the database's path, and a program that opened it may have taken rows of the log"
+    case .missing where log == .replaced || index == .replaced:
+      "another log or -shm file is beside the database's path, and the program that made it may have written over rows of the log"
+    case .missing where index != nil && log == nil:
+      "the database's -shm file went and its log did not, and a program that opened the database then may have written over rows of "
+        + "the log"
     case .missing:
       error.map { _ in "a read or a write failed as on a file that was written over or cut" }
     }

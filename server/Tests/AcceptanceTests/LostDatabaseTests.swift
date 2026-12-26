@@ -102,7 +102,7 @@ struct Loss: CustomTestStringConvertible {
   let found: String
   /// The line that puts back what was there.
   var back = ":"
-  /// Whether the copy is said to be in doubt, as a file is at the database's path.
+  /// Whether the copy is said to be in doubt, as a program may have opened the path that has a file, or had one without its index.
   var isInDoubt = false
 
   static let deleted = Loss(
@@ -119,10 +119,13 @@ struct Loss: CustomTestStringConvertible {
   static let ofItsLog = Loss(
     testDescription: "its log deleted", line: "rm vigil.db-wal",
     found: "vigil.db-wal was deleted or moved", isInDoubt: true)
+  static let ofAllButItsLog = Loss(
+    testDescription: "deleted, and its log not", line: "rm vigil.db vigil.db-shm",
+    found: "vigil.db-shm was deleted or moved", isInDoubt: true)
 }
 
 /// Every row that was answered 200 is in the one copy that vigil makes, and nothing that writes is taken from then on.
-@Test(arguments: [Loss.deleted, .moved, .replaced, .ofItsLog])
+@Test(arguments: [Loss.deleted, .moved, .replaced, .ofItsLog, .ofAllButItsLog])
 func aLostDatabaseIsSavedInOneCopyAndTakesNoReport(_ loss: Loss) async throws {
   try await withThreeStored { server, key in
     let agent = try await createToken(server, "daily-agent")

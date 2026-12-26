@@ -646,8 +646,9 @@ gone. Where no vigil runs and none has served since, it is mounted, and The way 
 
 **The copy goes back** where the journal's last `database:` line is `database: copied` with no `doubt`, no `serve: listening`
 stands after it, no other file whose name begins with saved- lies in /var/lib/vigil, and whoever runs the box, its backups and its
-deploys knows of no other file that was at the database's path since the loss, not for a moment either: a program that opened such a
-file can have taken rows of the log, which vigil sees only while the file is there. The copy has then all that was answered 2xx. It is
+deploys knows of no other file that was at the database's path since the loss, not for a moment either, and of no program that opened a
+moved vigil.db where it is now: the first can have taken rows of the log, which vigil sees only while the file is there, and the second
+can have changed rows of the file, which vigil never sees. The copy has then all that was answered 2xx. It is
 brought to /root, which prints `brought`:
 
 ```
@@ -862,7 +863,7 @@ made, and all else is the newest call's. The lines of the server's own work (`ve
   it lost, or a part of one (.unfinished): "A log without its database" says whether it goes back, and until then it is neither moved nor deleted. Its rows may name
   files of `BLOB_DIR` that the database's do not, so that start deleted no symbol file, and `project delete` is refused.
 - `database: copied` (`file`, `doubt`?, `not_flushed`?, `duration_ms`): the lost database is saved in `file`. With a `doubt` it
-  may lack rows, as the database's file may have been written over or cut, or as another file has its path, and a program that opened it may have taken rows of the log; it does not go
+  may lack rows, as the database's file may have been written over or cut, or as another file has its path or lies in the place of its log or -shm, or as its -shm went and its log did not, and a program that opened it may have taken rows of the log; it does not go
   back: vigil is not stopped, and its maintainer is asked.
   With `not_flushed`, its folder could not be flushed to the disk, and why: a power loss may take the file, so it is brought away
   at once.

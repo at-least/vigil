@@ -598,11 +598,18 @@ let at = Timestamp(rawValue: 1_765_400_000_000_000)
 }
 
 /// Files that were taken away with no other in their place nobody has opened there. Another file at the path a program may have
-/// opened, whatever became of the log.
+/// opened, whatever became of the log, and so it may have where the log's index went alone or either is another's.
 @Test(
   arguments: [
     ([("vigil.db", .missing)], nil),
     ([("vigil.db", .missing), ("vigil.db-wal", .missing), ("vigil.db-shm", .missing)], nil),
+    ([("vigil.db", .missing), ("vigil.db-wal", .missing)], nil),
+    ([("vigil.db", .missing), ("vigil.db-shm", .missing)], "the database's -shm file went"),
+    ([("vigil.db", .missing), ("vigil.db-wal", .replaced)], "another log or -shm file"),
+    (
+      [("vigil.db", .missing), ("vigil.db-wal", .missing), ("vigil.db-shm", .replaced)],
+      "another log or -shm file"
+    ),
     ([("vigil.db", .replaced)], "another file"),
     ([("vigil.db", .replaced), ("vigil.db-wal", .missing)], "another file"),
     ([("vigil.db", .emptied)], "the database's file is still"),
