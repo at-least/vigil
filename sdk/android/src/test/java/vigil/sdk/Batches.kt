@@ -6,6 +6,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.PrintStream
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
@@ -18,18 +19,22 @@ import kotlin.time.Instant
 import org.junit.rules.TemporaryFolder
 import vigil.sdk.api.AndroidBuild
 import vigil.sdk.api.AndroidExit
-import vigil.sdk.api.BatchRecord
+import vigil.sdk.api.AppError
+import vigil.sdk.api.AppExit
+import vigil.sdk.api.AppLaunch
+import vigil.sdk.api.AppOperation
+import vigil.sdk.api.AppRecord
+import vigil.sdk.api.Dropped
 import vigil.sdk.api.Environment
-import vigil.sdk.api.GetSettings
-import vigil.sdk.api.Launch
-import vigil.sdk.api.LogLine
+import vigil.sdk.api.ErrorSeverity
+import vigil.sdk.api.JVMFrame
+import vigil.sdk.api.JVMSite
+import vigil.sdk.api.KeptLines
+import vigil.sdk.api.LineBefore
 import vigil.sdk.api.LogSeverity
-import vigil.sdk.api.LoggedError
-import vigil.sdk.api.Operation
-import vigil.sdk.api.OperationBudget
+import vigil.sdk.api.LogSite
 import vigil.sdk.api.Platform
-import vigil.sdk.api.SendRecords
-import vigil.sdk.api.Settings
+import vigil.sdk.api.SendBatch
 
 /**
  * The names in a folder a test wrote: one that is missing fails, where an empty list would pass for
@@ -98,14 +103,61 @@ class LaunchFolder : TemporaryFolder(builder().assureDeletion()) {
 }
 
 /**
+ * A device whose app is launched over the folder of a test: its clocks, vigil's answer, and what
+ * the launches sent.
+ */
+internal class Device(private val folder: LaunchFolder) {
+    /** What the launches sent: the thread of each that sends adds to it. */
+    val sent = CopyOnWriteArrayList<SendBatch.Input>()
+
+    /** What vigil answers each send. */
+    @Volatile var answer: Sent = Sent.Stored
+
+    /** The wall clock, which the monotonic one follows unless [uptimeMs] is set. */
+    @Volatile var nowMs = 1_765_400_000_000L
+
+    @Volatile var uptimeMs: Long? = null
+
+    /** The threads of the last launch. */
+    lateinit var threads: LaunchThreads
+
+    /** The next launch of the app, in the process [pid], which ends the one before. */
+    fun launch(
+        version: String = "219",
+        pid: Long = 1,
+        own: LaunchThreads = folder.nextLaunch(),
+        queueLimit: Long = QUEUE_LIMIT_BYTES,
+        elapsedMs: () -> Long = { uptimeMs ?: nowMs },
+        sender: Sender = Sender { batch ->
+            sent += batch
+            answer
+        },
+    ): Recorder {
+        threads = own
+        return Recorder(
+            folder.root,
+            launchOf(version),
+            sender,
+            { nowMs },
+            elapsedMs,
+            own.writing,
+            own.sending,
+            pid,
+            queueLimit,
+        )
+    }
+
+    /** What the launches sent but their starts, which hold no record. */
+    fun withRecords(): List<SendBatch.Input> = sent.filter { it.records.isNotEmpty() }
+}
+
+/**
  * A sender that answers a call when the test does, so a test sees what the recorder does while a
  * send is under way.
  */
 internal class HeldSender : Sender {
-    /**
-     * A call the recorder made and waits for the answer of: [batch] is null for a settings call.
-     */
-    class Held(val batch: SendRecords.Input?) {
+    /** A call the recorder made and waits for the answer of. */
+    class Held(val batch: SendBatch.Input) {
         internal val answered = CompletableFuture<() -> Sent>()
 
         fun answer(sent: Sent) {
@@ -131,11 +183,8 @@ internal class HeldSender : Sender {
     fun next(): Held =
         checkNotNull(made.poll(60, TimeUnit.SECONDS)) { "the recorder made no call in 60 s" }
 
-    override fun send(batch: SendRecords.Input): Sent = held(Held(batch))
-
-    override fun ask(call: GetSettings.Input): Sent = held(Held(null))
-
-    private fun held(call: Held): Sent {
+    override fun send(batch: SendBatch.Input): Sent {
+        val call = Held(batch)
         calls.incrementAndGet()
         made.put(call)
         return call.answered.get()()
@@ -169,87 +218,84 @@ internal fun historyOf(vararg exits: AndroidExit): List<ExitRecord> = exits.map 
     ExitRecord(exit.copy(traceBase64 = null)) { exit.traceBase64 }
 }
 
-internal fun launchOf(
-    version: String,
-    build: String = "1",
-    installID: String = "2e3f4a5b-6c7d-4e8f-9a0b-1c2d3e4f5a6b",
-) =
-    Launch(
+internal const val INSTALL = "2e3f4a5b-6c7d-4e8f-9a0b-1c2d3e4f5a6b"
+
+internal fun launchOf(version: String, build: String = "1", installID: String = INSTALL) =
+    AppLaunch(
         installID = installID,
+        startedAt = Instant.fromEpochMilliseconds(1_765_399_999_000L),
         version = version,
         build = build,
         environment = Environment.production,
         osVersion = "",
         deviceModel = "",
         platform = Platform.android(AndroidBuild()),
-        sampled = true,
-        rate = 1.0,
-        threshold = LogSeverity.error,
     )
 
-/** The limits of a queue that no test fills. */
-internal val noLimits = LogQueue.Limits(batch = Long.MAX_VALUE, queue = Long.MAX_VALUE)
-
-/** Settings as `vigil-admin service set` writes them, no budget unless named. */
-internal fun settingsOf(
-    rate: Double,
-    threshold: LogSeverity = LogSeverity.error,
-    budgets: List<OperationBudget> = emptyList(),
-) = Settings(rate = rate, threshold = threshold, budgets = budgets)
-
-/** vigil's answer of a stored batch or a settings call, at the rate 1. */
-internal val storedAtOne = Sent.Stored(settingsOf(1.0))
-
-/** A sender of a test's own: what it sends, and what it asks for the settings, each answered. */
-internal fun senderOf(
-    ask: (GetSettings.Input) -> Sent = { storedAtOne },
-    send: (SendRecords.Input) -> Sent,
-): Sender =
-    object : Sender {
-        override fun send(batch: SendRecords.Input): Sent = send(batch)
-
-        override fun ask(call: GetSettings.Input): Sent = ask(call)
-    }
-
-/** A batch of [launch] with what a test names, the rest empty. */
-internal fun batchOf(
-    launch: Launch,
-    batchID: String = "0b6f3a5e-6c1d-4e5f-9a7b-2c3d4e5f6a7b",
-    logs: List<LogLine> = emptyList(),
-    exits: List<AndroidExit> = emptyList(),
-) =
-    SendRecords.Input(
-        batchID = batchID,
+/** A batch of [launch] with [records], sent at the epoch. */
+internal fun batchOf(launch: AppLaunch, records: List<AppRecord> = emptyList()) =
+    SendBatch.Input(
+        batchID = "0b6f3a5e-6c1d-4e5f-9a7b-2c3d4e5f6a7b",
+        sentAt = Instant.fromEpochMilliseconds(0),
         launch = launch,
         launchStart = false,
-        records = logs.map { BatchRecord.line(it) } + exits.map { BatchRecord.androidExit(it) },
+        records = records,
     )
 
-/** The lines a batch holds. */
-internal val SendRecords.Input.logs: List<LogLine>
-    get() = records.filterIsInstance<BatchRecord.line>().map { it.value }
-
-/** The records of a batch that are no line: its reports. */
-internal val SendRecords.Input.reports: List<BatchRecord>
-    get() = records.filter { it !is BatchRecord.line }
-
-/** The exit records a batch holds. */
-internal val SendRecords.Input.exits: List<AndroidExit>
-    get() = records.filterIsInstance<BatchRecord.androidExit>().map { it.value }
-
 /** The operations a batch holds. */
-internal val SendRecords.Input.operations: List<Operation>
-    get() = records.filterIsInstance<BatchRecord.operation>().map { it.value }
+internal val SendBatch.Input.operations: List<AppOperation>
+    get() = records.filterIsInstance<AppRecord.operation>().map { it.value }
 
-/** The errors the app logged that a batch holds. */
-internal val SendRecords.Input.loggedErrors: List<LoggedError>
-    get() = records.filterIsInstance<BatchRecord.loggedError>().map { it.value }
+/** The errors a batch holds. */
+internal val SendBatch.Input.errors: List<AppError>
+    get() = records.filterIsInstance<AppRecord.loggedError>().map { it.value }
 
-/** A line as the SDK writes it, with no attributes and in no operation. */
+/** The exits a batch holds, each with the lines before it. */
+internal val SendBatch.Input.exits: List<AppExit>
+    get() = records.filterIsInstance<AppRecord.androidExit>().map { it.value }
+
+/** The lines for support a batch holds. */
+internal val SendBatch.Input.lines: List<KeptLines>
+    get() = records.filterIsInstance<AppRecord.lines>().map { it.value }
+
+/** The counts of what the SDK threw away that a batch holds. */
+internal val SendBatch.Input.dropped: List<Dropped>
+    get() = records.filterIsInstance<AppRecord.dropped>().map { it.value }
+
+/** A line as the SDK writes it, with no attributes. */
 internal fun lineOf(message: String, atMs: Long = 1, severity: LogSeverity = LogSeverity.info) =
-    LogLine(
+    LineBefore(
         at = Instant.fromEpochMilliseconds(atMs),
         severity = severity,
         message = message,
         attributes = emptyList(),
     )
+
+/** A site at the line [line] of one method of the app's. */
+internal fun siteAt(line: Long) =
+    JVMSite(listOf(JVMFrame("shop.Checkout", "pay", "Checkout.kt", line)))
+
+/** A logged error as the SDK writes it, at [siteAt]. */
+internal fun errorOf(
+    message: String,
+    atMs: Long,
+    line: Long = 12,
+    before: List<LineBefore> = emptyList(),
+) =
+    AppRecord.loggedError(
+        AppError(
+            at = Instant.fromEpochMilliseconds(atMs),
+            severity = ErrorSeverity.error,
+            message = message,
+            attributes = emptyList(),
+            count = 1,
+            site = LogSite.jvm(siteAt(line)),
+            before = before,
+        ),
+    )
+
+/** The words of the app's that the tests end their operations with. */
+internal enum class Declined(override val word: String) : Vigil.Word {
+    NO_STOCK("noStock"),
+    CARD("card"),
+}

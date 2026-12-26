@@ -8,13 +8,6 @@ import VigilHarness
 
 let hourMilliseconds: Int64 = 3_600_000
 
-/// The rows of a query on the server's database, each its columns joined by `|`, as `sqlite3` prints them.
-func stored(_ server: Server, _ query: String) throws -> [String] {
-  try command([
-    "sqlite3", "-bail", server.folder.appending(path: "vigil.db").path, query,
-  ]).split(separator: "\n", omittingEmptySubsequences: false).dropLast().map(String.init)
-}
-
 /// Changes the server's database by hand, for a state that would take a test hours to come to.
 func change(_ server: Server, _ statement: String) throws {
   try command([

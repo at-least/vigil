@@ -1,4 +1,4 @@
-// The app AndroidEndToEndTests' anAndroidAppsCrashesAreBriefedWithTheirFrames
+// The app AndroidEndToEndTests' anAndroidAppsRunsAndCrashesAreStoredWithTheirFramesAndLines
 // crashes. Built as an app's release is (vigil's SDK, R8), so
 // the test exercises what a shipped app sends.
 plugins {

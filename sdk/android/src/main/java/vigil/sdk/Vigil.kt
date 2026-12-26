@@ -1,3 +1,5 @@
+@file:OptIn(kotlin.time.ExperimentalTime::class)
+
 package vigil.sdk
 
 import android.app.ActivityManager
@@ -16,17 +18,23 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ThreadFactory
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.time.Instant
 import vigil.sdk.api.AndroidBuild
+import vigil.sdk.api.AppLaunch
 import vigil.sdk.api.Environment
 import vigil.sdk.api.JVMFrame
 import vigil.sdk.api.JVMSite
-import vigil.sdk.api.Launch
 import vigil.sdk.api.LogSeverity
 import vigil.sdk.api.Platform
 
 /**
- * vigil's SDK. An app calls [start] once, first thing in `Application.onCreate`, then [log] and
- * [operation].
+ * vigil's SDK. An app calls [start] once, first thing in `Application.onCreate`, then [log] for
+ * what happens, [operation] for each piece of work that its user waits on, and [sendLines] where
+ * its user writes to support.
+ *
+ * Every operation and every error is sent. A line under `ERROR` stays on the device, which keeps
+ * the last ones over launches: the few before it go with each error, each failed operation and each
+ * crash, and all that are kept where the app calls [sendLines].
  *
  * vigil's SDK names the install itself (a random UUID kept until the app is deleted, never an
  * account), and reads the release as `versionName` and `versionCode`, the version and build the
@@ -44,8 +52,9 @@ public object Vigil {
     private val slot = StartSlot()
 
     /**
-     * The id `vigil logs --instance` reads this install's lines by; a crash's event is of the same
-     * install.
+     * The id of this install at vigil, which its operations, its errors, its crashes and the lines
+     * of [sendLines] are of. An app writes it into the mail to support that its user sends: by it
+     * the reader finds the lines.
      */
     public val installId: String
         get() = slot.installId
@@ -59,9 +68,8 @@ public object Vigil {
      * throws, as does that of an app whose versionName is missing, empty or longer than vigil
      * takes, which vigil would refuse every batch of; and so does [installId] before [start].
      *
-     * It works on the disk before it returns, on the caller's thread: it reads the install's id and
-     * the settings vigil answered last, and at the first launch writes the id, as [log] has to know
-     * from its first line which install this is and whether it is in the sample. Another process of
+     * It works on the disk before it returns, on the caller's thread: it reads the install's id,
+     * and at the first launch writes it, as [installId] answers it from then on. Another process of
      * the app that writes the id meanwhile is waited for a moment and no longer: past it the launch
      * is as one on a disk that cannot be written. An app whose StrictMode refuses disk work on the
      * main thread permits it for this call. The rest, the queue's files among it, is done on a
@@ -87,8 +95,11 @@ public object Vigil {
                 version = versionOf(pkg.versionName),
                 build = versionCode(pkg).toString(),
             )
-        val launch = { installID: String, sampling: Sampling ->
-            Launch(
+        val now = System::currentTimeMillis
+        // the process started before the app's code ran
+        val startedAt = now() - (SystemClock.elapsedRealtime() - Process.getStartElapsedRealtime())
+        val launch = { installID: String ->
+            AppLaunch(
                 installID = installID,
                 version = release.version,
                 build = release.build,
@@ -96,9 +107,7 @@ public object Vigil {
                 osVersion = cut(Build.VERSION.RELEASE.orEmpty(), MAX_FIELD_CHARS),
                 deviceModel = cut(Build.MODEL.orEmpty(), MAX_FIELD_CHARS),
                 platform = Platform.android(AndroidBuild(r8MapID = r8MapId())),
-                sampled = sampling.sampled,
-                rate = sampling.rate,
-                threshold = sampling.threshold,
+                startedAt = Instant.fromEpochMilliseconds(startedAt),
             )
         }
         val dir = File(context.noBackupFilesDir, "vigil")
@@ -113,7 +122,7 @@ public object Vigil {
                 dir,
                 launch,
                 HttpSender(url, key),
-                System::currentTimeMillis,
+                now,
                 // since boot, deep sleep included: an operation the user waited on through it took
                 // that long, and a failed send's backoff passes in it
                 SystemClock::elapsedRealtime,
@@ -244,19 +253,20 @@ public object Vigil {
         }
 
     /**
-     * Records [message] at [severity], to be sent in a batch, with [attributes] (the first ones by
-     * key, as many as vigil takes of one line, a key or a value cut where it is longer than vigil
-     * takes: a value says how many bytes went, as a message past its length does). Before [start]
-     * the line is dropped, and the first such line is said once on System.err: a line logged too
-     * early does not fail the app. A line is dropped too while the calls before it wait for the
-     * disk and fill the memory they may take, as in an app that logs faster than the disk writes: a
-     * `warn` line, `vigil.queue status=full`, then counts it among its `dropped_lines`.
+     * Keeps [message] at [severity] among the lines on the device, with [attributes] (the first
+     * ones by key, as many as vigil takes of one line, a key or a value cut where it is longer than
+     * vigil takes: a value says how many bytes went, as a message past its length does).
      *
-     * A line at or above the service's threshold (`ERROR` until vigil has answered, and as
-     * `vigil-admin service set` changes it, from the first launch after vigil's next answer reaches
-     * the install, within a day) is also an error vigil groups by where it was logged, the caller's
-     * stack, and judges as it does a crash: the first one a launch logs at a site is sent as a
-     * report of its own. Only these take the stack, which costs a Throwable.
+     * At `ERROR` or above it is also an error, sent with its attributes, the running operation's
+     * trace and the lines before it: vigil groups it by where it was logged, the caller's stack,
+     * and the first one a launch logs at a site is sent, with how often the site came until then.
+     * Only these take the stack, which costs a Throwable. Any other line is sent only as one of
+     * those before a problem, or by [sendLines].
+     *
+     * Before [start] the line is dropped, and the first such line is said once on System.err: a
+     * line logged too early does not fail the app. A line is dropped too while the calls before it
+     * wait for the disk and fill the memory they may take, as in an app that logs faster than the
+     * disk writes: vigil is told how many.
      *
      * A null is written as "null", as Java's joining of strings writes it, so that a Java caller's
      * `log(ERROR, e.getMessage())` ends no app: many an exception has no message.
@@ -269,84 +279,111 @@ public object Vigil {
         attributes: Map<String, String?>? = emptyMap(),
     ) {
         val r = slot.recording("a line logged") ?: return
-        r.log(severity, message, null, siteOf(severity, r.threshold), attributes)
+        r.log(severity, message, null, siteOf(severity), attributes)
+    }
+
+    /**
+     * Sends the lines kept on the device, those of the launches before among them. The app calls it
+     * as its user opens the mail to support, and puts [installId] into that mail, by which its
+     * reader finds them. It returns at once and throws nothing. With no network they wait on the
+     * device as everything else does, and a later call's take their place; vigil keeps one sending
+     * of an install in ten minutes.
+     */
+    public fun sendLines() {
+        slot.recording("a call of sendLines")?.sendLines()
     }
 
     /**
      * Begins the operation [name] (a purchase, a sign-in, a sync: the app's own words, cut where
-     * they are longer than vigil takes; its attributes are kept as a line's are) and answers it.
-     * The app puts its [Operation.traceparent] and [Operation.tracestate] on each request the
-     * operation makes, so the server's side is the same trace, and calls [Operation.end] once it
-     * ends. A line logged while it runs, and no later one begun, carries its trace and span. One
-     * the launch never ends is sent by the next launch as `failed("not ended")`. One named "" is
-     * not recorded, nor one begun while many others run, as in an app that never ends them: a
-     * `warn` line says so. One begun while too many calls wait for the disk is dropped as a line
-     * is, and counted in the same `warn` line. A null is written as "null", as [log] writes one.
+     * they are longer than vigil takes) and answers it. The app puts its [Operation.traceparent] on
+     * each request the operation makes, so the server's side is the same trace, and calls
+     * [Operation.end] once it ends. An error logged while it runs, and no later one begun, carries
+     * its trace and span. One the launch never ends is sent by the next launch as failed, with the
+     * word `not_ended`. What else is to be known of one is logged as a line ([log]), which goes
+     * with it where it fails.
+     *
+     * One named "" is not recorded, nor one begun while many others run, as in an app that never
+     * ends them: a `warn` line says so. One begun while too many calls wait for the disk is dropped
+     * as a line is, and counted. A null is written as "null", as [log] writes one.
      *
      * Before [start], and in a process other than the main one, the operation is dropped, said once
-     * on System.err as a line is, and its headers name a trace no launch records.
+     * on System.err as a line is, and its header names a trace no launch records.
      */
-    @JvmOverloads
-    public fun operation(
-        name: String?,
-        attributes: Map<String, String?>? = emptyMap(),
-    ): Operation {
+    public fun operation(name: String?): Operation {
         val r = slot.recording("an operation begun") ?: return Operation.unrecorded()
-        return r.begin(name, attributes)
+        return r.begin(name)
     }
 
     /**
-     * How an operation ended: [Ok], or [Failed] with why, which the brief shows; a null as "null".
+     * Which kind of an outcome an operation had, a constant that an enum of the app's has:
+     *
+     *     enum class Declined(override val word: String) : Vigil.Word {
+     *         NO_STOCK("noStock"),
+     *         CARD("card"),
+     *     }
+     *
+     * vigil counts each word apart, so it is no free text, no id and no message of an exception:
+     * those are logged as a line.
      */
-    public sealed interface Outcome {
-        public data object Ok : Outcome
+    public interface Word {
+        public val word: String
+    }
 
-        public data class Failed(public val reason: String?) : Outcome
+    /** How an operation ended. */
+    public sealed interface Outcome {
+        /** Its user got what they asked for; of a kind, [word], where that has kinds. */
+        public data class Ok @JvmOverloads constructor(public val word: Word? = null) : Outcome
+
+        /**
+         * A rule said no, and its user knows it: no stock, a wrong password, a card that the bank
+         * declined. vigil shows a user who is refused again and again.
+         */
+        public data class Refused(public val word: Word) : Outcome
+
+        /**
+         * The app, or a service that it needs, could not: no answer, an answer that does not
+         * decode, a disk that is full. Each one is a fault to look into.
+         */
+        public data class Failed(public val word: Word) : Outcome
     }
 
     /**
      * An operation [operation] began. [traceparent] is the W3C header, `00-<trace id>-<span
-     * id>-<flags>`, its flags `01` where the launch is sampled; [tracestate] is vigil's entry,
-     * `vigil=s:android;r:<rate>`, so a server follows the launch's sampling, or null where the
-     * launch samples by no settings, whose rate is no rate vigil set (a server then samples the
-     * trace by its own).
+     * id>-01`.
      */
     public class Operation
     internal constructor(
         public val traceparent: String,
-        public val tracestate: String?,
         private val ended: (Outcome) -> Unit,
     ) {
         /**
-         * Records the operation with [outcome] and its duration; a second call records nothing, as
-         * the recorder keeps the operation until its first.
+         * Records the operation with [outcome], `Ok` where none is given, and its duration; a
+         * second call records nothing, as the recorder keeps the operation until its first. One
+         * whose word is "" is not recorded: a `warn` line says so.
          */
         @JvmOverloads
-        public fun end(outcome: Outcome = Outcome.Ok) {
+        public fun end(outcome: Outcome = Outcome.Ok()) {
             ended(outcome)
         }
 
         internal companion object {
-            /** An operation no launch records: its trace is unsampled, as nothing will send it. */
-            fun unrecorded(): Operation {
-                val ids = SpanIds.random()
-                return Operation(ids.traceparent(sampled = false), null) {}
-            }
+            /** An operation no launch records. */
+            fun unrecorded(): Operation = Operation(SpanIds.random().traceparent()) {}
         }
     }
 
     /**
      * Where an uncaught [e] is a logged error: at its own frames, where Android keeps no exit
-     * record (before Android 11), so a launch outside the sample sends it too; else nowhere, as the
-     * next launch sends the exit record with the kept stack.
+     * record (before Android 11); else nowhere, as the next launch sends the exit record with the
+     * kept stack.
      */
     internal fun crashSiteOf(e: Throwable, exitRecords: Boolean): JVMSite? =
         // vigil refuses a site with no frame: a throwable made without its stack has none
         if (exitRecords || e.stackTrace.isEmpty()) null else callerSite(e.stackTrace)
 
-    /** Where a line at or above [threshold] was logged, read from here; none under it. */
-    internal fun siteOf(severity: Severity, threshold: LogSeverity): JVMSite? =
-        if (severity.wire.rank() >= threshold.rank()) callerSite(Throwable().stackTrace) else null
+    /** Where a line at `ERROR` or above was logged, read from here; none under it. */
+    internal fun siteOf(severity: Severity): JVMSite? =
+        if (severity >= Severity.ERROR) callerSite(Throwable().stackTrace) else null
 
     /**
      * Where the app logged an error: [stack], taken in [log], past this SDK's frames, innermost
@@ -377,12 +414,11 @@ public object Vigil {
 
     /**
      * [start]'s disk work, apart from it so that a test runs it without a Context. [launch] is
-     * given the install's id and its sampling by the kept settings, both read here; [pid] is this
-     * process's.
+     * given the install's id, read here; [pid] is this process's.
      */
     internal fun open(
         dir: File,
-        launch: (installID: String, sampling: Sampling) -> Launch,
+        launch: (installID: String) -> AppLaunch,
         sender: Sender,
         now: () -> Long,
         elapsedMs: () -> Long,
@@ -398,34 +434,17 @@ public object Vigil {
                 diskFailure = e
                 StoredInstallId(UUID.randomUUID().toString(), replaced = false)
             }
-        // a new id asks for its own settings: the id before it's go, so a launch after one that
-        // got no answer takes none of them either; one that cannot go is said, and this launch
-        // still takes none
-        if (stored.replaced) {
-            try {
-                KeptSettings.forget(dir)
-            } catch (e: IOException) {
-                System.err.println(
-                    "vigil could not delete the settings of the install id before: $e",
-                )
-            }
-        }
-        // no settings kept, or none read, is an install vigil has not answered yet
-        val kept = if (diskFailure == null && !stored.replaced) KeptSettings.read(dir) else null
-        val sampling = Sampling.of(stored.id, kept, now())
         val r =
             Recorder(
                 dir,
-                launch(stored.id, sampling),
+                launch(stored.id),
                 sender,
                 now,
                 elapsedMs,
                 executor,
                 sending,
                 pid,
-                kept,
-                sampling.budgets,
-                LogQueue.Limits.APP,
+                QUEUE_LIMIT_BYTES,
             )
         if (diskFailure == null) r.start() else r.stop(diskFailure)
         if (stored.replaced) {
@@ -481,7 +500,7 @@ public object Vigil {
     /**
      * The install's id in another process than the main one: the id kept, or one written where none
      * is, as the main process would. An `install_id` that holds none is left to the main process,
-     * which replaces it and forgets the settings kept for the id before: null.
+     * which replaces it: null.
      */
     internal fun otherProcessInstallId(dir: File): String? {
         readInstallId(dir)?.let {

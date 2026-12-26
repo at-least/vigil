@@ -4,7 +4,6 @@ import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
 import java.util.UUID
-import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -14,7 +13,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import vigil.sdk.api.JVMFrame
-import vigil.sdk.api.SendRecords
 
 class VigilTest {
     @get:Rule val folder = LaunchFolder()
@@ -47,8 +45,8 @@ class VigilTest {
 
     /**
      * Another process than the main one that meets an `install_id` holding no id leaves it to the
-     * main process, which replaces it, says so and forgets the settings of the id before; where
-     * there is none, it writes the id the main process then reads.
+     * main process, which replaces it and says so; where there is none, it writes the id the main
+     * process then reads.
      */
     @Test
     fun anotherProcessReplacesNoInstallId() {
@@ -108,16 +106,12 @@ class VigilTest {
     @Test
     fun anUnreadableInstallIdIsANewInstallAndSaysSo() {
         File(dir, "install_id/inside").mkdirs()
-        val sent = CopyOnWriteArrayList<SendRecords.Input>()
         val threads = folder.nextLaunch()
         val r =
             Vigil.open(
                 dir,
-                { id, _ -> launchOf("219", installID = id) },
-                senderOf { batch ->
-                    sent += batch
-                    storedAtOne
-                },
+                { id -> launchOf("219", installID = id) },
+                { Sent.Stored },
                 { 1_000L },
                 { 1_000L },
                 threads.writing,
@@ -128,7 +122,7 @@ class VigilTest {
         assertEquals(r.installId, File(dir, "install_id").readText())
         assertEquals(
             listOf("vigil.install status=unreadable_id action=new_install"),
-            sent.flatMap { it.logs }.map { it.message },
+            Ring(File(dir, "ring.lines")).all().lines.map { it.message },
         )
     }
 
@@ -320,6 +314,29 @@ class VigilTest {
         assertEquals(8, site.frames.size)
         assertEquals(JVMFrame("shop.Log", "e", "Log.kt", 9), site.frames[0])
         assertEquals(JVMFrame("shop.Checkout", "pay", null, null), site.frames[1])
+    }
+
+    /** A line at `ERROR` or above is an error and takes its site; any other costs no stack. */
+    @Test
+    fun aLineAtErrorOrAboveTakesItsSite() {
+        val sited = Vigil.Severity.entries.filter { Vigil.siteOf(it) != null }
+        assertEquals(listOf(Vigil.Severity.ERROR, Vigil.Severity.FATAL), sited)
+    }
+
+    /**
+     * Before Android 11 a crash leaves no exit record: it is an error at the throwable's frames.
+     * With exit records it is a line alone, the record the report.
+     */
+    @Test
+    fun aCrashIsAnErrorAtItsFramesWhereAndroidKeepsNoRecord() {
+        val e = IllegalStateException("no cart")
+        assertNull(Vigil.crashSiteOf(e, exitRecords = true))
+        assertEquals(
+            "aCrashIsAnErrorAtItsFramesWhereAndroidKeepsNoRecord",
+            Vigil.crashSiteOf(e, exitRecords = false)?.frames?.first()?.method,
+        )
+        val stackless = IllegalStateException("no stack").apply { stackTrace = emptyArray() }
+        assertNull("vigil refuses a site with no frame", Vigil.crashSiteOf(stackless, false))
     }
 
     @Test

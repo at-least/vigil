@@ -265,53 +265,71 @@ private func twoSDKs(
   ]
 }
 
+/// What is found where the two are to offer one surface.
+private func surfaces(_ files: [RepositoryFile]) -> [Finding] {
+  sdkSurfaces(files, alone: NamesOfOneSDK())
+}
+
+private let wantsTheSame =
+  "want [] and [] (namesOfOneSDK), else the same names on both, vigil.start among them: give the other SDK each name, "
+  + "or keep it from an app (Kotlin's internal or private; no public in Swift), and take a name that both offer out of "
+  + "namesOfOneSDK"
+
+/// A name that is said to be one SDK's is no finding, and is one again once it is both's or neither's.
+@Test func aNameSaidToBeOneSDKsIsRefusedOnceItIsNot() {
+  let flush = NamesOfOneSDK(android: ["vigil.flush"])
+  let kotlin = "    public fun flush() {}"
+  let swift = "  public static func flush() {}"
+  #expect(sdkSurfaces(twoSDKs(kotlinExtra: kotlin), alone: flush) == [])
+  for files in [
+    twoSDKs(), twoSDKs(kotlinExtra: kotlin, swiftExtra: swift), twoSDKs(swiftExtra: swift),
+  ] {
+    #expect(sdkSurfaces(files, alone: flush).count == 1)
+  }
+}
+
 @Test func aNameOneSDKAloneOffersIsRefused() {
-  #expect(sdkSurfaces(twoSDKs()) == [])
+  #expect(surfaces(twoSDKs()) == [])
   #expect(
-    sdkSurfaces(twoSDKs(kotlinExtra: "    public fun flush() {}")) == [
+    surfaces(twoSDKs(kotlinExtra: "    public fun flush() {}")) == [
       Finding(
         place: "sdk",
         message:
-          "Android's SDK alone offers [\"vigil.flush\"] and iOS's alone [], of 9 and 8 names, want "
-          + "the same names on both, vigil.start among them: give the other SDK each name, or keep it from "
-          + "an app (Kotlin's internal or private; no public in Swift)")
+          "Android's SDK alone offers [\"vigil.flush\"] and iOS's alone [], of 9 and 8 names, "
+          + wantsTheSame)
     ])
   #expect(
-    sdkSurfaces(twoSDKs(swiftExtra: "  public static var installID = \"\"")).map(\.message) == [
-      "Android's SDK alone offers [] and iOS's alone [\"vigil.installid\"], of 8 and 9 names, want the "
-        + "same names on both, vigil.start among them: give the other SDK each name, or keep it from an app "
-        + "(Kotlin's internal or private; no public in Swift)"
+    surfaces(twoSDKs(swiftExtra: "  public static var installID = \"\"")).map(\.message) == [
+      "Android's SDK alone offers [] and iOS's alone [\"vigil.installid\"], of 8 and 9 names, "
+        + wantsTheSame
     ])
   // a case of one SDK's enum, and a property of a constructor that begins the line after its class
   #expect(
-    sdkSurfaces(
+    surfaces(
       twoSDKs(
         kotlinExtra:
           "    public class Operation\n    internal constructor(public val traceparent: String) {}",
         swiftExtra: "  public final class Operation {}")
     ).map(\.message) == [
-      "Android's SDK alone offers [\"vigil.operation.traceparent\"] and iOS's alone [], of 10 and 9 names, want "
-        + "the same names on both, vigil.start among them: give the other SDK each name, or keep it from an app "
-        + "(Kotlin's internal or private; no public in Swift)"
+      "Android's SDK alone offers [\"vigil.operation.traceparent\"] and iOS's alone [], of 10 and 9 names, "
+        + wantsTheSame
     ])
 }
 
 @Test func theGeneratedAPIIsNoNameOfTheSurface() {
-  #expect(sdkSurfaces(twoSDKs()) == [])
+  #expect(surfaces(twoSDKs()) == [])
   #expect(
-    sdkSurfaces(twoSDKs(apiVisibility: "public")).map(\.message) == [
-      "Android's SDK alone offers [\"launch\", \"launch.installid\"] and iOS's alone [], of 10 and 8 names, want "
-        + "the same names on both, vigil.start among them: give the other SDK each name, or keep it from an "
-        + "app (Kotlin's internal or private; no public in Swift)"
+    surfaces(twoSDKs(apiVisibility: "public")).map(\.message) == [
+      "Android's SDK alone offers [\"launch\", \"launch.installid\"] and iOS's alone [], of 10 and 8 names, "
+        + wantsTheSame
     ])
 }
 
 @Test func aSeverityOneSDKAloneHasIsRefused() {
   #expect(
-    sdkSurfaces(twoSDKs(swiftCases: "info, warn, error")).map(\.message) == [
-      "Android's SDK alone offers [\"vigil.severity.fatal\"] and iOS's alone [], of 8 and 7 names, want the "
-        + "same names on both, vigil.start among them: give the other SDK each name, or keep it from an app "
-        + "(Kotlin's internal or private; no public in Swift)",
+    surfaces(twoSDKs(swiftCases: "info, warn, error")).map(\.message) == [
+      "Android's SDK alone offers [\"vigil.severity.fatal\"] and iOS's alone [], of 8 and 7 names, "
+        + wantsTheSame,
       "Android's severities are [\"info\", \"warn\", \"error\", \"fatal\"] (enum class Severity in Vigil.kt) "
         + "and iOS's [\"info\", \"warn\", \"error\"] (enum Severity in sdk/swift/Sources/VigilSDK/Vigil.swift), "
         + "want [\"info\", \"warn\", \"error\", \"fatal\"] on both: write the same cases in that order",
@@ -382,7 +400,7 @@ private func twoSDKs(
 
 @Test func theCheckOfTheSurfaceSaysItReadsTooLittle() {
   let files = twoSDKs().filter { $0.fileExtension != ".kt" || $0.path.hasSuffix("/Vigil.kt") }
-  #expect(sdkSurfaces(files).map(\.place) == ["git ls-files"])
+  #expect(surfaces(files).map(\.place) == ["git ls-files"])
 }
 
 /// A span or a handler of the SDK's own that a server could name is refused, as it is given each as the API's, and so is

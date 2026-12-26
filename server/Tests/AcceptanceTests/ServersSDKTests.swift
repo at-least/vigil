@@ -464,19 +464,15 @@ private func storedSpansAndLines(_ server: Server) throws -> StoredSpansAndLines
   private let androidHome = ProcessInfo.processInfo.environment["ANDROID_HOME"]
 
   /// An operation of the Kotlin SDK's, on the JVM, makes a request of a Hummingbird server with the servers' SDK: the
-  /// operation, the server's spans and the lines it logged are one trace, sampled as the app's launch was, whatever the
-  /// server's own rate. One request is answered, and one fails in a span of the server's.
+  /// operation, the server's spans and the lines it logged are one trace, though the header names no rate: the server then
+  /// samples by its own, of all here. One request is answered, and one fails in a span of the server's.
   @Test(.enabled(if: androidHome != nil, "ANDROID_HOME names no Android SDK"))
   func anAppsFailedRequestAndTheServersLinesAreOneTrace() async throws {
     try await withServerOnTheMachinesClock { server in
       let appKey = try await createProject(server, "shop")
       let key = try await createServerKey(server, "shop")
       let agent = try await createToken(server, "daily-agent")
-      // the app's service is made by a batch of its own, so its rate is set before the first launch asks for it
-      try await launches(server, key: appKey, version: "219", count: 1)
-      let set = try await server.run(["service", "set", "shop", "android", "--rate", "0.8"])
-      #expect(set.end == .exited(0), "\(set.stderr)")
-      try await makeService(server, key: key, "shop-api", rate: oneInAMillion)
+      try await makeService(server, key: key, "shop-api", rate: "1")
 
       // both in the test's own folder, so another run of it in this checkout reads neither
       let ids = server.folder.appending(path: "traces")
@@ -508,34 +504,35 @@ private func storedSpansAndLines(_ server: Server) throws -> StoredSpansAndLines
 
       let (answered, unanswered) = (try #require(traces.first), try #require(traces.last))
       let read = try await readTrace(server, token: agent, answered)
-      #expect(read.operations.map(\.name) == ["GET /cart in the app", "GET /cart"])
-      #expect(read.operations.map(\.service) == ["android", "shop-api"])
-      #expect(read.operations.map(\.outcome) == ["ok", "ok"])
-      #expect(read.operations.map(\.parent) == [nil, "1"])
+      #expect(read.operations.map(\.name) == ["GET /cart"])
+      #expect(read.operations.map(\.outcome) == ["ok"])
       #expect(read.lines.map(\.message) == ["cart.read items=3"])
 
       let failed = try await readTrace(server, token: agent, unanswered)
-      #expect(
-        failed.operations.map(\.name) == [
-          "POST /orders in the app", "POST /orders", "stock.reserve",
-        ])
-      #expect(failed.operations.map(\.service) == ["android", "shop-api", "shop-api"])
-      #expect(failed.operations.map(\.outcome) == ["failed", "failed", "failed"])
-      #expect(failed.operations.first?.reason == "http 500")
-      #expect(failed.operations.map(\.parent) == [nil, "1", "2"])
+      #expect(failed.operations.map(\.name) == ["POST /orders", "stock.reserve"])
+      #expect(failed.operations.map(\.outcome) == ["failed", "failed"])
+      // `?` is the app's operation, which this answer does not read
+      #expect(failed.operations.map(\.parent) == ["?", "1"])
       #expect(
         failed.lines == [
           ReadTrace.Line(
-            service: "shop-api", operation: "3", message: "orders.place_fail reason=no_stock")
+            service: "shop-api", operation: "2", message: "orders.place_fail reason=no_stock")
         ])
 
-      let sampling = try [answered, unanswered].map { try traceSampling(server, $0) }
-      let weights = sampling.map { $0.operations.map(\.weight) }
-      #expect(weights == [[1.25, 1.25], [1, 1, 1]], "a problem's own stands for itself")
-      #expect(sampling[0].lines.map(\.weight) == [1.25])
-      let operations = sampling.flatMap(\.operations)
-      #expect(Set(operations.map(\.origin)) == ["android"])
-      #expect(Set(operations.map(\.sampled)) == [1])
+      // the app's side of each, which the server's request names as what it is part of
+      try requireRows(
+        server,
+        """
+        SELECT run_names.name, outcome_of.outcome, outcome_of.word, lower(hex(runs.trace_id)), operations.name
+        FROM runs JOIN run_ends AS outcome_of ON outcome_of.id = runs.end_id
+        JOIN run_names ON run_names.id = outcome_of.name_id
+        LEFT JOIN operations ON operations.trace_id = lower(hex(runs.trace_id))
+        AND operations.parent_span_id = lower(hex(runs.span_id)) ORDER BY run_names.name
+        """,
+        is: [
+          "GET /cart in the app|ok||\(answered)|GET /cart",
+          "POST /orders in the app|failed|server|\(unanswered)|POST /orders",
+        ])
       // the error it logged is a group's, by its site
       let groups = try await server.run(
         ["groups", "--project", "shop", "--service", "shop-api"] + wholeRun,

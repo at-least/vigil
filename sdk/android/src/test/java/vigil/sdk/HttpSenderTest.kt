@@ -18,23 +18,17 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import vigil.sdk.api.GetSettings
-import vigil.sdk.api.Launch
-import vigil.sdk.api.LogSeverity
 import vigil.sdk.api.OneRPCJson
-import vigil.sdk.api.OperationBudget
-import vigil.sdk.api.SendRecords
-import vigil.sdk.api.Settings
+import vigil.sdk.api.SendBatch
 
-/** vigil's v1/SendRecords as ingest answers it: 200, or a status and its error body. */
+/** vigil's v1/SendBatch as ingest answers it: 200, or a status and its error body. */
 class HttpSenderTest {
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
     private var status = 200
     private var errorBody = ""
-    private var storedBody =
-        """{"batchID":"0b6f3a5e-6c1d-4e5f-9a7b-2c3d4e5f6a7b",""" +
-            """"settings":{"rate":1,"threshold":"error","budgets":[]}}"""
+    private var storedBody = """{"batchID":"0b6f3a5e-6c1d-4e5f-9a7b-2c3d4e5f6a7b"}"""
     private var location: String? = null
+    private var retryAfter: String? = null
     private var path = ""
     private var got = ByteArray(0)
     private var auth = ""
@@ -57,6 +51,7 @@ class HttpSenderTest {
             val b = (if (status == 200) storedBody else errorBody).toByteArray()
             ex.responseHeaders.add("Content-Type", "application/json")
             location?.let { ex.responseHeaders.add("Location", it) }
+            retryAfter?.let { ex.responseHeaders.add("Retry-After", it) }
             ex.sendResponseHeaders(status, b.size.toLong())
             ex.responseBody.write(b)
             ex.close()
@@ -71,52 +66,15 @@ class HttpSenderTest {
 
     @Test
     fun aStoredBatchArrivesWholeAsGzippedJsonWithTheBearerKey() {
-        assertEquals(storedAtOne, sender.send(batch))
-        assertEquals("/v1/SendRecords", path)
+        assertEquals(Sent.Stored, sender.send(batch))
+        assertEquals("/v1/SendBatch", path)
         assertArrayEquals(
-            OneRPCJson.encodeToString(serializer<SendRecords.Input>(), batch).toByteArray(),
+            OneRPCJson.encodeToString(serializer<SendBatch.Input>(), batch).toByteArray(),
             got,
         )
         assertEquals("Bearer key-1", auth)
         assertEquals("application/json", contentType)
         assertEquals("gzip", contentEncoding)
-    }
-
-    private fun callOf(launch: Launch) =
-        GetSettings.Input(
-            installID = launch.installID,
-            version = launch.version,
-            build = launch.build,
-            environment = launch.environment,
-            platform = launch.platform,
-        )
-
-    /**
-     * A settings call names the install's release and is answered with the service's settings,
-     * which the next launch samples by.
-     */
-    @Test
-    fun aSettingsCallIsAnsweredWithTheServicesSettings() {
-        storedBody =
-            """{"settings":{"rate":0.25,"threshold":"warn",""" +
-                """"budgets":[{"operation":"checkout","milliseconds":800}]}}"""
-        val call = callOf(launchOf("219"))
-        assertEquals(
-            Sent.Stored(
-                Settings(
-                    rate = 0.25,
-                    threshold = LogSeverity.warn,
-                    budgets = listOf(OperationBudget("checkout", 800)),
-                ),
-            ),
-            sender.ask(call),
-        )
-        assertEquals("/v1/GetSettings", path)
-        assertEquals("Bearer key-1", auth)
-        assertEquals(
-            OneRPCJson.encodeToString(serializer<GetSettings.Input>(), call),
-            got.toString(Charsets.UTF_8),
-        )
     }
 
     @Test
@@ -136,7 +94,7 @@ class HttpSenderTest {
     fun everyOtherAnswerKeepsTheBatchForLaterAndNamesItsStatus() {
         // the JVM's HttpURLConnection gives no error body for a 401 in streaming mode; the status
         // is what decides
-        for (http in listOf(401, 413, 429, 500, 503)) {
+        for (http in listOf(401, 404, 413, 429, 500, 503)) {
             status = http
             errorBody =
                 """{"errors":[{"code":"BUSY","detail":"send again later","status":"$http",""" +
@@ -148,20 +106,52 @@ class HttpSenderTest {
     }
 
     /**
+     * A 429 or a 503 names a time to wait in `Retry-After` or, where that is no number of seconds,
+     * in its error's `meta`: a proxy's page that is not vigil's too. One of another status is not a
+     * time to send again after.
+     */
+    @Test
+    fun theTimeToWaitIsTheAnswers() {
+        fun wait() = (sender.send(batch) as Sent.Later).afterMs
+        fun vigils(meta: String) =
+            """{"errors":[{"code":"BUSY","detail":"later","status":"$status","title":"Busy"$meta}]}"""
+        for (http in listOf(429, 503)) {
+            status = http
+            retryAfter = null
+            errorBody = vigils("")
+            assertEquals("none named", null, wait())
+            errorBody = vigils(""","meta":{"retry_after_seconds":7}""")
+            assertEquals(7_000L, wait())
+            retryAfter = "2"
+            assertEquals("the header first", 2_000L, wait())
+            errorBody = "<html>Busy</html>"
+            assertEquals("a proxy's", 2_000L, wait())
+            for (none in listOf("0", "-5", "Wed, 21 Oct 2026 07:28:00 GMT")) {
+                retryAfter = none
+                assertEquals(none, null, wait())
+            }
+            retryAfter = "${Long.MAX_VALUE}"
+            assertEquals(Int.MAX_VALUE * 1_000L, wait())
+        }
+        status = 500
+        retryAfter = "2"
+        assertEquals(null, wait())
+    }
+
+    /**
      * A 200 of something in front of vigil (Caddy's empty one where no route matches) stored
-     * nothing: the batch stays on the device.
+     * nothing, nor did one that names another batch: this one stays on the device.
      */
     @Test
     fun a200ThatIsNotVigilsAnswerIsLater() {
         val long = "x".repeat(300)
-        // a batchID alone is no answer of a vigil this SDK speaks to, which answers settings too
-        val noSettings = """{"batchID":"0b6f3a5e-6c1d-4e5f-9a7b-2c3d4e5f6a7b"}"""
+        val another = """{"batchID":"2e3f4a5b-6c7d-4e8f-9a0b-1c2d3e4f5a6b"}"""
         for ((body, said) in
             listOf(
                 "" to "an empty body",
                 "{}" to "{}",
                 long to long.take(200),
-                noSettings to noSettings,
+                another to "it names another batch",
             )) {
             storedBody = body
             assertEquals(
@@ -181,7 +171,7 @@ class HttpSenderTest {
     /**
      * A 400 that does not read as vigil's error body is another's (a captive portal's page, a
      * proxy's whose TLS or Host is set up wrong), which would empty the queue in one tick: the
-     * batch stays, and a settings call is no more refused by it.
+     * batch stays.
      */
     @Test
     fun a400ThatIsNotVigilsIsLater() {
@@ -193,9 +183,10 @@ class HttpSenderTest {
                 """{"error":"bad request"}""" to """{"error":"bad request"}""",
             )) {
             errorBody = body
-            val later = Sent.Later("http 400: not vigil's answer: $said")
-            assertEquals(later, sender.send(batch))
-            assertEquals(later, sender.ask(callOf(launchOf("219"))))
+            assertEquals(
+                Sent.Later("http 400: not vigil's answer: $said"),
+                sender.send(batch),
+            )
         }
     }
 
@@ -266,7 +257,7 @@ class HttpSenderTest {
     fun aBodyTheNetworkDoesNotTakeFailsItsSendAlone() {
         // random, as gzip leaves little of any other: far more than a socket's buffers hold
         val text = Base64.getEncoder().encodeToString(Random(1).nextBytes(32 shl 20))
-        failsItsSendAlone(batchOf(launchOf("219"), logs = listOf(lineOf(text)))) { sent ->
+        failsItsSendAlone(batchOf(launchOf("219"), listOf(errorOf(text, atMs = 1)))) { sent ->
             // the body is left unread until the sender is done with it
             sent.done.get()
         }
@@ -284,7 +275,7 @@ class HttpSenderTest {
         }
     }
 
-    private fun failsItsSendAlone(batch: SendRecords.Input, answer: (Raw) -> Unit) {
+    private fun failsItsSendAlone(batch: SendBatch.Input, answer: (Raw) -> Unit) {
         val done = CompletableFuture<Unit>()
         ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { listener ->
             thread { runCatching { listener.accept().use { answer(Raw(it, done)) } } }
@@ -297,6 +288,74 @@ class HttpSenderTest {
             } finally {
                 done.complete(Unit)
             }
+        }
+    }
+
+    /**
+     * What answers before it has read the body, and closes, breaks the write of it, and the answer
+     * is lost (on Android, of a body past what the connection's buffers hold). The call is then
+     * made with no body, and what it is told of waiting goes for the batch; a refusal of it is of
+     * the body that it lacks, and says nothing of the batch.
+     */
+    @Test(timeout = 30_000)
+    fun anAnswerThatABrokenWriteLostIsAskedForWithNoBody() {
+        val busy =
+            """{"errors":[{"code":"BUSY","detail":"too many","status":"429","title":"Busy"}]}"""
+        val (told, asked) = brokenThenAnswered("429 Too Many Requests", "Retry-After: 2", busy)
+        assertEquals(Sent.Later("http 429: too many", 2_000), told)
+        assertEquals("POST /v1/SendBatch HTTP/1.1", asked.first())
+        assertTrue("$asked", asked.any { it.equals("Content-Length: 0", ignoreCase = true) })
+
+        val page = brokenThenAnswered("400 Bad Request", "X: y", "bad Host").first
+        assertEquals(Sent.Later("http 400: not vigil's answer: bad Host"), page)
+
+        val refusal =
+            """{"errors":[{"code":"PARAMETER_ERROR.INVALID","detail":"no body","status":"400",""" +
+                """"title":"An invalid parameter"}]}"""
+        val refused = brokenThenAnswered("400 Bad Request", "X: y", refusal).first
+        assertTrue("$refused", refused is Sent.Later && "no body" !in refused.reason)
+    }
+
+    /**
+     * What a sender makes of a server that resets its first connection unread and answers the
+     * second with [status], [header] and [body], and the head of the second request.
+     */
+    private fun brokenThenAnswered(
+        status: String,
+        header: String,
+        body: String,
+    ): Pair<Sent, List<String>> {
+        val head = CompletableFuture<List<String>>()
+        ServerSocket(0, 2, InetAddress.getLoopbackAddress()).use { listener ->
+            thread {
+                runCatching {
+                    listener.accept().use { first ->
+                        // its head is read, as the JVM makes a call anew whose head it could not
+                        // send
+                        val lines = first.getInputStream().bufferedReader().lineSequence()
+                        lines.takeWhile { it.isNotEmpty() }.count()
+                        // closed with no linger: a reset, which loses what the client has not read
+                        first.setSoLinger(true, 0)
+                    }
+                    listener.accept().use { second ->
+                        val lines = second.getInputStream().bufferedReader().lineSequence()
+                        head.complete(lines.takeWhile { it.isNotEmpty() }.toList())
+                        val answer =
+                            listOf(
+                                    "HTTP/1.1 $status",
+                                    header,
+                                    "Content-Length: ${body.length}",
+                                    "Connection: close",
+                                    "",
+                                    body,
+                                )
+                                .joinToString("\r\n")
+                        second.getOutputStream().write(answer.toByteArray())
+                    }
+                }
+            }
+            val sent = HttpSender("http://127.0.0.1:${listener.localPort}/", "k").send(batch)
+            return sent to head.get(10, TimeUnit.SECONDS)
         }
     }
 

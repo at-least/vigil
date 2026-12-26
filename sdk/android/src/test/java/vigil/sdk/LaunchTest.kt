@@ -1,14 +1,10 @@
 package vigil.sdk
 
 import java.io.File
-import java.io.RandomAccessFile
-import java.util.UUID
-import java.util.concurrent.CopyOnWriteArrayList
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
-import vigil.sdk.api.SendRecords
 
 /** Launches over one directory, each of which may end before its recorder's first tick. */
 class LaunchTest {
@@ -17,31 +13,10 @@ class LaunchTest {
     private val dir: File
         get() = folder.root
 
-    private val sent = CopyOnWriteArrayList<SendRecords.Input>()
+    private val device = Device(folder)
 
-    @Volatile private var answer: Sent = storedAtOne
-
-    @Volatile private var nowMs = 1_765_400_000_000L
-
-    private fun launch(): Recorder {
-        val own = folder.nextLaunch()
-        return Recorder(
-            dir,
-            launchOf("219"),
-            senderOf { batch ->
-                sent += batch
-                answer
-            },
-            { nowMs },
-            { nowMs },
-            own.writing,
-            own.sending,
-            1,
-            null,
-            null,
-            LogQueue.Limits.APP,
-        )
-    }
+    private val sent
+        get() = device.sent
 
     private fun queuedBytes() =
         dir.listFiles { f -> f.name.endsWith(".batch") }.orEmpty().sumOf { it.length() }
@@ -56,22 +31,26 @@ class LaunchTest {
     fun launchesThatDieBeforeATickSendTheirCrashesAndKeepTheQueuesLimit() {
         val trace = "A".repeat(MAX_TRACE_BYTES * 4 / 3)
         for (pid in 1L..2L) {
-            val r = launch()
+            val r = device.launch()
             r.start()
-            r.reportExits { historyOf(exitOf(pid, nowMs - 1_000, reason = 4, traceBase64 = trace)) }
+            r.reportExits {
+                historyOf(exitOf(pid, device.nowMs - 1_000, reason = 4, traceBase64 = trace))
+            }
             r.settle()
-            nowMs += 5_000
+            device.nowMs += 5_000
         }
         assertEquals(2, sent.count { it.launchStart })
-        assertEquals(listOf(1L, 2L), sent.flatMap { it.exits }.map { it.pid })
+        assertEquals(listOf(1L, 2L), sent.flatMap { it.exits }.map { it.exit.pid })
 
-        answer = Sent.Later("offline")
+        device.answer = Sent.Later("offline")
         for (pid in 3L..10L) {
-            val r = launch()
+            val r = device.launch()
             r.start()
-            r.reportExits { historyOf(exitOf(pid, nowMs - 1_000, reason = 4, traceBase64 = trace)) }
+            r.reportExits {
+                historyOf(exitOf(pid, device.nowMs - 1_000, reason = 4, traceBase64 = trace))
+            }
             r.settle()
-            nowMs += 5_000
+            device.nowMs += 5_000
             assertTrue(
                 "${queuedBytes()} bytes after launch $pid",
                 queuedBytes() <= QUEUE_LIMIT_BYTES,
@@ -82,31 +61,35 @@ class LaunchTest {
 
     /**
      * The queue an app runs with, as `Vigil.start` opens it, has a bound, of several batches at
-     * their limit: a fifth such batch deletes the oldest, though vigil answers nothing.
+     * their limit: of six such the two oldest go at a launch's start, though vigil answers nothing.
      */
     @Test
     fun anAppsQueueKeepsFourBatchesAtTheirLimit() {
-        val names = (1..5).map { "176540000000$it-1-0-0-${UUID.randomUUID()}.batch" }
-        for (name in names) {
-            // a hole of the size, as a trim reads names and sizes alone
-            RandomAccessFile(File(dir, name), "rw").use { it.setLength(BATCH_LIMIT_BYTES) }
+        val earlier = BatchQueue(dir, Long.MAX_VALUE)
+        earlier.open(launchOf("218"), nowMs = device.nowMs, pid = 1)
+        deleteOrThrow(earlier.batches().single())
+        val message = "x".repeat(BATCH_LIMIT_BYTES.toInt() - 2_000)
+        repeat(6) {
+            earlier.append(errorOf(message, atMs = device.nowMs), atMs = device.nowMs)
+            earlier.seal()
         }
-        val own = folder.nextLaunch()
+        val names = earlier.batches().map { it.name }
+        val threads = folder.nextLaunch()
         val opened =
             Vigil.open(
                 dir,
-                { id, sampling ->
-                    launchOf("219", installID = id).copy(sampled = sampling.sampled)
-                },
+                { id -> launchOf("219", installID = id) },
                 HeldSender(),
-                { nowMs },
-                { nowMs },
-                own.writing,
-                own.sending,
+                { device.nowMs },
+                { device.nowMs },
+                threads.writing,
+                threads.sending,
                 pid = 1,
             )
         opened.tickWrites()
-        assertEquals(names.drop(1), dir.names().filter { it.endsWith(".batch") }.sorted())
+        val left = dir.names().filter { it.endsWith(".batch") }.sorted()
+        val own = listOf("0000000000008.batch", "0000000000009.batch")
+        assertEquals("with the launch's start and the count of the two", names.drop(2) + own, left)
     }
 
     /**
@@ -146,7 +129,7 @@ class LaunchTest {
     fun aCrashWhoseMessageThrowsIsReportedByItsClassesAndFrames() {
         val crash = IllegalStateException(null as String?, SilentError())
         for ((pid, exitRecords) in listOf(4711L to true, 4712L to false)) {
-            val r = launch()
+            val r = device.launch()
             r.start()
             var passedOn: Throwable? = null
             val said = saidOnSystemErr {
@@ -159,11 +142,11 @@ class LaunchTest {
                 said,
                 said.contains("could not write a crash's stack: vigil.sdk.SilentError"),
             )
-            r.reportExits { historyOf(exitOf(pid, nowMs + 100, reason = 4)) }
+            r.reportExits { historyOf(exitOf(pid, device.nowMs + 100, reason = 4)) }
             r.settle()
-            val line = sent.flatMap { it.logs }.last().message
+            val line = Ring(File(dir, "ring.lines")).last().last().message
             assertEquals("vigil.crash thread=${Thread.currentThread().name}", line.lines().first())
-            val kept = sent.flatMap { it.exits }.last().javaStackTrace
+            val kept = sent.flatMap { it.exits }.last().exit.javaStackTrace
             assertEquals(exitRecords, kept != null)
             for (stack in listOfNotNull(line.substringAfter("\n"), kept)) {
                 val lines = stack.lines()
@@ -173,7 +156,7 @@ class LaunchTest {
                 assertTrue(stack, cause > 1 && lines[cause + 1].startsWith("\tat vigil.sdk."))
             }
         }
-        assertEquals(1, sent.flatMap { it.loggedErrors }.size)
+        assertEquals(1, sent.flatMap { it.errors }.size)
     }
 
     /**
@@ -183,22 +166,24 @@ class LaunchTest {
      */
     @Test
     fun anotherProcesssCrashIsSentByTheMainProcessWithItsStack() {
-        val main = launch()
+        val main = device.launch()
         main.start()
         main.settle()
         var passedOn: Throwable? = null
         val other =
-            Vigil.otherProcessHandler(dir, true, { 5001 }, { nowMs }) { _, e -> passedOn = e }
+            Vigil.otherProcessHandler(dir, true, { 5001 }, { device.nowMs }) { _, e ->
+                passedOn = e
+            }
         val crash = IllegalStateException("the remote service broke")
         other.uncaughtException(Thread.currentThread(), crash)
         assertTrue("the crash reached the handler before", passedOn === crash)
         assertEquals(listOf("crash-5001"), dir.names().filter { it.startsWith("crash-") })
 
-        val next = launch()
+        val next = device.launch()
         next.start()
-        next.reportExits { historyOf(exitOf(5001, nowMs + 100, reason = 4)) }
+        next.reportExits { historyOf(exitOf(5001, device.nowMs + 100, reason = 4)) }
         next.settle()
-        val record = sent.flatMap { it.exits }.single()
+        val record = sent.flatMap { it.exits }.single().exit
         assertTrue(
             "the kept stack: ${record.javaStackTrace}",
             record.javaStackTrace.orEmpty().contains("the remote service broke"),
