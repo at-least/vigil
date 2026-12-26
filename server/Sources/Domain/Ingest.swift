@@ -152,3 +152,8 @@ public func isBinaryName(_ name: String) -> Bool {
         || (UInt8(ascii: "0")...UInt8(ascii: "9")).contains(byte) || "._+-".utf8.contains(byte)
     }
 }
+
+/// How many installs launch an app's registered release in production until it is live, from which on it may open problems.
+/// The device of whoever builds an app runs a build before it is out, and so does that of a tester: a second and a third are
+/// the first sign of others. The cost: of an app that fewer than three people use nothing opens. A guess, measured on no app.
+public let installsOfALiveRelease = 3

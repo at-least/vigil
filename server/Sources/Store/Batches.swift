@@ -44,7 +44,7 @@ extension WriteTx {
   }
 
   /// The release's id, made where the service has none of the name, and said to be named on the day of `now`: written once
-  /// a day, as every batch names its own.
+  /// a day, as every batch names its own. A server's, which has no build, is live as it is named.
   public func ensureRelease(
     service: ServiceID, version: String, build: String, at now: Timestamp
   ) throws -> ReleaseID {
@@ -54,11 +54,13 @@ extension WriteTx {
       WHERE service_id = \(service.rawValue) AND version = \(version) AND build = \(build)
       """)
     guard let held else {
+      let isAServers = build.isEmpty
       return ReleaseID(
         rawValue: try db.insert(
           """
-          INSERT INTO releases (service_id, version, build, made_day, seen_day)
-          VALUES (\(service.rawValue), \(version), \(build), \(now.day), \(now.day))
+          INSERT INTO releases (service_id, version, build, made_day, seen_day, live_at)
+          VALUES (\(service.rawValue), \(version), \(build), \(now.day), \(now.day),
+          \(isAServers ? now.rawValue : nil as Int64?))
           """))
     }
     let id: ReleaseID = try held.raw("id")

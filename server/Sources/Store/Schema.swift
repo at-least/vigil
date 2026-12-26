@@ -57,8 +57,17 @@ let schema: [SQL] = [
     "debug_ids" INTEGER NOT NULL DEFAULT 0,
     "made_day" INTEGER NOT NULL,
     "seen_day" INTEGER NOT NULL,
+    "live_at" INTEGER,
     UNIQUE ("service_id", "version", "build")
   )
+  """,
+  // the first installs that launched an app's release in production, while it is not live: `installsOfALiveRelease` at the most
+  """
+  CREATE TABLE "first_installs" (
+    "release_id" INTEGER NOT NULL REFERENCES "releases"("id") ON DELETE CASCADE,
+    "instance" TEXT NOT NULL,
+    PRIMARY KEY ("release_id", "instance")
+  ) WITHOUT ROWID
   """,
   // the sweep asks for those that no call named for the kept days, beside every one that did
   """

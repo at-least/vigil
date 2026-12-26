@@ -320,6 +320,7 @@ private struct BatchWrite {
       stored.debugIDsLeftOut = launch.mapIDLeftOut ? 1 : 0
       // a debug build of the same version has binaries of its own no release step uploads
       guard batch.counts else { return }
+      try tx.launched(release, by: batch.instance, at: now)
       if !launch.launch.appBinaries.isEmpty {
         try tx.setAppBinaries(launch.launch.appBinaries, of: release)
       }

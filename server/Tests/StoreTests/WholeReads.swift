@@ -98,6 +98,7 @@ private let smallIndexes: [String: String] = [
 /// The columns by which a table has a few rows, however many it holds, each with why.
 private let boundedOwners: [String: (column: String, why: String)] = [
   "release_debug_ids": ("release_id", "a release has `maxDebugIDsPerRelease`"),
+  "first_installs": ("release_id", "a release has `installsOfALiveRelease` until it is live"),
   "run_ends": (
     "name_id",
     "a name has one for each part and word of `maxPartsPerName` and `maxWordsPerName`, and as many that debug builds alone met"

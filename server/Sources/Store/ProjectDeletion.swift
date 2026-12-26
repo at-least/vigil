@@ -110,6 +110,7 @@ let tablesOfAProject: [TableOfAProject] = [
   .init(
     name: "releases", among: .services,
     referring: [
+      .init(name: "first_installs", column: "release_id", key: "release_id, instance"),
       .init(
         name: "release_debug_ids", column: "release_id", key: "release_id, kind, debug_id"),
       .init(name: "launch_hours", column: "release_id", key: "release_id, hour"),

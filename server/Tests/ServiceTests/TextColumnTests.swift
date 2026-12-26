@@ -42,6 +42,7 @@ private let columns: [(name: String, held: Held)] = [
   ("releases.version", .text(maxReleaseTextBytes)), ("releases.build", .text(maxReleaseTextBytes)),
   ("releases.commits", .ofARegistration),
   ("releases.app_binaries", .json(2 + maxAppBinaries * (maxBinaryNameBytes + 3))),
+  ("first_installs.instance", .checked),
   ("release_debug_ids.kind", .checked), ("release_debug_ids.debug_id", .checked),
   ("release_debug_ids.binary", .text(maxBinaryNameBytes)),
   ("instances.instance", .checked), ("instances.host", .text(maxReleaseTextBytes)),

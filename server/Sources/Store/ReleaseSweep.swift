@@ -69,6 +69,7 @@ func groupsNobodyMet(since day: Int64, limit: Int) -> SQL {
 
 /// What a release has beside its reports and runs, which are swept, and its groups.
 let ofARelease: [ReferringTable] = [
+  .init(name: "first_installs", column: "release_id", key: "release_id, instance"),
   .init(name: "release_debug_ids", column: "release_id", key: "release_id, kind, debug_id"),
   .init(name: "run_hours", column: "release_id", key: "end_id, release_id, hour"),
   .init(name: "launch_hours", column: "release_id", key: "release_id, hour"),

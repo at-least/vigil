@@ -54,6 +54,7 @@ extension WriteTx {
         fingerprint: "f", title: "t", outcome: .crash, release: release,
         on: ArrivalDay(service: app, sender: .app, at: start)))
     try db.execute("INSERT INTO release_debug_ids VALUES (\(release.rawValue), 'elf', '0a', 'x')")
+    try launched(release, by: "i", at: start)
     try sawInstance(
       "i", host: "web-1", of: api, release: ofServer, startedAt: start, stoppedAt: nil,
       counts: true,
