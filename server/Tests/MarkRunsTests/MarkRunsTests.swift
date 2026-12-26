@@ -267,3 +267,14 @@ private func refusals(of text: String) throws -> [String] {
   // the check is asked of texts it refuses uncut
   #expect(costly > 500)
 }
+
+/// A key of two texts tells where the first of them ends.
+@Test func twoTextsHashByWhereTheFirstEnds() {
+  func hash(_ texts: String...) -> Int {
+    var hasher = Hasher()
+    for text in texts { hasher.combine(TextByItsBytes(text)) }
+    return hasher.finalize()
+  }
+  #expect(hash("a", "bc") != hash("ab", "c"))
+  #expect(hash("a", "bc") == hash("a", "bc"))
+}

@@ -13,7 +13,9 @@ public struct TextByItsBytes: Hashable, Sendable {
     a.text.utf8.count == b.text.utf8.count && a.text.utf8.elementsEqual(b.text.utf8)
   }
 
+  /// The count goes first, or a key of two texts would hash by their bytes put together, wherever the first ends.
   public func hash(into hasher: inout Hasher) {
+    hasher.combine(text.utf8.count)
     text.utf8Span.span.bytes.withUnsafeBytes { unsafe hasher.combine(bytes: $0) }
   }
 }
