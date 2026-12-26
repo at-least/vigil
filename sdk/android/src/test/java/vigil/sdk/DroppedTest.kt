@@ -310,13 +310,37 @@ class DroppedTest {
         assertEquals("all the others and the start", 21L, dropped().sumOf { it.second })
     }
 
+    /**
+     * A process may stand still for days, its device asleep, with an operation that no tick has
+     * sealed yet: that one is too old for vigil, and takes neither a crash nor a count that comes
+     * after it.
+     */
+    @Test
+    fun whatStoodStillForDaysTakesNothingNewWithIt() {
+        val r = started()
+        r.settle()
+        r.begin("before").end()
+        r.settle()
+        device.nowMs += 8 * 24 * 60 * 60 * 1000L
+        val busy = r.fillWhatMayWait()
+        r.log(Severity.FATAL, "vigil.crash", IllegalStateException("cart was null"), siteAt(13))
+        busy.countDown()
+        r.drain(10_000)
+        folder.endTheLaunch()
+        saidOnSystemErr { repeat(2) { started(pid = 2).tickNow() } }
+        assertEquals("before", 0, device.sent.sumOf { it.operations.size })
+        val messages = device.sent.flatMap { it.errors }.map { it.message.lines().first() }
+        assertTrue("$messages", "vigil.crash" in messages)
+        assertEquals(setOf("lines", "records", "batches"), dropped().map { it.first }.toSet())
+    }
+
     /** A batch that held counts alone is none that was lost: its counts go on as they were. */
     @Test
     fun aBatchOfCountsAloneIsNoBatchLost() {
         val queue = BatchQueue(dir, Long.MAX_VALUE).apply { open(launchOf("219"), 10, 1) }
         val at = Instant.fromEpochMilliseconds(5)
         val count = Dropped(at, DroppedKind.lines, 3)
-        queue.append(AppRecord.dropped(count), atMs = 5)
+        queue.append(AppRecord.dropped(count), atMs = 5, nowMs = 5)
         queue.seal()
         val (start, counts) = queue.batches()
         assertEquals(listOf(count), queue.throwAway(counts))

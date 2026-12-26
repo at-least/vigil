@@ -294,6 +294,7 @@ internal class Recorder(
                 ),
             ),
             at,
+            now(),
         )
         queue.sealIfFull()
     }
@@ -418,6 +419,7 @@ internal class Recorder(
             queue.append(
                 AppRecord.operation(begun.ended(end, durationMs, before)),
                 begun.startMs + durationMs,
+                now(),
             )
         }
         queue.ended(running.values)
@@ -456,7 +458,7 @@ internal class Recorder(
         val at = now()
         for ((what, count) in thrownAway) {
             val dropped = Dropped(Instant.fromEpochMilliseconds(at), what, count)
-            queue.append(AppRecord.dropped(dropped), at)
+            queue.append(AppRecord.dropped(dropped), at, nowMs = at)
             queue.sealIfFull()
         }
         thrownAway.clear()

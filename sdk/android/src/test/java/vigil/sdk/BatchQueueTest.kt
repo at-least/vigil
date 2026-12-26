@@ -34,7 +34,8 @@ class BatchQueueTest {
 
     private fun BatchQueue.readBack(batch: File) = checkNotNull(read(batch, nowMs = 10))
 
-    private fun BatchQueue.append(message: String) = append(errorOf(message, atMs = 5), atMs = 5)
+    private fun BatchQueue.append(message: String) =
+        append(errorOf(message, atMs = 5), atMs = 5, nowMs = 5)
 
     /** What a batch holds of errors, by their messages. */
     private fun SealedBatch.messages() = records.map { (it as AppRecord.loggedError).value.message }
@@ -322,7 +323,7 @@ class BatchQueueTest {
         killed.begin(ended)
         killed.begin(other)
         val record = ended.ended(End(Outcome.ok, null), 1, emptyList())
-        killed.append(AppRecord.operation(record), atMs = 5)
+        killed.append(AppRecord.operation(record), atMs = 5, nowMs = 5)
         // killed before ended() wrote operations.running anew
         val next = opened("220", nowMs = 20)
         assertEquals(
@@ -453,7 +454,7 @@ class BatchQueueTest {
         killed.begin(ended)
         killed.begin(begun("sync", '3'))
         val record = ended.ended(End(Outcome.ok, null), 1, emptyList())
-        killed.append(AppRecord.operation(record), atMs = 5)
+        killed.append(AppRecord.operation(record), atMs = 5, nowMs = 5)
     }
 
     /** A kill between the record that fills a batch and its seal adds no other to the batch. */
@@ -482,6 +483,7 @@ class BatchQueueTest {
         append(
             AppRecord.dropped(Dropped(Instant.fromEpochMilliseconds(atMs), what, count)),
             atMs,
+            nowMs = atMs,
         )
 
     private fun counts(batch: SealedBatch) =
@@ -498,7 +500,7 @@ class BatchQueueTest {
         val last = opened("226", nowMs = 20)
         assertEquals("the starts alone", 7, last.batches().size)
         assertEquals("with no record", 0, last.sealed().sumOf { it.records.size })
-        last.append(errorOf("a", atMs = 30), atMs = 30)
+        last.append(errorOf("a", atMs = 30), atMs = 30, nowMs = 30)
         last.seal()
         val batch = last.sealed().last()
         assertEquals("226" to 30L, batch.head.launch.version to batch.head.beganAtMs)
@@ -542,7 +544,7 @@ class BatchQueueTest {
         val eightDays = 8 * 24 * 60 * 60 * 1000L
         val killed = opened()
         val at = Instant.fromEpochMilliseconds(5)
-        killed.append(AppRecord.dropped(Dropped(at, DroppedKind.lines, 3)), atMs = 5)
+        killed.append(AppRecord.dropped(Dropped(at, DroppedKind.lines, 3)), atMs = 5, nowMs = 5)
         killed.begin(begun("sync", '2', startMs = eightDays))
         killed.begin(begun("checkout", '3', startMs = eightDays))
         val next = queue().apply { open(launchOf("220"), nowMs = eightDays + 60_000, pid = 1) }
@@ -558,5 +560,88 @@ class BatchQueueTest {
         val lines = listOf("7 17654x", "8 1765400000000", "", "9")
         File(dir, "exits_queued").writeText(lines.joinToString("\n"))
         assertEquals(setOf(ExitKey(8, 1_765_400_000_000)), queue().queuedExits())
+    }
+
+    private val eightDays = 8 * 24 * 60 * 60 * 1000L
+
+    /**
+     * The batches in the folder at [nowMs], and how many of them are not sent, with what they
+     * count.
+     */
+    private fun BatchQueue.sentAndNot(nowMs: Long): Pair<List<SealedBatch>, List<Dropped>> {
+        val (sent, not) = batches().map { it to read(it, nowMs) }.partition { it.second != null }
+        return sent.map { checkNotNull(it.second) } to not.flatMap { throwAway(it.first) }
+    }
+
+    /** `current.records` as a launch left it, with [change] made to its lines. */
+    private fun leftWith(change: (List<String>) -> List<String>) {
+        val file = File(dir, "current.records")
+        file.writeText(change(file.readLines()).joinToString("") { it + "\n" })
+    }
+
+    /**
+     * What the launch before left and vigil is not sent, as it does not read or began too long ago,
+     * goes by itself: the operations that never ended are a batch of their own, and it is counted.
+     */
+    @Test
+    fun whatIsNotSentOfTheLaunchBeforeTakesNoOperationNotEndedWithIt() {
+        val now = eightDays + 60_000
+        val ways =
+            mapOf<String, (List<String>) -> List<String>>(
+                "a head that does not read" to { listOf("{}") + it.drop(1) },
+                "a record that does not read" to { it + "{}" },
+                "of eight days ago" to { it },
+            )
+        for ((way, change) in ways) {
+            dir.listFiles().orEmpty().forEach(::deleteOrThrow)
+            val killed = opened(nowMs = now)
+            killed.append("a")
+            leftWith(change)
+            killed.begin(begun("sync", '2', startMs = eightDays))
+            killed.begin(begun("checkout", '3', startMs = eightDays))
+            val next = queue()
+            assertEquals(way, 0, next.open(launchOf("220"), nowMs = now, pid = 1))
+            val (sent, dropped) = next.sentAndNot(now)
+            val operations = sent.flatMap { it.sentAt(0).operations }
+            assertEquals(way, listOf("sync", "checkout"), operations.map { it.name })
+            assertEquals(
+                way,
+                listOf(DroppedKind.batches to 1L),
+                dropped.map { it.what to it.count },
+            )
+        }
+    }
+
+    /** One whose record stands in what is not sent ended as that said: it is no failure. */
+    @Test
+    fun anOperationRecordedInWhatIsNotSentIsNotRecordedAsNotEnded() {
+        for (startMs in listOf(eightDays, 5L)) {
+            dir.listFiles().orEmpty().forEach(::deleteOrThrow)
+            val now = eightDays + 60_000
+            val killed = opened(nowMs = now)
+            val pay = begun("pay", '2', startMs)
+            killed.begin(pay)
+            killed.append(
+                AppRecord.operation(pay.ended(End(Outcome.ok, null), 1, emptyList())),
+                startMs,
+                nowMs = startMs,
+            )
+            if (startMs == eightDays) leftWith { it + "{}" }
+            killed.begin(begun("sync", '3', startMs = eightDays))
+            val next = opened("220", nowMs = now)
+            val names = next.sentAndNot(now).first.flatMap { it.sentAt(0).operations }
+            assertEquals(listOf("sync"), names.map { it.name })
+        }
+    }
+
+    /** Counts that wait in a file that no longer reads take no record with them. */
+    @Test
+    fun countsThatDoNotReadLeaveANewRecordItsBatch() {
+        val q = opened()
+        q.count(DroppedKind.lines, 3)
+        leftWith { it + "{}" }
+        saidOnSystemErr { q.append("a") }
+        q.seal()
+        assertEquals(listOf("a"), q.sentAndNot(10).first.flatMap { it.messages() })
     }
 }
