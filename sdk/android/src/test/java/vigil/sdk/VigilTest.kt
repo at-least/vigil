@@ -30,8 +30,17 @@ class VigilTest {
     fun aVersionNameThatVigilRefusesThrowsAtStart() {
         val longest = "é".repeat(Vigil.MAX_RELEASE_TEXT_BYTES / 2)
         for (taken in listOf("2026.11.14", longest)) assertEquals(taken, Vigil.versionOf(taken))
-        for (none in listOf(null, "", longest + "1")) {
-            assertThrows(IllegalStateException::class.java) { Vigil.versionOf(none) }
+        val fix =
+            ", and vigil refuses every batch of such a release: set versionName, of 1 to 1024 " +
+                "bytes, in the app's build.gradle defaultConfig"
+        for ((none, found) in
+            listOf(
+                null to "the app has no versionName",
+                "" to "the app's versionName is empty",
+                longest + "1" to "the app's versionName takes 1025 bytes",
+            )) {
+            val e = assertThrows(IllegalStateException::class.java) { Vigil.versionOf(none) }
+            assertEquals("Vigil.start: $found$fix", e.message)
         }
     }
 

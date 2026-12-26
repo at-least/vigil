@@ -546,13 +546,17 @@ public object Vigil {
      * names such a release, and one that was cut would name another than was registered.
      */
     internal fun versionOf(versionName: String?): String {
-        check(
-            !versionName.isNullOrEmpty() &&
-                versionName.toByteArray().size <= MAX_RELEASE_TEXT_BYTES,
-        ) {
-            "Vigil.start: the app has no versionName, or an empty one, or one of more than " +
-                "$MAX_RELEASE_TEXT_BYTES bytes, which vigil refuses; set versionName in the app's " +
-                "build.gradle defaultConfig"
+        val bytes = versionName?.toByteArray()?.size
+        check(versionName != null && bytes in 1..MAX_RELEASE_TEXT_BYTES) {
+            val found =
+                when (bytes) {
+                    null -> "the app has no versionName"
+                    0 -> "the app's versionName is empty"
+                    else -> "the app's versionName takes $bytes bytes"
+                }
+            "Vigil.start: $found, and vigil refuses every batch of such a release: set " +
+                "versionName, of 1 to $MAX_RELEASE_TEXT_BYTES bytes, in the app's build.gradle " +
+                "defaultConfig"
         }
         return versionName
     }
