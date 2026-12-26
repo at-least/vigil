@@ -63,7 +63,7 @@ func appBatchOfALoggedError(_ time: Int64, sentAt: Int64) throws -> Data {
     [
       .loggedError(
         API.AppError(
-          at: at(time), severity: .error, message: "cannot open", count: 1,
+          at: at(time), severity: .error, message: "cannot open", attributes: [], count: 1,
           site: .jvm(
             API.JVMSite(
               frames: [
