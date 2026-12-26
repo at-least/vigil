@@ -15,11 +15,11 @@ struct VigilTracer: Tracer {
   ) -> VigilSpan {
     var context = context()
     let role = VigilSpan.Role(of: kind)
-    let begun = BegunOperation(role, in: context.trace, by: recorder)
+    let begun = BegunOperation(role, in: context.trace, at: recorder.now(), by: recorder)
     context.trace = .local(begun.place)
     return VigilSpan(
       operationName, kind: kind, role: role, context: context, begun: begun, recorder: recorder,
-      startedAt: instant().nanosecondsSinceEpoch)
+      startedAt: GivenInstant(instant))
   }
 
   /// Nothing to do: the spans that ended are in the queue, which `Vigil.run` sends.
@@ -63,8 +63,13 @@ struct BegunOperation: Sendable {
   let place: LocalSpan
   /// Of this process or, where a request brought it, of another's.
   let parentSpanID: String?
+  let began: ContinuousClock.Instant
 
-  init(_ role: VigilSpan.Role, in above: CarriedTrace?, by recorder: Recorder) {
+  init(
+    _ role: VigilSpan.Role, in above: CarriedTrace?, at now: ContinuousClock.Instant,
+    by recorder: Recorder
+  ) {
+    began = now
     let request: ServedRequest?
     switch above {
     // it has no row that a parent could name, so what it brings about is of the operation it is made in
@@ -75,20 +80,41 @@ struct BegunOperation: Sendable {
       request = role == .operation(.request) ? ServedRequest(recorder: recorder) : above.request
       place = LocalSpan(
         traceID: above.traceID, spanID: randomID(words: 1), tracestate: above.tracestate,
-        request: request)
+        request: request, times: above.times.filter { !$0.hasEnded } + [CallTimes(at: now)])
       parentSpanID = above.spanID
     case .remote(let caller):
       request = role == .operation(.request) ? ServedRequest(recorder: recorder) : nil
       place = LocalSpan(
         traceID: caller.traceparent.traceID, spanID: randomID(words: 1),
-        tracestate: caller.tracestate, request: request)
+        tracestate: caller.tracestate, request: request, times: [CallTimes(at: now)])
       parentSpanID = caller.traceparent.spanID
     case nil:
       request = role == .operation(.request) ? ServedRequest(recorder: recorder) : nil
       place = LocalSpan(
-        traceID: randomID(words: 2), spanID: randomID(words: 1), tracestate: nil, request: request)
+        traceID: randomID(words: 2), spanID: randomID(words: 1), tracestate: nil, request: request,
+        times: [CallTimes(at: now)])
       parentSpanID = nil
     }
+  }
+
+  /// What the calls in it took, as it ends: never asked of a call, whose place is another operation's.
+  func split(at now: ContinuousClock.Instant) -> CallTimes.Split {
+    place.times.last?.close(at: now) ?? CallTimes.Split()
+  }
+}
+
+extension API.ServerOperation {
+  /// The operation with the time it took and what its calls took of that, as no part is longer than the whole.
+  func taking(_ duration: Duration, split: CallTimes.Split) -> API.ServerOperation {
+    var operation = self
+    let whole = max(0, duration.wholeMicroseconds)
+    operation.durationMicroseconds = whole
+    operation.databaseMicroseconds = min(whole, max(0, split.database.wholeMicroseconds))
+    operation.outsideMicroseconds = min(
+      whole - operation.databaseMicroseconds, max(0, split.outside.wholeMicroseconds))
+    operation.calls = split.calls
+    operation.callsLeftOut = split.namesLeftOut
+    return operation
   }
 }
 
@@ -125,16 +151,14 @@ final class VigilSpan: Tracing.Span {
   private let role: Role
   private let begun: BegunOperation
   private let recorder: Recorder
-  private let startedAt: UInt64
-  /// How long before `began` the span began by the instant it was given: next to nothing, but for a span made of work
-  /// that ran before it.
-  private let lead: Duration
-  private let began: ContinuousClock.Instant
+  private let startedAt: GivenInstant
   private let state: Mutex<State>
+  /// Of a span of a call alone, from its start on.
+  private let call = Mutex<RunningCall?>(nil)
 
   init(
     _ name: String, kind: SpanKind, role: Role, context: ServiceContext, begun: BegunOperation,
-    recorder: Recorder, startedAt: UInt64
+    recorder: Recorder, startedAt: GivenInstant
   ) {
     self.context = context
     self.kind = kind
@@ -142,10 +166,21 @@ final class VigilSpan: Tracing.Span {
     self.begun = begun
     self.recorder = recorder
     self.startedAt = startedAt
-    began = recorder.now()
-    lead = duration(from: startedAt, to: DefaultTracerClock.now.nanosecondsSinceEpoch)
     state = Mutex(State(name: name))
+    guard role == .call else { return }
+    let running = RunningCall(.outside, in: begun.place, by: recorder) { [weak self] in
+      self?.nameOfCall ?? unnamedWord
+    }
+    call.withLock { $0 = running }
   }
+
+  /// One that nobody ended is over with the last that held it.
+  deinit {
+    call.withLock { $0 }?.end(named: nameOfCall)
+  }
+
+  /// The host that it calls, once its library wrote that on it.
+  private var nameOfCall: String { state.withLock { callName($0.name, $0.attributes) } }
 
   var operationName: String {
     get { state.withLock { $0.name } }
@@ -175,28 +210,32 @@ final class VigilSpan: Tracing.Span {
   func addLink(_ link: SpanLink) {}
 
   /// The duration is read off a clock that never steps back; the instants given move its ends by what they are before the
-  /// machine's time at each call, which is next to nothing but for a span made of work that ran before.
+  /// machine's time at each call, which is nothing but for a span made of work that ran before.
   func end<Instant: TracerInstant>(at instant: @autoclosure () -> Instant) {
-    let endedAt = instant().nanosecondsSinceEpoch
-    let lag = VigilServer.duration(from: endedAt, to: DefaultTracerClock.now.nanosecondsSinceEpoch)
-    let ran = recorder.now() - began
+    let endedAt = GivenInstant(instant)
+    let now = recorder.now()
+    let ran = now - begun.began
     let ended: State? = state.withLock {
       guard !$0.isEnded else { return nil }
       $0.isEnded = true
       return $0
     }
-    guard let ended, case .operation(let operationKind) = role else { return }
+    guard let ended else { return }
+    guard case .operation(let operationKind) = role else {
+      call.withLock { $0 }?.end(named: nameOfCall)
+      return
+    }
     let end = operationKind == .request ? endOfRequest(ended) : endOfWork(ended)
     let names = begun.place.request?.names
     let operation = API.ServerOperation(
       kind: operationKind,
       name: VigilServer.operationName(ended.name, ofKind: kind, ended.attributes),
       traceID: begun.place.traceID, spanID: begun.place.spanID,
-      parentSpanID: begun.parentSpanID, start: date(nanoseconds: startedAt),
-      durationMicroseconds: max(0, (ran + lead - lag).wholeMicroseconds),
-      outcome: end.outcome, word: end.word, detail: end.detail,
+      parentSpanID: begun.parentSpanID, start: date(nanoseconds: startedAt.nanoseconds),
+      durationMicroseconds: 0, outcome: end.outcome, word: end.word, detail: end.detail,
       caller: operationKind == .request ? names?.caller : nil,
-      databaseMicroseconds: 0, outsideMicroseconds: 0, calls: [], callsLeftOut: 0)
+      databaseMicroseconds: 0, outsideMicroseconds: 0, calls: [], callsLeftOut: 0
+    ).taking(ran + startedAt.age - endedAt.age, split: begun.split(at: now))
     recorder.with { recording, _ in recording.end(operation, of: names) }
   }
 
@@ -243,10 +282,23 @@ private func httpStatus(_ attributes: SpanAttributes) -> Int64? {
   }
 }
 
-/// From one instant to another, however far apart, as a library gives any: a `Duration` holds thousands of millions of
-/// times the furthest, so no sum of a few overflows, as one of `Int64` nanoseconds may, which ends the server.
-private func duration(from start: UInt64, to end: UInt64) -> Duration {
-  .nanoseconds(end) - .nanoseconds(start)
+/// The machine's time that a library gives for a span's start or end.
+struct GivenInstant {
+  let nanoseconds: UInt64
+  /// How long before the call it lies, negative where it is after. A `Duration` holds thousands of millions of times the furthest, so no sum of a few
+  /// overflows, as one of `Int64` nanoseconds may, which ends the server.
+  let age: Duration
+
+  /// The clock is read before `instant` is asked for and after: its default, the time of the call, lies between the two and has
+  /// no age, however long the thread waited for the processor meanwhile.
+  init<Instant: TracerInstant>(_ instant: () -> Instant) {
+    let before = DefaultTracerClock.now.nanosecondsSinceEpoch
+    nanoseconds = instant().nanosecondsSinceEpoch
+    let after = DefaultTracerClock.now.nanosecondsSinceEpoch
+    age =
+      before <= nanoseconds && nanoseconds <= after
+      ? .zero : .nanoseconds(after) - .nanoseconds(nanoseconds)
+  }
 }
 
 extension Duration {

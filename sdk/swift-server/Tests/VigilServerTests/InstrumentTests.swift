@@ -330,6 +330,21 @@ func aRequestsLoggedHeadersAreSentWithoutThoseThatSignAUserIn(_ header: String) 
   }
 }
 
+/// The processor may be another's between the calls that read the clocks, which is no time of the operation's.
+@Test func aSpansDurationIsOfOneClock() throws {
+  let clock = Clock()
+  let recorder = makeRecorder(clock: clock)
+  func nowAndAWait() -> DefaultTracerClock.Timestamp {
+    defer { Thread.sleep(forTimeInterval: 0.02) }
+    return DefaultTracerClock.now
+  }
+  let span = VigilTracer(recorder: recorder).startSpan(
+    "past", context: .topLevel, at: nowAndAWait())
+  clock.advance(by: .milliseconds(5))
+  span.end()
+  #expect(try #require(recorder.sent().operations.first).durationMicroseconds == 5_000)
+}
+
 /// What is sent of a span whose start and end are given.
 private func spanSent(start: UInt64, end: UInt64) throws -> API.ServerOperation {
   struct Given: TracerInstant {

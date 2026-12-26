@@ -1190,9 +1190,17 @@ of an error a minute had, that the process stopped as it was told to, and how mu
   type of its error as its `detail`, by its short name, as the long one of a private type holds an address of the build.
 - **Work** is any other span that is no call to somewhere else: a job's, a consumer's, a `withSpan` of the server's own. It is `ok`, or `failed` with the word
   `unnamed` and its error's type. A span of kind `client` or `producer` is such a call, which has no row: a line written in it is of the operation it is made in, and so is the parent that a request made in it names.
+- **An operation's time** is told in three: that in which at least one database call ran, that in which a call to another service ran and no database call,
+  and the rest, which is the process's own. Calls side by side are so never added up, and the three make the whole. A
+  statement is a call by `Vigil.database`, which a server writes in the one place that sends its statements, with the
+  statement's name; a call elsewhere is a span of kind `client`, AsyncHTTPClient's by itself, counted by the host that it asks
+  (`server.address`, else the span's name). Neither makes a row, as a request that asks ten of each would be twenty-one rows, of which
+  nobody asks for twenty. A call is of each operation around it, the request as the work inside it. One that still runs as its operation ends counts up to that end. The
+  `maxCallsNamed` names that took most go with the row, each with its count and the sum of its calls' own times, and how many names were left out; an operation tells
+  `maxCallNamesPerOperation` names apart (a guess, measured on no server), and the calls past them are one, `(other)`, or a name with an id in it would hold as many as a job makes.
 - **None of a span's attributes is sent**, nor its status's message, the error's words, its events or its links: a request's query, its caller's
-  address, its headers, a database's statement and its connection string stand there, whoever wrote them. The method and
-  the status are read off them for the name and the end.
+  address, its headers, a database's statement and its connection string stand there, whoever wrote them. The method,
+  the status and the host that a call asks are read off them.
 - **An error** is a logger call at `warning` or above, its severity `warn`, `error` or (`critical`) `fatal`: with the call's `file`, `function`
   and `line` as its site, its message, its metadata as attributes (the logger's label is none), the trace and the span it
   was made in, and the up to `maxLinesBefore` lines before it of the same request, whatever their level; of the process, where it is of

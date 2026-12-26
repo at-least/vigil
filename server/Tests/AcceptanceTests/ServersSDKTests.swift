@@ -226,6 +226,13 @@ private func callersTrace(_ last: Int) -> String { "4bf92f3577b34da6a3ce929d0e0e
     #expect(runs == 2)
     try requireRows(
       server, runsAsStored, is: Array(repeating: "request|GET /cart|ok||", count: 2))
+    // the one statement of each, which took a part of its time
+    try requireRows(
+      server,
+      """
+      SELECT calls ->> '$.rows[0].to', calls ->> '$.rows[0].name', calls ->> '$.rows[0].count', calls ->> 'count',
+      outside_us, database_us <= duration_us FROM runs
+      """, is: Array(repeating: "database|cart.items|1|1|0|1", count: 2))
   }
 }
 

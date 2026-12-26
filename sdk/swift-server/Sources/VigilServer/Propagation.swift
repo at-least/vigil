@@ -18,6 +18,8 @@ struct LocalSpan: Sendable {
   var tracestate: String?
   /// The request that it is of, nil where the server answers none.
   var request: ServedRequest?
+  /// The time that calls take in it, the last, and in each operation around it that had not ended as it began.
+  var times: [CallTimes]
 
   var traceparent: String { TraceParent(traceID: traceID, spanID: spanID).header }
 }

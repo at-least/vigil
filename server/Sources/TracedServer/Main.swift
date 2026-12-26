@@ -52,8 +52,9 @@ struct TracedServer {
         exit(3)
       }
       router.get("/cart") { _, context in
-        context.logger.info("cart.read items=3")
-        return "3"
+        let items = await vigil.database("cart.items") { 3 }
+        context.logger.info("cart.read items=\(items)")
+        return "\(items)"
       }
       router.get("/orders") { _, _ in "[]" }
       router.post("/orders") { _, context in

@@ -47,7 +47,7 @@ public struct Vigil: Sendable {
   /// service manager, waits longer than this and the server's own stop together, or the last records are lost.
   public static let stopTimeout: Duration = .seconds(10)
 
-  private let recorder: Recorder
+  let recorder: Recorder
 
   /// For `InstrumentationSystem.bootstrap`.
   public var tracer: some Tracer {

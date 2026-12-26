@@ -247,6 +247,18 @@ let sharedValues: [SharedValue] =
         constant(serverSDK, "maxLinesBefore"),
         constant("server/Sources/Ingest/TimedBatch.swift", "maxLinesBeforeOfServer"),
       ]),
+    SharedValue(
+      what: "the names of a run's calls that are told apart",
+      why: "ingest leaves out the names that an SDK sends past the server's number",
+      places: [
+        constant(serverSDK, "maxCallsNamed"), constant(domain + "Runs.swift", "maxCallsNamed"),
+      ]),
+    SharedValue(
+      what: "the name of the calls past those that are told apart",
+      why: "an agent reads one word for what is left out, wherever it was",
+      places: [
+        constant(serverSDK, "otherCalls"), constant(domain + "Runs.swift", "otherRuns"),
+      ]),
     bothSDKs(
       "the batches at their limit that a device keeps",
       text(kotlin + "BatchQueue.kt", #"QUEUE_LIMIT_BYTES = (\d+) \* BATCH_LIMIT_BYTES"#),

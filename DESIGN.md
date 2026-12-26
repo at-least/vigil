@@ -111,6 +111,10 @@ server/Sources/TracedServer/Main.swift is a whole one, with Hummingbird, which v
   bootstrap builds and serves, and `vigil status` says of it that no batch ever arrived, as of one with no traffic:
   where nothing was recorded, a line on its standard error names the missing call, a minute after the start and as
   `Vigil.run` ends.
+- The one place in which the server sends its statements to its database runs each by `try await vigil.database("orders.byAccount") { … }`, so vigil tells the
+  time in the database from the rest and names the statements that took most: the name is a fixed word for the statement, and never
+  holds a value of it. A server with statements in many places gets one such place first. A call to another
+  service by AsyncHTTPClient is counted by itself, by the host it asks.
 - The process ends by a graceful stop: `runService()` returns at a SIGTERM, and `Vigil.run` then sends what is left. One
   that calls `exit` loses the last seconds, and so does one that is killed first: the deploy step or the service manager
   waits longer than the server's own stop and `Vigil.stopTimeout` together.

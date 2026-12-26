@@ -38,6 +38,16 @@ let maxHeldLineBytes = 16 << 20
 /// The errors of one site that a minute sends whole: the further ones go as a count. A guess, measured on no server.
 let maxErrorsPerSiteAndMinute = 5
 
+/// The most names of calls that an operation sends, vigil's own number: it leaves out the others.
+let maxCallsNamed = 3
+
+/// The most names of calls that an operation tells apart while it runs: those past them are one, `otherCalls`. A guess,
+/// measured on no server.
+let maxCallNamesPerOperation = 100
+
+/// The name of the calls past those that are told apart.
+let otherCalls = "(other)"
+
 /// The most bytes of the records that wait to be sent, as they are sent, the batch on its way among them. With
 /// `maxHeldLineBytes` it is what a process holds for vigil at the most, but for the last `maxLinesBefore` lines of the
 /// process and the counts of the minute's errors, of which there are as many as the program's code has sites. A guess,
