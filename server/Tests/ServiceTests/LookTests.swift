@@ -32,7 +32,7 @@ private let hour: Int64 = 3_600_000_000
       var looked: [Int64] = []
       try await service.verifyDue(now: now.adding(hour)) { outcome in
         guard case .looked(let one) = outcome else {
-          Issue.record("a look failed: \(outcome)")
+          Issue.record("verifyDue gave \(outcome), want .looked of each deploy that is due")
           return
         }
         looked.append(one.deploy.rawValue)
@@ -134,7 +134,9 @@ private let hour: Int64 = 3_600_000_000
     }
     await ended.store.close()
     guard case .decided(.regressed, _, let found) = verification else {
-      Issue.record("deploy \(deploy) is \(String(describing: verification))")
+      Issue.record(
+        "newestDeploy gave the verification \(String(describing: verification)) after the look at the deadline of deploy \(deploy.rawValue), want .decided with .regressed"
+      )
       return
     }
     #expect(
@@ -274,7 +276,8 @@ private let hour: Int64 = 3_600_000_000
       return try concludeLook(read, now: lookedAt, tx: tx)
     }
     guard case .decide(.inconclusive(.noData), _, _) = one.look else {
-      Issue.record("the look is \(one.look)")
+      Issue.record(
+        "concludeLook gave the look \(one.look), want .decide with .inconclusive(.noData)")
       return
     }
   }
@@ -342,7 +345,9 @@ private let hour: Int64 = 3_600_000_000
     #expect(looks.map(\.leftOut) == [0])
     let deploy = try await service.store.read { tx in try tx.newestDeploy(of: app) }
     guard case .decided(.inconclusive(.baseline), _, .nothing) = deploy?.verification else {
-      Issue.record("its verification is \(String(describing: deploy?.verification))")
+      Issue.record(
+        "newestDeploy gave the verification \(String(describing: deploy?.verification)) after a look, want .decided with .inconclusive(.baseline) and nothing found"
+      )
       return
     }
   }
@@ -397,7 +402,7 @@ private let hour: Int64 = 3_600_000_000
       try tx.findingLog(finding, newest: 99).rows.map(\.entry)
     }
     guard case .recurred(_, let found, _) = log.last else {
-      Issue.record("its log is \(log)")
+      Issue.record("findingLog of finding \(finding.rawValue) gave \(log), want .recurred last")
       return
     }
     #expect(found?.subject == .operation(service: app, name: "op0", rule: .duration))
