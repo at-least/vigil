@@ -1,3 +1,4 @@
+import Dispatch
 import Foundation
 import Synchronization
 
@@ -52,6 +53,8 @@ final class Listener: Sendable {
   private let socket: Int32
   private let hangsUp: Bool
   private let state: Mutex<State>
+  /// Left once `serve` has closed the socket.
+  private let serving = DispatchGroup()
 
   var url: URL {
     get throws {
@@ -97,24 +100,34 @@ final class Listener: Sendable {
     self.hangsUp = hangsUp
     port = UInt16(bigEndian: address.sin_port)
     state = Mutex(State(answers: answers))
-    Thread.detachNewThread { [self] in serve() }
+    serving.enter()
+    Thread.detachNewThread { [self] in
+      serve()
+      // a process that another test starts holds the socket too until it runs its program, and `close` alone leaves it listening
+      // there. An error is no matter: macOS may give one, and has no such copy
+      _ = shutdown(socket, Int32(SHUT_RDWR))
+      close(socket)
+      serving.leave()
+    }
   }
 
-  /// Takes no connection more, and lets those that stay open go.
+  /// Takes no connection more, and lets those that stay open go. The port is closed once it returns.
   func stop() {
     let wasStopped = state.withLock {
       defer { $0.isStopped = true }
       return $0.isStopped
     }
     // the port may be another's by now
-    guard !wasStopped else { return }
-    // wakes the `accept` that waits, on each system: on macOS `shutdown` of a listening socket may leave it waiting. An error
-    // is no matter, as nothing waits then
-    _ = connectionError(to: port)
+    if !wasStopped {
+      // wakes the `accept` that waits, on each system: on macOS `shutdown` of a listening socket may leave it waiting. An
+      // error is no matter, as nothing waits then
+      _ = connectionError(to: port)
+    }
+    serving.wait()
   }
 
+  /// Takes connections until it is stopped.
   private func serve() {
-    defer { close(socket) }
     while true {
       let connection = accept(socket, nil, nil)
       guard connection >= 0 else { return }
