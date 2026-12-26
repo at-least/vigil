@@ -312,4 +312,19 @@ class SendUnderWayTest {
         assertEquals((2..5).map { listOf("operation $it") }, queuedNames())
         assertEquals("nothing is sent inside the backoff", 2, held.count)
     }
+
+    /**
+     * What is trimmed while a call is under way is written down at once: a kill before the answer
+     * loses no count of batches that are deleted already.
+     */
+    @Test
+    fun whatIsTrimmedDuringASendIsCountedThoughTheLaunchIsKilled() {
+        val recorder = launchOfFourBatches()
+        recorder.recordABatch(1)
+        held.next()
+        for (n in 2..5) recorder.recordABatch(n)
+        device.answer = Sent.Stored
+        val dropped = sentByTheNextLaunch().flatMap { it.dropped }
+        assertEquals(listOf("batches" to 1L), dropped.map { it.what.rawValue to it.count })
+    }
 }

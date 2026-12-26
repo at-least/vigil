@@ -332,19 +332,28 @@ internal class Recorder(
 
     /**
      * Waits up to [timeoutMs] for what was logged so far to reach the disk, and the errors to be in
-     * a batch with their counts: a crashing process ends after it. A timeout or an interrupt ends
-     * the wait, said in one line on System.err.
+     * a batch with their counts, those of the calls that were dropped among them: a crashing
+     * process ends after it. A timeout or an interrupt ends the wait, said in one line on
+     * System.err, and the thread stays interrupted.
      */
     fun drain(timeoutMs: Long) {
         runCatching {
-            executor.submit { run(queue::seal) }.get(timeoutMs, TimeUnit.MILLISECONDS)
+            executor.submit { run(::sealTheLast) }.get(timeoutMs, TimeUnit.MILLISECONDS)
         }
             .onFailure {
+                // the wait that threw has cleared it, and the thread is the app's
+                if (it is InterruptedException) Thread.currentThread().interrupt()
                 System.err.println(
                     "vigil waited up to $timeoutMs ms for the lines logged to reach the disk, " +
                         "and the last may be lost: $it",
                 )
             }
+    }
+
+    private fun sealTheLast() {
+        waiting.takeDropped().forEach(::threwAway)
+        recordThrownAway()
+        queue.seal()
     }
 
     /**
@@ -441,12 +450,13 @@ internal class Recorder(
 
     private fun threwAway(counts: List<Dropped>) = counts.forEach { threwAway(it.what, it.count) }
 
-    /** Records what was thrown away since the last, which the next tick seals. */
+    /** Records what was thrown away since the last, which a tick seals. */
     private fun recordThrownAway() {
         val at = now()
         for ((what, count) in thrownAway) {
             val dropped = Dropped(Instant.fromEpochMilliseconds(at), what, count)
             queue.append(AppRecord.dropped(dropped), at)
+            queue.sealIfFull()
         }
         thrownAway.clear()
     }
@@ -466,6 +476,9 @@ internal class Recorder(
     private fun send() {
         threwAway(queue.trim(beingSent = underWay))
         waiting.takeDropped().forEach(::threwAway)
+        // before the answer that may be awaited: a kill until then would lose the count of what is
+        // deleted already
+        recordThrownAway()
         sendNext()
     }
 

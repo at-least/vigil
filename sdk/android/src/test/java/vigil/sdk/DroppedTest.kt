@@ -148,4 +148,62 @@ class DroppedTest {
             Ring(File(dir, "ring.lines")).last().last().message,
         )
     }
+
+    /** Has the recorder's thread wait, and gives it lines and errors until no more may wait. */
+    private fun Recorder.fillWhatMayWait(): CountDownLatch {
+        settle()
+        val busy = CountDownLatch(1)
+        device.threads.writing.execute { busy.await() }
+        val line = "x".repeat(64 * 1024)
+        repeat(100) { log(Severity.INFO, line, null, null) }
+        repeat(100) { log(Severity.ERROR, line, null, siteAt(12)) }
+        return busy
+    }
+
+    /**
+     * The counts of what was thrown away are records of their batch, which holds no more for it.
+     */
+    @Test
+    fun countsAreAmongTheMostRecordsOfABatch() {
+        val r = started()
+        repeat(BatchQueue.MAX_RECORDS_PER_BATCH - 1) { r.begin("operation $it").end() }
+        val busy = r.fillWhatMayWait()
+        // a send with no tick before it, which would seal the operations
+        r.sendLines()
+        busy.countDown()
+        r.tickNow()
+        r.tickNow()
+        assertEquals(setOf("lines", "records"), dropped().map { it.first }.toSet())
+        assertEquals(
+            BatchQueue.MAX_RECORDS_PER_BATCH,
+            device.sent.maxOf { it.records.size },
+        )
+    }
+
+    /** The calls dropped before a crash are counted by its drain: no tick comes after it. */
+    @Test
+    fun theCallsDroppedBeforeACrashAreCountedByTheNextLaunch() {
+        val crashing = started()
+        val busy = crashing.fillWhatMayWait()
+        busy.countDown()
+        crashing.drain(10_000)
+        folder.endTheLaunch()
+        started(pid = 2).tickNow()
+        assertEquals(listOf("lines", "records"), dropped().map { it.first })
+    }
+
+    /** An interrupt ends the drain's wait and stays for the thread's own code to see. */
+    @Test
+    fun anInterruptOfTheDrainStaysSet() {
+        val r = started()
+        r.settle()
+        val busy = CountDownLatch(1)
+        device.threads.writing.execute { busy.await() }
+        Thread.currentThread().interrupt()
+        val said = saidOnSystemErr { r.drain(10_000) }
+        val isInterrupted = Thread.interrupted()
+        busy.countDown()
+        assertTrue(said, "InterruptedException" in said)
+        assertTrue("the interrupt is set again", isInterrupted)
+    }
 }
