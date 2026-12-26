@@ -2620,7 +2620,7 @@ private let storedLook = (
 /// Two services may run an operation of one name, and a finding is of one of them.
 @Test func aFindingOfAnotherServicesOperationHidesNothingAtTheDailyPass() async throws {
   try await withStore { store, _ in
-    let (named, unnamed) = try await store.write { tx in
+    let (services, before, after) = try await store.write { tx in
       _ = try tx.insertProject(slug: "a")
       let services = try ["ios", "android"].map {
         try tx.ensureService(project: project, name: $0).id
@@ -2644,10 +2644,10 @@ private let storedLook = (
         Untracked(
           subject: .operation(service: services[0], name: "pay"), events: 1, exposure: .whole(1),
           from: now, to: now), by: "vigil", at: now)
-      return (before == services, try weeks() == [services[1]])
+      return (services, before, try weeks())
     }
-    #expect(named, "each has a week no finding names")
-    #expect(unnamed, "the other's alone, once one has a finding")
+    #expect(before == services, "each has a week no finding names")
+    #expect(after == [services[1]], "the other's alone, once one has a finding")
   }
 }
 
