@@ -87,6 +87,40 @@ private func lines(_ server: Server, _ msg: String) throws -> [String] {
   }
 }
 
+/// A release step's upload that finds no place has a line of its own, with no `calls`, as its caller's token is known, up to
+/// the bound of its kind (`linesOfAKindPerSecond` in HTTP); past it one line counts the rest.
+@Test func eachUploadThatFindsNoPlaceHasItsOwnLineUpToTheBound() async throws {
+  struct Line: Decodable, Equatable {
+    var status: Int
+    var token: String?
+    var calls: Int?
+  }
+  try await withUploads { server, ci in
+    try await whileUploading(server, ci: ci, count: mostUploads, beginning: mapping("0a")) {
+      func refuse(_ count: Int) async throws {
+        for _ in 0..<count {
+          let answer = try await uploadSymbolFile(server, ci: ci, project: "shop", mapping("0b"))
+          #expect(answer.status == 429)
+        }
+      }
+      func said() throws -> [Line] {
+        try lines(server, "api: refused").map {
+          try JSONDecoder().decode(Line.self, from: Data($0.utf8))
+        }
+      }
+      let own = Line(status: 429, token: "release-step")
+      try await refuse(2)
+      #expect(try said() == [own, own])
+      try await refuse(5)
+      let ofTheSecond = Array(repeating: own, count: 5)
+      #expect(try said() == ofTheSecond)
+      try server.clock.advance(seconds: 1)
+      try await waitForJournal(server, #""msg":"api: refused""#, count: 6)
+      #expect(try said() == ofTheSecond + [Line(status: 429, token: "release-step", calls: 2)])
+    }
+  }
+}
+
 /// The bodies of a few uploads come whole once vigil was told to stop, all at once: one is read, and stored, while the others
 /// wait for it, which are told to come again.
 @Test func aStopEndsTheWaitsOfTheUploadsAndStoresTheOneThatIsRead() async throws {

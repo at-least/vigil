@@ -822,7 +822,8 @@ made, and all else is the newest call's. The lines of the server's own work (`ve
   refused, or one of nobody's; `token` once it was read, `project` when the request named one. Of nobody's, with no
   token vigil knows (401) or for what vigil has not (404 of a path, 405 of a method), one line a second at most is written
   for each `status` and `path`, and one for all the paths that vigil has not. A 429 of `/health` is such a line too: as many calls as may
-  (`mostWaitingForHealth`, server/Sources/HTTP/Health.swift) waited for the database's writer. So is a 429 of `/api/v1/symbols`: as many uploads as may be (`mostUploads`,
+  (`mostWaitingForHealth`, server/Sources/HTTP/Health.swift) waited for the database's writer. A 429 of `/api/v1/symbols` is none of these: it has the
+  step's `token`, and a line of its own up to the bound of its kind. As many uploads as may be (`mostUploads`,
   server/Sources/HTTP/Symbols.swift) were under way, or vigil stopped while this one waited for others' ids to be read, and nothing of it is stored: its
   release step is run again. Such a 429 that goes on for longer than a release step takes to upload its files means that uploads that come
   slowly hold the places: as root, `find /var/lib/vigil/blobs/symbols -type f -mmin -1 -ls` lists the files
