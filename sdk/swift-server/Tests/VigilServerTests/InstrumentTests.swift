@@ -160,6 +160,34 @@ func aRequestsLoggedHeadersAreSentWithoutThoseThatSignAUserIn(_ header: String) 
   }
 }
 
+/// By their bytes an `e` with a mark after it stands before `f`; as Strings it is an `é`, which stands after.
+@Test func aLoggedDictionarysNamesAreOrderedByTheirBytes() {
+  let wanted = "[\"e\u{301}\": \"1\", \"f\": \"2\"]"
+  let pairs: Logger.Metadata = ["f": "2", "e\u{301}": "1"]
+  for sent in [words(of: .dictionary(pairs)), loggedHeaders(.dictionary(pairs))] {
+    // by scalars, as two Strings of the same letters are equal however their marks are written
+    #expect(sent.map { Array($0.unicodeScalars) } == Array(wanted.unicodeScalars), "\(sent ?? "")")
+  }
+}
+
+/// A caller may name a header at any length. One hash of a String of marks takes the square of their number, as one
+/// comparison of it does.
+@Test func namesOfMarksInALoggedDictionaryAreNotComparedAsStrings() {
+  let (one, other) = (marked("a"), marked("b"))
+  let ofAHash = processorTime { _ = one.hashValue }
+  let alone = Logger.MetadataValue.dictionary([one: "1"])
+  let both = Logger.MetadataValue.dictionary([one: "1", other: "2"])
+  for (what, given, words) in [
+    ("the look for a sign-in's headers", alone, loggedHeaders),
+    ("the order of the names", both, { words(of: $0) }),
+  ] as [(String, Logger.MetadataValue, (Logger.MetadataValue) -> String?)] {
+    var sent: String?
+    let taken = processorTime { sent = words(given) }
+    #expect((sent?.utf8.count ?? 0) > one.utf8.count, "\(what): the name is sent")
+    #expect(taken * 4 < ofAHash, "\(what): \(taken), and \(ofAHash) for one hash")
+  }
+}
+
 /// No name in it says which header a part of it is.
 @Test func aRequestsLoggedHeadersThatAreNoDictionaryAreNotSent() throws {
   for given in [
