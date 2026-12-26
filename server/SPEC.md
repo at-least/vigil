@@ -2274,8 +2274,9 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     repeated: an ELF or Mach-O string table's string (a symbol's or a section's name) is decoded once however many names
     point at it, the symbols' sort ranks each name's string once, a section name longer than any DWARF section's is not
     copied, and an entry of the DWARF is drawn for what it holds at each decode, its list of attributes and its strings,
-    three bytes for each of one that is not UTF-8, as repairing it makes them, and no entry is held while another it names is
-    read; units that share a line program read it once, and a
+    and while one that is not UTF-8 is repaired for the room that this takes, and no entry is held while another it names is
+    read; units that share a line program read it once, and each of its files' paths is cleaned in one buffer however many segments it
+    has (`cleanPath`); a
     function's sequence is found by a binary search; an ELF's relocation symbols are read once, and of debug sections of
     one name only the last is read; a tombstone's mappings are indexed once; a mapping is parsed once a report, each of
     its names is kept and hashed once and stands in a key as its number (`NameID`), so a class's long name costs the

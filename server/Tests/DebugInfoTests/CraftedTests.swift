@@ -292,6 +292,31 @@ func anEntryIsDrawnForItsStringsAndItsListAsTheyAreHeld(_ heavy: Heavy) throws {
   #expect(most >= 900_000)
 }
 
+/// A string that is no UTF-8 is repaired in a string with room for four bytes for each of its own, made again without the
+/// room, and may be copied twice more as its runs of marks are cut: all are drawn while they are held, and what the last
+/// one holds stays drawn.
+@Test func aRepairIsDrawnForAllThatItHolds() throws {
+  let count = 100_000
+  for (bytes, repaired) in [
+    ([UInt8](repeating: 0xff, count: count), 3 * count),
+    // a byte in ten, which is three once repaired
+    ((0..<count).map { $0 % 10 == 0 ? 0xff : 0x61 }, count / 10 * 12),
+  ] {
+    let held = 7 * count
+    var small = WorkBudget(bytes: held, steps: .max)
+    do {
+      _ = try string(decoding: bytes[...], budget: &small)
+      Issue.record("a repair that holds more than \(held) bytes was made within them")
+    } catch {
+      guard case .tooMuchWork(let spent) = error else { throw error }
+      #expect(spent == TooMuchWork(resource: .bytes, limit: held))
+    }
+    var budget = WorkBudget(bytes: 10 * count, steps: .max)
+    #expect(try string(decoding: bytes[...], budget: &budget).utf8.count == repaired)
+    #expect(budget.bytesSpent == inString(repaired))
+  }
+}
+
 /// Where a function lies is kept for the functions made of symbols, and nothing is of those: as each of 1,000 is taken, no
 /// more is held than as the first was.
 @Test func aFunctionMadeOfASymbolLeavesNothingHeld() throws {
