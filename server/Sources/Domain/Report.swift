@@ -81,19 +81,6 @@ public enum Outcome: String, Equatable, Sendable, Codable, CaseIterable {
   case loggedError
 }
 
-/// What a look's places are parted by (`Settling`), so that an app which logs many errors holds no crash back in a look; and
-/// what the daily pass's queries (`unnamedGroups`, `unnamedOperations`) order one day's candidates by, first the one that
-/// waits behind no other. There a finding that is open holds its place whatever its kind, so a crash that comes later waits
-/// for one to close.
-public enum FaultKind: Int, Equatable, Sendable, CaseIterable {
-  case crashOrHang, loggedError, operation
-
-  /// The kind of a group's errors.
-  public init(ofGroup outcome: Outcome) {
-    self = outcome == .loggedError ? .loggedError : .crashOrHang
-  }
-}
-
 extension Outcome {
   /// A crash, a hang or a kill the user saw ends its session crashed.
   public var crashesItsSession: Bool {

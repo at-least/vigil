@@ -34,8 +34,6 @@ public struct StoredServerBatch: Equatable, Sendable {
   public var notHeld: Int
   /// The trace parts and lines outside the sample with no problem, which are not stored.
   public var leftOut: Int
-  /// The deploy this batch made of its release.
-  public var deploy: DeployID?
   /// What the project's day stores from this batch on, for each of its bounds that this batch reached.
   public var dayReached: [DayRoom]
 }
@@ -93,7 +91,7 @@ extension Service {
       else {
         return (.alreadyStored, answer, [])
       }
-      let (release, deploy) = try tx.recordProcess(plan.process, of: held.id, at: now)
+      let release = try tx.recordProcess(plan.process, of: held.id, at: now)
       let day = try tx.read.projectDay(now.day, of: project)
       // lookup: asked for by the name of a part's origin
       let byName = Dictionary(uniqueKeysWithValues: services.map { ($0.name, $0) })
@@ -106,7 +104,7 @@ extension Service {
         room: .stricter(roomBefore, day.room), now: now,
         stored: StoredServerBatch(
           lines: 0, operations: 0, reports: 0, counted: 0, pastKeep: 0, pastDay: 0, roots: 0,
-          notHeld: 0, leftOut: 0, deploy: deploy, dayReached: []))
+          notHeld: 0, leftOut: 0, dayReached: []))
       for part in plan.parts {
         try write.store(part)
       }
@@ -126,18 +124,17 @@ extension Service {
     }
   }
 
-  /// Records a server's process, making the service, its release and its host where they are not there, and the production
-  /// release a deploy when no record of it came first, and answers its settings.
+  /// Records a server's process, making the service, its release and its host where they are not there, and answers its settings.
   public func recordProcess(
     answeringSettingsFor process: PlannedProcess, project: ProjectID, now: Timestamp
   )
-    async throws -> (ServerSettingsAnswer, deploy: DeployID?)
+    async throws -> ServerSettingsAnswer
   {
     try await store.write { tx in
       let held = try tx.ensureService(project: project, name: process.service)
-      let (_, deploy) = try tx.recordProcess(process, of: held.id, at: now)
+      _ = try tx.recordProcess(process, of: held.id, at: now)
       let services = try tx.read.services(project: project)
-      return (settingsAnswer(held.settings, services: services, now: now), deploy)
+      return settingsAnswer(held.settings, services: services, now: now)
     }
   }
 }
@@ -153,17 +150,14 @@ private func settingsAnswer(
 }
 
 extension WriteTx {
-  /// Keeps the process's host and its release, and makes its production release a deploy the first time it is seen: a deploy step
-  /// replaces the release on every instance within minutes, and no tester runs it first.
+  /// Keeps the process's host and its release, which it answers.
   func recordProcess(_ process: PlannedProcess, of service: ServiceID, at now: Timestamp) throws
-    -> (ReleaseID, deploy: DeployID?)
+    -> ReleaseID
   {
     try addInstance(process.instance, host: process.host, of: service, at: now)
-    let release = try ensureRelease(
+    return try ensureRelease(
       service: service, version: process.release.version, build: process.release.build,
       at: now)
-    guard process.counts, try !read.isDeployed(release) else { return (release, nil) }
-    return (release, try makeDeploy(of: release, at: now))
   }
 }
 

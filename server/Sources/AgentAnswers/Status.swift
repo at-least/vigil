@@ -1,22 +1,28 @@
 public import Domain
-public import Findings
-import Verify
 
 /// The most bytes of the status of every project, as each session reads it first: a guess, measured on no app.
 public let maxStatusBytes = 2 << 10
+
+/// A service that sent nothing for longer has no signal: its silence could mean that all is well, or that nothing arrives.
+public let signalStaleAfter: Int64 = 24 * 3_600_000_000
+/// Reports waiting longer than this are a backlog: the worker reads one within the second it arrives.
+public let backlogStaleAfter: Int64 = 10 * 60_000_000
+/// How far back `status` counts a service's errors that lack a symbol file.
+public let lackingAFileFor: Int64 = 7 * 86_400_000_000
+/// The releases and the symbol files that a line of `status` names, as a status is short: a guess, measured on no app.
+public let maxNamedInALine = 3
+/// The most missing symbol files of a service that `status` counts: past them it says that there are as many at least.
+public let maxMissingCounted = 100
 
 /// What the status tool answers.
 public struct ServerStatus: Sendable {
   public var lines: [StatusLine]
   /// By slug.
   public var projects: [ProjectStatus]
-  /// How many releases of the projects' services were not read for a gap, past the `maxReleasesRead` newest of each kind.
-  public var releasesUnread: Int
 
-  public init(lines: [StatusLine], projects: [ProjectStatus], releasesUnread: Int) {
+  public init(lines: [StatusLine], projects: [ProjectStatus]) {
     self.lines = lines
     self.projects = projects
-    self.releasesUnread = releasesUnread
   }
 }
 
@@ -33,76 +39,66 @@ public struct ProjectStatus: Sendable {
 
 public struct ServiceStatus: Sendable {
   public var name: String
-  public var kind: ServiceKind
-  /// Its newest deploy, nil of a service with none.
-  public var newest: ComparedDeploy?
-  /// Its open findings by rule.
-  public var open: [(rule: String, count: Int)]
+  /// The release that was first named last, nil of a service that has none.
+  public var newestRelease: ReleaseName?
+  /// When its newest batch arrived, nil of one that sent none.
+  public var lastBatchAt: Timestamp?
 
-  public init(
-    name: String, kind: ServiceKind, newest: ComparedDeploy?, open: [(rule: String, count: Int)]
-  ) {
+  public init(name: String, newestRelease: ReleaseName?, lastBatchAt: Timestamp?) {
     self.name = name
-    self.kind = kind
-    self.newest = newest
-    self.open = open
+    self.newestRelease = newestRelease
+    self.lastBatchAt = lastBatchAt
   }
 }
 
-/// A deploy, beside the time before it where that is kept.
-public struct ComparedDeploy: Sendable {
-  /// What a side of the deploy held: the service's other releases before it, its own after.
-  public struct Side: Sendable {
-    public var exposure: Exposure
-    public var errors: WholeCount
-    /// Of the operations' runs, those that failed or passed their budget; nil of no run.
-    public var failed: Double?
+/// A status line's place: a project's service, or the project itself.
+public struct StatusPlace: Equatable, Sendable {
+  public var project: String
+  public var service: String?
 
-    public init(exposure: Exposure, errors: WholeCount, failed: Double?) {
-      self.exposure = exposure
-      self.errors = errors
-      self.failed = failed
-    }
+  public init(project: String, service: String?) {
+    self.project = project
+    self.service = service
   }
-  public struct Comparison: Sendable {
-    public var before: Side
-    public var after: Side
-    public var moved: [MovedOperation]
-    /// Its operations were read: of services past what one answer reads, `failed` and `moved` say nothing.
-    public var areOperationsRead: Bool
+}
 
-    public init(before: Side, after: Side, moved: [MovedOperation], areOperationsRead: Bool) {
-      self.before = before
-      self.after = after
-      self.moved = moved
-      self.areOperationsRead = areOperationsRead
+/// What keeps an answer from holding all that happened, or a crash from being read: what stands now.
+public enum StatusLine: Equatable, Sendable {
+  /// Reports have waited to be read since `oldestAt`, past `backlogStaleAfter`.
+  case reportsWaiting(Int, oldestAt: Timestamp)
+  /// Reports whose read failed, each read again later.
+  case reportsFailed(Int)
+  /// Nothing ever arrived: for the service, or for a project that has none.
+  case noSignal(StatusPlace)
+  /// Nothing arrived for the service since `lastAt`, past `signalStaleAfter`.
+  case staleSignal(StatusPlace, lastAt: Timestamp)
+  /// The day of the project's apps, or of its servers, did not store all that came since `problemsAloneSince`.
+  case dayFull(StatusPlace, of: IngestKeyKind, SenderDay, problemsAloneSince: Timestamp)
+  /// What the project's apps, or its servers, sent on the day made as many new groups as it may (`maxNewGroupsPerDay`): an error
+  /// whose group would be one more is in none.
+  case tooManyNewGroups(StatusPlace, of: IngestKeyKind, day: Int64)
+  /// Errors of the service of the last `lackingAFileFor` are in no group and lack a symbol file.
+  case unsymbolicated(StatusPlace, errors: Int, newest: ReportID)
+  /// The service's releases named debug ids that no symbol file was uploaded of: `missing` are the first of them, and as many
+  /// more than `maxMissingCounted` as one where there are more.
+  case noSymbolFile(StatusPlace, missing: [NamedDebugID])
+  /// The app's calls named as many new releases on the day as one may make unregistered (`maxNewReleasesPerDay`): each call
+  /// whose own release is one more is refused until the day is over.
+  case tooManyNewReleases(StatusPlace, day: Int64)
+  /// Releases of the service that hold as many debug ids as one may (`maxDebugIDsPerRelease`), the newest first: what else named
+  /// one of them was left out, and no `noSymbolFile` says that a file that only such an id is of is missing.
+  case tooManyDebugIDs(StatusPlace, [ReleaseName])
+
+  /// The project it is of, nil of the server's own.
+  public var project: String? {
+    switch self {
+    case .reportsWaiting, .reportsFailed: nil
+    case .noSignal(let place), .staleSignal(let place, _), .dayFull(let place, _, _, _),
+      .tooManyNewGroups(let place, _, _), .unsymbolicated(let place, _, _),
+      .noSymbolFile(let place, _), .tooManyNewReleases(let place, _),
+      .tooManyDebugIDs(let place, _):
+      place.project
     }
-  }
-  public var id: DeployID
-  public var version: String
-  public var build: String
-  public var watched: WatchedDeploy
-  /// When the deploy before it was, where the time compared with holds it.
-  public var previousWithin: Timestamp?
-  public var verification: Verification
-  /// Where the days that the tools read begin: they refuse a time that ends before it.
-  public var keptFrom: Timestamp
-  /// Nil where the counts of the time before it are no longer kept, or not all of them.
-  public var comparison: Comparison?
-
-  public init(
-    id: DeployID, version: String, build: String, watched: WatchedDeploy,
-    previousWithin: Timestamp?, verification: Verification, keptFrom: Timestamp,
-    comparison: Comparison?
-  ) {
-    self.id = id
-    self.version = version
-    self.build = build
-    self.watched = watched
-    self.previousWithin = previousWithin
-    self.verification = verification
-    self.keptFrom = keptFrom
-    self.comparison = comparison
   }
 }
 
@@ -115,8 +111,7 @@ public func statusText(_ status: ServerStatus, of asked: String?) -> String {
   // the bytes a project takes, by which the longest are shortened first, so the fewest are
   let sizes = status.projects.map { project in
     let alone = ServerStatus(
-      lines: status.lines.filter { $0.project == project.slug }, projects: [project],
-      releasesUnread: 0)
+      lines: status.lines.filter { $0.project == project.slug }, projects: [project])
     return (
       project.slug, statusAnswer(alone, asked: nil, shortened: []).text(atMost: .max).utf8.count
     )
@@ -138,27 +133,10 @@ private func statusAnswer(_ status: ServerStatus, asked: String?, shortened: [St
   if status.projects.isEmpty {
     answer.remark("no data: no project exists, and vigil-admin project create <slug> makes one")
   }
-  if services.contains(where: { $0.1.newest?.comparison != nil }) {
+  if !services.isEmpty {
     answer.remark(
-      "a>b: b is the last of its newest deploy's window, \(comparedHours) hours at most, and a as long just before the "
-        + "deploy, where the verdict is of the whole window; 40/10 is an estimate of 40 from 10 sampled"
-    )
-    answer.remark(atLeastLegend)
-  }
-  let unkept = services.filter { $0.1.newest.map { $0.comparison == nil } ?? false }.count
-  if unkept > 0 {
-    answer.remark(
-      "not_kept: the time before the newest deploy of \(counted(unkept, "service")) is older than the counts kept, so "
-        + "nothing is compared")
-  }
-  let unread = services.filter { $0.1.newest?.comparison?.areOperationsRead == false }.count
-  if unread > 0 {
-    answer.remark(
-      "unread: too many operations to read at once, so those of \(counted(unread, "service")) are not compared"
-        + (asked == nil ? ", and vigil status --project <project> reads one project's" : ""))
-  }
-  if let words = unreadReleasesWords(status.releasesUnread) {
-    answer.remark(words)
+      "newest_release is the one that a batch or a release step named first last, and last_heard when the service's "
+        + "newest batch arrived")
   }
   // of every project these are never cut, as a project past the bound is a line of its own instead
   let unshown = ", and no call answers the rest"
@@ -176,72 +154,12 @@ private func statusAnswer(_ status: ServerStatus, asked: String?, shortened: [St
     "services", services,
     [
       .own("project") { $0.0 }, .own("service") { $0.1.name },
-      .untrusted("release") {
-        $0.1.newest.map { releaseText(version: $0.version, build: $0.build) }
+      .untrusted("newest_release") {
+        $0.1.newestRelease.map { releaseText(version: $0.version, build: $0.build) }
       },
-      .own("deployed") { $0.1.newest.map { shown($0.watched.at) } },
-      .own("verdict") { $0.1.newest.map { verdictWord($0.verification) } },
-      .own("sessions_or_roots/sampled") {
-        sides($0.1.newest) {
-          $0.exposure.units.estimated.weight > 0 ? shown($0.exposure.units) : nil
-        }
-      },
-      .own("crashed") { service in
-        service.1.kind == .server
-          ? nil
-          : sides(service.1.newest) {
-            share($0.exposure.crashed.estimated.weight, of: $0.exposure.units)
-          }
-      },
-      .own("errors_per_session_or_root") {
-        sides($0.1.newest) { side in
-          let errors = side.errors.problems
-          let units = side.exposure.units.estimated.weight
-          // none sampled has no rate, and its errors came all the same
-          return units > 0
-            ? percent(Double(errors) / units, ofProblems: errors)
-            : errors > 0 ? "\(shown(problems: errors))_errors" : nil
-        }
-      },
-      .own("failed_or_over_budget") { service in
-        service.1.newest?.comparison?.areOperationsRead == false
-          ? "unread" : sides(service.1.newest) { $0.failed.map(percent) }
-      },
-      .own("open_findings") {
-        $0.1.open.isEmpty ? nil : ruleCounts($0.1.open)
-      },
-    ],
-    sentence: (
-      name: "verdict_why",
-      words: { service in
-        service.1.newest.map {
-          deployWords($0, project: service.0, service: service.1.name)
-        } ?? "-"
-      }
-    )
-  ) { "\($0) of \(services.count) services shown" + unshown }
-  let moved = services.flatMap { service in
-    (service.1.newest?.comparison?.moved ?? []).map {
-      (project: service.0, service: service.1.name, $0)
-    }
-  }
-  answer.add(
-    "moved_most", moved,
-    [
-      .own("project") { $0.project }, .own("service") { $0.service },
-      .untrusted("operation") { $0.2.name },
-      .own("runs/sampled") { moved in
-        sides(
-          moved.2.before.failed.map { _ in shown(moved.2.before.runs) }, shown(moved.2.after.runs))
-      },
-      .own("failed_or_over_budget") {
-        sides($0.2.before.failed.map(percent), $0.2.after.failed.map(percent))
-      },
-      .own("p95") {
-        sides($0.2.before.p95.map(shownMilliseconds), $0.2.after.p95.map(shownMilliseconds))
-      },
+      .own("last_heard") { $0.1.lastBatchAt.map(shown) },
     ]
-  ) { "\($0) of \(moved.count) moved operations shown" + unshown }
+  ) { "\($0) of \(services.count) services shown" + unshown }
   let short = status.projects.filter { shortened.contains($0.slug) }
   if !short.isEmpty {
     answer.remark(
@@ -251,218 +169,16 @@ private func statusAnswer(_ status: ServerStatus, asked: String?, shortened: [St
     "projects", short,
     [
       .own("project") { $0.slug }, .own("services") { String($0.services.count) },
-      .own("open_findings") { project in
-        String(project.services.flatMap(\.open).reduce(0) { $0 + $1.count })
-      },
       .own("standing") { project in String(status.lines.count { $0.project == project.slug }) },
     ]
   ) { "\($0) of \(short.count) such projects shown, by their slugs, and no call lists the others" }
   return answer
 }
 
-private var comparedHours: Int64 { comparedWindow / 3_600_000_000 }
-
-/// The deploy's value on both sides, `not_kept` where the time before it is not; nil of a service with no deploy.
-private func sides(_ deploy: ComparedDeploy?, _ value: (ComparedDeploy.Side) -> String?) -> String?
-{
-  guard let deploy else { return nil }
-  return deploy.comparison.map { sides(value($0.before), value($0.after)) } ?? "not_kept"
-}
-
-/// `a>b`, `none` for a side that held nothing to count.
-private func sides(_ before: String?, _ after: String?) -> String {
-  "\(before ?? "none")>\(after ?? "none")"
-}
-
-private func share(_ count: Double, of units: Counted) -> String? {
-  units.estimated.weight > 0 ? percent(count / units.estimated.weight) : nil
-}
-
-/// watching, pass, regressed or inconclusive.
-func verdictWord(_ verification: Verification) -> String {
-  switch verification {
-  case .watching: "watching"
-  case .decided(.pass, _, _): "pass"
-  case .decided(.regressed, _, _): "regressed"
-  case .decided(.inconclusive, _, _): "inconclusive"
-  }
-}
-
-/// What a deploy's verdict rests on, and that the time compared with holds another deploy of the service.
-private func deployWords(_ deploy: ComparedDeploy, project: String, service: String) -> String {
-  let verdict = verdictWords(deploy, project: project, service: service)
-  guard let previous = deploy.previousWithin, deploy.comparison != nil else { return verdict }
-  let both = "a holds the deploy before it too, at \(shown(previous))"
-  return verdict == "-" ? both : "\(verdict); \(both)"
-}
-
-/// What a deploy's last look had and when it is looked at next, or why its verdict is what it is and what it could not see;
-/// `-` for nothing to add.
-private func verdictWords(_ deploy: ComparedDeploy, project: String, service: String) -> String {
-  let evidence: Evidence
-  var words: [String] = []
-  switch deploy.verification {
-  case .watching(let next, let waitsFor, let newErrorsLeftOut, let lastLook):
-    // a look that worked sets the next no later than this, and one that failed puts it off
-    let isFailing = next > (lastLook?.lookedAt ?? deploy.watched.at).adding(lookEvery)
-    if let lastLook {
-      words.append(soFarWords(lastLook, isFailing: isFailing))
-    } else {
-      words.append(isFailing ? "no look has worked since its deploy" : "no look yet")
-    }
-    if isFailing {
-      words.append(
-        "each look since then failed, and the server's journal says why in its lines verify: failed"
-      )
-    }
-    words.append("next look \(shown(next))")
-    if !waitsFor.isEmpty {
-      words.append(
-        "held back to judge the fixes of findings "
-          + waitsFor.map { String($0.rawValue) }.joined(separator: ", "))
-    }
-    if let lastLook, newErrorsLeftOut.count > 0 {
-      words += leftOutWords(
-        [(.newError, newErrorsLeftOut.count)], by: "last look", at: lastLook.lookedAt, of: deploy,
-        project: project, service: service)
-    }
-    return words.joined(separator: "; ")
-  case .decided(let verdict, let seen, let found):
-    evidence = seen
-    if !found.counts.isEmpty {
-      words.append("found " + ruleCounts(found.counts.map { ($0.rule.rawValue, $0.found) }))
-      words += leftOutWords(
-        found.counts.filter { $0.leftOut > 0 }.map { ($0.rule, $0.leftOut) }, by: "verdict",
-        at: seen.lookedAt, of: deploy, project: project, service: service)
-    }
-    if case .inconclusive(let reason) = verdict {
-      let have = seen.after.units.sampled.records
-      let need = "\(seen.unitsToDecide.records) \(seen.service.kind.units) sampled"
-      switch reason {
-      case .baseline: words.append("the service's first deploy, compared with nothing")
-      case .noData: words.append("nothing sampled in its window")
-      case .deadline: words.append("its window ended at \(have) of the \(need) it needs")
-      case .tooFewBefore:
-        words.append(
-          "\(seen.before.units.sampled.records) before it of the "
-            + "\(leastToCompare(of: seen.service.kind).records) \(seen.service.kind.units) sampled a comparison needs"
-        )
-      case .unsymbolicated: break
-      }
-    }
-  }
-  if evidence.unsymbolicated.errors > 0 {
-    let errors = evidence.unsymbolicated.errors
-    words.append(
-      evidence.unsymbolicated.missing.count == 0
-        ? "\(counted(errors, "error")) in its window \(errors == 1 ? "is" : "are") in no group, \(asTheDayHadMadeItsGroups)"
-        : "\(counted(errors, "error")) in its window lacked a symbol file, \(orOnAFullDay): vigil brief --id "
-          + setupPrefix + project)
-  }
-  if evidence.pendingReports > 0 {
-    words.append(
-      "still unread at the verdict: \(counted(evidence.pendingReports, "report")) of its window")
-  }
-  return words.isEmpty ? "-" : words.joined(separator: "; ")
-}
-
-/// What a watching deploy's last look that worked had of what its verdict needs, and what it had yet to read, with its
-/// time, as the columns beside it are of now.
-private func soFarWords(_ look: Evidence, isFailing: Bool) -> String {
-  let kind = look.service.kind
-  let needed =
-    switch kind {
-    case .app: "its verdict needs"
-    // however many it has, it decides at its window's end
-    case .server: "a pass needs at its window's end"
-    }
-  return "at its last look\(isFailing ? " that worked" : ""), \(shown(look.lookedAt)), it had "
-    + "\(look.after.units.sampled.records) \(kind.units) sampled of the \(look.unitsToDecide.records) \(needed)"
-    + (look.pendingReports > 0
-      ? ", and \(counted(look.pendingReports, "report")) still to be read, which it waits for" : "")
-}
-
-/// What becomes of a subject that a look left with no finding, and the tool that lists it.
-private enum LeftOut: CaseIterable {
-  case group, failingOperation, slowerOrLessUsedOperation
-
-  init(_ rule: LookRule) {
-    switch rule {
-    // of a crash rate, which is one a service and has its place always, the crashes are groups
-    case .newError, .errorReturned, .errorRate, .crashRate: self = .group
-    case .failureRate: self = .failingOperation
-    case .duration, .volume: self = .slowerOrLessUsedOperation
-    }
-  }
-}
-
-/// How many of what a deploy found its verdict, or its last look, left with no finding, by what becomes of them: the daily
-/// pass finds a group and an operation that fails, and nothing after the verdict one that is slower or reached less. The
-/// command names the time that the look compared, both sides of the deploy, as a tool reads the last day without it. The
-/// time before the deploy is the first that is no longer kept, and with a part of it gone one used less is told no more, as its
-/// runs are those of whole times. A slower one still is, wherever the command lists a release before: an app's run on after
-/// the deploy, so also once none of the time before it is kept. Once the look's own minute has gone too there is no command.
-private func leftOutWords(
-  _ leftOut: [(rule: LookRule, count: Int)], by look: String, at lookedAt: Timestamp,
-  of deploy: ComparedDeploy, project: String, service: String
-) -> [String] {
-  let compared = deploy.watched.windowMinutes(at: lookedAt)
-  /// How a subject is told among what the command lists: while all is kept, and once the time before the deploy is not
-  /// whole.
-  func lists(_ tool: String, told: String = "", toldOfWhatIsLeft: String = "") -> String {
-    func at(_ minute: Int64) -> Timestamp { Timestamp(rawValue: minute * 60_000_000) }
-    let (from, to) = (at(compared.before.lowerBound), at(compared.after.upperBound))
-    guard to >= deploy.keptFrom else {
-      return "the counts it compared are no longer kept, so no command lists these"
-    }
-    let command =
-      "vigil \(tool) --project \(project) --service \(service) --from \(shown(from)) --to \(shown(to))"
-    guard from >= deploy.keptFrom else {
-      return
-        "the counts before \(shown(deploy.keptFrom)) are no longer kept: \(command) lists what was met since"
-        + toldOfWhatIsLeft
-    }
-    return "\(command) lists these among them\(told)"
-  }
-  let daily =
-    "the daily pass opens those that go on, and only while the project has fewer than \(untrackedPerProject) "
-    + "untracked findings open"
-  return LeftOut.allCases.compactMap { kind in
-    let ofIt = leftOut.filter { LeftOut($0.rule) == kind }
-    guard !ofIt.isEmpty else { return nil }
-    let what =
-      switch kind {
-      case .group: "\(daily); \(lists("groups"))"
-      case .failingOperation: "\(daily); \(lists("operations"))"
-      case .slowerOrLessUsedOperation:
-        "nothing opens one later; "
-          + lists(
-            "operations",
-            told:
-              ", a slower one by this release's p95 over that of the releases before it, one used less by its fewer runs",
-            toldOfWhatIsLeft:
-              ", a slower one by this release's p95 over that of the releases before it, where it lists one; one used less "
-              + "can no longer be told by its runs, as the time before the deploy is not whole"
-          )
-      }
-    return
-      "its \(look) left \(ruleCounts(ofIt.map { ($0.rule.rawValue, $0.count) })) with no finding: \(what)"
-  }
-}
-
-/// `crashRate:1,newError:2`, by the rules' names wherever a line counts them.
-private func ruleCounts(_ counts: [(rule: String, count: Int)]) -> String {
-  counts.sorted { $0.rule < $1.rule }.map { "\($0.rule):\($0.count)" }.joined(separator: ",")
-}
-
 /// A release as every answer names it: an app's version with its build, a server's version alone.
 func releaseText(version: String, build: String) -> String {
   build.isEmpty ? version : "\(version) (\(build))"
 }
-
-/// The symbol files a line of unsymbolicated errors names, those still missing first, as a status is short: a guess,
-/// measured on no app.
-let maxNamedFiles = 3
 
 /// A status line in the one wording of each: its name, its place, the client's names it holds, and what it means with
 /// what mends it.
@@ -477,12 +193,12 @@ private struct StandingLine {
     case .reportsWaiting(let reports, let oldestAt):
       name = "reportsWaiting"
       words =
-        "unread: \(counted(reports, "report")), the oldest since \(shown(oldestAt)), so findings may be late: the "
+        "unread: \(counted(reports, "report")), the oldest since \(shown(oldestAt)), so groups lack their events: the "
         + "server's journal has the cause"
     case .reportsFailed(let reports):
       name = "reportsFailed"
       words =
-        "read failed: \(counted(reports, "report")), each read again later, so findings may be late: the server's "
+        "read failed: \(counted(reports, "report")), each read again later, so groups lack their events: the server's "
         + "journal has the cause"
     case .noSignal(let place):
       name = "noSignal"
@@ -492,89 +208,47 @@ private struct StandingLine {
       name = "staleSignal"
       self.place = place
       words = "no batch since \(shown(lastAt)): is it still sending to vigil?"
-    case .noDeploy(let place):
-      name = "noDeploy"
-      self.place = place
-      words =
-        "it sends, and nothing of it is verified, as no release is a deploy: an app's is one once its release step "
-        + "registered it and \(liveInstalls) production installs ran it, a server's at its first production record or "
-        + "settings call"
-    case .unregistered(let place, let releases):
-      name = "unregistered"
-      self.place = place
-      let (shown, count) = (releases.newest.rows, releases.newest.count)
-      names = shown.map { releaseText(version: $0.version, build: $0.build) }
-      words =
-        "\(counted(count, "release"))\(count > shown.count ? ", the last met named," : "") since the app's newest deploy, "
-        + "or ever where it has none, that \(liveInstalls) production installs or more said they run and that "
-        + "\(count == 1 ? "was" : "were") never registered, so no deploy, and no verdict judges "
-        + "\(count == 1 ? "it" : "them"). Anyone who has the app can send a made-up version: it needs nothing, and leaves "
-        + "this line at the app's next deploy. Register one only if you made it, and it is a deploy from then on: "
-        + releases.step
-    case .unsymbolicated(let place, let unread):
-      name = "unsymbolicated"
-      self.place = place
-      let missing = unread.missing
-      let atLeast = missing.isAtLeast ? "at least " : ""
-      names = missing.rows.prefix(maxNamedFiles).map { "\($0.kind.rawValue) \($0.id)" }
-      let errors =
-        "in no group and no finding: \(counted(unread.errors, "error")) of \(untrackedWeek / 86_400_000_000) days"
-      guard missing.count > 0 else {
-        words = "\(errors), \(asTheDayHadMadeItsGroups). This line goes at \(shown(unread.endsAt))"
-        return
-      }
-      words =
-        errors + ", which "
-        + (missing.rows.isEmpty
-          ? lackedFilesOfNoName(project: place.project)
-          : "lacked \(atLeast)\(counted(missing.count, "symbol file")) (\(orOnAFullDay))"
-            + (missing.count > maxNamedFiles ? ", the first of them named" : "")
-            + (unread.awaited > 0 && unread.awaited < missing.count
-              ? ", those still missing first" : "")
-            + (missing.isAtLeast ? ", \(andSomeLackedFilesOfNoName)" : ""))
-        + (missing.rows.isEmpty
-          ? ""
-          : unread.awaited == 0
-            ? ": none \(missing.isAtLeast ? "that vigil has the name of " : "")is missing now, as each was uploaded, "
-              + "before these errors or since, or its binary declared symbol-less"
-            : ", \(atLeast)\(unread.awaited) still missing: vigil brief --id \(setupPrefix)\(place.project) lists "
-              + "those among the first \(maxDebugIDsPerRelease) debug ids of their release, each with its step, as many as a "
-              + "brief holds"
-              + (unread.areReleasesUnread
-                ? ", but for a release that was not read for gaps, whose files no call lists with their steps"
-                : ""))
-        + (unread.newestUnreadable.map {
-          ". A file that was there could not be read, and until that is mended it may leave its release's later crashes "
-            + "unread too: vigil report --id \($0.rawValue), the newest error it left unread, says why "
-            + "(\(LackedFile.State.wordsOfThoseNotRead))"
-        } ?? "")
-        + (unread.awaited == 0
-          ? ". These errors stay unread, and this line goes at \(shown(unread.endsAt))" : "")
-    case .tooManyOperationNames(let place, let newest):
-      name = "tooManyOperationNames"
-      self.place = place
-      names = newest
-      words =
-        "past \(maxOperationNames) names its operations are counted together as \(otherOperations), which no deploy "
-        + "judges: take an id or a path out of the name into an attribute"
-    case .dayFull(let place, let full):
+    case .dayFull(let place, let sender, let day, let since):
       name = "dayFull"
       self.place = place
-      words = fullDayWords(full, project: place.project)
-    case .tooManyNewGroups(let place, let day):
+      words = fullDayWords(day, of: sender, problemsAloneSince: since, project: place.project)
+    case .tooManyNewGroups(let place, let sender, let day):
       name = "tooManyNewGroups"
       self.place = place
       words =
-        "\(maxNewGroupsPerDay) new groups on \(shown(Timestamp(rawValue: day * 86_400_000_000)).prefix(10)), the most of a day: "
-        + "until 24:00 UTC an error whose group would be one more is counted for its release, in no group, so it opens no "
-        + "finding, and a deploy whose window holds one does not pass. No call lists it, but a logged error's line in vigil "
-        + "logs, and the next day makes the group of one that comes again. A group is made for each different stack or place in the source, so an app or a "
-        + "server has a few new ones a day: anyone who has the app can send made-up crashes, and vigil groups lists the groups"
+        "\(maxNewGroupsPerDay) new groups on \(shownDay(day)) of what its \(sender.rawValue)s sent, the most of a day: until 24:00 "
+        + "UTC an error whose group would be one more is in no group, and no call lists it; the next day makes the group of one that "
+        + "comes again. A group is made for each different stack or place in the source, so an app or a server has a few new ones a "
+        + "day: anyone who has the app can send made-up crashes, and vigil groups lists the groups"
+    case .unsymbolicated(let place, let errors, let newest):
+      name = "unsymbolicated"
+      self.place = place
+      words =
+        "in no group: \(counted(errors, "error")) of the last \(lackingAFileFor / 86_400_000_000) days, as a symbol file was "
+        + "missing or could not be read, or as the day had made its \(maxNewGroupsPerDay) new groups. vigil report --id "
+        + "\(newest.rawValue), the newest, names the files and says what became of each. A file that is uploaded now is for the "
+        + "errors that come from then on, and these stay as they are"
+    case .noSymbolFile(let place, let missing):
+      name = "noSymbolFile"
+      self.place = place
+      let isAtLeast = missing.count > maxMissingCounted
+      let count = min(missing.count, maxMissingCounted)
+      names = missing.prefix(maxNamedInALine).map {
+        "\($0.kind.rawValue) \($0.id)" + ($0.binary.map { " \($0)" } ?? "")
+      }
+      words =
+        "\(isAtLeast ? "at least " : "")\(counted(count, "symbol file")) missing"
+        + (count > maxNamedInALine ? ", those of the newest release named first," : "")
+        + " of releases that it named in the last \(keptDays) days, so crashes in them are in no group. Each is uploaded to "
+        + "/api/v1/symbols?project=\(place.project) with a ci token: an R8 mapping.txt, the DWARF file inside a build's dSYM, the "
+        + "unstripped library that the NDK's build leaves. Where a vendor's binary has none, a person says so on the server: "
+        + "vigil-admin binary declare \(place.project) <the binary's file name> --reason <why it has no symbol file>. Anyone who "
+        + "has the app can send made-up ids"
     case .tooManyNewReleases(let place, let day):
       name = "tooManyNewReleases"
       self.place = place
       words =
-        "\(maxNewReleasesPerDay) new releases on \(shown(Timestamp(rawValue: day * 86_400_000_000)).prefix(10)) that nobody "
+        "\(maxNewReleasesPerDay) new releases on \(shownDay(day)) that nobody "
         + "registered, the most of a day: a call of that day whose own release is one more is answered 429 until 00:00 UTC "
         + "ends the day, which an SDK sends again, and the install's later batches wait behind it, its crashes too. Register "
         + "a release you made, as its release step does, and they are taken at once. A crash report that names one more, "
@@ -583,79 +257,48 @@ private struct StandingLine {
     case .tooManyDebugIDs(let place, let releases):
       name = "tooManyDebugIDs"
       self.place = place
-      names = releases.rows.map { releaseText(version: $0.version, build: $0.build) }
-      let isOne = releases.count == 1
+      names = releases.prefix(maxNamedInALine).map {
+        releaseText(version: $0.version, build: $0.build)
+      }
       words =
-        "\(counted(releases.count, "release"))\(releases.count > releases.rows.count ? ", the last met named," : "") "
+        "\(counted(releases.count, "release"))\(releases.count > maxNamedInALine ? ", the newest named first," : "") "
         + "with \(maxDebugIDsPerRelease) debug ids, the most that vigil keeps of one: any other id that a call named of "
-        + "\(isOne ? "it" : "them") was left out, so a symbol file that only such an id is of is in no gap of the setup "
-        + "item, though errors may lack it. Anyone who has the app can send made-up ids. Upload the symbol files of a "
-        + "release you made whether a gap names them or not"
-    case .unsettledFix(let place, let finding, let commit, let declaredAt, let unsettled):
-      name = "unsettledFix"
-      self.place = place
-      words =
-        "finding \(finding.rawValue), declared fixed by \(commit.rawValue.prefix(12)) at \(shown(declaredAt)): "
-        + unsettledFixWords(unsettled, project: place.project, naming: maxListedNumbers)
-    case .setupGap(let place, let gaps, let isAtLeast):
-      name = "setupGap"
-      self.place = place
-      words =
-        "\(isAtLeast ? "at least " : "")\(counted(gaps, "gap")) of the release steps: vigil brief --id \(setupPrefix)\(place.project) "
-        + "lists them, each with its step, as many as a brief holds"
+        + "\(releases.count == 1 ? "it" : "them") was left out, so no noSymbolFile line says that a symbol file that only such an "
+        + "id is of is missing, though errors may lack it. Anyone who has the app can send made-up ids. Upload the symbol files of a "
+        + "release you made whether a line names them or not"
     }
   }
 }
 
-/// What a project's full day left out and still counts, what filled it, and what lowers it.
-private func fullDayWords(_ full: FullDay, project: String) -> String {
-  let day = shown(Timestamp(rawValue: full.day.day * 86_400_000_000)).prefix(10)
+/// `2026-12-23`, of a day since the epoch.
+private func shownDay(_ day: Int64) -> String {
+  String(shown(Timestamp(rawValue: day * 86_400_000_000)).prefix(10))
+}
+
+/// What a full day left out and still counts, and what fills one.
+private func fullDayWords(
+  _ day: SenderDay, of sender: IngestKeyKind, problemsAloneSince: Timestamp, project: String
+) -> String {
+  let senders = "its \(sender.rawValue)s"
   let since =
-    full.day.countsAloneSince.map {
-      "nothing that came since \(shown($0)) is stored, and from \(shown(full.problemsAloneSince)) till then only problems"
-    } ?? "since \(shown(full.problemsAloneSince)) only problems are stored"
-  let isOneOfBoth = full.ofRows?.service == full.ofBytes?.service
-  let senders =
-    if let both = full.ofRows, isOneOfBoth {
-      [(both, "rows and bytes")]
-    } else {
-      [full.ofRows.map { ($0, "rows") }, full.ofBytes.map { ($0, "bytes") }].compactMap(\.self)
-    }
-  let kinds = senders.map { ServiceKind(named: $0.0.service) }
+    day.countsAloneSince.map {
+      "nothing that \(senders) sent since \(shown($0)) is stored, and from \(shown(problemsAloneSince)) till then only problems"
+    } ?? "since \(shown(problemsAloneSince)) only problems of what \(senders) sent are stored"
   let unread =
-    full.day.countsAloneSince == nil
-    ? "" : " (a crash whose frames need a symbol file in no group, so it opens no finding)"
+    day.countsAloneSince == nil
+    ? "" : ", but for a crash whose frames need a symbol file, which is in no group"
+  let mend =
+    switch sender {
+    case .app: "never revoke an app's, which every copy of the app holds"
+    case .server:
+      "replace a server's: vigil-admin key create \(project) --kind server, give the new key to every server that has the "
+        + "old one, then vigil-admin key revoke"
+    }
   return
-    "\(day) until 24:00 UTC: \(since), with the lines that come with them (a sampled install's crash comes without the lines "
-    + "before it), at \(amount(full.day.rows, full.day.bytes)) of the \(amount(rowsPerProjectDay, bytesPerProjectDay)) of a "
-    + "project's day. "
-    + (full.isOfDroppedBodies ? "Bodies dropped since filled it, so it holds less. " : "")
-    + "Lines are not counted, nor is a report that cannot be read; all else is\(unread). "
-    + senders.map { senderWords($0, ofTheMost: $1, project: project) + ". " }.joined()
-    + "Where a service sent too much, it logs or crashes in a loop (vigil groups lists its crashes), or somebody else has "
-    + "its key: "
-    + [
-      kinds.contains(.server)
-        ? "replace a server's: vigil-admin key create \(project) --kind server, give the new key to every server that has "
-          + "the old one, then vigil-admin key revoke"
-        : nil,
-      kinds.contains(.app)
-        ? "never revoke an app's, which every copy of the app holds" : nil,
-    ].compactMap(\.self).joined(separator: "; ")
-}
-
-/// What the service sent of the day, and of it what the rate sampled that a lower one would lower the most by.
-private func senderWords(_ sender: FullDaySender, ofTheMost what: String, project: String)
-  -> String
-{
-  let (rows, bytes) = (sender.use.rows, sender.use.bytes)
-  let sent = "\(sender.service) sent the most \(what), \(amount(rows.all, bytes.all))"
-  guard let origin = sender.origin else {
-    return "\(sent), none of it sampled, so no rate lowers it"
-  }
-  return
-    "\(sent), \(amount(rows.sampled, bytes.sampled)) of it sampled (vigil-admin service set "
-    + "\(project) \(origin.service) --rate <rate>, \(origin.rate.rawValue) now)"
+    "\(shownDay(day.day)) until 24:00 UTC: \(since), at \(amount(day.rows, day.bytes)) of the "
+    + "\(amount(rowsPerSenderDay, bytesPerSenderDay)) that they have a day. All that came is counted all the same\(unread). Where a "
+    + "service sent too much, it logs or crashes in a loop (vigil groups lists its crashes), or somebody else has its key: "
+    + mend
 }
 
 private func amount(_ rows: Int, _ bytes: Int) -> String { "\(rows) rows and \(bytes >> 20) MiB" }

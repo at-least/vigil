@@ -12,68 +12,6 @@ import VigilWire
 
 private let dayMilliseconds = 24 * hourMilliseconds
 
-func appLaunch(
-  _ install: UUID = UUID(), startedAt: Int64 = runStartMilliseconds,
-  environment: API.Environment = .production, version: String = "3.1"
-) -> API.AppLaunch {
-  API.AppLaunch(
-    installID: install.uuidString.lowercased(), version: version, build: "310",
-    environment: environment, osVersion: "16", deviceModel: "Pixel 10",
-    platform: .android(r8MapID: nil), startedAt: at(startedAt))
-}
-
-func appRun(
-  _ name: String = "checkout", _ outcome: API.Outcome = .ok, word: String? = nil,
-  start: Int64 = runStartMilliseconds, microseconds: Int64 = 120_000,
-  before: [API.LineBefore] = []
-) -> API.AppRecord {
-  .operation(
-    API.AppOperation(
-      name: name, traceID: "4bf92f3577b34da6a3ce929d0e0e4736", spanID: "00f067aa0ba902b7",
-      start: at(start), durationMicroseconds: microseconds, outcome: outcome, word: word,
-      before: before))
-}
-
-private func lineBefore(_ message: String, _ time: Int64 = runStartMilliseconds) -> API.LineBefore {
-  API.LineBefore(
-    at: at(time), severity: .info, message: message,
-    attributes: [API.Attribute(key: "screen", value: "cart")])
-}
-
-func appBatch(
-  _ records: [API.AppRecord], launch: API.AppLaunch = appLaunch(), launchStart: Bool = false,
-  sentAt: Int64 = runStartMilliseconds, id: UUID = UUID()
-) throws -> Data {
-  try OneRPCWire.json(
-    of: API.SendBatch.Input(
-      batchID: id.uuidString.lowercased(), sentAt: at(sentAt), launch: launch,
-      launchStart: launchStart, records: records), nameOfTheWhole: "the batch")
-}
-
-let sendAppBatchPath = API.SendBatch.path
-
-func sendAppBatch(_ server: Server, key: String, _ body: Data) async throws -> Response {
-  try await server.send(
-    .post, "/" + API.SendBatch.path, headers: [(name: "Authorization", value: "Bearer \(key)")],
-    body: body)
-}
-
-/// An app's logged error of a time, with a line before it.
-func appBatchOfALoggedError(_ time: Int64, sentAt: Int64) throws -> Data {
-  try appBatch(
-    [
-      .loggedError(
-        API.AppError(
-          at: at(time), severity: .error, message: "cannot open", attributes: [], count: 1,
-          site: .jvm(
-            API.JVMSite(
-              frames: [
-                API.JVMFrame(className: "app.shop.Cart", method: "save", file: "Cart.kt", line: 8)
-              ])), traceID: "0af7651916cd43dd8448eb211c80319c", spanID: "00f067aa0ba902b7",
-          before: [lineBefore("tapped", time)]))
-    ], sentAt: sentAt)
-}
-
 /// Sends a batch that is to be stored.
 private func store(_ server: Server, key: String, _ body: Data) async throws {
   let answer = try await sendAppBatch(server, key: key, body)
@@ -85,8 +23,7 @@ private func errors(_ answer: Response) throws -> [API.ErrorEntry] {
 }
 
 /// Each hour of a day some installs send runs of every outcome, with words and without, of times in every one of the hour's
-/// quarters, and begin launches: what is counted is what was sent, by the hour of each run, and what today's methods fill
-/// stays empty. A debug build's runs have rows and are counted in nothing.
+/// quarters, and begin launches: what is counted is what was sent, by the hour of each run. A debug build's runs have rows and are counted in nothing.
 @Test func whatAnAppSendsInADayIsWhatIsCounted() async throws {
   try await withServer { server in
     let key = try await createProject(server, "shop")
@@ -147,7 +84,6 @@ private func errors(_ answer: Response) throws -> [API.ErrorEntry] {
     #expect(try countedRuns(server) == tally.rows)
     try requireRows(
       server, "SELECT counts, count(*) FROM runs GROUP BY counts", is: ["0|2", "1|\(tally.count)"])
-    #expect(try filledByToday(server) == [])
   }
 }
 
@@ -178,7 +114,7 @@ private func errors(_ answer: Response) throws -> [API.ErrorEntry] {
     let second = try appBatch(
       [
         appRun(), appRun("open"),
-        .androidExit(API.AppExit(exit: javaCrash(pid: 8, message: "gone"), before: [])),
+        appExit(javaCrash(pid: 8, message: "gone")),
       ], launchStart: true)
     let answers = try await withThrowingTaskGroup(of: Int.self) { group in
       for _ in 0..<8 {
@@ -356,7 +292,7 @@ func aPhonesClockIsSetRight(ahead: Int64) async throws {
     let exit = { (time: Int64, pid: Int32) in
       var record = javaCrash(pid: pid, message: "gone")
       record.at = at(time)
-      return API.AppRecord.androidExit(API.AppExit(exit: record, before: []))
+      return appExit(record)
     }
     try await store(
       server, key: key,
@@ -404,7 +340,7 @@ func aPhonesClockIsSetRight(ahead: Int64) async throws {
       server, key: key,
       try appBatch(
         [
-          .androidExit(API.AppExit(exit: crash, before: [lineBefore("opened", ran - 5)])),
+          appExit(crash, before: [lineBefore("opened", ran - 5)]),
           error("cannot save 1", ran), error("cannot save 2", ran + hourMilliseconds),
         ], sentAt: now))
     let diagnosed = ran + 2 * hourMilliseconds
@@ -447,7 +383,6 @@ func aPhonesClockIsSetRight(ahead: Int64) async throws {
         "loggedError|\(ran + hourMilliseconds)|1|50|line 11|00f067aa0ba902b7|0|cannot save 2|\(attributes)",
         "metricKitDiagnostic|\(diagnosed)|1|2|shown||1||",
       ])
-    #expect(try filledByToday(server) == [])
   }
 }
 
@@ -510,7 +445,7 @@ func fillTheAppsDay(_ server: Server, key: String, to most: Int) async throws {
   func batch(pid: Int32) throws -> Data {
     try appBatch([
       appRun(), appRun("checkout", .failed),
-      .androidExit(API.AppExit(exit: javaCrash(pid: pid, message: "gone"), before: [])),
+      appExit(javaCrash(pid: pid, message: "gone")),
     ])
   }
   func rows() throws -> [String] {

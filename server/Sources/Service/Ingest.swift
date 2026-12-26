@@ -7,7 +7,6 @@ public import Ingest
 import Keep
 import Store
 import Symbolicate
-import Verify
 import VigilWire
 
 public enum IngestOutcome: Equatable, Sendable {
@@ -35,8 +34,6 @@ public struct StoredBatch: Equatable, Sendable {
   /// The debug ids its launch named that have the form of none, or that its release has no room for.
   public var debugIDsLeftOut: Int
   public var session: Bool
-  /// The deploy this batch's install made of its release.
-  public var deploy: DeployID?
   /// What the project's day stores from this batch on, for each of its bounds that this batch reached.
   public var dayReached: [DayRoom]
 }
@@ -109,7 +106,7 @@ extension Service {
           duplicateReports: 0,
           newReleasesLeftOut: 0,
           debugIDsLeftOut: plan.mapIDLeftOut ? 1 : 0, session: plan.startsSession,
-          deploy: nil, dayReached: [])
+          dayReached: [])
         // a debug build of the same version has binaries of its own no release step uploads
         if plan.counts {
           stored.debugIDsLeftOut += try tx.addDebugIDs(
@@ -120,7 +117,7 @@ extension Service {
             service: service, release: release, at: now, weight: Estimated(sampledAt: plan.rate))
         }
         if plan.counts {
-          stored.deploy = try tx.countInstall(plan.instance, of: release, at: now)
+          _ = try tx.addInstall(installDigest(plan.instance, of: release), to: release, at: now)
         }
         var used = DayUse.none
         // a report comes whatever the rate, and the lines beside it; the rest of a launch in the sample would be left out
@@ -276,11 +273,11 @@ extension Service {
 
   /// Records that an install runs a release, making the service and the release where they are not there and counting the
   /// install among the release's when production, and answers its settings: every install, sampled or not, names each
-  /// release it runs here once, which the deploy rule reads.
+  /// release it runs here once.
   public func recordInstall(
     answeringSettingsFor plan: SettingsPlan, project: ProjectID, now: Timestamp
   )
-    async throws(IngestFailure) -> (ServiceSettings, deploy: DeployID?)
+    async throws(IngestFailure) -> ServiceSettings
   {
     do {
       return try await store.write { tx in
@@ -288,8 +285,10 @@ extension Service {
         guard let release = try tx.appRelease(plan.release, of: held.id, at: now) else {
           throw TooManyNewReleases()
         }
-        let deploy = plan.counts ? try tx.countInstall(plan.instance, of: release, at: now) : nil
-        return (held.settings, deploy)
+        if plan.counts {
+          _ = try tx.addInstall(installDigest(plan.instance, of: release), to: release, at: now)
+        }
+        return held.settings
       }
     } catch {
       throw error is TooManyNewReleases ? .tooManyNewReleases : .unexpected(error)
@@ -319,32 +318,6 @@ extension WriteTx {
         || read.unregisteredReleases(of: service, madeOn: now.day) < maxNewReleasesPerDay
     else { return nil }
     return try ensureRelease(service: service, version: name.version, build: name.build, at: now)
-  }
-
-  /// Counts a production install among its app's release's, and makes the release a deploy where it was the last that one
-  /// lacked: answers the deploy made.
-  func countInstall(_ instance: String, of release: ReleaseID, at now: Timestamp) throws
-    -> DeployID?
-  {
-    guard try addInstall(installDigest(instance, of: release), to: release, at: now) else {
-      return nil
-    }
-    return try deployWhereReady(release, at: now)
-  }
-
-  /// Makes an app's release a deploy where it is live and registered and none yet, whichever came last: answers the deploy
-  /// made.
-  func deployWhereReady(_ release: ReleaseID, at now: Timestamp) throws -> DeployID? {
-    try read.isReadyToDeploy(release) ? makeDeploy(of: release, at: now) : nil
-  }
-
-  /// Makes the release a deploy, its range read off what is registered.
-  func makeDeploy(of release: ReleaseID, at now: Timestamp) throws -> DeployID {
-    let deploy = try insertDeploy(
-      of: release, at: now, range: .unknown(reason: .notRegistered),
-      verification: .made(firstLookAt: firstLook(deployedAt: now)))
-    try setRange(range(try read.rangeInputs(of: deploy)), of: deploy)
-    return deploy
   }
 }
 
@@ -399,7 +372,7 @@ private func insertReport(
 /// at a time: until then its body would wait on the disk, and any number of bodies with it. So it is read with no symbol file.
 /// One whose frames need none, as a logged error of Swift's or a build's that R8 did not process, is counted in its group, and
 /// any other as an unsymbolicated error is: for its release, with the files it lacked, its session crashed. So no crash's
-/// count is lost, and a deploy whose window holds one neither passes nor verifies a fix by it.
+/// count is lost.
 private struct ReportToCount {
   var release: ReleaseName
   var dedupeKey: String

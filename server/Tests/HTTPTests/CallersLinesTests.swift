@@ -15,8 +15,7 @@ private let shop = CallersKind.ofProject("shop")
 private func registered(commits: Int, of project: String = "shop") -> Registered {
   Registered(
     project: project, service: "android", version: CallersText("1"),
-    build: CallersText("\(commits)"), commits: commits,
-    deploy: nil)
+    build: CallersText("\(commits)"), commits: commits)
 }
 
 /// Brings `shop` to its bound in `second` and has `more` lines of one commit each wait, as they have to: answers how many calls had a
@@ -154,18 +153,13 @@ private func wrongSums<Line: CallersLine>(_ line: Line, _ earlier: Line, newest:
   #expect(wrongSums(line(1), line(100)) == [])
 }
 
-@Test func eachNumberOfARegistrationsLineIsAddedUpButItsDeploy() {
+@Test func eachNumberOfARegistrationsLineIsAddedUp() {
   func line(_ one: Int) -> Registered {
     var line = registered(commits: one)
-    line.deploy = Int64(one)
     line.calls = one
     return line
   }
-  #expect(wrongSums(line(1), line(100), newest: ["deploy"]) == [])
-  var without = line(1)
-  without.deploy = nil
-  without.takeIn(line(100))
-  #expect(without.deploy == 100)
+  #expect(wrongSums(line(1), line(100)) == [])
 }
 
 @Test func eachNumberOfAToolsLineIsAddedUp() throws {

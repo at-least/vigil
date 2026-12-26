@@ -1,7 +1,6 @@
 import Foundation
 import Testing
 import VigilHarness
-import VigilServerWire
 import VigilWire
 
 @testable import AcceptanceFixtures
@@ -42,16 +41,14 @@ func batchAtTheLimit() throws -> Data {
 
 /// A batch of one long text, `bytes` in all.
 func batch(ofBytes bytes: Int) throws -> Data {
-  let empty = try makeBatch(logs: [log(runStartMilliseconds, .info, "")]).count
-  return try makeBatch(logs: [
-    log(runStartMilliseconds, .info, String(repeating: "a", count: bytes - empty))
-  ])
+  let empty = try appBatch([appError("")]).count
+  return try appBatch([appError(String(repeating: "a", count: bytes - empty))])
 }
 
 /// Sends `body`, one past 4 MiB, and answers its status. The client that `send` uses hands such a one on from a job of the tasks'
 /// pool, for which it could wait longer than the server gives a body that brings nothing.
 func statusOfALongBody(
-  _ server: Server, _ path: String = "/v1/SendRecords", key: String, _ body: Data
+  _ server: Server, _ path: String = "/v1/SendBatch", key: String, _ body: Data
 ) async throws -> Int? {
   try await server.statuses(ofPostsAtOnce: 1, path, headers: [bearer(key)], body: body)[0]
 }
@@ -64,7 +61,7 @@ func statusOfALongBody(
     let agent = try await createToken(server, "daily-agent")
     let ci = try await createToken(server, "release-step", scope: "ci")
     let paths = [
-      ("/v1/SendRecords", key), ("/mcp", agent), ("/api/v1/findings/note", agent),
+      ("/v1/SendBatch", key), ("/mcp", agent),
       ("/api/v1/symbols?project=shop", ci),
       ("/api/v1/releases?project=shop&service=shop-api&version=1", ci),
     ]
@@ -78,11 +75,11 @@ func statusOfALongBody(
     }
     // one that declares no length is cut off as well, and is none that ended
     try server.cutOff(
-      after: "POST /v1/SendRecords HTTP/1.1\r\nHost: vigil\r\nAuthorization: Bearer \(key)\r\n"
+      after: "POST /v1/SendBatch HTTP/1.1\r\nHost: vigil\r\nAuthorization: Bearer \(key)\r\n"
         + "Transfer-Encoding: chunked\r\n\r\n9\r\n{12345678\r\n")
     try await waitForJournal(server, #""msg":"body: cut off""#, count: paths.count + 1)
     let said = try bodyLines(server)
-    let wanted = (paths.map(\.0) + ["/v1/SendRecords"]).map { path in
+    let wanted = (paths.map(\.0) + ["/v1/SendBatch"]).map { path in
       BodyLine(
         level: "notice", msg: "body: cut off", path: String(path.prefix { $0 != "?" }), bytes: 9,
         calls: 1)
@@ -100,7 +97,7 @@ func statusOfALongBody(
 @Test func aBodyThatComesTooSlowlyOrIsCutOffIsAnsweredToBeSentAgain() async throws {
   try await withServer { server in
     let key = try await createProject(server, "shop")
-    let head = "POST /v1/SendRecords HTTP/1.1\r\nHost: vigil\r\nAuthorization: Bearer \(key)\r\n"
+    let head = "POST /v1/SendBatch HTTP/1.1\r\nHost: vigil\r\nAuthorization: Bearer \(key)\r\n"
     for (rest, msg) in [
       ("Transfer-Encoding: chunked\r\n\r\n9\r\n{12345678\r\nno chunk\r\n", "body: cut off"),
       ("Content-Length: 1000\r\n\r\n{12345678", "body: too slow"),
@@ -109,29 +106,9 @@ func statusOfALongBody(
       #expect(status == 408, "\(msg)")
       #expect(
         try bodyLines(server).last
-          == BodyLine(level: "notice", msg: msg, path: "/v1/SendRecords", bytes: 9, calls: 1))
+          == BodyLine(level: "notice", msg: msg, path: "/v1/SendBatch", bytes: 9, calls: 1))
     }
   }
-}
-
-/// A server's batch with one text of `bytes`.
-func serversBatch(textOf bytes: Int, isAnError: Bool = false) throws -> Data {
-  typealias Wire = VigilServerWire.API
-  let site = Wire.ServerSite(fileID: "Shop/Orders.swift", function: "place(_:)", line: 41)
-  return try VigilServerWire.OneRPCWire.json(
-    of: Wire.SendServerRecords.Input(
-      batchID: UUID().uuidString.lowercased(),
-      process: Wire.ServerProcess(
-        service: "shop-api", version: "1", environment: .production,
-        instance: UUID().uuidString.lowercased(), host: "web-1"),
-      records: [
-        .line(
-          Wire.LooseLine(
-            line: Wire.ServerLine(
-              at: at(runStartMilliseconds), severity: isAnError ? .error : .info,
-              message: String(repeating: "a", count: bytes), attributes: []),
-            errorSite: isAnError ? site : nil, sampledAt: 1, before: []))
-      ]), nameOfTheWhole: "the batch")
 }
 
 /// A body holds the room of what it brought: more of them than would fill the apps' share by the length they declare leave
@@ -142,7 +119,7 @@ func serversBatch(textOf bytes: Int, isAnError: Bool = false) throws -> Data {
     let another = try await createProject(server, "bank")
     let large = try batchAtTheLimit()
     try await server.whilePosting(
-      "/v1/SendRecords", declaringBytes: batchLimitBytes, headers: bearer(key),
+      "/v1/SendBatch", declaringBytes: batchLimitBytes, headers: bearer(key),
       sending: Data("{".utf8), count: 2 * bytesHeld / batchLimitBytes
     ) {
       let ofAnother = try await statusOfALongBody(server, key: another, large)
@@ -178,9 +155,8 @@ func serversBatch(textOf bytes: Int, isAnError: Bool = false) throws -> Data {
       }
       #expect(others.isEmpty, "\(others)")
       #expect(try await statusOfALongBody(server, key: key, large) == 200)
-      let ofAServer = try await server.send(
-        .post, "/" + VigilServerWire.API.SendServerRecords.path, headers: bearer(serverKey),
-        body: serversBatch(textOf: 100))
+      let ofAServer = try await sendServerBatch(
+        server, key: serverKey, serverBatch(textOf: 100))
       #expect(ofAServer.status == 200)
       #expect(try await !mcpCall(server, token: agent, #"{"name":"status"}"#).isError)
     }
@@ -194,11 +170,11 @@ func serversBatch(textOf bytes: Int, isAnError: Bool = false) throws -> Data {
   try await withServer { server in
     let key = try await createProject(server, "shop")
     try await server.whilePosting(
-      "/v1/SendRecords", declaringBytes: 100_000, headers: bearer(key),
+      "/v1/SendBatch", declaringBytes: 100_000, headers: bearer(key),
       sending: Data(repeating: 7, count: 20_000)
     ) {
       try await server.whilePosting(
-        "/v1/SendRecords", declaringBytes: 1_000, headers: bearer("no key"),
+        "/v1/SendBatch", declaringBytes: 1_000, headers: bearer("no key"),
         sending: Data("{".utf8)
       ) {
         try await waitForJournal(server, #""status":401"#)
@@ -212,7 +188,7 @@ func serversBatch(textOf bytes: Int, isAnError: Bool = false) throws -> Data {
     #expect(
       try bodyLines(server) == [
         BodyLine(
-          level: "notice", msg: "body: too slow", path: "/v1/SendRecords", bytes: 20_000, calls: 1)
+          level: "notice", msg: "body: too slow", path: "/v1/SendBatch", bytes: 20_000, calls: 1)
       ])
   }
 }
@@ -224,7 +200,7 @@ func aCallFindsAPlaceWhileSilentConnectionsHoldThemAll(asking: String) async thr
   try await withServer { server in
     let most = 768
     let key = try await createProject(server, "shop")
-    let batch = try makeBatch(start: true)
+    let batch = try appBatch([], launchStart: true)
     try await server.withSilentConnections(most + 100, sending: asking) {
       let stored = try await statusOfALongBody(server, key: key, batch)
       #expect(stored == 200)
@@ -263,11 +239,10 @@ func aCallFindsAPlaceWhileSilentConnectionsHoldThemAll(asking: String) async thr
       case .oneText: return try batchAtTheLimit()
       case .oneTextGzipped: return try gzip(batchAtTheLimit())
       case .smallestRecords:
-        let line = log(runStartMilliseconds, .info, "m")
-        let empty = try makeBatch(logs: [line]).count
-        let one = try makeBatch(logs: [line, line]).count - empty
-        return try makeBatch(
-          logs: Array(repeating: line, count: (batchLimitBytes - empty) / one))
+        let record = appRun("m")
+        let empty = try appBatch([record]).count
+        let one = try appBatch([record, record]).count - empty
+        return try appBatch(Array(repeating: record, count: (batchLimitBytes - empty) / one))
       }
     }
   }
@@ -285,12 +260,13 @@ func aCallFindsAPlaceWhileSilentConnectionsHoldThemAll(asking: String) async thr
       ]
       let body = try flood.body()
       for key in keys {
-        #expect(try await sendRecords(server, key: key, makeBatch(start: true)).status == 200)
+        #expect(
+          try await sendAppBatch(server, key: key, appBatch([], launchStart: true)).status == 200)
       }
       let before = try server.peakMemory()
       let isGzipped = flood == .oneTextGzipped
       let statuses = try await server.statuses(
-        ofPostsAtOnce: count, "/v1/SendRecords",
+        ofPostsAtOnce: count, "/v1/SendBatch",
         headers: keys.map {
           bearer($0) + (isGzipped ? [(name: "Content-Encoding", value: "gzip")] : [])
         },

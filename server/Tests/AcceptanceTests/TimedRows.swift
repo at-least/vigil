@@ -50,23 +50,6 @@ struct RunTally {
   var count: Int { runs.values.reduce(0) { $0 + $1.count } }
 }
 
-/// The tables that the methods of today fill, and that those that send all leave alone.
-private let countedByToday = [
-  "deploys", "error_minutes", "exposure_minutes", "group_installs", "group_releases",
-  "group_shares", "lines",
-  "operation_minutes", "operation_names", "operations", "project_days", "release_installs",
-  "service_days",
-  "unsymbolicated_minutes",
-]
-
-/// Those of `countedByToday` that hold a row.
-func filledByToday(_ server: Server) throws -> [String] {
-  try stored(
-    server,
-    countedByToday.map { "SELECT '\($0)' WHERE EXISTS (SELECT 1 FROM \($0))" }
-      .joined(separator: " UNION ALL "))
-}
-
 /// The last line of the journal of a message, as its JSON.
 func lastLine(_ server: Server, _ msg: String) async throws -> String {
   try await waitForJournal(server, #""msg":"\#(msg)""#)

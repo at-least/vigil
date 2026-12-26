@@ -435,8 +435,9 @@ private struct Box {
     let url = try #require(URL(string: "http://127.0.0.1:\(port.output.1)"))
     for _ in 0..<count {
       let answer = try await request(
-        .post, "/" + API.SendRecords.path, of: url,
-        headers: [(name: "Authorization", value: "Bearer \(key)")], body: try makeBatch(start: true)
+        .post, "/" + API.SendBatch.path, of: url,
+        headers: [(name: "Authorization", value: "Bearer \(key)")],
+        body: try appBatch([appRun()], launchStart: true)
       )
       guard answer.status == 200 else {
         throw HarnessError(description: "a batch was answered \(answer.status)")
@@ -556,8 +557,8 @@ private struct RunbookCommandsTests {
       try box.run("cp -p new opt/vigil/bin/vigil.new")
       try box.run(
         """
-        echo 'DROP INDEX findings_open;
-        CREATE INDEX findings_open ON findings(project_id) WHERE state IS NOT NULL;' > changes
+        echo 'DROP INDEX reports_failed;
+        CREATE INDEX reports_failed ON reports(next_try_at);' > changes
         """)
       #expect(try box.schemaLook(binary: "/opt/vigil/bin/vigil.new")?.last == "another schema")
       try box.stop()
@@ -597,21 +598,21 @@ private struct RunbookCommandsTests {
   @Test(arguments: [
     ("sqlite3 var/lib/vigil/vigil.db 'PRAGMA user_version = 2'", ["< 2", "> 1"]),
     (
-      "sqlite3 var/lib/vigil/vigil.db 'DROP INDEX findings_fixed'",
-      ["> CREATE INDEX \"findings_fixed\""]
+      "sqlite3 var/lib/vigil/vigil.db 'DROP INDEX reports_failed'",
+      ["> CREATE INDEX \"reports_failed\""]
     ),
     (
-      "sqlite3 var/lib/vigil/vigil.db 'CREATE INDEX by_hand ON lines(at)'",
-      ["< CREATE INDEX by_hand ON lines(at)"]
+      "sqlite3 var/lib/vigil/vigil.db 'CREATE INDEX by_hand ON runs(at)'",
+      ["< CREATE INDEX by_hand ON runs(at)"]
     ),
     (
-      "sqlite3 var/lib/vigil/vigil.db 'ALTER TABLE lines ADD COLUMN by_hand TEXT'",
-      ["< CREATE TABLE \"lines\"", "> CREATE TABLE \"lines\""]
+      "sqlite3 var/lib/vigil/vigil.db 'ALTER TABLE batches ADD COLUMN by_hand TEXT'",
+      ["< CREATE TABLE \"batches\"", "> CREATE TABLE \"batches\""]
     ),
     (
       """
-      cd var/lib/vigil && one=$(sqlite3 vigil.db "SELECT sql FROM sqlite_schema WHERE name = 'findings_fixed'") &&
-        sqlite3 vigil.db "DROP INDEX findings_fixed; $(echo "$one" | sed 's/ ON /  ON\\n\\n /')"
+      cd var/lib/vigil && one=$(sqlite3 vigil.db "SELECT sql FROM sqlite_schema WHERE name = 'reports_failed'") &&
+        sqlite3 vigil.db "DROP INDEX reports_failed; $(echo "$one" | sed 's/ ON /  ON\\n\\n /')"
       """, []
     ),
     ("rm opt/vigil/bin/vigil", nil),
@@ -1024,7 +1025,7 @@ private struct RunbookCommandsTests {
       try box.run(
         "cd var/lib && head -c $(stat -c %s lost.db) /dev/urandom > noise && cp noise lost.db")
       let read = try box.run(
-        "curl -sS -X POST -H @<(printf 'Authorization: Bearer %s' \(key)) http://127.0.0.1:9003/v1/SendRecords"
+        "curl -sS -X POST -H @<(printf 'Authorization: Bearer %s' \(key)) http://127.0.0.1:9003/v1/SendBatch"
       )
       #expect(read.text.contains("whose file was written over or cut"), "\(read.text)")
       try box.give("A stop", "systemctl stop")
@@ -1035,8 +1036,7 @@ private struct RunbookCommandsTests {
 
   /// A log can be lost with the database's file whole, or written over before by what is a database too, and another file can
   /// be put at the path and opened by nobody, or by a program that takes the log's rows into it: vigil sees no difference. So its
-  /// copy, sound in each, is said to be in doubt and goes back by no way of the page. Of a file whose reads show that it was
-  /// written over, it makes one only where a person asks.
+  /// copy, sound in each, is said to be in doubt and goes back by no way of the page.
   @Test(arguments: [
     ("rm vigil.db-wal", 4, stood), ("echo x > new; mv new vigil.db-wal", 4, stood),
     ("cp ../backup.db vigil.db; rm vigil.db-wal vigil.db-shm", 2, stood),
@@ -1054,18 +1054,7 @@ private struct RunbookCommandsTests {
       // or vigil has the rows in its log and its memory still
       try box.run("systemctl restart vigil")
       #expect(try box.run("cd var/lib/vigil && \(loss)").end == .exited(0))
-      var look = try await box.whatVigilDid()
-      if loss.hasPrefix("cp ../backup.db") {
-        #expect(look.copyThatGoesBack == nil)
-        #expect(look.ofTheDatabase.last?.msg == "database: not copied", "\(look)")
-        #expect(look.copies == [])
-        try box.run("systemctl kill --signal=SIGUSR1 vigil")
-        let isCopied = try await becomesTrue {
-          look = try box.lookAtALoss()
-          return look.ofTheDatabase.last?.msg == "database: copied"
-        }
-        #expect(isCopied, "\(look)")
-      }
+      let look = try await box.whatVigilDid()
       #expect(look.copyThatGoesBack == nil)
       let copied = try #require(look.ofTheDatabase.last)
       #expect(

@@ -313,9 +313,9 @@ a vigil still runs, "A log without its database" comes first. The journal of a f
 ### 6. Seed
 
 `vigil-admin <command>` (as root) runs the CLI with the service's settings and user; `vigil-admin help`
-lists the commands. One that is refused as another connection "held this file's write lock", as may be while the daily pass
+lists the commands. One that is refused as another connection "held this file's write lock", as may be while the daily sweep
 deletes a backlog (`sweep` in the journal), is given again. A project's and a token's name is a lower-case letter, then lower-case letters, digits and
-hyphens, at most `maxNameLength`; no token is named `vigil`, the author of what vigil itself writes in a finding's log.
+hyphens, at most `maxNameLength`.
 
 ```
 vigil-admin project create shop                   # prints its app key, the SDKs' calls, CI's two curl calls and a server's deploy step's
@@ -332,11 +332,9 @@ build that carries it: `vigil-admin key revoke` takes the key as a line of its i
 machine it is run by `ssh -t`: without `-t` it asks nothing, and a Ctrl-C there ends the input and revokes the key.
 
 A binary the app ships that has no symbol file and never will (a vendor's library shipped stripped) is declared
-symbol-less, by the file name the project's setup gap shows (`vigil brief --id setup-<project>` writes the
-command out; ASCII letters, digits and `._+-`). Until then each of its crashes is an unsymbolicated error, which
-keeps its release's deploy from passing and from verifying a fix; from then on its crashes are groups, told by the
-binary's name and offset. Errors already read stay as they were read, so a deploy watching at the declaration
-stays inconclusive and the next one is clean.
+symbol-less, by the file name that `vigil status` shows (its `noSymbolFile` line has the command; ASCII letters, digits and
+`._+-`). Until then each of its crashes is in no group; from then on its crashes are groups, told by the binary's name and
+offset. Errors already read stay as they were read.
 
 ```
 vigil-admin binary declare android libvendor.so --reason 'the vendor ships it stripped'
@@ -369,16 +367,16 @@ Its environment keeps it out of every count. It is bash's, whose `printf` starts
 no program's words, which every user of the machine can read.
 
 ```
-curl -X POST https://vigil.example.com/v1/SendRecords \
+curl -X POST https://vigil.example.com/v1/SendBatch \
   -H 'Content-Type: application/json' -H @<(printf 'Authorization: Bearer <the app ingest key>\n') \
-  -d '{"batchID":"<a lowercase UUID>","launch":{"installID":"dec0de00-0000-4000-8000-000000000001","version":"deploy-check","build":"<vigil version>","environment":"deploy-check","osVersion":"0","deviceModel":"curl","platform":{"android":{}},"sampled":false,"rate":1,"threshold":"error"},
+  -d '{"batchID":"<a lowercase UUID>","sentAt":<now in ms>,"launch":{"installID":"dec0de00-0000-4000-8000-000000000001","version":"deploy-check","build":"<vigil version>","environment":"deploy-check","osVersion":"0","deviceModel":"curl","platform":{"android":{}},"startedAt":<now in ms>},
        "launchStart":false,
-       "records":[{"androidExit":{"reason":10,"status":0,"importance":100,"pssKB":0,"rssKB":0,"at":<now in ms>,"processName":"deploy-check","pid":1}}]}'
+       "records":[{"androidExit":{"before":[],"exit":{"reason":10,"status":0,"importance":100,"pssKB":0,"rssKB":0,"at":<now in ms>,"processName":"deploy-check","pid":1}}}]}'
 ```
 
-It answers 200 and `{"batchID":"<the batch's>","settings":{…}}`; a 200 without it is Caddy's, not vigil's: its route to
+It answers 200 and `{"batchID":"<the batch's>"}`; a 200 without it is Caddy's, not vigil's: its route to
 127.0.0.1:9003 is missing (step 4). `at` or `pid` must differ from an earlier check's (a report is stored once), as must
-`batchID`. The body is sdk/swift/Schema/v1's `SendRecords` input: a key left out is answered 400, unless its field is
+`batchID`. The body is sdk/swift/Schema/v1's `SendBatch` input: a key left out is answered 400, unless its field is
 written `T?` there.
 
 A 429 whose words begin "this call is of a new release" says that vigil works and that nothing is wrong with it: the day's calls
@@ -390,7 +388,7 @@ printf '%040d\n' 0 | curl --fail-with-body --data-binary @- -H @<(printf 'Author
   "https://vigil.example.com/api/v1/releases?project=<the key's project>&service=android&version=deploy-check&build=<vigil version>"
 ```
 
-No install that counts runs it, so it is no deploy; its row stays, as no sweep takes a registered release.
+Its row stays, as no sweep takes a registered release.
 
 Once it answered 200:
 
@@ -403,7 +401,7 @@ WHERE r.instance = 'dec0de00-0000-4000-8000-000000000001';
 1|androidExit|{"done":{"_0":{"exceptions":[],"outcome":"other"}}}|0|{"appBinaries":[],"deviceModel":"curl","osVersion":"0"}
 ```
 
-and the journal has `ingest: stored` with `"reports":1,"session":false`, then `worker: symbolicated`. Each check
+and the journal has `ingest: batch stored` with `"launches":0` and `"reports":1`, then `worker: symbolicated`. Each check
 leaves a `releases` row `deploy-check` of its build, which the sweep takes once no call named it for the kept days, where nobody registered it.
 
 ## A stop
@@ -738,10 +736,8 @@ another machine.
 - A `project delete` killed, or stopped by a file or the database, ends in one of two ways, and the same command run again tells
   which. The project is there, and some or all of its reports' bodies, keys and rows may be gone, so its apps may be refused
   already: then that command ends the deletion. Until then, and while
-  one runs, `vigil status` lists the project and answers from what is left: `noDeploy` for a service that had deploys,
-  `noSignal` once its services are gone, `unregistered` and gaps in the setup item for its old releases, as the deploys that
-  replaced them are gone, and reports whose body is missing (`worker: not read`, `bodyMissing`). Every line of that project is
-  the deletion's, and calls for nothing: do not run the registration that an `unregistered` line or the setup item gives. Or the
+  one runs, `vigil status` lists the project and answers from what is left: `noSignal` once its services are gone, and reports whose body is missing (`worker: not read`, `bodyMissing`). Every line of that project is
+  the deletion's, and calls for nothing. Or the
   project is gone with its keys and rows, `no project is named` it, and some or all of its symbol files are left, as they go
   last: nobody needs them, no command comes to them again, and the next start deletes them (`serve: interrupted uploads
   deleted`), or says of each that it cannot delete either why (`serve: symbol file not deleted`), and of a folder of them that it cannot read
@@ -757,7 +753,7 @@ another machine.
   `maxMissingListsPerDay` rows a day that name the symbol files which errors lacked.
   `vigil status` names a project whose day was full (`dayFull`), with who sent the most and what lowers it. Whoever has an
   app's key, which is in every copy of the app, can fill a day within a minute, the quarter for problems too, and with it end
-  the project's samples and the findings of crashes that need a symbol file until midnight UTC: the other projects' days
+  the groups of the apps' crashes that need a symbol file until midnight UTC: the other projects' days
   go on, and nothing takes the day back.
 
 ## Diagnosis: the journal
@@ -798,9 +794,8 @@ pushes no other line out: a call with a key or a token that vigil knows has a li
 `api: unexpected`, of its `path`, key's project or token, and `status` too; of `tool`, of the tool, the token and the `outcome`);
 of callers that vigil does not know, and of the `body:` lines, one line a second is written, with `calls` always. The calls past
 that are counted, and one line says them, with the next call of that kind or within two seconds, and at a stop; only a kill loses it. In a line with
-`calls` a number that counts what was stored, left out or answered is the sum of theirs, `deploy` is the newest that one of them
-made, and all else is the newest call's. The lines of the server's own work (`verdict`, `verify:`, `worker:`, `sweep`,
-`database:` and the like) have no such bound and wait for none. Should more than `LogRateLimitBurst=` lines in
+`calls` a number that counts what was stored, left out or answered is the sum of theirs, and all else is the newest call's. The lines of the server's own work (`worker:`, `sweep`, `database:` and
+the like) have no such bound and wait for none. Should more than `LogRateLimitBurst=` lines in
 `LogRateLimitIntervalSec=` (deploy/vigil.service) come all the same, journald drops whichever come, and says so:
 `journalctl -u systemd-journald | grep Suppressed`.
 
@@ -810,8 +805,7 @@ made, and all else is the newest call's. The lines of the server's own work (`ve
 - `api: unexpected` (`method`, `path`, `error`, `project`?, `token`?, `calls`?): a request answered 500, with no `api: refused`
   line beside it; `token` once it was read, `project` when the key or the request named one. With `error` beginning
   `not counted`, a tool call whose count could not be written, whatever it was answered: while the database's writer
-  fails and its readers answer, a tool call answered 200 or refused (a read tool's, or a verb's refused before its
-  write) writes this line alone, and a call answered 500 writes it second. With path `/health` it is the 503: the
+  fails and its readers answer, a tool call answered 200 or refused writes this line alone, and a call answered 500 writes it second. With path `/health` it is the 503: the
   database's writer does not answer; one line for all the calls that had that answer, which stands for a second.
 - `worker: failed` (`report`, `file`, `attempts`, `next_try_at_ms`, `error`): a report's body or symbol file could
   not be read; it is tried again by itself, a minute later at first. A symbol file of which `error` says that it does not exist
@@ -825,12 +819,6 @@ made, and all else is the newest call's. The lines of the server's own work (`ve
   the report is given up (`worker: not read`).
 - `worker: reading not taken back` (`error`): the database failed as vigil stopped; where a report was being read, the next
   start counts that reading as one that ended vigil.
-- `verify: failed` (`deploy`, `error`): one deploy's look failed and is made again an hour later.
-- `verify: stopped` (`error`): the database failed under that pass; the next tick runs it again. Where it is a deploy's
-  look that failed and the time of its next look could not be written either, `error` names the deploy and both errors,
-  the look's and the write's: a deploy whose row takes no write stops the pass so each second. What the looks before it
-  opened or decided has its line (`verify: found`, `verdict`), and so has one that failed; a look that found nothing has
-  none, and no `verify: pass` counts any of them.
 - `journal: line not encoded` (`event`, `error`): a line whose `msg` is `event` held what vigil does not
   write as JSON, and was lost: a number that is none, whose field `error` names, which is a fault of vigil's code; or a key
   of a library's metadata with more than 30 combining marks in a row, or more than 64 levels, for which `error` names no
@@ -844,8 +832,8 @@ made, and all else is the newest call's. The lines of the server's own work (`ve
 - `serve: symbol folder not read` (`folder`, `error`, `fix`): the start could not read the names in a folder of symbol files under
   `BLOB_DIR`, so what the database does not name there stays. vigil serves all the same, but uploads to that project and reports
   that need its symbol files may fail (`api: unexpected`, `worker: failed`).
-- `daily: stopped` (`error`): the database or the disk failed under the daily pass; it runs again an hour later. What it
-  did before has its lines, `untracked` and `sweep`.
+- `sweep: stopped` (`error`): the database or the disk failed under the daily sweep; it runs again an hour later. What it did
+  before has its line, `sweep`.
 - `database: lost` (`found`, `error`?, `fix`): a file of the database was deleted, moved, replaced or emptied while vigil runs,
   or, with SQLite's `error`, a read or a write failed as on one that was written over or cut, or both. It is the one line of it: vigil
   answers each batch and /health 503 from then on and says none of them here, and its passes stop without a line. "A log without
@@ -867,15 +855,13 @@ made, and all else is the newest call's. The lines of the server's own work (`ve
   back: vigil is not stopped, and its maintainer is asked.
   With `not_flushed`, its folder could not be flushed to the disk, and why: a power loss may take the file, so it is brought away
   at once.
-- `serve: pass running long` (`pass`, `started_at_ms`): a pass of the tick (daily or verify) has run past `passRunsLongAfter`. When
-  systemd then writes `Watchdog timeout` (after 180 s without a tick or a step of the daily pass) and kills serve, this line names
-  the pass that did not return. Each read of a pass waits for a reader that is free, where four agents' reads run,
-  `queryTimeLimit` at the most. A daily pass after a long stop may run as long with nothing wrong: its `sweep` line then says how
-  long, and that no step was near that time.
+- `sweep: running long` (`started_at_ms`): the daily sweep has run past `sweepRunsLongAfter`. When systemd then writes `Watchdog
+  timeout` (after 180 s without a tick or a step of the sweep) and kills serve, the sweep is what did not return. One after a
+  long stop may run as long with nothing wrong: its `sweep` line then says how long, and that no step was near that time.
 - `serve: connections full` (`connections`, `times`): as many connections are open as vigil takes (`maxConnections`), so a
   caller waits unanswered until one closes, `/health` and the box's own check of it among them. Those that are silent, or whose
   answers are not taken, give way within seconds (`serve: connection gave way`); where none does, each has a call that is being read or
-  answered: `serve: pass running long` and `/health` say whether they wait for the database's writer. At most one line a second,
+  answered: `sweep: running long` and `/health` say whether they wait for the database's writer. At most one line a second,
   `times` how often it came to that since the line before. `ss -Htnp state established '( sport = :9003 )'` names who holds
   them: Caddy, for its callers, whose addresses are Caddy's to say.
 - `ingest: caller's address not named` (`header`, `found`, `fix`, `calls`): calls with an app's key came through the proxy, and
@@ -957,7 +943,7 @@ made, and all else is the newest call's. The lines of the server's own work (`ve
   the answer printed and is run again. Many of these for long, with `ingest: stored` lines beside them, are more than the
   box takes. With none of those, look first at the database's writer, as a batch keeps its room while it waits for a write that is
   long, or, `queryTimeLimit` (server/Sources/Service/Queries.swift) at the most, for a reader that is free, as the look at the
-  database's files before its bodies are written is a reader's: `serve: pass running long` names a pass that is long, and `/health` waits or answers 429.
+  database's files before its bodies are written is a reader's: `sweep: running long` says that the sweep is long, and `/health` waits or answers 429.
   One line a second at most for each `share`.
 
   Of these four, a body of `/v1/batches` was answered 400 whatever ended it, as that route answers all.
@@ -989,7 +975,7 @@ made, and all else is the newest call's. The lines of the server's own work (`ve
 **info**: what was stored and decided.
 
 - `ingest: stored` (`project`, `batch`, `lines`, `operations`, `past_keep`, `past_day`, `past_day_unread`, `past_day_unread_why`?, `reports`, `duplicate_reports`, `unreadable`,
-  `releases_unread`, `app_binaries_left_out`, `device_texts_cut`, `attributes_left_out`, `debug_ids_left_out`, `session`, `deploy`?, `calls`?): an app's batch; `deploy` when it made one. With `calls`,
+  `releases_unread`, `app_binaries_left_out`, `device_texts_cut`, `attributes_left_out`, `debug_ids_left_out`, `session`, `calls`?): an app's batch. With `calls`,
   `session` is whether one of them began one, and `past_day_unread_why` has the reasons of all.
   `app_binaries_left_out` counts the names its launch listed past what one is kept with (`maxAppBinaries` and
   `maxBinaryNameBytes`), whose frames are read as the platform's are, and `device_texts_cut` how many of its OS version
@@ -1008,7 +994,7 @@ made, and all else is the newest call's. The lines of the server's own work (`ve
   operation, which no SDK sends, and `debug_ids_left_out` the ids of the app's own its launch named that have the form of
   none or that its release has no room for (`maxDebugIDsPerRelease`): 0 where no copy of the app but its own builds sends.
 - `ingest: stored` (`project`, `service`, `batch`, `lines`, `operations`, `reports`, `counted`, `past_keep`, `past_day`, `roots`,
-  `rate_not_held`, `left_out`, `unreadable`, `attributes_left_out`, `deploy`?, `calls`?): a server's batch; `reports` its logged errors, `counted` the
+  `rate_not_held`, `left_out`, `unreadable`, `attributes_left_out`, `calls`?): a server's batch; `reports` its logged errors, `counted` the
   problems it only said the number of, `past_keep` the trace parts and lines whose problems are all past the keep rule
   (counted, and of them the logged errors' rows alone stored), `past_day` the trace parts and lines that the project's day
   had no room for, neither with a part sent again of which nothing is counted anew, and `roots` its sampled root
@@ -1035,15 +1021,14 @@ made, and all else is the newest call's. The lines of the server's own work (`ve
   `ingest: stored` has them. `dropped_batches`, `dropped_records` and `dropped_lines` are what the SDK itself threw away
   before it sent, as it said.
 - `ingest: already stored` (`project`, `batch`, `calls`?): a batch sent again.
-- `settings: answered` (`project`, `service`, `version`, `build`, `counts`, `deploy`?, `calls`?): an install's
-  settings, or a server's process's (its `build` empty); `counts` whether it was a production call, `deploy` when it
-  made one.
+- `settings: answered` (`project`, `service`, `version`, `build`, `counts`, `calls`?): an install's
+  settings, or a server's process's (its `build` empty); `counts` whether it was a production call.
 - `symbols: stored` (`project`, `symbol_files`, `near_limit`?, `calls`?): an upload, with the id of each symbol file it held; with `calls`, those of
   the newest alone, and the table `symbol_files` has all. `near_limit` says of a file past `percentNearLimit`
   of `symbolFileLimitBytes` (server/Sources/HTTP/Symbols.swift) how large it is and what the limit is, as the release step was told: a later
   one of that app may be refused. With `calls` it is of one of the uploads that the line stands for.
-- `releases: registered` (`project`, `service`, `version`, `build`, `commits`, `deploy`?, `calls`?): CI's registration, with how
-  many commits, and the `deploy` it made of an app's release that enough installs ran already.
+- `releases: registered` (`project`, `service`, `version`, `build`, `commits`, `calls`?): CI's registration, with how
+  many commits.
 - `worker: symbolicated` (`report`, `outcome`, `named`, `unnamed`, `unreadable`, `no_symbol_file`, `unread_trace`?,
   `unreadable_files`?, `more_unreadable_files`?, `refused_names`?, `more_refused_names`?,
   `frames_left_out`?, `debug_ids_left_out`?): a report read. The last counts the ids of binaries in it that are left out,
@@ -1055,7 +1040,7 @@ made, and all else is the newest call's. The lines of the server's own work (`ve
   crash's exit record gave no frames (why, a case of `UnreadTrace` in server/Sources/Domain/Report.swift);
   `unreadable_files` each a kind and debug id of an uploaded file that names no frame, or none from some frame on, then a
   colon and why, cut with `…` where it is long. The report is stored and not read again, so what is done of it is for the
-  reports after it; `report` and a brief say of each such file `does_not_parse`, `has_no_slice_of_its_id` or
+  reports after it; `report` says of each such file `does_not_parse`, `has_no_slice_of_its_id` or
   `past_its_budget`, which are these three in their order:
   - `malformed symbol file`, with what was found, of a mapping the number of its first broken line, what is wrong there and
     how the line begins: the file is not what the build made. Upload the build's own again, from the release step
@@ -1092,38 +1077,20 @@ made, and all else is the newest call's. The lines of the server's own work (`ve
 - `worker: not read` (`report`, `reason`): a report that will not be read, and why (a case of `Unresolved` in
   server/Sources/Domain/Report.swift). `neverEnded` is one whose readings ended vigil, each said by `worker: reading did not end`.
 - `worker: deleted meanwhile` (`report`): its project was deleted, or the sweep took it, before its read.
-- `verify: found` (`deploy`, `findings`, `left_out`): a look opened findings before its verdict; `left_out` how many new
-  errors it saw that no finding names, as a rule has room for `maxNamedOfARule`, half of it for crashes and hangs and half
-  for logged errors: the daily pass takes them. A look that opened none has no
-  such line, whatever it left: `vigil status` says the number of the last look.
-- `verdict` (`deploy`, `verdict`, `before_sessions_sampled`?, `after_sessions_sampled`?,
-  `before_root_operations_sampled`?, `after_root_operations_sampled`?, `holds_a_whole_day`?, `regressions`, `left_out`,
-  `unsymbolicated`, `pending_reports`, `findings`): a deploy decided, on the sessions sampled of an app or the root
-  operations sampled of a server. A server's says whether its window was a whole day its release served, as an
-  operation's volume is judged on such a day alone;
-  `regressions` is how many its rules found, and `left_out` how many of them no finding names;
-  `pending_reports` the window's production reports still to be read at the verdict (waiting, or a failed read due
-  again; none the worker gave up on, `worker: not read`), whose crashes are in none of its counts,
-  so it verifies no fix.
-- `verify: pass` (`looked`): the looks a tick made, `looksPerPass` at the most: the next tick makes the rest of those due.
-- `untracked` (`project`, `finding`, `group`?, `operation`?): one for each finding the daily pass opened, of a group or
-  of an operation's name.
 - `sweep` (`reports`, `operations`, `lines`, `batches`, `minutes`, `installs`, `runs`, `hours_folded`, `counted_days`, `releases`, `groups`, `run_ends`, `pages`, `days`, `duration_ms`,
-  `longest_step_ms`): what the daily pass deleted, once a day: rows (`releases` are apps' that nobody
+  `longest_step_ms`): what the daily sweep deleted, once a day: rows (`releases` are apps' that nobody
   registered and no call named for the kept days, which go with their counts by the hour, `groups` those that no event was counted of for as
-  long, of which no count by the hour is left and that no finding names, and those that were met in none but such releases; `hours_folded` rows of an hour's counts, which were
+  long, of which no count by the hour is left, and those that were met in none but such releases; `hours_folded` rows of an hour's counts, which were
   added to their day's and are lost to nobody, `counted_days` those of a day past `countedDays`, and `run_ends` the ends of runs, each a name with a part, an outcome and a word, that no run and no count by the hour is left of), in how many transactions (`pages`), and `days`, how
   many days' folders of bodies; and how long it took. The watchdog is fed after each page and folder, so it is
   `longest_step_ms`, the longest of them with its wait for the writer, that must stay far under `WatchdogSec`
   (deploy/vigil.service). One that a stop or a failure ended after its first page says what it came to, one that ended before that writes no line,
-  and the next pass deletes the rest. Where a day's folder cannot be deleted the pass runs again each hour, and
-  each writes a `sweep`, its `days` those it deleted before that one, and then `daily: stopped`.
-- `tool` (`tool`, `token`, `duration_ms`, `outcome`, `bytes`, `detail`?, `parameter`?, `project`?, `service`?, `from`?, `to`?,
-  `searched_text_left_out`?, `calls`?): a tool call of an agent; with `calls`, `duration_ms` and `bytes` are of them all; `outcome` is ok or the error
+  and the next sweep deletes the rest. Where a day's folder cannot be deleted the sweep runs again each hour, and
+  each writes a `sweep`, its `days` those it deleted before that one, and then `sweep: stopped`.
+- `tool` (`tool`, `token`, `duration_ms`, `outcome`, `bytes`, `detail`?, `parameter`?, `project`?, `service`?, `from`?, `to`?, `calls`?): a tool call of an agent; with `calls`, `duration_ms` and `bytes` are of them all; `outcome` is ok or the error
   code, and `bytes` the answer's, a refusal's too. A refused one has what the agent was told, `detail`, and the `parameter` it is
   of where it is of one. A `QUERY_TIMEOUT` and a `BUSY` have what was asked too, each where it was given: with no `to` the window
-  ended at the call's own time, that of `groups` and `operations` at its last whole minute, and with no `from` it began `defaultWindowHours` before its end. `searched_text_left_out` names the
-  arguments that searched for a text, which the line does not hold: the agent has it.
+  ended at the call's own time, and with no `from` it began `defaultWindowHours` before its end.
 - `binary: declared` (`project`, `binary`, `reason`?): serve saw `vigil-admin binary declare`.
 - `binary: undeclared` (`project`, `binary`, `reason`?): serve saw a declaration taken back, which has no `reason`.
 - `service: set` (`project`, `service`, `old`, `new`): serve saw `vigil-admin service set` change a service's settings.
@@ -1132,7 +1099,7 @@ made, and all else is the newest call's. The lines of the server's own work (`ve
 - `serve: calls counted by project alone` (`fix`): serve started with no `CALLER_ADDRESS_HEADER`, so one machine with an app's key can use up
   the calls of all phones of its project: step 4 of Install has the setting and the proxy's side of it.
 - `serve: listening` (`host`, `port`?, `version`): serve takes calls from here on, with the commit the binary was built from.
-- `serve: caught up`: the start's passes ran; of more deploys due than `looksPerPass`, the next ticks look at the rest.
+- `serve: caught up`: the start's sweep ran.
 - `serve: interrupted uploads deleted` (`files`): the symbol files that the database did not name, deleted at the start: of uploads a
   kill cut midway, those that were being deleted as it came, and those that an upload, a `project delete` or an earlier start
   could not delete.
@@ -1147,7 +1114,7 @@ answers and its database is busy, so batches wait too, and the box's check fails
 down, and nothing to restart for. Who has no key can bring it about by many calls of `/health` while a write runs. Where the 429s
 last past a minute, the other lines tell which it is. While `ingest: stored` lines, or answers of `ok`, come between them the writer
 works, and it is a flood of `/health` (`api: refused`, `path` `/health`, with many `calls`), which is the proxy's to refuse. Where
-neither comes, one write holds the writer: `serve: pass running long` names it where it is a pass. A 503 is a writer that fails
+neither comes, one write holds the writer: `sweep: running long` says so where it is the sweep's. A 503 is a writer that fails
 (`api: unexpected`), or a lost database (`database: lost`), whose words it has.
 
 ## Diagnosis: the database
@@ -1160,7 +1127,7 @@ runuser -u vigil -- sh -c 'test -s /var/lib/vigil/vigil.db && exec sqlite3 -init
 
 Where it ends at once and says nothing, vigil.db is missing or empty, and `sqlite3` would delete its log, beside an empty
 file with `-readonly` too: "A log without its database". A time is unix microseconds
-(`datetime(col/1000000,'unixepoch')`), a count's `minute` is minutes (`datetime(minute*60,'unixepoch')`),
+(`datetime(col/1000000,'unixepoch')`), a count's `hour` is hours (`datetime(hour*3600,'unixepoch')`),
 `tool_days.day` is days. A `?` is the project's id, or its service's where the query says so (query 1). Every query below is run against a database a test
 makes through the server's entry points (AcceptanceTests' `theRunbooksQueriesRunOnADatabaseTheServerMade`), so each
 names tables and columns as they are; *unchecked on the box*.
@@ -1182,42 +1149,18 @@ JOIN projects p ON p.id = k.project_id ORDER BY k.created_at;
 SELECT name, scope, datetime(created_at/1000000,'unixepoch') FROM api_tokens;
 ```
 
-3. What was counted, by release of one service (`?` the service's id):
+3. What was counted, by release of one service (`?` the service's id): the launches of an app's, and the runs of either's:
 
 ```sql
-SELECT r.version, r.build, sum(s.units_estimated) AS units, sum(s.units_sampled) AS units_sampled,
-  sum(s.crashed_estimated) AS crashed, sum(s.crashed_sampled) AS crashed_sampled,
-  datetime(min(s.minute)*60,'unixepoch') AS first, datetime(max(s.minute)*60,'unixepoch') AS last
-FROM exposure_minutes s JOIN releases r ON r.id = s.release_id WHERE s.service_id = ? GROUP BY r.id;
+SELECT r.version, r.build, sum(l.launches) AS launches, sum(l.crashed) AS crashed,
+  datetime(min(l.hour)*3600,'unixepoch') AS first, datetime(max(l.hour)*3600,'unixepoch') AS last
+FROM launch_hours l JOIN releases r ON r.id = l.release_id WHERE r.service_id = ? GROUP BY r.id;
+SELECT r.version, r.build, n.name, e.part, e.outcome, e.word, sum(h.runs) AS runs
+FROM run_hours h JOIN run_ends e ON e.id = h.end_id JOIN run_names n ON n.id = e.name_id
+JOIN releases r ON r.id = h.release_id WHERE n.service_id = ? GROUP BY r.id, e.id;
 ```
 
-4. Why an app's release is no deploy yet (it needs a registration and `liveInstalls` production installs; `?` the service's id; a server's
-   is one at its first production record or settings call, so one that is none sent nothing from production). One that was
-   registered and that no install ran is among them, with 0 installs:
-
-```sql
-SELECT r.version, r.build, r.registered_at IS NOT NULL AS registered, count(i.release_id) AS installs
-FROM releases r LEFT JOIN release_installs i ON i.release_id = r.id
-WHERE r.service_id = ? GROUP BY r.id;
-```
-
-5. Every deploy of a project, as `vigil status` has each service's newest alone: why it got its verdict, or when its
-   next look is, its commit range and the findings its looks opened (`verification` holds
-   `decided.verdict`, `decided.evidence`, what it compared, and `decided.found`: how many each rule found, how many of them
-   no finding names, and the first `maxListedRegressions` themselves, of the new errors without a finding only those the
-   look read; or `watching`: what its last look compared
-   (`lastLook`), the fixes it waits for and the new errors it left with no finding); the
-   journal's `verdict` line says the same:
-
-```sql
-SELECT d.id, s.name AS service, r.version, r.build, datetime(d.at/1000000,'unixepoch') AS at, d.previous_id, d.range,
-  datetime(json_extract(d.verification,'$.watching.nextLookAt')/1000000,'unixepoch') AS next_look, d.verification,
-  (SELECT json_group_array(finding_id) FROM finding_log WHERE json_extract(entry,'$.opened.deploy') = d.id) AS findings
-FROM deploys d JOIN releases r ON r.id = d.release_id JOIN services s ON s.id = r.service_id
-WHERE s.project_id = ? ORDER BY d.id;
-```
-
-6. What CI registered:
+4. What CI registered:
 
 ```sql
 SELECT service_id, version, build, datetime(registered_at/1000000,'unixepoch'), json_array_length(commits),
@@ -1227,14 +1170,7 @@ SELECT service_id, version, build, datetime(registered_at/1000000,'unixepoch'), 
 FROM releases WHERE service_id IN (SELECT id FROM services WHERE project_id = ?);
 ```
 
-7. Who moved a finding, with which words (`author` is a token's name, or `vigil`):
-
-```sql
-SELECT id, project_id, subject, state, datetime(opened_at/1000000,'unixepoch') FROM findings;
-SELECT finding_id, datetime(at/1000000,'unixepoch'), author, entry FROM finding_log ORDER BY id;
-```
-
-8. Reports waiting or failed, which of them is being read, and how many readings of each ended vigil. One that is read for
+5. Reports waiting or failed, which of them is being read, and how many readings of each ended vigil. One that is read for
    minutes holds those behind it, and a stop in order counts nothing against it but in the three cases of "What a stop and a
    kill lose": `systemctl kill -s SIGKILL vigil` ends its reading as a crash does, and `maxUnendedReadings` of those give it
    up:
@@ -1245,41 +1181,42 @@ SELECT id, service_id, kind, datetime(received_at/1000000,'unixepoch'), datetime
 FROM reports WHERE symbolication = '{"waiting":{}}' OR next_try_at IS NOT NULL;
 ```
 
-9. Unsymbolicated errors with the files they lacked, the binaries declared symbol-less, and reports not read:
+6. Errors in no group as they lacked a symbol file (`vigil report --id` names it), the binaries declared symbol-less, and reports not read:
 
 ```sql
 SELECT p.slug, b.name, b.reason, datetime(b.declared_at/1000000,'unixepoch')
 FROM symbolless_binaries b JOIN projects p ON p.id = b.project_id;
-SELECT r.version, r.build, datetime(u.minute*60,'unixepoch'), u.count, u.missing
-FROM unsymbolicated_minutes u JOIN releases r ON r.id = u.release_id;
+SELECT e.id, r.version, r.build, datetime(e.at/1000000,'unixepoch') FROM reports e JOIN releases r ON r.id = e.release_id
+WHERE e.group_id IS NULL AND e.counts
+  AND (instr(e.symbolication,'"noSymbolFile":{') > 0 OR instr(e.symbolication,'"unreadable":{') > 0);
 SELECT id, kind, substr(symbolication,1,100) FROM reports
 WHERE json_type(symbolication,'$.raw') IS NOT NULL OR json_type(symbolication,'$.failed') IS NOT NULL;
 ```
 
-10. What was uploaded (its size: `ls -l /var/lib/vigil/blobs/<blob_key>`):
+7. What was uploaded (its size: `ls -l /var/lib/vigil/blobs/<blob_key>`):
 
 ```sql
 SELECT kind, debug_id, datetime(uploaded_at/1000000,'unixepoch'), blob_key FROM symbol_files WHERE project_id = ?;
 ```
 
-11. Events counted against bodies kept (a row's events stop at `maxStoredCount`, so a row that shows that number may have
-    had more):
+8. Events counted against reports stored and bodies kept (a row's events stop at `maxStoredCount`, so a row that shows that
+   number may have had more):
 
 ```sql
-SELECT g.id, substr(g.title,1,50), r.version, gr.events,
-  (SELECT count(*) FROM reports e
-   WHERE e.group_id = gr.group_id AND e.release_id = gr.release_id AND e.blob_key IS NOT NULL)
-FROM group_releases gr JOIN groups g ON g.id = gr.group_id JOIN releases r ON r.id = gr.release_id
-WHERE g.service_id IN (SELECT id FROM services WHERE project_id = ?);
+SELECT g.id, substr(g.title,1,50), r.version, sum(h.events) AS events,
+  (SELECT count(*) FROM reports e WHERE e.group_id = g.id AND e.release_id = r.id) AS reports,
+  (SELECT count(*) FROM reports e WHERE e.group_id = g.id AND e.release_id = r.id AND e.blob_key IS NOT NULL) AS bodies
+FROM group_hours h JOIN groups g ON g.id = h.group_id JOIN releases r ON r.id = h.release_id
+WHERE g.service_id IN (SELECT id FROM services WHERE project_id = ?) GROUP BY g.id, r.id;
 ```
 
-12. Tool calls (also `vigil-admin tool-calls`):
+9. Tool calls (also `vigil-admin tool-calls`):
 
 ```sql
 SELECT date(day*86400,'unixepoch'), tool, token, calls, bytes FROM tool_days ORDER BY day, tool;
 ```
 
-13. Reports by kind and outcome:
+10. Reports by kind and outcome:
 
 ```sql
 SELECT kind, json_extract(symbolication,'$.done._0.outcome'), count(*), sum(blob_key IS NOT NULL),
@@ -1287,37 +1224,28 @@ SELECT kind, json_extract(symbolication,'$.done._0.outcome'), count(*), sum(blob
 FROM reports GROUP BY 1, 2;
 ```
 
-14. Size:
+11. Size:
 
 ```sql
-SELECT (SELECT count(*) FROM batches), (SELECT count(*) FROM reports), (SELECT count(*) FROM lines),
+SELECT (SELECT count(*) FROM batches), (SELECT count(*) FROM reports), (SELECT count(*) FROM runs),
   (SELECT page_count*page_size FROM pragma_page_count, pragma_page_size);
 ```
 
-15. How a project's trace was sampled (`?` the project's id, `<trace id>` the trace's; `vigil trace` reads the trace
-    itself): each operation with the service whose rate decided it, then each line. Another project may hold a trace of
-    the same id, as its caller chose it. One of weight 0 came only as a problem's context:
+12. A trace (`?` the project's id, `<trace id>` the trace's): each run with its service, then each report. Another project may hold
+    a trace of the same id, as its caller chose it:
 
 ```sql
-SELECT s.name AS service, o.name, o.sampled, o.weight, origin.name AS origin
-FROM operations o JOIN services s ON s.id = o.service_id JOIN services origin ON origin.id = o.origin_service_id
-WHERE s.project_id = ? AND o.trace_id = '<trace id>' ORDER BY o.started_at, o.id;
-SELECT s.name AS service, l.severity, l.message, l.weight
-FROM lines l JOIN services s ON s.id = l.service_id
-WHERE s.project_id = ? AND l.trace_id = '<trace id>' ORDER BY l.at, l.id;
+SELECT s.name AS service, n.name, e.part, e.outcome, e.word, u.duration_us, datetime(u.at/1000000,'unixepoch') AS at
+FROM runs u JOIN run_ends e ON e.id = u.end_id JOIN run_names n ON n.id = e.name_id JOIN services s ON s.id = n.service_id
+WHERE s.project_id = ? AND u.trace_id = unhex('<trace id>') ORDER BY u.at, u.id;
+SELECT s.name AS service, e.id, e.kind, e.group_id FROM reports e JOIN services s ON s.id = e.service_id
+WHERE s.project_id = ? AND e.trace_id = '<trace id>' ORDER BY e.at, e.id;
 ```
-
-Not answerable from the box: why a group opened no untracked finding (the `untracked` line is written only for one
-that opened; server/SPEC.md section 6.5 says which groups wait: a deploy still watching is yet to judge them, the project
-holds `untrackedPerProject` open, or a finding or a deploy came between the pass's read and its write, which looks at each
-again, and the place waits for the next day's pass).
 
 ## Agents
 
 vigil runs no agent and keeps no schedule: the developer opens a Claude Code session, and its agent pulls
-`vigil status` (each service's newest deploy beside the time before it with its open findings, and what only the server
-knows: reports stuck, a service silent or never deployed, a fix no deploy settled, a release step's gaps), then `vigil
-findings`, each finding's brief, and the verbs. What a brief lacks is read further by the queries, each answer naming
-the calls that go on from it: `vigil groups`, `operations`, `logs` of a service, `trace` of one request across the app
-and the servers, `report` of one report. What an answer does not say of the past (every deploy, every release's exposure)
-the queries above read here. A finding no agent took waits in the work list until one does.
+`vigil status` (each service's newest release and when it was last heard, and what keeps errors from being read or stored:
+reports stuck, a service silent, a day that is full, a symbol file that is missing), then `vigil groups` of a service, with
+`--group` one group's reports, and `vigil report` one report. Each answer names the calls that go on from it. What no answer
+says (the runs, their counts, a trace) the queries above read here.

@@ -152,15 +152,16 @@ private func rowsInAll(_ server: Server) throws -> Int {
     let upload = try await uploadSymbolFile(
       server, ci: ci, project: "shop", try fixture("symbolicate/libcrasher.so"))
     #expect(upload.status == 200)
-    let batch = try makeBatch(
-      start: true, logs: [log(runStartMilliseconds, .info, "kept")],
-      exits: [
-        API.AndroidExit(
-          reason: 4, status: 0, importance: 100, pssKB: 0, rssKB: 0,
-          at: at(runStartMilliseconds - 60_000), processName: "app.vigil.e2e", pid: 4242,
-          javaStackTrace: "java.lang.IllegalStateException\n\tat app.Main.run(Main.kt:1)\n")
-      ])
-    #expect(try await sendRecords(server, key: key, batch).status == 200)
+    let batch = try appBatch(
+      [
+        appRun(),
+        appExit(
+          API.AndroidExit(
+            reason: 4, status: 0, importance: 100, pssKB: 0, rssKB: 0,
+            at: at(runStartMilliseconds - 60_000), processName: "app.vigil.e2e", pid: 4242,
+            javaStackTrace: "java.lang.IllegalStateException\n\tat app.Main.run(Main.kt:1)\n")),
+      ], launchStart: true)
+    #expect(try await sendAppBatch(server, key: key, batch).status == 200)
     let kinds = Set(try blobFiles(server).map { $0.prefix { $0 != "/" } })
     #expect(kinds == ["reports", "symbols"])
     try await waitForTheWorker(server)
@@ -181,7 +182,7 @@ private func rowsInAll(_ server: Server) throws -> Int {
       ), "\(said)")
     #expect(ended.1 == "rows=\(before - (try rowsInAll(server)) - 1) pages=1", "\(said)")
     #expect(try blobFiles(server).isEmpty)
-    #expect(try await sendRecords(server, key: key, batch).status == 401)
+    #expect(try await sendAppBatch(server, key: key, batch).status == 401)
     #expect(try await uploadSymbolFile(server, ci: ci, project: "shop", Data()).status == 404)
     let keys = try await server.run(["key", "list", "shop"])
     #expect(keys.end == .exited(2))
@@ -193,7 +194,7 @@ private func rowsInAll(_ server: Server) throws -> Int {
   try await withServer { server in
     let key = try await createProject(server, "shop")
     #expect(
-      try await sendRecords(server, key: key, makeBatch(exits: [try nativeCrash(pid: 7)])).status
+      try await sendAppBatch(server, key: key, appBatch([appExit(try nativeCrash(pid: 7))])).status
         == 200)
     let files = FileManager.default
     let body = server.folder.appending(path: "blobs/\(try #require(try blobFiles(server).first))")
@@ -269,7 +270,7 @@ private func rowsInAll(_ server: Server) throws -> Int {
   try await withServer { server in
     let key = try await createProject(server, "shop")
     #expect(
-      try await sendRecords(server, key: key, makeBatch(exits: [try nativeCrash(pid: 7)])).status
+      try await sendAppBatch(server, key: key, appBatch([appExit(try nativeCrash(pid: 7))])).status
         == 200)
     let ci = try await createToken(server, "release-step", scope: "ci")
     let upload = try await uploadSymbolFile(
@@ -303,7 +304,7 @@ private func rowsInAll(_ server: Server) throws -> Int {
   try await withServer { server in
     let key = try await createProject(server, "shop")
     #expect(
-      try await sendRecords(server, key: key, makeBatch(exits: [try nativeCrash(pid: 7)])).status
+      try await sendAppBatch(server, key: key, appBatch([appExit(try nativeCrash(pid: 7))])).status
         == 200)
     let files = FileManager.default
     let elsewhere = server.folder.appending(path: "elsewhere")
@@ -386,7 +387,7 @@ private func rowsInAll(_ server: Server) throws -> Int {
     let mapping = mappingNamed(libcrasher, "com.example.Cart -> a.b:\n")
     #expect(try await uploadSymbolFile(server, ci: ci, project: "shop", mapping).status == 200)
     #expect(
-      try await sendRecords(server, key: key, makeBatch(exits: [try nativeCrash(pid: 7)])).status
+      try await sendAppBatch(server, key: key, appBatch([appExit(try nativeCrash(pid: 7))])).status
         == 200)
     try await waitForTheWorker(server)
     let read = try await answeredReport(server, token: token, 1)

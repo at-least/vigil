@@ -27,7 +27,8 @@ let mxProbe = "3aa44474-dc71-3f3c-aded-94c8db9fbbbb"
     try await withServer(in: folder, environment: ["WORKER_OFF=1"]) { server in
       let key = try await createProject(server, "shop")
       let crashes = (1...reports).map { javaCrash(pid: Int32($0), message: "cart \($0) is empty") }
-      #expect(try await sendRecords(server, key: key, makeBatch(exits: crashes)).status == 200)
+      let batch = try appBatch(crashes.map { appExit($0) })
+      #expect(try await sendAppBatch(server, key: key, batch).status == 200)
       try await waitForTheStartPasses(server)
       let health = String(decoding: try await server.send(.get, "/health").body, as: UTF8.self)
       #expect(health.hasPrefix("ok, \(reports) reports waiting"), "\(health)")
@@ -50,7 +51,7 @@ let mxProbe = "3aa44474-dc71-3f3c-aded-94c8db9fbbbb"
     let ci = try await createToken(server, "release-step", scope: "ci")
     let token = try await createToken(server, "daily-agent")
     #expect(
-      try await sendRecords(server, key: key, makeBatch(exits: [try nativeCrash(pid: 7)])).status
+      try await sendAppBatch(server, key: key, appBatch([appExit(try nativeCrash(pid: 7))])).status
         == 200)
     try await waitForTheWorker(server)
     #expect(
@@ -59,7 +60,7 @@ let mxProbe = "3aa44474-dc71-3f3c-aded-94c8db9fbbbb"
       )
       .status == 200)
     #expect(
-      try await sendRecords(server, key: key, makeBatch(exits: [try nativeCrash(pid: 8)])).status
+      try await sendAppBatch(server, key: key, appBatch([appExit(try nativeCrash(pid: 8))])).status
         == 200)
     try await waitForTheWorker(server)
     let before = try await answeredReport(server, token: token, 1)
@@ -85,8 +86,8 @@ let mxProbe = "3aa44474-dc71-3f3c-aded-94c8db9fbbbb"
       executableUUID:
         try #require(UUID(uuidString: mxProbe)),
       appBinaries: ["MXProbe"])
-    let batch = try makeBatch(diagnostics: [payload], platform: ios)
-    #expect(try await sendRecords(server, key: key, batch).status == 200)
+    let batch = try appBatch([appDiagnostic(payload)], launch: appLaunch(platform: ios))
+    #expect(try await sendAppBatch(server, key: key, batch).status == 200)
     try await waitForTheWorker(server)
     let crash = try await answeredReport(server, token: token, 1)
     #expect(crash.outcome == "crash")
@@ -132,9 +133,9 @@ let mxProbe = "3aa44474-dc71-3f3c-aded-94c8db9fbbbb"
     let file = try theSymbolFile(in: server.folder)
     try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: file.path)
     #expect(
-      try await sendRecords(
+      try await sendAppBatch(
         server, key: key,
-        makeBatch(exits: [try nativeCrash(pid: 7), javaCrash(pid: 8, message: "x")])
+        appBatch([appExit(try nativeCrash(pid: 7)), appExit(javaCrash(pid: 8, message: "x"))])
       ).status == 200)
     try await waitForTheWorker(server)
     let failed = try await answeredReport(server, token: token, 1).answer.head
@@ -162,7 +163,7 @@ let mxProbe = "3aa44474-dc71-3f3c-aded-94c8db9fbbbb"
     // the file that the row names is gone, as it is once the upload that replaced it has deleted it
     try FileManager.default.removeItem(at: try theSymbolFile(in: server.folder))
     #expect(
-      try await sendRecords(server, key: key, makeBatch(exits: [try nativeCrash(pid: 7)])).status
+      try await sendAppBatch(server, key: key, appBatch([appExit(try nativeCrash(pid: 7))])).status
         == 200)
     try await waitForJournal(server, #""msg":"worker: failed""#)
     let failed = try server.journal().filter { $0.contains(#""msg":"worker: failed""#) }
@@ -185,7 +186,7 @@ let mxProbe = "3aa44474-dc71-3f3c-aded-94c8db9fbbbb"
     try await withServer(in: folder, environment: ["WORKER_OFF=1"]) { server in
       let key = try await createProject(server, "shop")
       let crash = javaCrash(pid: 1, message: "cart 1 is empty")
-      #expect(try await sendRecords(server, key: key, makeBatch(exits: [crash])).status == 200)
+      #expect(try await sendAppBatch(server, key: key, appBatch([appExit(crash)])).status == 200)
       let bodies = try blobFiles(server).filter { $0.hasPrefix("reports/") }
       #expect(bodies.count == 1, "\(bodies)")
       for file in bodies {
@@ -233,7 +234,7 @@ let mxProbe = "3aa44474-dc71-3f3c-aded-94c8db9fbbbb"
     try await withServer(in: folder, environment: ["WORKER_OFF=1"]) { server in
       let key = try await createProject(server, "shop")
       let token = try await createToken(server, "daily-agent")
-      let sent = try await sendRecords(server, key: key, makeBatch(diagnostics: [""]))
+      let sent = try await sendAppBatch(server, key: key, appBatch([appDiagnostic("")]))
       #expect(sent.status == 200)
       let head = try await answeredReport(server, token: token, 1).answer.head
       #expect(head.contains("; its kept body is empty"), "\(head)")

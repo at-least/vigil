@@ -15,18 +15,14 @@ private func release(_ id: Int64, _ version: String? = nil) -> QueriedRelease {
   QueriedRelease(id: ReleaseID(rawValue: id), version: version ?? "\(id).0", build: "\(id)")
 }
 
-private func installs(_ count: Int, isAtLeast: Bool = false) -> GroupInstalls {
-  GroupInstalls(installs: count, isAtLeast: isAtLeast)
-}
-
 private func group(
   _ id: Int64, title: String = "cart is gone", events: Int = 12, releases: [Int64] = [2]
 ) -> QueriedGroup {
   QueriedGroup(
     id: GroupID(rawValue: id), title: title, outcome: .crash, events: events,
-    installs: installs(10, isAtLeast: true),
+    seenBy: 10,
     byRelease: releases.map {
-      QueriedGroup.Of(release: ReleaseID(rawValue: $0), events: 3, installs: installs(2))
+      QueriedGroup.Of(release: ReleaseID(rawValue: $0), events: 3, seenBy: 2)
     })
 }
 
@@ -42,13 +38,15 @@ private func rows(_ answer: String) -> [String] {
   #expect(
     answer == """
       groups project=shop service=ios \(asked); \
-      --group <id> has one's reports, each read by vigil report, and its events by hour; 12+ is at least 12, where a count stopped at the most it holds
+      --group <id> has one's reports, each read by vigil report, and its events by hour; \
+      events are counted by the whole hour in which they happened, the window's first and last too, and installs are those of its reports that are stored; \
+      12+ is at least 12, where a count stopped at the most it holds
       releases: r release(untrusted)
       5 "5.0 (5)"
       4 "4.0 (4)"
       3 "3.0 (3)"
       groups: id outcome events installs events/installs@r title(untrusted)
-      7 crash 12 10+ 3/2@5,3/2@4,3/2@3,older "cart is gone"
+      7 crash 12 10 3/2@5,3/2@4,3/2@3,older "cart is gone"
       """)
 }
 
@@ -79,7 +77,13 @@ private func rows(_ answer: String) -> [String] {
   ).text
   #expect(answer.contains(" skip=50; "), "\(answer)")
   #expect(answer.contains("; cut: 2 of 60 groups shown, those with most events first"))
-  #expect(answer.contains("\ngroups: id outcome events processes events/processes@r title"))
+  #expect(answer.contains("\ngroups: id outcome events callers events/callers@r title"))
+  #expect(
+    answer.contains(
+      "; events are counted by the whole hour in which they happened, the window's first and last too, and callers are "
+        + "those that the runs of its stored reports' traces were for: an error of no run has none; "
+    ),
+    "\(answer)")
   #expect(
     rows(answer).last
       == "next: vigil groups --project shop --service shop-api --from 2026-12-22T12:00:00Z "
@@ -99,45 +103,14 @@ private func rows(_ answer: String) -> [String] {
 
 @Test func aQueryWithNoRowSaysNoDataAndNotWhatItWouldHold() {
   let of = window(keptFrom: noon.adding(60_000_000))
-  let partial = "; partial: nothing older than 2026-12-22T12:01:00Z is kept"
-  // a line's time is its instance's clock's, so older ones may be there
-  let byArrival =
-    "; a line is kept 30 days from its arrival, so one at a time before 2026-12-22T12:01:00Z is here only where its "
-    + "instance's clock was behind"
-  func logs(_ fullDays: [ProjectDay]) -> String {
-    LogsAnswer(
-      of: of, severity: nil, instance: nil, attribute: nil, holds: nil, skipped: 0, limit: 50,
-      lines: [], skippedAtItsFirst: 0, fullDays: fullDays
-    ).text
-  }
-  let answers = [
-    GroupsAnswer(of: of, releases: [], groups: [], skipped: 0).text,
-    OperationsAnswer(of: of, releases: [], operations: [], skipped: 0).text,
-    OperationAnswer(of: of, name: "pay", releases: [], byRelease: [], byHour: [], reasons: []).text,
-    logs([]),
-  ]
-  for (answer, partial) in zip(answers, [partial, partial, partial, byArrival]) {
-    #expect(answer.contains(partial + "; no data: "), "\(answer)")
-    #expect(rows(answer) == [], "\(answer)")
-  }
+  let answer = GroupsAnswer(of: of, releases: [], groups: [], skipped: 0).text
   #expect(
-    answers[3].contains(
-      "clock: none was sent, or it came with a problem past those that vigil keeps, which is counted and not stored"
-    ),
-    "\(answers[3])")
-  let full = ProjectDay(
-    day: noon.day, rows: 0, bytes: 0, problemsAloneSince: noon, countsAloneSince: nil)
-  #expect(
-    logs([full]).contains(
-      "clock: none was sent, or it came with a problem past those that vigil keeps, which is counted and not stored, or it "
-        + "arrived when the project's day was full: from 2026-12-22T12:00:00Z until 24:00 UTC"
-    ))
-  for past in [
-    GroupsAnswer(of: of, releases: [], groups: [], skipped: 9).text,
-    OperationsAnswer(of: of, releases: [], operations: [], skipped: 9).text,
-  ] {
-    #expect(past.contains("; no data past the "), "\(past)")
-  }
+    answer.contains("; partial: nothing older than 2026-12-22T12:01:00Z is kept; no data: "),
+    "\(answer)")
+  #expect(!answer.contains("events are counted"), "\(answer)")
+  #expect(rows(answer) == [], "\(answer)")
+  let past = GroupsAnswer(of: of, releases: [], groups: [], skipped: 9).text
+  #expect(past.contains("; no data past the "), "\(past)")
 }
 
 @Test func aGroupIsItsNewestReportsAndItsHours() {
@@ -147,7 +120,7 @@ private func rows(_ answer: String) -> [String] {
       reports: (0..<reports).map {
         GroupReport(
           id: ReportID(rawValue: Int64(90 - $0)), receivedAt: noon.adding(120_000),
-          at: $0 == 0 ? noon.adding(-6 * 86_400_000_000) : nil, release: ReleaseID(rawValue: 2),
+          at: noon.adding($0 == 0 ? -6 * 86_400_000_000 : 0), release: ReleaseID(rawValue: 2),
           instance: "i-1", isBodyKept: $0 == 0,
           traceID: $0 == 0 ? "0a" : nil)
       }, skipped: skipped, isCut: isCut,
@@ -157,14 +130,16 @@ private func rows(_ answer: String) -> [String] {
   #expect(
     answer(reports: 2, isCut: false, skipped: 0) == """
       groups project=shop service=ios \(asked) group=7; \
-      vigil report --id <report> reads one, its body where it is kept; 12+ is at least 12, where a count stopped at the most it holds
+      vigil report --id <report> reads one, its body where it is kept; \
+      events are counted by the whole hour in which they happened, the window's first and last too, and installs are those of its reports that are stored; \
+      12+ is at least 12, where a count stopped at the most it holds
       releases: r release(untrusted)
       2 "2.0 (2)"
       group: id outcome events installs events/installs@r title(untrusted)
-      7 crash 12 10+ 3/2@2 "cart is gone"
+      7 crash 12 10 3/2@2 "cart is gone"
       reports: report happened arrived r body instance trace
       90 2026-12-16T12:00:00Z 2026-12-22T12:00:00.120Z 2 kept i-1 0a
-      89 - 2026-12-22T12:00:00.120Z 2 none i-1 -
+      89 2026-12-22T12:00:00Z 2026-12-22T12:00:00.120Z 2 none i-1 -
       hours: hour events
       2026-12-22T12:00:00Z 12
       """)
@@ -179,121 +154,4 @@ private func rows(_ answer: String) -> [String] {
   #expect(
     answer(reports: 0, isCut: false, skipped: 0, counted: 0).contains(
       "; no data: no event of the group "))
-}
-
-private func part(_ part: Int64, problems: Int = 1, isSampled: Bool = true) -> OperationPart {
-  var durations = DurationHistogram()
-  if isSampled {
-    durations.add(Estimated(weight: 40), toBucket: 0)
-  }
-  // a quarter of an app's traces and all of a server's own: each origin's share weighs as its runs do
-  return OperationPart(
-    part: part,
-    origins: isSampled
-      ? [
-        .init(
-          count: Counted(sampled: Sampled(records: 10), estimated: Estimated(weight: 40)),
-          failed: Sampled(records: 5), overBudget: .zero),
-        .init(count: .whole(40), failed: .zero, overBudget: Sampled(records: 4)),
-      ] : [], problems: WholeCount(problems: problems), durations: durations)
-}
-
-@Test func anOperationsSharesWeighEachOriginsRuns() {
-  let answer = OperationsAnswer(
-    of: window(.server), releases: [release(2)],
-    operations: [
-      QueriedOperation(name: "GET /orders", parts: [part(2)]),
-      // only problems from outside the sample
-      QueriedOperation(name: "pay", parts: [part(2, problems: 3, isSampled: false)]),
-    ], skipped: 0
-  ).text
-  #expect(answer.contains("; 12+ is at least 12, where a count stopped at the most it holds; "))
-  let lines = rows(answer)
-  #expect(
-    lines[2] == "operations: r runs/sampled failed over_budget p50 p95 problems name(untrusted)")
-  #expect(lines[3].hasPrefix("2 80/50 25% 5% "), "\(answer)")
-  #expect(lines[3].hasSuffix("ms 1 \"GET /orders\""), "\(answer)")
-  #expect(lines[4] == "2 0 - - - - 3 \"pay\"")
-}
-
-/// A page is of whole operations: the next begins with the one whose releases this one left some of.
-@Test func aPageOfOperationsEndsAtAWholeOne() throws {
-  let name = String(repeating: "a", count: maxFieldBytes)
-  let releases: [Int64] = [5, 4, 3, 2]
-  let answer = OperationsAnswer(
-    of: window(), releases: releases.prefix(3).map { release($0) },
-    operations: Listed(
-      (0..<30).map {
-        QueriedOperation(name: "\($0) \(name)", parts: releases.map { part($0) })
-      }, of: 80), skipped: 30
-  ).text
-  #expect(answer.utf8.count <= maxAnswerBytes)
-  #expect(answer.contains("; of an operation its newest 3 releases, and --name has more"))
-  let shown = rows(answer).count { $0.hasSuffix("_bytes") }
-  let whole = shown / 3
-  #expect((1..<30).contains(whole))
-  #expect(
-    answer.contains("; cut: \(whole) of 80 operations shown, those with most problems first"),
-    "\(answer.prefix(700))")
-  #expect(rows(answer).last?.hasSuffix(" --skip \(30 + whole)") == true)
-  // every one shown, and more follow
-  let few = OperationsAnswer(
-    of: window(), releases: [],
-    operations: Listed([QueriedOperation(name: "pay", parts: [part(2)])], of: 2),
-    skipped: 0
-  ).text
-  #expect(rows(few).last?.hasSuffix(" --skip 1") == true, "\(few)")
-}
-
-@Test func anOperationSaysWhyItFailedAndTheTraceToRead() {
-  let trace = String(repeating: "0a", count: 16)
-  func answerOf(releases: Int, hours: Int, reasons: Int) -> String {
-    OperationAnswer(
-      of: window(), name: "pay", releases: [release(2)],
-      byRelease: (0..<releases).map { part(Int64(100 - $0)) },
-      byHour: (0..<hours).map { part(noon.hour - Int64($0)) },
-      reasons: (0..<reasons).map {
-        ProblemReason(
-          outcome: $0 == 0 ? .failed : .ok, reason: $0 == 0 ? "http 500" : nil, kept: 9,
-          newestTraceID: trace)
-      }
-    ).text
-  }
-  let answer = answerOf(releases: 1, hours: 1, reasons: 2)
-  #expect(
-    answer.hasPrefix("operations project=shop service=ios \(asked) name(untrusted)=\"pay\"; "))
-  #expect(
-    answer.contains("; vigil trace --project shop --id <newest_trace> reads the newest of a reason")
-  )
-  #expect(answer.contains("; 12+ is at least 12, where a count stopped at the most it holds"))
-  #expect(
-    answer.contains(
-      """
-
-      problems: kept outcome newest_trace reason(untrusted)
-      9 failed \(trace) "http 500"
-      9 over_budget \(trace) -
-      by_hour: hour runs/sampled
-      """), "\(answer)")
-  #expect(!answer.contains("cut: "))
-  let cut = answerOf(releases: 11, hours: 169, reasons: 11)
-  for words in [
-    "cut: the newest 10 releases shown", "cut: the 10 most frequent reasons shown",
-    "cut: the newest 168 hours with runs shown",
-  ] {
-    #expect(cut.contains(words), "\(words): \(cut.prefix(900))")
-  }
-}
-
-/// A rate is over the few sampled of a service whose problems all come, so it may be any size, and an estimate is a sum of
-/// weights: neither ends the process that answers.
-@Test func aRateAndAnEstimatePastEveryIntAreAnswered() async {
-  #expect(percent(920_001_000_000_000) == "92000100000000000%")
-  #expect(percent(0.1234) == "12%")
-  await #expect(processExitsWith: .success) {
-    #expect(percent(1e18).hasSuffix("%"))
-    #expect(percent(.infinity).hasSuffix("%"))
-    let count = Counted(sampled: Sampled(records: 1), estimated: Estimated(weight: 1e19))
-    #expect(shown(count) == "\(Int.max)/1")
-  }
 }

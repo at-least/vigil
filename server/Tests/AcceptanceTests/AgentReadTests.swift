@@ -5,48 +5,6 @@ import VigilWire
 
 @testable import AcceptanceFixtures
 
-@Test func theSetupBriefNamesTheKeptReportsThatLackedEachFile() async throws {
-  try await withServer { server in
-    let key = try await createProject(server, "shop")
-    let agent = try await createToken(server, "daily-agent")
-    // the release keeps its first three unsymbolicated bodies; a named crash beside them lacked nothing
-    try await send(
-      server, key: key,
-      (1...4).map { obfuscatedCrash(pid: $0, mapID: otherMapID) }
-        + [javaCrash(pid: 5, message: "x")])
-    let markdown = try await brief(server, token: agent, "setup-shop")
-    #expect(
-      markdown.contains("`vigil report --id <id>` reads each: 3, 2, 1"), "\(markdown)")
-    let newest = try await answeredReport(server, token: agent, 3)
-    #expect(newest.body != nil)
-  }
-}
-
-@Test func theStatusShowsADeployWhateverItsAge() async throws {
-  try await withFolder { folder in
-    let agent = try await withServer(in: folder) { server in
-      let key = try await createProject(server, "shop")
-      try await launches(server, key: key, version: "1.0", count: 4)
-      return try await createToken(server, "daily-agent")
-    }
-    // the deploy's row is never swept, and the findings still name it: past the kept days it is shown, and compared with
-    // nothing once a part of the day before it is swept
-    for (hours, isKept) in [(28 * 24, true), (29 * 24 + 12, false), (34 * 24, false)] {
-      try await withServer(in: folder, clockOffsetSeconds: Int64(hours) * hourSeconds) { server in
-        try await waitForTheStartPasses(server)
-        #expect(try deploys(server).map(\.version) == ["1.0"])
-        let status = try await lines(server, token: agent, ["status"])
-        let row = try #require(status.records("services").first)
-        #expect(try row.value("release") == "1.0 (1.0)")
-        #expect(
-          try row.value("sessions_or_roots/sampled") == (isKept ? "none>none" : "not_kept"),
-          "\(hours) hours")
-        #expect(status.head.contains("not_kept: ") == !isKept, "\(status.head)")
-      }
-    }
-  }
-}
-
 @Test func aGroupsReportsPageByHowManyWereRead() async throws {
   try await withServer { server in
     let key = try await createProject(server, "shop")
@@ -55,14 +13,15 @@ import VigilWire
     let group = try #require(try await groups(server, token: agent).first?.id)
     let first = try await reports(server, token: agent, group: group)
     let shown = try first.records("reports").map { try $0.value("report") }
-    #expect(shown == (6...25).reversed().map(String.init))
+    // the more a crash's pid is, the earlier it was
+    #expect(shown == (1...20).map(String.init))
     #expect(first.head.contains("; cut: the newest 20 reports shown"), "\(first.head)")
     let next = try #require(first.next.first)
     #expect(next.hasSuffix(" --group \(group) --skip 20"), "\(next)")
     let second = try await lines(
       server, token: agent, next.split(separator: " ").dropFirst().map(String.init))
     #expect(
-      try second.records("reports").values("report") == ["5", "4", "3", "2", "1"])
+      try second.records("reports").values("report") == ["21", "22", "23", "24", "25"])
     #expect(second.next == [])
     #expect(second.records("group").isEmpty, "a later page holds its reports alone")
   }
@@ -82,5 +41,41 @@ import VigilWire
       $0.contains(#""msg":"api: refused""#) && $0.contains("past the \(limit)-byte limit")
     }
     #expect(refusals.count == 1, "\(journal)")
+  }
+}
+
+@Test func noAnswerShowsACharacterItWouldActOn() async throws {
+  // a bell, an escape sequence, a zero-width space, the bidirectional override and isolate, a line separator
+  let acting = "\u{7}bel \u{1B}[31mred \u{200B}zw \u{202E}gnp.exe\u{2066} \u{2028}ls \\u001b"
+  let scalars: [Unicode.Scalar] = [
+    "\u{0}", "\u{7}", "\u{1B}", "\u{200B}", "\u{202E}", "\u{2066}", "\u{2028}",
+  ]
+  try await withServer { server in
+    let key = try await createProject(server, "shop")
+    let agent = try await createToken(server, "daily-agent")
+    let batch = try appBatch(
+      [
+        appExit(javaCrash(pid: 1, message: "nul\u{0} \(acting)")),
+        appError(
+          acting, attributes: [API.Attribute(key: acting, value: acting)],
+          before: [lineBefore(acting)]),
+      ], launch: appLaunch(version: "2.0\u{202E}"))
+    #expect(try await sendAppBatch(server, key: key, batch).status == 200)
+    try await waitForTheWorker(server)
+    let ofShop = ["--project", "shop", "--service", "android"] + wholeRun
+    for (tool, showsTheText) in [
+      (["groups"] + ofShop, true), (["groups"] + ofShop + ["--group", "1"], true),
+      (["report", "--id", "1"], true), (["report", "--id", "2"], true), (["status"], false),
+    ] {
+      let run = try await verb(server, token: agent, tool)
+      #expect(run.end == .exited(0), "\(tool): \(run.stderr) \(run.stdout)")
+      let found = run.stdout.unicodeScalars.filter { scalars.contains($0) }.map(\.value)
+      #expect(found == [], "\(tool)")
+      if showsTheText {
+        // the text beside them stands, and what a client wrote as six plain characters is no escape
+        #expect(run.stdout.contains("gnp.exe"), "\(tool): \(run.stdout)")
+        #expect(run.stdout.contains(#"\\u001b"#), "\(tool): \(run.stdout)")
+      }
+    }
   }
 }

@@ -171,7 +171,7 @@ private func bytes(of name: String, in unit: String) throws -> Int {
       let id = String(repeating: "b\(number)", count: 32)
       return (id: id, file: mapping(id, atMost: 4 * mebibyte))
     }
-    let batch = try makeBatch(operations: (0..<20_000).map { operation(span: $0) })
+    let batch = try appBatch((0..<20_000).map { appRun(start: runStartMilliseconds + Int64($0)) })
     #expect((batchLimitBytes / 2...batchLimitBytes).contains(batch.count))
     try await withServer { server in
       let key = try await createProject(server, "shop")
@@ -184,7 +184,7 @@ private func bytes(of name: String, in unit: String) throws -> Int {
       }
       func crash(_ exit: API.AndroidExit) async throws {
         #expect(
-          try await sendRecords(server, key: key, makeBatch(exits: [exit])).status == 200)
+          try await sendAppBatch(server, key: key, appBatch([appExit(exit)])).status == 200)
       }
       try await upload(atTheLimit)
       try await upload(swelling)
@@ -194,7 +194,7 @@ private func bytes(of name: String, in unit: String) throws -> Int {
           batches.addTask {
             // the same one again: it is decoded whole, and found stored
             while !isAllRead.withLock({ $0 }) {
-              let answer = try await sendRecords(server, key: key, batch)
+              let answer = try await sendAppBatch(server, key: key, batch)
               #expect(answer.status == 200)
             }
           }

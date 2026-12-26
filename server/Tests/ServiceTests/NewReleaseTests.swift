@@ -5,7 +5,6 @@ import Foundation
 import Testing
 import VigilWire
 
-@testable import Findings
 @testable import Ingest
 @testable import Service
 @testable import Store

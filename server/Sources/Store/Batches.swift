@@ -109,32 +109,6 @@ extension WriteTx {
       """) > 0
   }
 
-  /// Makes the release a deploy at `now`, after the one of its service made last, whatever a clock set back since says
-  /// of their times. A server's, still watching, is looked at
-  /// now: the next deploy ends its window.
-  public func insertDeploy(
-    of release: ReleaseID, at now: Timestamp, range: CommitRange, verification: Verification
-  ) throws -> DeployID {
-    let previous = try db.row(
-      """
-      SELECT deploys.id, services.kind FROM deploys JOIN releases ON releases.id = deploys.release_id
-      JOIN services ON services.id = releases.service_id
-      WHERE services.id = (SELECT service_id FROM releases WHERE id = \(release.rawValue))
-      ORDER BY deploys.id DESC LIMIT 1
-      """
-    ).map { (id: try $0.raw("id") as DeployID, kind: try $0.raw("kind") as ServiceKind) }
-    let id = try db.insert(
-      """
-      INSERT INTO deploys (release_id, at, previous_id, range, verification)
-      VALUES (\(release.rawValue), \(now.rawValue), \(previous?.id.rawValue), \(try storedJSON(range)),
-      \(try storedJSON(verification)))
-      """)
-    if let previous, previous.kind == .server {
-      try setNextLook(now, of: previous.id)
-    }
-    return DeployID(rawValue: id)
-  }
-
   /// Counts a unit of the release's exposure, an app's session or a server's root operation, in the minute `now` falls in:
   /// one sampled, and what it stands for.
   public func countUnit(
@@ -311,23 +285,6 @@ public struct StoredOperationInput: Equatable, Sendable {
 }
 
 extension ReadTx {
-  /// Whether the release was deployed.
-  public func isDeployed(_ release: ReleaseID) throws -> Bool {
-    try db.value("SELECT EXISTS (SELECT 1 FROM deploys WHERE release_id = \(release.rawValue))")
-      ?? false
-  }
-
-  /// Whether an app's release is live and registered, and no deploy yet. A server's has no installs, and is a deploy by its
-  /// first production process alone.
-  public func isReadyToDeploy(_ release: ReleaseID) throws -> Bool {
-    try db.value(
-      """
-      SELECT registered_at IS NOT NULL AND live_at IS NOT NULL
-      AND NOT EXISTS (SELECT 1 FROM deploys WHERE release_id = releases.id)
-      FROM releases WHERE id = \(release.rawValue)
-      """) ?? false
-  }
-
   /// The reports the worker has not read.
   public func waitingReports() throws -> Int {
     try db.value(
@@ -339,18 +296,5 @@ extension ReadTx {
   /// The reports whose read failed, each read again when due.
   public func failedReports() throws -> Int {
     try db.value("SELECT COUNT(*) FROM reports WHERE next_try_at IS NOT NULL") ?? 0
-  }
-
-  /// The release's reports received in the minutes that are still to be read (waiting, or their read failed and is due
-  /// again), none of a timed batch's (`at`), of production: a debug launch's report counts toward no rule, so its read holds no verdict back.
-  public func pendingReports(release: ReleaseID, minutes: ClosedRange<Int64>) throws -> Int {
-    try db.value(
-      """
-      SELECT COUNT(*) FROM reports WHERE release_id = \(release.rawValue)
-      AND received_at >= \(minutes.lowerBound * 60_000_000)
-      AND received_at < \((minutes.upperBound + 1) * 60_000_000)
-      AND (symbolication = \(sql: waitingLiteral) OR next_try_at IS NOT NULL)
-      AND counts AND at IS NULL
-      """) ?? 0
   }
 }

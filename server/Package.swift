@@ -142,9 +142,7 @@ let package = Package(
       name: "Service",
       dependencies: [
         "AgentAnswers", "Budget", "CFreedMemory", "Store", "Blobs", "Ingest", "MarkRuns", "Reports",
-        "Symbolicate", "Grouping", "Keep", "Verify",
-        "Findings",
-        "Setup", "Brief", "Domain",
+        "Symbolicate", "Grouping", "Keep", "Domain",
         .product(name: "VigilWire", package: "swift"),
         .product(name: "Crypto", package: "swift-crypto"),
       ],
@@ -153,19 +151,17 @@ let package = Package(
     .testTarget(
       name: "ServiceTests",
       dependencies: [
-        "AgentAnswers", "Service", "Store", "Blobs", "Brief", "Findings", "Ingest", "Keep",
-        "Reports",
-        "Budget", "Domain", "Grouping", "Symbolicate", "Verify", "VigilHarness",
+        "AgentAnswers", "Service", "Store", "Blobs", "Ingest", "Keep", "Reports",
+        "Budget", "Domain", "Grouping", "Symbolicate", "VigilHarness",
         .product(name: "VigilWire", package: "swift"),
         .product(name: "VigilServerWire", package: "swift"),
       ],
       swiftSettings: strict),
-    .target(name: "Tools", dependencies: ["Domain", "Findings"], swiftSettings: strict),
+    .target(name: "Tools", dependencies: ["Domain"], swiftSettings: strict),
     // the lines an agents' tool answers, written from values
-    .target(
-      name: "AgentAnswers", dependencies: ["Domain", "Findings", "Verify"], swiftSettings: strict),
+    .target(name: "AgentAnswers", dependencies: ["Domain"], swiftSettings: strict),
     .testTarget(
-      name: "AgentAnswersTests", dependencies: ["AgentAnswers", "Domain", "Findings"],
+      name: "AgentAnswersTests", dependencies: ["AgentAnswers", "Domain"],
       swiftSettings: strict),
     .target(
       name: "Journal",
@@ -178,7 +174,7 @@ let package = Package(
     .target(
       name: "HTTP",
       dependencies: [
-        "AgentAnswers", "Service", "Ingest", "MarkRuns", "Retrace", "Symbolicate", "Setup",
+        "AgentAnswers", "Service", "Ingest", "MarkRuns", "Retrace", "Symbolicate",
         "Domain", "Tools", "Journal", "CZlib",
         .product(name: "Logging", package: "swift-log"),
         .product(name: "VigilWire", package: "swift"),
@@ -212,7 +208,7 @@ let package = Package(
       dependencies: [
         "AgentAnswers", "HTTP", "Service", "Store", "Blobs", "Domain", "Tools", "Outbound",
         "Ingest", "Journal",
-        "CVersion", "Verify",
+        "CVersion",
         .product(name: "Logging", package: "swift-log"),
         .product(name: "VigilWire", package: "swift"),
         "Symbolicate",
@@ -348,7 +344,6 @@ let package = Package(
       swiftSettings: strict),
     .testTarget(
       name: "GroupingTests", dependencies: ["Grouping", "Domain"], swiftSettings: strict),
-    .target(name: "Verify", dependencies: ["Domain"], swiftSettings: strict),
     .testTarget(
       name: "JournalTests",
       dependencies: [
@@ -356,19 +351,6 @@ let package = Package(
         .product(name: "VigilWire", package: "swift"),
       ],
       swiftSettings: strict),
-    .target(name: "Findings", dependencies: ["Domain"], swiftSettings: strict),
-    .testTarget(
-      name: "FindingsTests", dependencies: ["Findings", "Domain"], swiftSettings: strict),
-    .target(name: "Setup", dependencies: ["Domain"], swiftSettings: strict),
-    .target(
-      name: "Brief", dependencies: ["AgentAnswers", "Domain", "Grouping", "Setup"],
-      swiftSettings: strict),
-    .testTarget(
-      // Verify, whose rules find what the briefs of a server's operation show
-      name: "BriefTests", dependencies: ["AgentAnswers", "Brief", "Domain", "Setup", "Verify"],
-      swiftSettings: strict),
-    .testTarget(name: "SetupTests", dependencies: ["Setup", "Domain"], swiftSettings: strict),
-    .testTarget(name: "VerifyTests", dependencies: ["Verify", "Domain"], swiftSettings: strict),
     .target(name: "Keep", swiftSettings: strict),
     .testTarget(name: "KeepTests", dependencies: ["Keep"], swiftSettings: strict),
     .target(name: "ToolAnswers", dependencies: ["DebugInfo"], swiftSettings: strict),

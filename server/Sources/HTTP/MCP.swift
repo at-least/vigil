@@ -303,31 +303,20 @@ struct ToolsList: Encodable {
         struct Property: Encodable {
           var type: String
           var description: String
-          /// The words it takes and no other, where it takes some alone.
-          var words: [String]?
           /// The least and the most of a count.
           var minimum: Int?
           var maximum: Int?
-
-          enum CodingKeys: String, CodingKey {
-            case type, description, minimum, maximum
-            case words = "enum"
-          }
         }
         var container = encoder.container(keyedBy: AnyKey.self)
         for parameter in parameters {
           let type =
             switch parameter.kind {
-            case .text, .searched, .prose, .time, .choice: "string"
+            case .text, .time: "string"
             case .integer, .count: "integer"
-            case .flag: "boolean"
             }
           var property = Property(type: type, description: parameter.help)
-          switch parameter.kind {
-          case .choice(let words): property.words = words
-          case .count(let range):
+          if case .count(let range) = parameter.kind {
             (property.minimum, property.maximum) = (range.lowerBound, range.upperBound)
-          case .text, .searched, .prose, .integer, .time, .flag: break
           }
           try container.encode(
             property,

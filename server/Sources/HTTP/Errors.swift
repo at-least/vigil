@@ -31,8 +31,6 @@ struct APIError: Error {
   var code: ErrorCode
   /// What to change, in the caller's words.
   var detail: String
-  /// `detail` as the journal has it, where that quotes a text that was searched for (`Parameter.Kind.searched`).
-  var detailInTheJournal: String?
   var parameter: String?
   var retryAfterSeconds: Int?
   /// Whose request it was, for the journal's line alone: the token's name, and the project an ingest key is of.

@@ -180,9 +180,10 @@ private enum Reason: String, Vigil.Word { case asNew, noStock, offline }
 @Test func theDeepestPayloadIsReadOnTheServersThreads() async throws {
   try await withServer { server in
     let key = try await createProject(server, "shop")
-    let batch = try makeBatch(
-      diagnostics: [253, 254].map { Crafted.metricKitPayload(frames: $0) }, platform: probe)
-    #expect(try await sendRecords(server, key: key, batch).status == 200)
+    let batch = try appBatch(
+      [253, 254].map { Crafted.metricKitPayload(frames: $0) }.map { appDiagnostic($0) },
+      launch: appLaunch(platform: probe))
+    #expect(try await sendAppBatch(server, key: key, batch).status == 200)
     try await waitForTheWorker(server)
     // the last one read is the payload one frame too deep
     try await waitForJournal(server, #""reason":"notAMetricKitPayload""#)

@@ -425,9 +425,9 @@ private func askEverything(
   }
   let batch = deployCheckBatch(version: version)
   try expect(
-    200, "the deploy-check batch", of: url + "/v1/SendRecords", key: String(key), body: batch)
+    200, "the deploy-check batch", of: url + "/v1/SendBatch", key: String(key), body: batch)
   try expect(
-    400, "a batch sent as an SDK before SendRecords sends it", of: url + "/v1/batches", key: nil,
+    400, "a batch in the format of before the API's methods", of: url + "/v1/batches", key: nil,
     body: "{}")
   let health = try answer(["curl", "-fsS", "\(url)/health"])
   guard health.hasPrefix("ok,") else { throw Refused("/health says '\(health)'") }
@@ -450,21 +450,24 @@ private func askEverything(
       It ended with \(whatHappened(by: end))
       """)
   }
-  let stored = try journal.line(upTo: .seconds(5)) { $0.msg == "ingest: stored" && $0.reports == 1 }
+  let stored = try journal.line(upTo: .seconds(5)) {
+    $0.msg == "ingest: batch stored" && $0.reports == 1
+  }
   guard stored != nil else {
-    throw Refused("the journal has no ingest: stored line with the batch's report")
+    throw Refused("the journal has no ingest: batch stored line with the batch's report")
   }
 }
 
 /// RUNBOOK.md's deploy check: an Android launch whose environment keeps it out of every count, and one exit record.
 private func deployCheckBatch(version: String) -> String {
-  """
-  {"batchID":"\(UUID().uuidString.lowercased())","launch":{"installID":"dec0de00-0000-4000-8000-000000000001",\
-  "version":"deploy-check","build":"\(version)","environment":"deploy-check","osVersion":"0","deviceModel":"curl",\
-  "platform":{"android":{}},"sampled":false,"rate":1,"threshold":"error"},"launchStart":false,\
-  "records":[{"androidExit":{"reason":10,"status":0,"importance":100,"pssKB":0,"rssKB":0,\
-  "at":\(Int64(Date().timeIntervalSince1970 * 1000)),"processName":"deploy-check","pid":1}}]}
-  """
+  let now = Int64(Date().timeIntervalSince1970 * 1000)
+  return """
+    {"batchID":"\(UUID().uuidString.lowercased())","sentAt":\(now),"launch":{"installID":"dec0de00-0000-4000-8000-000000000001",\
+    "version":"deploy-check","build":"\(version)","environment":"deploy-check","osVersion":"0","deviceModel":"curl",\
+    "platform":{"android":{}},"startedAt":\(now)},"launchStart":false,\
+    "records":[{"androidExit":{"before":[],"exit":{"reason":10,"status":0,"importance":100,"pssKB":0,"rssKB":0,\
+    "at":\(now),"processName":"deploy-check","pid":1}}}]}
+    """
 }
 
 /// `words` as a command that has `line` on its input, a key or a token, with the variables it runs with: those of

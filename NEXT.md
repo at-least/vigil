@@ -15,8 +15,8 @@ error; and what a fix brought.
 1. **Everything is counted whole; nothing is sampled.** Such projects make some tens of thousands of operations a day. So
    there is no rate, weight, origin, estimate, budget, nor a setting that a phone or a server fetches: they stood for sampling
    alone. Each run of an operation is kept as a row for some days, and counted by the hour.
-2. **A thing to do is a problem, one for each cause.** It takes the place of a deploy's verdict, of the daily pass, of
-   findings and of briefs, which told one fault in several places.
+2. **A thing to do is a problem, one for each cause.** A verdict on each deploy, findings and a pass a day told one
+   fault in several places.
 3. **An operation of an app ends as `ok`, `refused` or `failed`, with a word, as a server's flow does** (server/SPEC.md 5.4).
 4. **One test of chance decides on more, on slower and on a fix**: whether an unchanged rate would divide the events so
    between the runs before and since. What it cannot decide is said to be too little to judge, and never to be good.
@@ -58,8 +58,6 @@ table has a name that none of today's has, as both stand until today's methods g
 | `project_days`, `service_days` | go: `sender_days` |
 | `group_installs`, `group_shares`, `unsymbolicated_minutes` | go: counted of the rows of `reports` and `batch_launches` |
 | `lines` | goes: a line stands with the report or the run it came before |
-| `deploys` | goes: a release has the time since when it is live |
-| `findings`, `finding_log` | go: `problems`, `problem_log` |
 
 The new ones that are not built:
 
@@ -102,7 +100,9 @@ needless.
 
 - **3.** Today's methods, settings, sampling and the tables of both go.
 - **4.** What opens a problem, and a fix; and when a release of an app is live, decided of what comes by the new method, as these
-  rules are the first to ask it. Verification, the daily pass and findings go.
-- **5.** The five words `problems`, `problem`, `operations`, `show`, `mark`. Briefs, today's tools and MCP go.
+  rules are the first to ask it. An app's key is in every copy of the app, so anyone makes up installs of any version, but no
+  registration, which takes a `ci` token; and a tester's launch says `production` as a user's does (server/SPEC.md 6.1). A
+  release that is live needs both, then, and more than one install, as the developer's own device runs a build before it is out.
+- **5.** The five words `problems`, `problem`, `operations`, `show`, `mark`. Today's tools and MCP go.
 - **6.** The sweep and a project's deletion for `problems`, the copy and the restore. What served a lost database goes.
 - **7.** server/SPEC.md and RUNBOOK.md say what stands, and this file is gone.

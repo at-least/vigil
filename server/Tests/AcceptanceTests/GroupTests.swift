@@ -33,10 +33,10 @@ func send(
   install: UUID = UUID()
 ) async throws {
   let batches =
-    try exits.map { try makeBatch(exits: [$0], install: install) }
-    + diagnostics.map { try makeBatch(diagnostics: [$0], install: install) }
+    try exits.map { try appBatch([appExit($0)], launch: appLaunch(install)) }
+    + diagnostics.map { try appBatch([appDiagnostic($0)], launch: appLaunch(install)) }
   for batch in batches {
-    let response = try await sendRecords(server, key: key, batch)
+    let response = try await sendAppBatch(server, key: key, batch)
     guard response.status == 200 else {
       throw HarnessError(description: "a batch: \(response.status)")
     }
@@ -44,51 +44,46 @@ func send(
   try await waitForTheWorker(server)
 }
 
-@Test func aLaunchIsOneSessionWhateverItsBatches() async throws {
+/// The launches of the shop's production that were counted, and those a crash or a hang ended.
+func launchCounts(_ server: Server) throws -> (begun: Int, crashed: Int) {
+  let counts = try stored(
+    server, "SELECT coalesce(sum(launches), 0), coalesce(sum(crashed), 0) FROM launch_hours"
+  ).flatMap { $0.split(separator: "|") }.compactMap { Int($0) }
+  try #require(counts.count == 2)
+  return (counts[0], counts[1])
+}
+
+@Test func aLaunchIsCountedOnceWhateverItsBatches() async throws {
   try await withServer { server in
     let key = try await createProject(server, "shop")
     let install = UUID()
-    let line = log(runStartMilliseconds, .info, "x")
     for start in [true, false, false] {
       #expect(
-        try await sendRecords(
-          server, key: key, makeBatch(start: start, logs: [line], install: install)
+        try await sendAppBatch(
+          server, key: key, appBatch([appRun()], launch: appLaunch(install), launchStart: start)
         ).status == 200)
     }
-    #expect(try sessions(server) == (1, 0))
+    #expect(try launchCounts(server) == (1, 0))
   }
 }
 
-@Test func aBatchSentAgainCountsItsSessionOnce() async throws {
-  try await withServer { server in
-    let key = try await createProject(server, "shop")
-    let batch = try makeBatch(start: true)
-    #expect(try await sendRecords(server, key: key, batch).status == 200)
-    #expect(try await sendRecords(server, key: key, batch).status == 200)
-    #expect(try sessions(server) == (1, 0))
-  }
-}
-
-@Test func aLaunchOfAnotherEnvironmentThanProductionCountsNothingAndKeepsNoBody() async throws {
+@Test func aLaunchOfAnotherEnvironmentThanProductionCountsNothing() async throws {
   try await withServer { server in
     let key = try await createProject(server, "shop")
     let token = try await createToken(server, "daily-agent")
     // a debug build's, and a word this server does not know, whose batch is stored all the same
     for environment in [API.Environment.debug, API.Environment(rawValue: "a later SDK's word")] {
-      let batch = try makeBatch(
-        start: true, exits: [javaCrash(pid: 1, message: "x")], environment: environment)
-      #expect(try await sendRecords(server, key: key, batch).status == 200)
+      let batch = try appBatch(
+        [appExit(javaCrash(pid: 1, message: "x"))], launch: appLaunch(environment: environment),
+        launchStart: true)
+      #expect(try await sendAppBatch(server, key: key, batch).status == 200)
     }
     try await waitForTheWorker(server)
-    #expect(try sessions(server) == (0, 0))
+    #expect(try launchCounts(server) == (0, 0))
     #expect(try await groups(server, token: token) == [])
     for id in [Int64(1), 2] {
       #expect(try await answeredReport(server, token: token, id).outcome == "crash")
     }
-    // the worker deletes a body after its transaction, then writes its line
-    try await waitForJournal(server, #""msg":"worker: symbolicated""#, count: 2)
-    let bodies = try blobFiles(server).filter { $0.hasPrefix("reports/") }
-    #expect(bodies.isEmpty, "\(bodies)")
   }
 }
 
@@ -119,11 +114,11 @@ func send(
       !$0.title.hasPrefix("ANR: Input dispatching timed out")
     }
     #expect(others.isEmpty, "\(groups)")
-    #expect(try sessions(server) == (0, 3))
+    #expect(try launchCounts(server) == (0, 3))
   }
 }
 
-@Test func aVisibleKillIsACrashedSessionAndNoGroup() async throws {
+@Test func aVisibleKillEndsItsLaunchAndIsNoGroup() async throws {
   try await withServer { server in
     let key = try await createProject(server, "shop")
     let token = try await createToken(server, "daily-agent")
@@ -134,29 +129,8 @@ func send(
         exitRecord(reason: 3, importance: 400, pid: 2),
         exitRecord(reason: 10, importance: 100, pid: 3),
       ])
-    #expect(try sessions(server) == (0, 1))
+    #expect(try launchCounts(server) == (0, 1))
     #expect(try await groups(server, token: token) == [])
-  }
-}
-
-@Test func reportsPastTheKeptOnesAreStillCounted() async throws {
-  try await withServer { server in
-    let key = try await createProject(server, "shop")
-    let token = try await createToken(server, "daily-agent")
-    try await send(
-      server, key: key, (1...5).map { javaCrash(pid: $0, message: "cart \($0) is empty") })
-    let groups = try await groups(server, token: token)
-    #expect(groups.map(\.events) == [5])
-    #expect(groups.map(\.seen) == ["1"])
-    let group = try #require(groups.first?.id)
-    #expect(groups.map(\.outcome) == ["crash"])
-    let listed = try await reports(server, token: token, group: group).records("reports")
-    #expect(try listed.values("report") == ["5", "4", "3", "2", "1"])
-    #expect(try listed.values("body") == ["none", "none", "kept", "kept", "kept"])
-    try await waitForJournal(server, #""msg":"worker: symbolicated""#, count: 5)
-    let bodies = try blobFiles(server).filter { $0.hasPrefix("reports/") }
-    #expect(bodies.count == 3)
-    #expect(try sessions(server) == (0, 5))
   }
 }
 
@@ -183,7 +157,7 @@ func send(
         "java.lang.IllegalStateException: cart 1 is empty",
         "java.lang.IllegalStateException: cart 3 is empty",
       ])
-    #expect(try sessions(server) == (0, 3))
+    #expect(try launchCounts(server) == (0, 3))
   }
 }
 
@@ -198,7 +172,6 @@ func send(
     let ofShop = ["--project", "shop", "--service", "android"]
     for question in [
       ["groups"] + ofShop, ["groups"] + ofShop + ["--group", String(group)],
-      ["operations"] + ofShop, ["logs"] + ofShop,
     ] {
       let quiet = try await lines(
         server, token: token, question + ["--from", hourAgo, "--to", hourAgo])
@@ -207,26 +180,13 @@ func send(
       #expect(rows.isEmpty, "\(question)")
       let old = try await server.run(
         question + ["--from", longAgo, "--to", longAgo], environment: ["VIGIL_TOKEN=\(token)"])
-      if question[0] == "logs" {
-        // a line's time is its instance's, whose clock may be that far behind
-        let read = try Lines(old.stdout)
-        #expect(read.head.contains(noData), "\(read.head)")
-        #expect(read.head.contains("; a line is kept 30 days from its arrival, "), "\(read.head)")
-        #expect(!read.head.contains("partial: "), "\(read.head)")
-        continue
-      }
       #expect(old.end == .exited(2), "\(question)")
       #expect(try errors(Data(old.stdout.utf8)).map(\.code) == ["PARAMETER_ERROR.OUT_OF_RETENTION"])
     }
-    let trace = try await lines(
-      server, token: token,
-      ["trace", "--project", "shop", "--id", String(repeating: "0a", count: 16)])
-    #expect(trace.head.contains(noData), "\(trace.head)")
-    #expect(trace.tables.isEmpty)
     for unknown in [
-      ["groups"] + ofShop + ["--group", "99"], ["operations"] + ofShop + ["--name", "checkout"],
+      ["groups"] + ofShop + ["--group", "99"],
+      ["groups", "--project", "nosuch", "--service", "ios"],
       ["report", "--id", "99"], ["groups", "--project", "shop", "--service", "ios"],
-      ["trace", "--project", "nosuch", "--id", String(repeating: "0a", count: 16)],
     ] {
       let other = try await server.run(unknown, environment: ["VIGIL_TOKEN=\(token)"])
       #expect(try errors(Data(other.stdout.utf8)).map(\.code) == ["NOT_FOUND"], "\(unknown)")

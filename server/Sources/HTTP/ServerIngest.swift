@@ -94,7 +94,7 @@ struct ServerIngestHandler: OneRPCSignedInHandler {
           counted: stored.counted, pastKeep: stored.pastKeep, pastDay: stored.pastDay,
           roots: stored.roots,
           notHeld: stored.notHeld, leftOut: stored.leftOut, unreadable: plan.unreadable,
-          attributesLeftOut: plan.attributesLeftOut, deploy: stored.deploy?.rawValue),
+          attributesLeftOut: plan.attributesLeftOut),
         of: .ofProject(project.slug))
       journalDayReached(
         stored.dayReached, project: project, service: plan.process.service, batch: plan.batchID)
@@ -116,14 +116,13 @@ struct ServerIngestHandler: OneRPCSignedInHandler {
       throw .refused(APIError(error))
     }
     do {
-      let (answer, deploy) = try await service.recordProcess(
+      let answer = try await service.recordProcess(
         answeringSettingsFor: process, project: project.id, now: time)
       await lines.say(
         SettingsAnswered(
           project: project.slug, service: process.service,
           version: CallersText(process.release.version),
-          build: CallersText(process.release.build), counts: process.counts,
-          deploy: deploy?.rawValue),
+          build: CallersText(process.release.build), counts: process.counts),
         of: .ofProject(project.slug))
       return API.GetServerSettings.Output(settings: serversWire(answer))
     } catch {
@@ -174,8 +173,6 @@ struct ServerBatchStored: JournalEvent, CallersLine {
   var leftOut: Int
   var unreadable: Int
   var attributesLeftOut: Int
-  /// The deploy it made, or the newest that one of them made.
-  var deploy: Int64?
   /// How many calls the line stands for (`CallersLines`); nil of a call's own.
   var calls: Int?
 
@@ -192,12 +189,11 @@ struct ServerBatchStored: JournalEvent, CallersLine {
     leftOut += earlier.leftOut
     unreadable += earlier.unreadable
     attributesLeftOut += earlier.attributesLeftOut
-    deploy = deploy ?? earlier.deploy
   }
 
   enum CodingKeys: String, CodingKey {
     case msg, project, service, batch, lines, operations, reports, counted, roots, unreadable,
-      deploy, calls
+      calls
     case pastKeep = "past_keep"
     case pastDay = "past_day"
     case notHeld = "rate_not_held"

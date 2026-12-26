@@ -5,42 +5,39 @@ import VigilHarness
 @testable import AcceptanceFixtures
 
 /// RUNBOOK.md's queries are what an operator runs on the box when something is wrong: each runs here with the
-/// sqlite3 CLI on a database the server made (two deploys, a finding fixed and gone stale, an unsymbolicated crash,
-/// a symbol file), so a query naming a table or column the schema no longer has fails here.
+/// sqlite3 CLI on a database the server made (a crash in a group, an unsymbolicated one, a run, a symbol file), so a query naming a table or column the schema no longer has fails here.
 @Test func theRunbooksQueriesRunOnADatabaseTheServerMade() async throws {
   guard try outcome(["sqlite3", "-version"]).end == .exited(0) else {
     throw HarnessError(
       description: "no sqlite3 CLI is on the PATH, which runs RUNBOOK.md's queries here as on the "
         + "box: install it, on Debian by sudo apt-get install sqlite3")
   }
-  let credentials = Credentials()
   try await withFolder { folder in
-    let steps = findingOneOfTwo(credentials) { server in
-      try await must(
-        server, token: await credentials.agent, ["fix", "--id", "1", "--commit", c9])
-      try await registerRelease(server, ci: await credentials.ci, "3.0", [c9, c2])
-      try await launches(
-        server, key: await credentials.key, version: "3.0", count: 110,
-        exits: [try nativeCrash(pid: 7)])
+    try await withServer(in: folder) { server in
+      let key = try await createProject(server, "shop")
+      let ci = try await createToken(server, "release-step", scope: "ci")
+      try await registerRelease(server, ci: ci, "2.0", [c2, c1])
       let uploaded = try await uploadSymbolFile(
-        server, ci: await credentials.ci, project: "shop", mappingNamed(anrMapID, "a.b.C -> a:\n"))
+        server, ci: ci, project: "shop", mappingNamed(anrMapID, "a.b.C -> a:\n"))
       #expect(uploaded.status == 200)
-    }
-    for (offset, step) in steps + [(3 * hourSeconds, { _ in })] {
-      try await withServer(in: folder, clockOffsetSeconds: offset) { server in
-        try await waitForTheStartPasses(server)
-        try await step(server)
-      }
+      let batch = try appBatch(
+        [
+          appRun(), appExit(javaCrash(pid: 1, message: "x")), appExit(try nativeCrash(pid: 7)),
+        ], launch: appLaunch(version: "2.0", build: "2.0"), launchStart: true)
+      #expect(try await sendAppBatch(server, key: key, batch).status == 200)
+      try await waitForTheWorker(server)
+      let agent = try await createToken(server, "daily-agent")
+      _ = try await status(server, token: agent)
     }
 
     let queries = try runbookQueries()
-    // the key's INSERT, the deploy check's read and the fifteen of Diagnosis
-    #expect(queries.count == 17)
+    // the key's INSERT, the deploy check's read and the twelve of Diagnosis
+    #expect(queries.count == 14)
     // those that answer no row here: no deploy check was sent, no report waits or failed, an INSERT prints none, and the
     // query of a trace runs with `<trace id>` as it stands there, which is no trace's
     let emptyHere = [
       "dec0de00-0000-4000-8000-000000000001", "next_try_at IS NOT NULL", "INSERT INTO",
-      "o.trace_id = ",
+      "unhex('<trace id>')",
     ]
     for query in queries {
       // the project's id, which query 1 answers

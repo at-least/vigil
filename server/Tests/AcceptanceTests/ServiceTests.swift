@@ -14,7 +14,8 @@ import VigilWire
     #expect(none.stdout.contains("shop has no service yet"), "\(none.stdout)")
 
     // an Android batch makes the android service, a registration of ios the ios one
-    #expect(try await sendRecords(server, key: key, try makeBatch(start: true)).status == 200)
+    #expect(
+      try await sendAppBatch(server, key: key, try appBatch([], launchStart: true)).status == 200)
     try await registerRelease(server, ci: ci, "2.0", [c2], service: "ios")
     let listed = try await server.run(["service", "list", "shop"])
     #expect(
@@ -79,8 +80,8 @@ import VigilWire
     let created = try await server.run(["key", "create", "shop", "--kind", "server"])
     #expect(created.stdout.hasPrefix("server ingest key "), "\(created.stdout)")
     let serverKey = try #require(created.stdout.split(separator: " ").dropFirst(3).first)
-    let refused = try await sendRecords(
-      server, key: String(serverKey), try makeBatch(start: true))
+    let refused = try await sendAppBatch(
+      server, key: String(serverKey), try appBatch([], launchStart: true))
     #expect(refused.status == 403)
     let body = String(decoding: refused.body, as: UTF8.self)
     #expect(body.contains("an app's call is refused with"), "\(body)")
@@ -111,31 +112,25 @@ import VigilWire
   }
 }
 
-@Test func aServicesDeploysAreItsOwn() async throws {
+@Test func aReleaseOfNoServiceOfItsKindIsRefused() async throws {
   try await withServer { server in
-    let key = try await createProject(server, "shop")
+    _ = try await createProject(server, "shop")
     let ci = try await createToken(server, "release-step", scope: "ci")
-    let ios = API.Platform.ios(executableUUID: UUID(), appBinaries: ["Shop"])
-    try await registerRelease(server, ci: ci, "1.0", [c1])
-    try await registerRelease(server, ci: ci, "2.0", [c2, c1])
-    // the iOS app, one codebase with the Android one, registers the same commits under its own service
-    try await registerRelease(server, ci: ci, "1.0", [c1], service: "ios")
-    try await launches(server, key: key, version: "1.0", count: 4)
-    try await launches(server, key: key, version: "1.0", count: 4, platform: ios)
-    try await launches(server, key: key, version: "2.0", count: 4)
-    let rows = try deploys(server).sorted { $0.id < $1.id }
-    #expect(rows.map(\.service) == ["android", "ios", "android"])
-    // each service's first deploy is a baseline (no deploy before it), the iOS one though the Android one came first
-    #expect(rows.map(\.range.unknown) == ["baseline", "baseline", nil])
-    // the Android 2.0 range starts after the Android deploy before it, not the iOS one
-    #expect(rows.last?.range.commits == [c2])
-
-    let refused = try await server.send(
-      .post, "/api/v1/releases?project=shop&service=iOS&version=1&build=1",
-      headers: [(name: "Authorization", value: "Bearer \(ci)")], body: Data(c1.utf8))
-    #expect(refused.status == 400)
-    let body = String(decoding: refused.body, as: UTF8.self)
+    func refusal(_ query: String) async throws -> String {
+      let refused = try await server.send(
+        .post, "/api/v1/releases?project=shop&\(query)",
+        headers: [(name: "Authorization", value: "Bearer \(ci)")], body: Data(c1.utf8))
+      #expect(refused.status == 400)
+      return String(decoding: refused.body, as: UTF8.self)
+    }
+    let unknown = try await refusal("service=iOS&version=1&build=1")
     #expect(
-      body.contains(#"service is \"iOS\": an app's release is registered as ios or android, and"#))
+      unknown.contains(
+        #"service is \"iOS\": an app's release is registered as ios or android, and"#),
+      "\(unknown)")
+    // a server's release is its version alone
+    let withBuild = try await refusal("service=shop-api&version=\(c1)&build=1")
+    #expect(
+      withBuild.contains("whose release is its version alone: leave build out"), "\(withBuild)")
   }
 }

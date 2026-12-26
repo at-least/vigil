@@ -19,11 +19,10 @@ import VigilHarness
       ),
       (["token", "revoke", "nosuch"], "no token is named nosuch"),
       (["frobnicate"], "Unexpected argument 'frobnicate'"),
-      (["logs", "shop"], "vigil logs: \"shop\" is not --<parameter>"),
+      (["groups", "shop"], "vigil groups: \"shop\" is not --<parameter>"),
       // what a terminal would act on is shown
-      (["logs", "a\u{1b}[2K\nb"], "vigil logs: \"a?[2K\\nb\" is not --<parameter>"),
-      (["logs", "--a\u{1b}[2K"], "vigil logs: \"--a?[2K\" takes a value"),
-      (["logs", "--limit", "1", "--limit", "2"], "vigil logs: \"--limit\" is given twice"),
+      (["groups", "a\u{1b}[2K\nb"], "vigil groups: \"a?[2K\\nb\" is not --<parameter>"),
+      (["groups", "--a\u{1b}[2K"], "vigil groups: \"--a?[2K\" takes a value"),
     ]
     for (arguments, words) in cases {
       let run = try await server.run(arguments, environment: ["VIGIL_TOKEN=\(token)"])
@@ -31,37 +30,18 @@ import VigilHarness
       #expect(run.stderr.contains(words), "\(arguments): \(run.stderr)")
     }
     let wide = String(repeating: "w", count: 10_000)
-    let cut = try await server.run(["logs", wide], environment: ["VIGIL_TOKEN=\(token)"])
+    let cut = try await server.run(["groups", wide], environment: ["VIGIL_TOKEN=\(token)"])
     #expect(cut.stderr.contains("_bytes is not --<parameter>"), "\(cut.stderr)")
     #expect(!cut.stderr.contains(wide), "\(cut.stderr)")
     let unknown = try await server.run(
-      ["logs", "--project", "nosuch", "--service", "android"], environment: ["VIGIL_TOKEN=\(token)"]
+      ["groups", "--project", "nosuch", "--service", "android"],
+      environment: ["VIGIL_TOKEN=\(token)"]
     )
     #expect(unknown.end == .exited(2))
     #expect(
       try errors(Data(unknown.stdout.utf8)).map(\.detail) == [
         "no project is named \"nosuch\": vigil status lists them"
       ])
-  }
-}
-
-/// A verb's names are the keys of its body, and JSON with such a run in a key is written by none: the name is refused where it
-/// was typed, a query's too, and the command ends by its own word and no signal.
-@Test(arguments: ["fix", "logs"])
-func aNameOfMoreMarksThanAKeyMayHoldIsRefusedAsAMistake(tool: String) async throws {
-  try await withServer { server in
-    let token = try await createToken(server, "daily-agent")
-    let name = "a" + String(repeating: "\u{301}", count: 31)
-    for given in [["--\(name)", "x"], ["--\(name)=x"], ["--id", "F1", "--\(name)", "x"]] {
-      let run = try await server.run([tool] + given, environment: ["VIGIL_TOKEN=\(token)"])
-      #expect(run.end == .exited(2), "\(given): \(run.stderr)")
-      #expect(
-        run.stderr.hasPrefix(
-          "vigil \(tool): the name \"--\(name)\": more than 30 combining marks in a row, which no parameter's has\n"
-        ),
-        "\(given): \(run.stderr)")
-      #expect(run.stderr.contains("usage: vigil \(tool)"), "\(run.stderr)")
-    }
   }
 }
 
@@ -86,26 +66,6 @@ func aNameOfMoreMarksThanAKeyMayHoldIsRefusedAsAMistake(tool: String) async thro
     let mistake = try await server.run(["project", "create"])
     #expect(
       mistake.stderr.contains("Usage: vigil-admin project create <slug>"), "\(mistake.stderr)")
-  }
-}
-
-/// A flag is a word alone here and a boolean of a request, and each says its own.
-@Test func aFlagTakesNoValueInTheCLIAndTrueOrFalseInARequest() async throws {
-  try await withServer { server in
-    let token = try await createToken(server, "daily-agent")
-    let help = try await server.run(["findings", "--help"])
-    #expect(
-      help.stdout.contains("\n  --all  every finding, whatever its state\n"), "\(help.stdout)")
-    let valued = try await server.run(
-      ["findings", "--all", "true"], environment: ["VIGIL_TOKEN=\(token)"])
-    #expect(valued.end == .exited(2))
-    #expect(valued.stderr.contains("\"true\" is not --<parameter>"), "\(valued.stderr)")
-    let empty = try await server.send(
-      .get, "/api/v1/findings?all=",
-      headers: [(name: "Authorization", value: "Bearer \(token)")])
-    #expect(
-      try errors(empty.body).first?.detail.hasSuffix("whatever its state (true or false)") == true,
-      "\(String(decoding: empty.body, as: UTF8.self))")
   }
 }
 
@@ -195,7 +155,8 @@ func aNameOfMoreMarksThanAKeyMayHoldIsRefusedAsAMistake(tool: String) async thro
     #expect(among.end == .exited(2))
     #expect(among.stderr.contains("takes the key as a line of its input"), "\(among.stderr)")
     #expect(!among.stderr.contains(key), "\(among.stderr)")
-    #expect(try await sendRecords(server, key: key, try makeBatch(start: true)).status == 200)
+    #expect(
+      try await sendAppBatch(server, key: key, try appBatch([], launchStart: true)).status == 200)
 
     #expect(!none.text.contains("Type the key"), "\(none.text)")
     let help = try await server.run(["key", "revoke", "--help"])
@@ -216,10 +177,12 @@ func aNameOfMoreMarksThanAKeyMayHoldIsRefusedAsAMistake(tool: String) async thro
       #expect(!refused.text.contains(key), "\(refused.text)")
       #expect(!refused.text.contains(other), "\(refused.text)")
     }
-    #expect(try await sendRecords(server, key: key, try makeBatch(start: true)).status == 200)
+    #expect(
+      try await sendAppBatch(server, key: key, try appBatch([], launchStart: true)).status == 200)
     let revoked = try revoke("  \(key) \r\n\n")
     #expect(revoked.end == .exited(0), "\(revoked.text)")
-    #expect(try await sendRecords(server, key: key, try makeBatch(start: true)).status == 401)
+    #expect(
+      try await sendAppBatch(server, key: key, try appBatch([], launchStart: true)).status == 401)
   }
 }
 
@@ -268,13 +231,15 @@ func aKeyIsAskedForAtATerminal() async throws {
     let halfway = try typed(key + #"\004\004"#)
     #expect(halfway.end == .exited(2), "\(halfway.text)")
     #expect(halfway.text.contains("the line was not ended by Enter"), "\(halfway.text)")
-    #expect(try await sendRecords(server, key: key, try makeBatch(start: true)).status == 200)
+    #expect(
+      try await sendAppBatch(server, key: key, try appBatch([], launchStart: true)).status == 200)
 
     // what is typed after the line is the shell's
     let ran = try typed(key + #"\nls\n"#)
     #expect(ran.end == .exited(0), "\(ran.text)")
     #expect(ran.text.contains("Type the key to revoke, and then Enter. "), "\(ran.text)")
     #expect(ran.text.contains("vigil-admin key list <project>"), "\(ran.text)")
-    #expect(try await sendRecords(server, key: key, try makeBatch(start: true)).status == 401)
+    #expect(
+      try await sendAppBatch(server, key: key, try appBatch([], launchStart: true)).status == 401)
   }
 }

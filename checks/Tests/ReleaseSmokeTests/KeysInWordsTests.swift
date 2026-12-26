@@ -26,7 +26,7 @@ private let making = """
   status) . "${0%/*}/status" ;;
   serve)
     echo '{"level":"info","msg":"serve: listening","port":9003,"version":"test"}'
-    echo '{"level":"info","msg":"ingest: stored","reports":1}'
+    echo '{"level":"info","msg":"ingest: batch stored","reports":1}'
     trap 'exit 0' TERM
     while :; do sleep 0.1; done
     ;;
@@ -143,7 +143,7 @@ func theSmokesKeyAndTokenAreInNoProgramsWords() async throws {
         let words = try read("words")
         #expect(words.contains("no-UTF-8-\u{FFFD}"))
         #expect(words.contains("vigil status"))
-        #expect(words.contains("/v1/SendRecords"))
+        #expect(words.contains("/v1/SendBatch"))
         let holding = words.split(separator: " ").filter { $0.contains(secret) }
         #expect(holding.isEmpty, "\(holding)")
         #expect(

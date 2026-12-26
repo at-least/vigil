@@ -44,11 +44,11 @@ func lever(in folder: URL) -> (file: URL, setting: String) {
     try await withServer(in: folder, environment: [lever.setting]) { server in
       let key = try await createProject(server, "shop")
       try Data("writes".utf8).write(to: lever.file)
-      let failed = try await sendRecords(server, key: key, makeBatch(start: true))
+      let failed = try await sendAppBatch(server, key: key, appBatch([], launchStart: true))
       #expect(failed.status == 500)
       #expect(try errors(failed.body).map(\.code) == ["UNEXPECTED_ERROR"])
       // one line, the cause's: the SDK sends the batch again, and a second line would count the failure twice
-      let lines = try server.journal().filter { $0.contains(#""path":"/v1/SendRecords""#) }
+      let lines = try server.journal().filter { $0.contains(#""path":"/v1/SendBatch""#) }
       #expect(lines.count == 1, "\(lines)")
       #expect(lines.first?.contains(#""msg":"api: unexpected""#) == true, "\(lines)")
       #expect(lines.first?.contains("the tests' lever DATABASE_FAILS_WHILE") == true, "\(lines)")
@@ -66,12 +66,13 @@ func lever(in folder: URL) -> (file: URL, setting: String) {
       try Data().write(to: lever.file)
       let calls = 12
       for _ in 0..<calls {
-        #expect(try await sendRecords(server, key: key, makeBatch(start: true)).status == 500)
+        #expect(
+          try await sendAppBatch(server, key: key, appBatch([], launchStart: true)).status == 500)
       }
       func said() throws -> [Int?] {
         struct Line: Decodable { var calls: Int? }
         return try server.journal().filter {
-          $0.contains(#""msg":"api: unexpected""#) && $0.contains(#""path":"/v1/SendRecords""#)
+          $0.contains(#""msg":"api: unexpected""#) && $0.contains(#""path":"/v1/SendBatch""#)
         }.map { try JSONDecoder().decode(Line.self, from: Data($0.utf8)).calls }
       }
       // the clock stands still, so all came in one second
@@ -84,7 +85,7 @@ func lever(in folder: URL) -> (file: URL, setting: String) {
   }
 }
 
-@Test func aToolTheServerCannotReadForIsAnsweredWithoutTheCauseAndThePassesStop() async throws {
+@Test func aToolTheServerCannotReadForIsAnsweredWithoutTheCause() async throws {
   try await withFolder { folder in
     let lever = lever(in: folder)
     try await withServer(in: folder, environment: [lever.setting]) { server in
@@ -105,7 +106,6 @@ func lever(in folder: URL) -> (file: URL, setting: String) {
           && $0.contains("the tests' lever DATABASE_FAILS_WHILE")
       }
       #expect(causes.count == 1, "\(causes)")
-      try await waitForJournal(server, #""msg":"verify: stopped""#)
       // a failure of the server's is found by its level, whatever its msg
       let failures = try server.journal().filter {
         $0.contains("the tests' lever DATABASE_FAILS_WHILE") && !$0.contains(#""level":"error""#)
@@ -145,30 +145,6 @@ func lever(in folder: URL) -> (file: URL, setting: String) {
   }
 }
 
-@Test func aVerbTheServerCannotStoreIsJournaledWithItsMethodAndPath() async throws {
-  try await withFolder { folder in
-    let lever = lever(in: folder)
-    try await withServer(in: folder, environment: [lever.setting]) { server in
-      _ = try await createProject(server, "shop")
-      let agent = try await createToken(server, "daily-agent")
-      try Data("writes".utf8).write(to: lever.file)
-      let failed = try await server.send(
-        .post, "/api/v1/findings/note",
-        headers: [(name: "Authorization", value: "Bearer \(agent)")],
-        body: Data(#"{"id":"1","text":"x"}"#.utf8))
-      #expect(failed.status == 500, "\(String(decoding: failed.body, as: UTF8.self))")
-      #expect(try errors(failed.body).map(\.code) == ["UNEXPECTED_ERROR"])
-      // the verb's failure and its count's, each of the verb's own route
-      let lines = try server.journal().filter { $0.contains(#""msg":"api: unexpected""#) }
-      #expect(lines.count == 2, "\(lines)")
-      let elsewhere = lines.filter {
-        !$0.contains(#""method":"POST""#) || !$0.contains(#""path":"/api/v1/findings/note""#)
-      }
-      #expect(elsewhere.isEmpty, "\(lines)")
-    }
-  }
-}
-
 /// A read tool answered while the database's writer fails and its readers answer writes one api: unexpected line, its
 /// error beginning "not counted": the call was answered, its count was lost, and no 500 or other line went with it.
 @Test func aReadToolAnsweredWhoseCountFailsWritesNotCountedAlone() async throws {
@@ -195,12 +171,12 @@ func lever(in folder: URL) -> (file: URL, setting: String) {
     try await withServer(in: folder, environment: ["WORKER_OFF=1"]) { server in
       let key = try await createProject(server, "shop")
       let crash = javaCrash(pid: 1, message: "cart is empty")
-      #expect(try await sendRecords(server, key: key, makeBatch(exits: [crash])).status == 200)
+      #expect(try await sendAppBatch(server, key: key, appBatch([appExit(crash)])).status == 200)
     }
     try Data("writes".utf8).write(to: lever.file)
     try await withServer(in: folder, environment: [lever.setting]) { server in
       try await waitForJournal(server, #""msg":"worker: stopped""#)
-      try await waitForJournal(server, #""msg":"daily: stopped""#)
+      try await waitForJournal(server, #""msg":"sweep: stopped""#)
       let failures = try server.journal().filter {
         $0.contains("the tests' lever DATABASE_FAILS_WHILE") && !$0.contains(#""level":"error""#)
       }
@@ -209,8 +185,8 @@ func lever(in folder: URL) -> (file: URL, setting: String) {
       let key = try #require(
         try await server.run(["key", "list", "shop"]).stdout.split(separator: " ").first)
       // a batch the database cannot take is answered 500, which an SDK sends again, never a 400 it would drop
-      let refused = try await sendRecords(
-        server, key: String(key), makeBatch(exits: [javaCrash(pid: 2, message: "y")]))
+      let refused = try await sendAppBatch(
+        server, key: String(key), appBatch([appExit(javaCrash(pid: 2, message: "y"))]))
       #expect(refused.status == 500)
       let readWhileFailing = try server.journal().filter {
         $0.contains(#""msg":"worker: symbolicated""#)
@@ -233,7 +209,7 @@ func lever(in folder: URL) -> (file: URL, setting: String) {
   }
 }
 
-/// Where a stop finds the server: its daily pass, the first at a start, or its worker once it read `read` reports, by two
+/// Where a stop finds the server: its sweep, the first at a start, or its worker once it read `read` reports, by two
 /// writes each after the start's two, where the one or the other of what the next one writes waits: that its reading
 /// begins, or what was read.
 @Test(arguments: [
@@ -245,7 +221,8 @@ func aStopIsNoFailureInTheJournal(freeWrites: Int, read: Int) async throws {
     try await withServer(in: folder, environment: ["WORKER_OFF=1"]) { server in
       let key = try await createProject(server, "shop")
       let crashes = (1...40).map { javaCrash(pid: Int32($0), message: "cart \($0) is empty") }
-      #expect(try await sendRecords(server, key: key, makeBatch(exits: crashes)).status == 200)
+      let batch = try appBatch(crashes.map { appExit($0) })
+      #expect(try await sendAppBatch(server, key: key, batch).status == 200)
     }
     let lever = lever(in: folder)
     try Data("held \(freeWrites)".utf8).write(to: lever.file)
@@ -279,51 +256,6 @@ func aStopIsNoFailureInTheJournal(freeWrites: Int, read: Int) async throws {
     let refusals = journal.filter { $0.contains(#""msg":"api: refused""#) }
     #expect(refusals.count == 1, "\(refusals)")
     #expect(refusals.first?.contains(#""level":"notice""#) == true, "\(refusals)")
-  }
-}
-
-/// Where a stop finds the look of the one deploy due: its own write, the next after the daily pass's two, waits, or it
-/// failed and the write of its next look waits.
-@Test(arguments: [(freeWrites: 2, lookFails: false), (freeWrites: 3, lookFails: true)])
-func aStopInALookIsNoFailureInTheJournal(freeWrites: Int, lookFails: Bool) async throws {
-  let spilledBytes = 16 << 20
-  try await withFolder { folder in
-    try await withServer(in: folder) { server in
-      try await launches(
-        server, key: try await createProject(server, "shop"), version: "1.0", count: 4)
-      guard lookFails else { return }
-      // what a look writes before it is refused is more than SQLite keeps in memory, so the log's length shows it
-      try command([
-        "sqlite3", "-bail", server.folder.appending(path: "vigil.db").path,
-        """
-        CREATE TABLE spilled (bytes BLOB);
-        CREATE TRIGGER refused BEFORE UPDATE ON deploys
-        BEGIN
-          INSERT INTO spilled VALUES (zeroblob(\(spilledBytes)));
-          SELECT RAISE(ABORT, 'no look is written');
-        END
-        """,
-      ])
-    }
-    let lever = lever(in: folder)
-    try Data("held \(freeWrites)".utf8).write(to: lever.file)
-    try await withServer(
-      in: folder, clockOffsetSeconds: hourSeconds, environment: [lever.setting, "WORKER_OFF=1"]
-    ) { server in
-      try await waitForJournal(server, #""msg":"sweep""#)
-      if lookFails {
-        let log = server.folder.appending(path: "vigil.db-wal").path
-        let hasFailed = try await becomesTrue {
-          let size = try FileManager.default.attributesOfItem(atPath: log)[.size] as? Int
-          return size ?? 0 > spilledBytes / 2
-        }
-        #expect(hasFailed, "no look wrote to the log")
-      }
-      #expect(try await server.send(.get, "/nowhere").status == 404)
-    }
-    let journal = try String(contentsOf: folder.appending(path: "serve.out"), encoding: .utf8)
-      .split(separator: "\n").filter { $0.contains(#""msg":"verify"#) }
-    #expect(journal.isEmpty, "\(journal)")
   }
 }
 
@@ -417,7 +349,8 @@ func aStopInALookIsNoFailureInTheJournal(freeWrites: Int, lookFails: Bool) async
     try await withServer(in: folder, environment: [lever.setting]) { server in
       let key = try await createProject(server, "shop")
       // a service is made by its first batch
-      #expect(try await sendRecords(server, key: key, makeBatch(start: true)).status == 200)
+      #expect(
+        try await sendAppBatch(server, key: key, appBatch([], launchStart: true)).status == 200)
       let agent = try await createToken(server, "daily-agent")
       try Data("late".utf8).write(to: lever.file)
       let late = try await server.run(
@@ -440,44 +373,15 @@ func aStopInALookIsNoFailureInTheJournal(freeWrites: Int, lookFails: Bool) async
           "takes as long: ask it with --from \(before(48)), the last quarter of its window"
         ),
         (
-          ["operations"] + ofShop + ["--from", before(192), "--to", to],
-          "--from \(before(48)), the last quarter of its window, or with --name <an operation's name>, which"
-        ),
-        (
-          ["operations"] + ofShop + ["--to", to, "--name", "checkout"],
+          ["groups"] + ofShop + ["--to", to],
           "takes as long: ask it with --from \(before(6)), the last quarter of its window"
-        ),
-        (
-          ["logs"] + ofShop + ["--to", to, "--text", "cart"],
-          "--from \(before(6)), the last quarter of its window, or with --severity warn, which"
-        ),
-        (
-          // no line of info is left out by asking for it, and a skip is of the rows of the call it was given with
-          ["logs"] + ofShop
-            + ["--to", to, "--text", "cart", "--severity", "info", "--skip", "50"],
-          "--from \(before(6)), the last quarter of its window, without --skip, or with --severity warn, which reads the "
-            + "lines at or above it alone, without --skip\n"
-        ),
-        (
-          ["logs"] + ofShop + ["--to", to, "--severity", "error"],
-          "takes as long: ask it with --from \(before(6)), the last quarter of its window\n"
         ),
         (
           ["groups"] + ofShop + ["--from", before(192), "--to", to, "--skip", "50"],
           "--from \(before(48)), the last quarter of its window, without --skip\n"
         ),
-        // lines are by their instances' clocks, which may stand long before the kept days
-        (
-          ["logs"] + ofShop + ["--from", before(24 * 200 + 8), "--to", before(24 * 200)],
-          "takes as long: ask it with --from \(before(24 * 200 + 2)), the last quarter of its window, or with --severity"
-        ),
-        // a window that is refused says so, whatever the database does
-        (
-          ["logs"] + ofShop + ["--from", before(192), "--to", to, "--skip", "50"],
-          "hours one logs answer reads: give --to "
-        ),
         (["status"], "ask it with --project <slug>, which reads that project alone"),
-        (["findings"], "takes as long: no argument of it reads less"),
+        (["report", "--id", "1"], "takes as long: no argument of it reads less"),
       ] {
         let late = try await server.run(arguments, environment: ["VIGIL_TOKEN=\(agent)"])
         let detail = try errors(Data(late.stdout.utf8)).first?.detail ?? late.stdout
@@ -503,11 +407,8 @@ func aStopInALookIsNoFailureInTheJournal(freeWrites: Int, lookFails: Bool) async
         "\(ofThePast)")
       // of a window that ends hours from now, what came before now: a quarter of the 4 hours, and none of the 12 to come
       let today = try await server.run(
-        ["operations"] + ofShop
-          + [
-            "--from", shownTime(now - 4 * hour), "--to", shownTime(now + 12 * hour), "--name",
-            "checkout",
-          ],
+        ["groups"] + ofShop
+          + ["--from", shownTime(now - 4 * hour), "--to", shownTime(now + 12 * hour)],
         environment: ["VIGIL_TOKEN=\(agent)"])
       let ofToday = try #require(try errors(Data(today.stdout.utf8)).first, "\(today.stdout)")
         .detail
@@ -523,7 +424,7 @@ func aStopInALookIsNoFailureInTheJournal(freeWrites: Int, lookFails: Bool) async
       let counted = try server.journal().filter {
         $0.contains(#""msg":"tool""#) && $0.contains(#""outcome":"QUERY_TIMEOUT""#)
       }
-      #expect(counted.count == 14, "\(counted)")
+      #expect(counted.count == 7, "\(counted)")
       // what no limit times (ingest, the passes) goes on
       #expect(try await server.send(.get, "/health").status == 200)
       try FileManager.default.removeItem(at: lever.file)
@@ -602,8 +503,41 @@ func whileTheWriterIsHeld(_ server: Server, _ body: () async throws -> Void) asy
   }
 }
 
-/// The operator reads what an agent was told where the agent's own output is not at hand, and never the words it searched for.
-@Test func aRefusedToolCallSaysWhyInTheJournalAndNeverTheTextSearchedFor() async throws {
+/// systemd kills a serve whose tick stands still, and the journal's last line before says that it stood in the sweep, and since when.
+@Test func aSweepThatDoesNotReturnIsNamedInTheJournal() async throws {
+  struct Line: Decodable {
+    var level: String
+    var started: Int64
+
+    enum CodingKeys: String, CodingKey {
+      case level
+      case started = "started_at_ms"
+    }
+  }
+  try await withFolder { folder in
+    let lever = lever(in: folder)
+    try await withServer(in: folder, environment: [lever.setting]) { server in
+      _ = try await createProject(server, "shop")
+      try await waitForTheStartPasses(server)
+      // each write waits from here on
+      try Data("held 0".utf8).write(to: lever.file)
+      // the next sweep comes a day after the start's
+      try server.clock.advance(seconds: daySeconds)
+      let startedAt = try server.clock.milliseconds()
+      let isLong = #""msg":"sweep: running long""#
+      try await waitForJournal(server, isLong)
+      let said = try server.journal().filter { $0.contains(isLong) }
+      #expect(said.count == 1, "\(said)")
+      let line = try JSONDecoder().decode(Line.self, from: Data((said.first ?? "").utf8))
+      #expect(line.level == "warning")
+      #expect(line.started == startedAt)
+    }
+  }
+}
+
+/// The operator reads what an agent was told where the agent's own output is not at hand, and what it asked where the database
+/// had no time for it.
+@Test func aRefusedToolCallSaysWhyInTheJournal() async throws {
   struct Line: Decodable, Equatable {
     var outcome: String
     var detail: String?
@@ -612,25 +546,18 @@ func whileTheWriterIsHeld(_ server: Server, _ body: () async throws -> Void) asy
     var service: String?
     var from: String?
     var to: String?
-    var searched: [String]?
-
-    enum CodingKeys: String, CodingKey {
-      case outcome, detail, parameter, project, service, from, to
-      case searched = "searched_text_left_out"
-    }
   }
   try await withFolder { folder in
     let lever = lever(in: folder)
     try await withServer(in: folder, environment: [lever.setting]) { server in
       _ = try await createProject(server, "shop")
       let agent = try await createToken(server, "daily-agent")
-      let ofShop = ["logs", "--project", "shop", "--service", "android"]
+      let ofShop = ["groups", "--project", "shop", "--service", "android"]
       /// The refusal's detail, and the line of the call.
       func call(_ arguments: [String]) async throws -> (told: String?, line: Line) {
         let answer = try await server.run(arguments, environment: ["VIGIL_TOKEN=\(agent)"])
         let calls = try server.journal().filter { $0.contains(#""msg":"tool""#) }
         let line = calls.last ?? "no call is journaled"
-        #expect(!line.contains("hunter2"), "\(line)")
         let isAnswered = answer.end == .exited(0)
         let told = isAnswered ? nil : try errors(Data(answer.stdout.utf8)).first?.detail
         return (told, try JSONDecoder().decode(Line.self, from: Data(line.utf8)))
@@ -638,16 +565,6 @@ func whileTheWriterIsHeld(_ server: Server, _ body: () async throws -> Void) asy
       let answered = try await call(["status"])
       #expect(answered.line == Line(outcome: "ok"))
 
-      // refused for the very text that it searched for
-      let unsplit = try await call(ofShop + ["--attr", "hunter2", "--severity", "warn"])
-      let wanted =
-        "not <key>=<value>: the attribute's key as a line of logs shows it, an equals sign, and the whole of its value"
-      #expect(unsplit.told == "attr is \"hunter2\", \(wanted)")
-      #expect(
-        unsplit.line
-          == Line(
-            outcome: "PARAMETER_ERROR.INVALID", detail: "attr is \(wanted)", parameter: "attr",
-            searched: ["attr"]))
       let noProject = try await call([
         "groups", "--project", "nowhere", "--service", "android",
       ])
@@ -661,63 +578,17 @@ func whileTheWriterIsHeld(_ server: Server, _ body: () async throws -> Void) asy
       for (says, outcome) in [("late", "QUERY_TIMEOUT"), ("crowded", "BUSY")] {
         try Data(says.utf8).write(to: lever.file)
         let refused = try await call(
-          ofShop + ["--from", from, "--to", to, "--text", "hunter2", "--attr", "user=hunter2"])
+          ofShop + ["--from", from, "--to", to])
         #expect(refused.told != nil)
         #expect(
           refused.line
             == Line(
               outcome: outcome, detail: refused.told, project: "shop", service: "android",
-              from: from, to: to, searched: ["attr", "text"]))
+              from: from, to: to))
         // what was left out is no argument of the call's
         let ofStatus = try await call(["status"])
         #expect(ofStatus.line == Line(outcome: outcome, detail: ofStatus.told))
       }
-    }
-  }
-}
-
-/// systemd kills a serve whose tick stands still, and the journal's last line before says which pass it stood in.
-@Test(arguments: [
-  // the daily pass comes a day after the start's, and the first look at a deploy an hour after it
-  (pass: "daily", isDeployed: false, after: 24 * hourSeconds),
-  (pass: "verify", isDeployed: true, after: 2 * hourSeconds),
-])
-func aPassThatDoesNotReturnIsNamedInTheJournal(pass: String, isDeployed: Bool, after: Int64)
-  async throws
-{
-  struct Line: Decodable {
-    var level: String
-    var pass: String
-    var started: Int64
-
-    enum CodingKeys: String, CodingKey {
-      case level, pass
-      case started = "started_at_ms"
-    }
-  }
-  try await withFolder { folder in
-    let lever = lever(in: folder)
-    try await withServer(in: folder, environment: [lever.setting]) { server in
-      let key = try await createProject(server, "shop")
-      if isDeployed {
-        try await launches(server, key: key, version: "1.0", count: 3)
-        try await launches(server, key: key, version: "2.0", count: 3)
-      }
-      try await waitForJournal(server, #""msg":"serve: caught up""#)
-      // each write waits from here on
-      try Data("held 0".utf8).write(to: lever.file)
-      try server.clock.advance(seconds: after)
-      let startedAt = try server.clock.milliseconds()
-      let isSaid = try await becomesTrue {
-        try server.journal().contains { $0.contains(#""msg":"serve: pass running long""#) }
-      }
-      #expect(isSaid)
-      let said = try server.journal().filter { $0.contains(#""msg":"serve: pass running long""#) }
-      #expect(said.count == 1, "\(said)")
-      let line = try JSONDecoder().decode(Line.self, from: Data((said.first ?? "").utf8))
-      #expect(line.level == "warning")
-      #expect(line.pass == pass)
-      #expect(line.started == startedAt)
     }
   }
 }

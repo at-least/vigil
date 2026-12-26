@@ -2,7 +2,6 @@ import Foundation
 import Synchronization
 import Testing
 import VigilHarness
-import VigilServerWire
 import VigilWire
 
 @testable import AcceptanceFixtures
@@ -26,7 +25,7 @@ extension Server {
   ) async throws -> T {
     let clock = try clock
     return try await whileFlooded(
-      "/v1/SendRecords", declaringBytes: batchLimitBytes, sending: Data(" ".utf8),
+      "/v1/SendBatch", declaringBytes: batchLimitBytes, sending: Data(" ".utf8),
       headers: keys.map(bearer), by: flood, count: count, mostSentAnew: mostSentAnew * keys.count,
       eachSecond: { try clock.advance(seconds: 1) }, body)
   }
@@ -44,7 +43,7 @@ private func waitUntilTheRoomIsFull(_ server: Server) async throws {
 private func notStoredAtOnce(_ server: Server, _ keys: [String]) async throws -> [String] {
   var wrong: [String] = []
   for key in keys {
-    for body in [try makeBatch(start: true), try batchAtTheLimit()] {
+    for body in [try appBatch([], launchStart: true), try batchAtTheLimit()] {
       let status = try await statusOfALongBody(server, key: key, body)
       if status != 200 {
         wrong.append("\(body.count) bytes: \(status.map(String.init) ?? "closed")")
@@ -62,7 +61,7 @@ func aBatchIsStoredAtOnceWhileItsProjectsPartOfTheRoomIsFull(flood: FloodOfBodie
     let shop = try await createProject(server, "shop")
     let bank = try await createProject(server, "bank")
     try await server.whilePosting(
-      "/v1/SendRecords", declaringBytes: 1_000, headers: bearer(bank), sending: Data("{".utf8)
+      "/v1/SendBatch", declaringBytes: 1_000, headers: bearer(bank), sending: Data("{".utf8)
     ) {
       try await server.whileTheRoomFills(keys: [shop], by: flood, count: fillingAPart) {
         try await waitUntilTheRoomIsFull(server)
@@ -71,7 +70,7 @@ func aBatchIsStoredAtOnceWhileItsProjectsPartOfTheRoomIsFull(flood: FloodOfBodie
         #expect(wrong.isEmpty, "\(wrong): \(ends)")
       }
       let ofOthers = try bodyLines(server).filter {
-        $0.msg != "body: gave way" || $0.level != "notice" || $0.path != "/v1/SendRecords"
+        $0.msg != "body: gave way" || $0.level != "notice" || $0.path != "/v1/SendBatch"
           || $0.share != "apps" || $0.project != "shop" || $0.isProjectAtItsPart != true
       }
       #expect(
@@ -93,8 +92,7 @@ func aBatchIsStoredAtOnceWhileItsProjectsPartOfTheRoomIsFull(flood: FloodOfBodie
       let wrong = try await notStoredAtOnce(server, [news])
       #expect(wrong.isEmpty, "\(wrong)")
       let ofAServer = try await statusOfALongBody(
-        server, "/" + VigilServerWire.API.SendServerRecords.path, key: serverKey,
-        serversBatch(textOf: 4 << 20))
+        server, "/" + sendServerBatchPath, key: serverKey, serverBatch(textOf: 4 << 20))
       #expect(ofAServer == 200)
       #expect(try await !mcpCall(server, token: agent, #"{"name":"status"}"#).isError)
       #expect(try await server.send(.get, "/health").status == 200)
@@ -121,7 +119,7 @@ private enum Beside: Sendable, CaseIterable {
       let clock = try server.clock
       let aSecondLater = { @Sendable in try clock.advance(seconds: 1) }
       try await server.whileFlooded(
-        "/v1/SendRecords", declaringBytes: batch.count, sending: batch,
+        "/v1/SendBatch", declaringBytes: batch.count, sending: batch,
         headers: [bearer(key) + [(name: "Content-Encoding", value: "gzip")]], by: .sentAnew,
         count: 8, mostSentAnew: mostSentAnew, eachSecond: aSecondLater
       ) {
@@ -143,7 +141,7 @@ private func aSteadyUploadOutlastsTheCallsThatFillTheRoom(beside: Beside) async 
   try await withServer { server in
     let key = try await createProject(server, "shop")
     let status = try await server.statusOfASteadyPost(
-      "/v1/SendRecords", headers: bearer(key), body: batchAtTheLimit(),
+      "/v1/SendBatch", headers: bearer(key), body: batchAtTheLimit(),
       bytesASecond: batchLimitBytes / (10 * 60) + 1, alone: .seconds(6)
     ) {
       try await beside.whileGoingOn(server, key: key) {
@@ -165,17 +163,17 @@ private func aSteadyUploadOutlastsTheCallsThatFillTheRoom(beside: Beside) async 
     let large = try gzip(batch(ofBytes: bytesHeldOfAProject / 16 * 5))
     let ofAMebibyte = String(repeating: " ", count: 1 << 20)
     let cutOff =
-      "POST /v1/SendRecords HTTP/1.1\r\nHost: vigil\r\nAuthorization: Bearer \(key)\r\n"
+      "POST /v1/SendBatch HTTP/1.1\r\nHost: vigil\r\nAuthorization: Bearer \(key)\r\n"
       + "Content-Length: \(ofAMebibyte.utf8.count + 1)\r\n\r\n" + ofAMebibyte
     // refused for what it is where it has its room
-    #expect(try await sendRecords(server, key: key, Data(ofAMebibyte.utf8)).status == 400)
+    #expect(try await sendAppBatch(server, key: key, Data(ofAMebibyte.utf8)).status == 400)
     let statuses = Mutex<[Int?]>([])
     try await withThrowingTaskGroup(of: Void.self) { group in
       try await whileTheWriterIsHeld(server) {
         group.addTask {
           let answered = try await onThreadsOfItsOwn {
             try await server.statuses(
-              ofPostsAtOnce: 3, "/v1/SendRecords",
+              ofPostsAtOnce: 3, "/v1/SendBatch",
               headers: [bearer(key) + [(name: "Content-Encoding", value: "gzip")]], body: large)
           }
           statuses.withLock { $0 = answered }
@@ -189,7 +187,7 @@ private func aSteadyUploadOutlastsTheCallsThatFillTheRoom(beside: Beside) async 
         // until the last of those that were cut off is gone, this one may be the slower of the two, and is answered 408
         var last: Response?
         let isRefused = try await becomesTrue(within: 100) {
-          last = try await sendRecords(server, key: key, Data(ofAMebibyte.utf8))
+          last = try await sendAppBatch(server, key: key, Data(ofAMebibyte.utf8))
           return last?.status != 408
         }
         #expect(isRefused)
@@ -209,7 +207,7 @@ private func aSteadyUploadOutlastsTheCallsThatFillTheRoom(beside: Beside) async 
     #expect(
       noRoom == [
         BodyLine(
-          level: "notice", msg: "body: no room", path: "/v1/SendRecords", bytes: 128 << 10,
+          level: "notice", msg: "body: no room", path: "/v1/SendBatch", bytes: 128 << 10,
           share: "apps", project: "shop", isProjectAtItsPart: true, calls: 1)
       ])
   }

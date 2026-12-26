@@ -35,14 +35,12 @@ extension WriteTx {
   }
 
   /// Sweeps in pages of so few rows that a test's fill many of them.
-  func sweepAll(eventsBefore: Timestamp, aggregatesBefore: Timestamp) throws {
-    while try sweepPage(eventsBefore: eventsBefore, aggregatesBefore: aggregatesBefore, rows: 2)
-      != nil
-    {}
+  func sweepAll(before time: Timestamp) throws {
+    while try sweepPage(before: time, rows: 2) != nil {}
   }
 
   /// Makes a project with an app and a server, and in each table that a project has rows in a row or more of `batches`
-  /// batches, one a minute from `start` on, or of its releases, groups and findings. A batch is of the app, but its
+  /// batches, one a minute from `start` on, or of its releases and groups. A batch is of the app, but its
   /// operation of both.
   func fill(_ slug: String, batches: Int) throws -> ProjectID {
     let project = try #require(try insertProject(slug: slug))
@@ -51,15 +49,6 @@ extension WriteTx {
     try insertIngestKey("key of \(slug)", project: project, kind: .app, at: start)
     let release = try ensureRelease(service: app, version: "1", build: "1", at: start)
     let ofServer = try self.ensureRelease(service: api, version: "1", build: "", at: start)
-    let deploy = try db.insert(
-      """
-      INSERT INTO deploys (release_id, at, range, verification) VALUES (\(release.rawValue), 1, '{}', '{}')
-      """)
-    try db.execute(
-      """
-      INSERT INTO deploys (release_id, at, previous_id, range, verification)
-      VALUES (\(ofServer.rawValue), 1, \(deploy), '{}', '{}')
-      """)
     let group = try #require(
       try self.group(
         service: app, fingerprint: "f", title: "t", outcome: .crash, release: release, at: start))
@@ -76,13 +65,6 @@ extension WriteTx {
     let end = try runEnd(of: name, part: "", outcome: .failed, word: "noAnswer")
     try db.execute("INSERT INTO symbol_files VALUES (\(project.rawValue), '0a', 'elf', 'k', 1)")
     try db.execute("INSERT INTO symbolless_binaries VALUES (\(project.rawValue), 'x', 'y', 1)")
-    let finding = try db.insert(
-      """
-      INSERT INTO findings (project_id, subject, state, opened_at, evidence)
-      VALUES (\(project.rawValue), '{}', '{}', 1, '{}')
-      """)
-    try db.execute(
-      "INSERT INTO finding_log (finding_id, at, author, entry) VALUES (\(finding), 1, 'a', '{}')")
     for (service, release) in [(app, release), (api, ofServer)] {
       _ = try operationName("pay", service: service)
       try db.execute(
@@ -190,7 +172,7 @@ private func withRows<T>(
 private func nextPage(_ store: Store, before batch: Int) async throws -> Swept? {
   let bound = start.adding(Int64(batch) * minute)
   return try await store.write { tx in
-    try tx.sweepPage(eventsBefore: bound, aggregatesBefore: bound, rows: 3)
+    try tx.sweepPage(before: bound, rows: 3)
   }
 }
 
@@ -234,9 +216,9 @@ private func sweep(_ store: Store, before batch: Int) async throws {
 @Test func aBatchPastAPagesRowsIsAPageOfItsOwn() async throws {
   try await withRows(["a"], batches: 2) { store, _, _ in
     try await store.write { tx in
-      let page = try tx.sweepPage(eventsBefore: start.adding(1), aggregatesBefore: start, rows: 1)
+      let page = try tx.sweepPage(before: start.adding(1), rows: 1)
       #expect(page?.lines == 3)
-      let next = try tx.sweepPage(eventsBefore: start.adding(1), aggregatesBefore: start, rows: 1)
+      let next = try tx.sweepPage(before: start.adding(1), rows: 1)
       #expect(next == nil)
     }
   }
@@ -249,7 +231,7 @@ private func sweep(_ store: Store, before batch: Int) async throws {
   let whole = try await withRows(["a"], batches: batches) { store, _, _ in
     let bound = start.adding(4 * minute)
     let page = try await store.write { tx in
-      try tx.sweepPage(eventsBefore: bound, aggregatesBefore: bound, rows: 1_000)
+      try tx.sweepPage(before: bound, rows: 1_000)
     }
     #expect(page?.lines == 12, "one page of all")
     try await sweep(store, before: 4)

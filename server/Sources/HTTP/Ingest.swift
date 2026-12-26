@@ -241,7 +241,7 @@ struct IngestHandler: OneRPCSignedInHandler {
           appBinariesLeftOut: plan.appBinariesLeftOut, deviceTextsCut: plan.deviceTextsCut,
           attributesLeftOut: plan.attributesLeftOut,
           debugIDsLeftOut: stored.debugIDsLeftOut,
-          session: stored.session, deploy: stored.deploy?.rawValue),
+          session: stored.session),
         of: .ofProject(project.slug))
       journalDayReached(
         stored.dayReached, project: project, service: plan.service.rawValue, batch: plan.batchID)
@@ -263,13 +263,13 @@ struct IngestHandler: OneRPCSignedInHandler {
       throw .refused(APIError(error))
     }
     do throws(IngestFailure) {
-      let (settings, deploy) = try await routes.service.recordInstall(
+      let settings = try await routes.service.recordInstall(
         answeringSettingsFor: plan, project: project.id, now: time)
       await routes.callersLines.say(
         SettingsAnswered(
           project: project.slug, service: plan.service.rawValue,
           version: CallersText(plan.release.version),
-          build: CallersText(plan.release.build), counts: plan.counts, deploy: deploy?.rawValue),
+          build: CallersText(plan.release.build), counts: plan.counts),
         of: .ofProject(project.slug))
       return API.GetSettings.Output(settings: wire(settings))
     } catch {
@@ -452,8 +452,6 @@ struct IngestStored: JournalEvent, CallersLine {
   var debugIDsLeftOut: Int
   /// Whether a session began with it, or with one of them.
   var session: Bool
-  /// The deploy it made, or the newest that one of them made.
-  var deploy: Int64?
   /// How many calls the line stands for (`CallersLines`); nil of a call's own.
   var calls: Int?
 
@@ -475,11 +473,10 @@ struct IngestStored: JournalEvent, CallersLine {
     attributesLeftOut += earlier.attributesLeftOut
     debugIDsLeftOut += earlier.debugIDsLeftOut
     session = session || earlier.session
-    deploy = deploy ?? earlier.deploy
   }
 
   enum CodingKeys: String, CodingKey {
-    case msg, project, batch, lines, operations, reports, unreadable, session, deploy, calls
+    case msg, project, batch, lines, operations, reports, unreadable, session, calls
     case pastKeep = "past_keep"
     case pastDay = "past_day"
     case pastDayUnread = "past_day_unread"
@@ -516,7 +513,7 @@ struct DayFull: JournalEvent {
 }
 
 /// A settings call answered: the release it named, whether its environment counts (a production call counts its
-/// install among the release's), and the deploy that install made.
+/// install among the release's).
 struct SettingsAnswered: JournalEvent, CallersLine {
   var level: JournalLevel { .info }
   var msg = "settings: answered"
@@ -525,14 +522,11 @@ struct SettingsAnswered: JournalEvent, CallersLine {
   var version: CallersText
   var build: CallersText
   var counts: Bool
-  /// The deploy it made, or the newest that one of them made.
-  var deploy: Int64?
   /// How many calls the line stands for (`CallersLines`); nil of a call's own.
   var calls: Int?
 
   mutating func takeIn(_ earlier: Self) {
     calls = together(calls, earlier.calls)
-    deploy = deploy ?? earlier.deploy
   }
 }
 

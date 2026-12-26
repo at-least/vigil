@@ -15,12 +15,10 @@ private func mode(_ path: String) throws -> Int {
   try await withFolder { folder in
     try await withServer(in: folder) { server in
       let key = try await createProject(server, "shop")
-      let sent = try await sendRecords(
+      let sent = try await sendAppBatch(
         server, key: key,
-        // a report's body is a file; a line is a row
-        try makeBatch(
-          start: true, logs: [log(runStartMilliseconds, .info, "a line")],
-          exits: [javaCrash(pid: 1, message: "x")]))
+        // a report's body is a file; a run is a row
+        try appBatch([appRun(), appExit(javaCrash(pid: 1, message: "x"))], launchStart: true))
       #expect(sent.status == 200)
       let blobs = folder.appending(path: "blobs")
       let bodies = try blobFiles(server)

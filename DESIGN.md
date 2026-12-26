@@ -1,13 +1,13 @@
 # vigil
 
-For agents. vigil is a post-deploy verifier for iOS and Android apps and Swift servers: after every deploy it answers
-"did this release break anything", and hands each answer to a coding agent as a unit of work. Its one reader is an agent
+For agents. vigil keeps what a project's iOS and Android apps and Swift servers did in production, and tells a coding agent
+what broke, how often, for how many and in which release. Its one reader is an agent
 in a Claude Code session the developer opens, which pulls through the tools, `vigil status` first; vigil tells no person
 anything by itself.
 
 server/SPEC.md is the server's design: the concepts and their names, the API, the data, the rules and why each is what
 it is. This file holds what is beside vigil's own server: how an app and a server of a project's are set up to send what
-the rules read, and what the platforms were seen to do. A constant's value, a route or a flag is read in code, never
+vigil reads, and what the platforms were seen to do. A constant's value, a route or a flag is read in code, never
 here; when this file and the code disagree, the code is right and this file is the bug.
 
 No SDK, service or wire format of Sentry's is used, in an app, in CI or here (the open-source code symbolication is
@@ -27,12 +27,11 @@ An agent configuring an app follows this; `vigil-admin project create` prints th
   second spelling is a release nothing reports. Its `service` is the platform's, `ios` or `android`, as each app's
   SDK sends under its platform's name.
 - The release step registers the release with the commits the build holds, its own first: the commit is what reported
-  data cannot carry, and fixes are matched by it. A release that was never registered is no deploy, whoever runs it, and
-  no verdict judges it. A shallow checkout leaves the range unknown.
+  data cannot carry. A shallow checkout leaves out the commits between two releases.
 - An error the app caught and cannot recover from is logged at `error` (or `fatal`): a request that failed for good, a
   purchase or a save that did not go through, a response it could not decode. vigil groups it by where it was logged and
-  gives an agent a finding of it, as of a crash, which its fix closes by bringing its rate down; a condition the app
-  handles as designed (the user offline, a cancel) is logged under `error`, a line alone, or it opens findings no fix can close. The message names what
+  counts it with the crashes; a condition the app handles as designed (the user offline, a cancel) is logged under `error`,
+  a line alone, or it stands among the errors that no fix can end. The message names what
   failed and why, never an id or the user's data: the title quotes its first line, and the group is the site's whatever
   the message.
 - A logger of the app's own that calls `Vigil.log` makes every error its own site unless it passes the caller's

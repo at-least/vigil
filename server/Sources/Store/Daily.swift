@@ -19,7 +19,7 @@ public struct Swept: Equatable, Sendable {
   public var countedDays = 0
   /// Those nobody registered and no call named for the kept days, whose counts by the hour go with them.
   public var releases = 0
-  /// Those that no event was counted of for the kept days, with no count by the hour left, and that no finding names.
+  /// Those that no event was counted of for the kept days, with no count by the hour left.
   public var groups = 0
   /// Of `run_ends`: those that no run and no count by the hour is left of.
   public var runEnds = 0
@@ -51,180 +51,23 @@ public struct Swept: Equatable, Sendable {
 /// waits for the disk's syncs, on both sides. That of a run without the tracer was 1,311 ms.
 public let rowsAPage = 2_000
 
-/// The deploys, no baseline, that are yet to judge what their releases met, so a group or an operation of theirs is left to
-/// their looks: `first_minute` is the minute the window after begins at. An app's release is a deploy once it is registered
-/// and live, so what its installs met before that is in no window, and no verdict judges it. Each other column is whether
-/// the deploy may find something of a kind. `judges`: one that holds its verdict back for a fix alone (`waitsFor`) has had
-/// sessions enough and found nothing, and may wait past the week the daily pass reads. `opens_…`: a group new in its
-/// release its next look opens, with the commits that may have brought it, whatever the verdict waits for, but where its
-/// last look left one of the group's kind out, as then none of its looks opens another (`maxNamedOfARule`).
-let yetToJudge: SQL = """
-  yet_to_judge AS MATERIALIZED (SELECT release_id, at / 60000000 AS first_minute,
-  json_array_length(verification, '$.watching.waitsFor') = 0 AS judges,
-  json_extract(verification, '$.watching.newErrorsLeftOut.loggedErrors') = 0 AS opens_new_logged_errors,
-  json_extract(verification, '$.watching.newErrorsLeftOut.crashesAndHangs') = 0 AS opens_new_crashes_and_hangs
-  FROM deploys INDEXED BY deploys_watching WHERE \(sql: isWatching) AND previous_id IS NOT NULL)
-  """
-
-/// Whether a row of `groups` is of the kind `FaultKind.loggedError`; each other is a crash's or a hang's.
-let isLoggedError: SQL = "groups.outcome = \(Outcome.loggedError.rawValue)"
-
-/// Whether a row of `groups` is new in the release: it met the group first, and no release that is no longer kept did before
-/// it, whose errors no commit of a later one brought.
-func isNewIn(_ release: SQL) -> SQL {
-  "(groups.first_release_id = \(sql: release) AND NOT groups.first_release_is_swept)"
-}
-
-/// Whether no finding names a row of `groups` and no deploy of `yetToJudge` is to judge it, which goes before. The `+` lets
-/// a finding be sought in `findings_by_group`, whose values are of no column.
-private let isGroupLeftToTheDailyPass: SQL = """
-  NOT EXISTS (SELECT 1 FROM findings WHERE json_extract(subject, '$.group.id') = +groups.id)
-  AND NOT EXISTS (SELECT 1 FROM yet_to_judge CROSS JOIN error_minutes
-  ON error_minutes.group_id = groups.id AND error_minutes.release_id = yet_to_judge.release_id
-  AND error_minutes.minute >= yet_to_judge.first_minute
-  WHERE CASE WHEN NOT \(sql: isNewIn("yet_to_judge.release_id")) THEN judges
-  WHEN \(sql: isLoggedError) THEN opens_new_logged_errors ELSE opens_new_crashes_and_hangs END)
-  """
-
-/// The read of `ReadTx.unnamedGroups`. The events of the minutes are added up first, and by themselves.
-func unnamedGroupsQuery(project: ProjectID, minutes: ClosedRange<Int64>, limit: Int) -> SQL {
-  """
-  WITH week AS MATERIALIZED (SELECT group_id, SUM(count) AS events FROM error_minutes
-  WHERE release_id IN (SELECT id FROM releases WHERE service_id IN (\(sql: servicesOf(project))))
-  AND minute BETWEEN \(minutes.lowerBound) AND \(minutes.upperBound) GROUP BY group_id),
-  \(sql: yetToJudge)
-  SELECT groups.id, groups.service_id, week.events FROM week JOIN groups ON groups.id = week.group_id
-  WHERE \(sql: isGroupLeftToTheDailyPass)
-  ORDER BY \(sql: isLoggedError), week.events DESC, groups.id LIMIT \(limit)
-  """
-}
-
-/// The read of `ReadTx.isLeftToTheDailyPass` of a group.
-func isGroupLeftQuery(_ group: GroupID) -> SQL {
-  """
-  WITH \(sql: yetToJudge) SELECT 1 FROM groups
-  WHERE groups.id = \(group.rawValue) AND \(sql: isGroupLeftToTheDailyPass)
-  """
-}
-
-extension ReadTx {
-  /// What the daily pass is to open findings of: the first of the project's groups and operations of the week from `from`
-  /// to `to`, each with its week, as many as there is room for under `mostOpen`, in the order of `FaultKind`; where there
-  /// is none, none of the week is read. An existing crash is an agent's work as much as a new one: `mostOpen` bounds the
-  /// backlog, not a threshold of age or count.
-  public func untracked(
-    of project: ProjectID, from: Timestamp, to: Timestamp, mostOpen: Int
-  ) throws -> [Untracked] {
-    let minutes = from.minute...to.minute
-    let hours = from.hour...to.hour
-    let room = mostOpen - (try openUntrackedCount(project: project))
-    guard room > 0 else { return [] }
-    // read once for all its groups: an app's key makes any number of its rows, one a minute of each release
-    // lookup: by the group's service
-    var exposures: [ServiceID: Counted] = [:]
-    func exposure(of service: ServiceID) throws -> Counted {
-      if let read = exposures[service] { return read }
-      let read = try exposedUnits(service: service, minutes: minutes)
-      exposures[service] = read
-      return read
-    }
-    let groups = try unnamedGroups(project: project, minutes: minutes, limit: room).map {
-      Untracked(
-        subject: .group($0.group, installs: try groupInstalls($0.group, hours: hours)),
-        events: $0.events, exposure: try exposure(of: $0.service), from: from, to: to)
-    }
-    guard groups.count < room else { return groups }
-    let operations = try unnamedOperations(
-      project: project, minutes: minutes, limit: room - groups.count
-    ).map { operation in
-      let counts = try operationCounts(
-        where: """
-          service_id = \(operation.service.rawValue) AND name = \(operation.name)
-          AND minute BETWEEN \(minutes.lowerBound) AND \(minutes.upperBound)
-          """)
-      return Untracked(
-        subject: .operation(service: operation.service, name: operation.name),
-        events: counts.problems.problems, exposure: counts.count, from: from, to: to)
-    }
-    return groups + operations
-  }
-
-  /// The first `limit` of the project's groups with events in the minutes that are left to the daily pass, crashes and
-  /// hangs before logged errors, then the most events first, then the oldest.
-  func unnamedGroups(project: ProjectID, minutes: ClosedRange<Int64>, limit: Int) throws
-    -> [(group: GroupID, service: ServiceID, events: Int)]
-  {
-    try db.rows(unnamedGroupsQuery(project: project, minutes: minutes, limit: limit)).map {
-      (group: try $0.raw("id"), service: try $0.raw("service_id"), events: try $0["events"])
-    }
-  }
-
-  /// Whether the group or the operation is still there, no finding names it and no deploy is yet to judge it.
-  func isLeftToTheDailyPass(_ subject: Untracked.Subject) throws -> Bool {
-    let query =
-      switch subject {
-      case .group(let group, _): isGroupLeftQuery(group)
-      case .operation(let service, let name):
-        try isOperationLeftQuery(OperationName(service: service, name: name))
-      }
-    return try db.row(query) != nil
-  }
-
-  /// The project's open untracked findings.
-  func openUntrackedCount(project: ProjectID) throws -> Int {
-    try db.value(
-      """
-      SELECT COUNT(*) FROM findings WHERE project_id = \(project.rawValue)
-      AND 'untracked' IN (json_extract(subject, '$.group.rule'), json_extract(subject, '$.operation.rule'))
-      AND \(sql: isOpen)
-      """) ?? 0
-  }
-
-  /// The deploys still watching, oldest first.
-  public func watchingDeploys() throws -> [WatchedDeploy] {
-    try db.rows(watchingDeploysQuery).map(WatchedDeploy.init(row:))
-  }
-}
-
 extension WriteTx {
-  /// Opens the findings of `weeks`, what `ReadTx.untracked` answered, at the end of each. Since they were read a deploy may
-  /// have been made that is to judge one, an agent may have reopened a finding, and a deletion may have taken the project:
-  /// so the room is asked for again, and then of each alone whether it is still left to the daily pass. No count of a week is
-  /// added up here, as an app's key makes any number of its rows and every other write waits. Of a release that is still
-  /// watched, minutes are read from the deploy on: of a group up to its first, of an operation up to its first with a problem.
-  public func openUntracked(
-    _ weeks: [Untracked], of project: ProjectID, mostOpen: Int, by author: String
-  ) throws -> [(finding: FindingID, subject: Untracked.Subject)] {
-    var room = mostOpen - (try read.openUntrackedCount(project: project))
-    var opened: [(finding: FindingID, subject: Untracked.Subject)] = []
-    for week in weeks where room > 0 {
-      guard try read.isLeftToTheDailyPass(week.subject) else { continue }
-      let finding = try openUntracked(project: project, week, by: author, at: week.to)
-      opened.append((finding, week.subject))
-      room -= 1
-    }
-    return opened
-  }
-
   /// Deletes the next page of what is past its keeping: the reports, their launches, operations, lines and batches that
-  /// arrived before `eventsBefore`, and after the last of them the counts of the minutes before `aggregatesBefore`
-  /// (installs by its hour), and then the groups that no event was counted of since both times (`sweepGroups`), and the releases
+  /// arrived before `bound`, the start of a day, and after the last of them the counts of the minutes before it
+  /// (installs by its hour), and then the groups that no event was counted of since (`sweepGroups`), and the releases
   /// that nobody registered and no call named since (`sweepReleases`), which both hold what timed batches brought too: a pass
   /// of `sweepTimedPage` comes before. Nil once no such row is left: that call deletes the tool calls and what the projects and the
-  /// services stored of the days before its day, and the operations' names that no count is left of. A body's file is left for its day's
+  /// services stored of the days before it, and the operations' names that no count is left of. A body's file is left for its day's
   /// directory to take.
-  public func sweepPage(eventsBefore: Timestamp, aggregatesBefore: Timestamp, rows: Int) throws
-    -> Swept?
-  {
-    if let arrivedBefore = try read.pageOfArrivals(before: eventsBefore, rows: rows) {
+  public func sweepPage(before bound: Timestamp, rows: Int) throws -> Swept? {
+    if let arrivedBefore = try read.pageOfArrivals(before: bound, rows: rows) {
       return try sweepArrivals(before: arrivedBefore)
     }
-    let counts = try sweepCounts(before: aggregatesBefore, rows: rows)
+    let counts = try sweepCounts(before: bound, rows: rows)
     if counts != Swept() { return counts }
-    let named = min(eventsBefore, aggregatesBefore).day
-    if let groups = try sweepGroups(before: named, rows: rows) { return groups }
-    if let releases = try sweepReleases(before: named, rows: rows) { return releases }
-    for statement in lastSwept(before: aggregatesBefore) { try db.execute(statement) }
+    if let groups = try sweepGroups(before: bound.day, rows: rows) { return groups }
+    if let releases = try sweepReleases(before: bound.day, rows: rows) { return releases }
+    for statement in lastSwept(before: bound) { try db.execute(statement) }
     return nil
   }
 
@@ -338,9 +181,3 @@ func lastSwept(before time: Timestamp) -> [SQL] {
     "DELETE FROM tool_days WHERE day < \(time.day)",
   ]
 }
-
-/// The read of `ReadTx.watchingDeploys`, which the daily pass and each status make.
-let watchingDeploysQuery: SQL = """
-  SELECT \(sql: watchedColumns) FROM deploys JOIN releases ON releases.id = deploys.release_id
-  JOIN services ON services.id = releases.service_id WHERE \(sql: isWatching) ORDER BY deploys.at
-  """

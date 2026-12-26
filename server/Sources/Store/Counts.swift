@@ -5,7 +5,6 @@ import OneSQLite
 /// A row a write needs is gone (another process, `project delete`, removed it since it was read), or a read took too
 /// long.
 public enum StoreError: Error, Equatable, Sendable, CustomStringConvertible {
-  case noDeploy(DeployID)
   /// A read ran past its time limit and was interrupted.
   case timedOut(Duration)
   /// Every reader was held for the read's whole time limit, so it never ran.
@@ -82,9 +81,6 @@ public enum StoreError: Error, Equatable, Sendable, CustomStringConvertible {
 
   public var description: String {
     switch self {
-    case .noDeploy(let deploy):
-      "the database has no deploy \(deploy.rawValue), which a look or its write was of: its project was deleted meanwhile "
-        + "(vigil-admin project delete), and then nothing is to be done"
     case .timedOut(let limit):
       "a read of the database ran past its limit of \(limit) and was interrupted: ask for less at once, or look at what else "
         + "the machine does"
@@ -354,49 +350,6 @@ func debugIDRoomTaken(of release: ReleaseID) -> SQL {
 }
 
 extension ReadTx {
-  /// The release's unsymbolicated errors in the minutes, as a look's evidence holds them.
-  public func unsymbolicated(release: ReleaseID, minutes: ClosedRange<Int64>) throws
-    -> Unsymbolicated
-  {
-    try unsymbolicated(
-      in: "release_id = \(release.rawValue)", minutes: minutes, missingFirst: "0"
-    ).map {
-      Unsymbolicated(errors: $0.errors, missing: $0.missing)
-    } ?? .none
-  }
-
-  /// The unsymbolicated errors of every release of the project's service in the minutes, with the symbol files they lacked,
-  /// those still missing first (`isMissingFile`), how many of them are, and the minute of the newest error; nil where there
-  /// is none.
-  public func unsymbolicated(
-    service: ServiceID, of project: ProjectID, minutes: ClosedRange<Int64>
-  ) throws -> (errors: Int, missing: LackedFiles, awaited: Int, lastMinute: Int64)? {
-    try unsymbolicated(
-      in: "release_id IN (SELECT id FROM releases WHERE service_id = \(service.rawValue))",
-      minutes: minutes, missingFirst: isMissingLackedFile(of: project))
-  }
-
-  /// The files are ranked and counted by the query, as an app's key is enough to name any number of them. Of those that a
-  /// row counts and does not name nobody knows which another row has too, so the most that one row has is the least there
-  /// are.
-  private func unsymbolicated(
-    in releases: SQL, minutes: ClosedRange<Int64>, missingFirst isMissing: SQL
-  ) throws -> (errors: Int, missing: LackedFiles, awaited: Int, lastMinute: Int64)? {
-    let rows: SQL =
-      "\(sql: releases) AND minute BETWEEN \(minutes.lowerBound) AND \(minutes.upperBound)"
-    guard let sums = try db.row(unsymbolicatedQuery(rows)), let errors = try sums["errors"] as Int?
-    else { return nil }
-    let files = try db.rows(
-      lackedFilesQuery(by: rows, first: isMissing, limit: maxMissingListed))
-    return (
-      errors: errors,
-      missing: LackedFiles(
-        try files.map { try $0.json("file") }, of: max(try sums["most"], try among(files)),
-        isAtLeast: try sums["is_cut"]),
-      awaited: try files.first?["awaited"] ?? 0, lastMinute: try sums["last"]
-    )
-  }
-
   /// The release's unsymbolicated errors but `report` that arrived in `time`'s hour and keep their bodies, those past
   /// `enough` left uncounted: the read reports of an error that have a body and no group.
   public func keptUnsymbolicatedBodies(
@@ -414,61 +367,6 @@ extension ReadTx {
   ) throws -> Int {
     try db.value(keptBodiesQuery(of: group, inHourOf: time, besides: report, enough: enough)) ?? 0
   }
-}
-
-/// Whether the errors of a row of `unsymbolicated_minutes` lacked more files than the row names.
-let isCut: SQL = "json_extract(missing, '$.count') > json_array_length(missing, '$.rows')"
-
-/// Whether the errors of a row of `unsymbolicated_minutes` lacked a symbol file: those of any other lacked the room of
-/// their day for one more group.
-let lackedAFile: SQL = "(json_extract(missing, '$.count') > 0)"
-
-/// The sums of the unsymbolicated errors that the `rows` of `unsymbolicated_minutes` count, of the most files that one of
-/// them lacked, and whether one lacked more than its row names (`maxMissingListed`).
-func unsymbolicatedQuery(_ rows: SQL) -> SQL {
-  """
-  SELECT SUM(count) AS errors, MAX(minute) AS last, MAX(json_extract(missing, '$.count')) AS most,
-  MAX(\(sql: isCut)) AS is_cut
-  FROM unsymbolicated_minutes WHERE \(sql: rows)
-  """
-}
-
-/// Whether the project has no symbol file of the `kind` and the `id`, and has not declared the `binary` that a frame named
-/// it by, NULL where none did, symbol-less: the one meaning of a missing file, for a release's debug id and for a file that
-/// an error lacked, whose id its release may have no room for (`maxDebugIDsPerRelease`).
-func isMissingFile(of project: ProjectID, kind: SQL, id: SQL, binary: SQL) -> SQL {
-  """
-  (NOT EXISTS (SELECT 1 FROM symbol_files WHERE project_id = \(project.rawValue) AND kind = \(sql: kind)
-  AND debug_id = \(sql: id)) AND NOT EXISTS (SELECT 1 FROM symbolless_binaries
-  WHERE project_id = \(project.rawValue) AND name = \(sql: binary)))
-  """
-}
-
-/// Whether a file of `lackedFilesQuery` is missing still.
-func isMissingLackedFile(of project: ProjectID) -> SQL {
-  isMissingFile(
-    of: project, kind: "json_extract(named, '$.kind')", id: "json_extract(named, '$.id')",
-    binary: "json_extract(named, '$.binary')")
-}
-
-/// The file that `named`, a row's file with the binary's name that a frame said, is by its id alone, as JSON.
-func fileAlone(_ named: SQL) -> SQL { "json_remove(\(sql: named), '$.binary')" }
-
-/// The first `limit` of the different symbol files that the `rows` of `unsymbolicated_minutes` name and `asked` holds of
-/// (of each, as `file.value`), those first of which `isMissing` holds (of each, as `named`), then by kind and id, with how
-/// many there are and how many `isMissing` holds of. One that two errors named by two binaries is one file, missing where
-/// either is.
-func lackedFilesQuery(
-  by rows: SQL, that asked: SQL = "TRUE", first isMissing: SQL = "0", limit: Int
-) -> SQL {
-  """
-  WITH lacked AS MATERIALIZED (SELECT DISTINCT file.value AS named
-  FROM unsymbolicated_minutes, json_each(unsymbolicated_minutes.missing, '$.rows') AS file
-  WHERE \(sql: rows) AND \(sql: asked)),
-  told AS (SELECT \(sql: fileAlone("named")) AS file, MAX(\(sql: isMissing)) AS is_awaited FROM lacked GROUP BY 1)
-  SELECT file, COUNT(*) OVER () AS among, SUM(is_awaited) OVER () AS awaited FROM told
-  ORDER BY is_awaited DESC, json_extract(file, '$.kind'), json_extract(file, '$.id') LIMIT \(limit)
-  """
 }
 
 /// The read of `ReadTx.keptUnsymbolicatedBodies`, through an index that holds the kept ones alone.

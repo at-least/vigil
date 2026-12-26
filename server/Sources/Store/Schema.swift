@@ -99,8 +99,8 @@ let schema: [SQL] = [
   """
   CREATE INDEX "releases_unregistered_by_day" ON "releases"("service_id", "made_day") WHERE \(sql: isUnregistered)
   """,
-  // the gaps are read of a service's newest releases that a call named in the kept days, beside every other there ever was, as
-  // none of these is swept
+  // `status` reads what a service's newest releases that a call named in the kept days lack, beside every other there ever was,
+  // as none of these is swept
   """
   CREATE INDEX "releases_registered" ON "releases"("service_id", "seen_day") WHERE \(sql: isRegisteredOrAServers)
   """,
@@ -141,25 +141,6 @@ let schema: [SQL] = [
   """,
   """
   CREATE INDEX "instances_by_release" ON "instances"("release_id") WHERE "release_id" IS NOT NULL
-  """,
-  """
-  CREATE TABLE "deploys" (
-    "id" INTEGER PRIMARY KEY AUTOINCREMENT,
-    "release_id" INTEGER NOT NULL UNIQUE REFERENCES "releases"("id") ON DELETE CASCADE,
-    "at" INTEGER NOT NULL,
-    "previous_id" INTEGER REFERENCES "deploys"("id") ON DELETE SET NULL,
-    "range" JSONTEXT NOT NULL,
-    "verification" JSONTEXT NOT NULL
-  )
-  """,
-  // each second asks for the deploys whose look is due, and the status and the daily pass for those that watch, beside every
-  // deploy there ever was, as none is swept
-  """
-  CREATE INDEX "deploys_watching" ON "deploys"(\(sql: nextLookAt)) WHERE \(sql: isWatching)
-  """,
-  // a look reads when the deploy after its own was made
-  """
-  CREATE INDEX "deploys_by_previous" ON "deploys"("previous_id")
   """,
   """
   CREATE TABLE "batches" (
@@ -279,24 +260,18 @@ let schema: [SQL] = [
   """
   CREATE INDEX "reports_being_read" ON "reports"("id") WHERE "is_being_read"
   """,
-  // the worker counts a group's kept bodies an hour for each report it settles
+  // a group's newest are read by when they happened
   """
-  CREATE INDEX "reports_by_group" ON "reports"("group_id", "received_at")
+  CREATE INDEX "reports_by_group" ON "reports"("group_id", "at")
   """,
-  // a setup item's brief reads a service's newest that made no group, beside every report in one; the row's id, which
-  // ends each entry, gives their order
+  // `status` counts a service's errors that lack a symbol file, beside every report kept, whose JSON it does not read
   """
-  CREATE INDEX "reports_ungrouped" ON "reports"("service_id") WHERE \(sql: isKeptUngrouped)
+  CREATE INDEX "reports_lacking_a_file" ON "reports"("service_id", "received_at") WHERE \(sql: isAnErrorLackingAFile)
   """,
   // the worker counts the bodies that a release's unsymbolicated errors keep in an hour, for each such error it settles
   """
   CREATE INDEX "reports_ungrouped_by_release" ON "reports"("release_id", "received_at")
   WHERE \(sql: isKeptUngrouped)
-  """,
-  // the status asks for a service's newest whose symbol file could not be read, of which there mostly is none, so the
-  // index holds those alone and no other report's JSON is read to find that out
-  """
-  CREATE INDEX "reports_unreadable" ON "reports"("service_id") WHERE \(sql: hasAnUnreadableFile)
   """,
   """
   CREATE INDEX "reports_by_trace" ON "reports"("trace_id", "service_id") WHERE "trace_id" IS NOT NULL
@@ -505,46 +480,6 @@ let schema: [SQL] = [
   WHERE "context_of_operation" IS NOT NULL
   """,
   """
-  CREATE TABLE "findings" (
-    "id" INTEGER PRIMARY KEY AUTOINCREMENT,
-    "project_id" INTEGER NOT NULL REFERENCES "projects"("id") ON DELETE CASCADE,
-    "subject" JSONTEXT NOT NULL,
-    "state" JSONTEXT NOT NULL,
-    "opened_at" INTEGER NOT NULL,
-    "evidence" JSONTEXT NOT NULL
-  )
-  """,
-  """
-  CREATE INDEX "findings_by_project" ON "findings"("project_id")
-  """,
-  // the status counts a project's open findings at each session's start, beside every one ever closed
-  """
-  CREATE INDEX "findings_open" ON "findings"("project_id") WHERE \(sql: isOpen)
-  """,
-  // a look reads the fixes its deploy may judge, and the status each of them, beside every finding ever closed
-  """
-  CREATE INDEX "findings_fixed" ON "findings"("id") WHERE \(sql: isFixed)
-  """,
-  // a look asks for the newest finding of each group it finds a regression of, inside its write, beside every finding
-  // ever closed
-  """
-  CREATE INDEX "findings_by_group" ON "findings"(json_extract("subject", '$.group.id'))
-  """,
-  """
-  CREATE TABLE "finding_log" (
-    "id" INTEGER PRIMARY KEY AUTOINCREMENT,
-    "finding_id" INTEGER NOT NULL REFERENCES "findings"("id") ON DELETE CASCADE,
-    "at" INTEGER NOT NULL,
-    "author" TEXT NOT NULL,
-    "entry" JSONTEXT NOT NULL
-  )
-  """,
-  // a look reads the log of each group's verified finding, and of the newest finding of each of its regressions
-  // (`hasSettled`), and a brief its finding's own
-  """
-  CREATE INDEX "finding_log_by_finding" ON "finding_log"("finding_id")
-  """,
-  """
   CREATE TABLE "symbol_files" (
     "project_id" INTEGER NOT NULL REFERENCES "projects"("id") ON DELETE CASCADE,
     "debug_id" TEXT NOT NULL,
@@ -680,7 +615,7 @@ let schema: [SQL] = [
   ) WITHOUT ROWID
   """,
   """
-  CREATE INDEX "group_hours_by_release" ON "group_hours"("release_id")
+  CREATE INDEX "group_hours_by_release" ON "group_hours"("release_id", "hour")
   """,
   """
   CREATE INDEX "group_hours_of_no_day" ON "group_hours"("hour", "group_id", "release_id") WHERE \(sql: isNoDays)

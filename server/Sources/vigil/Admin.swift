@@ -691,15 +691,10 @@ func words(_ refusal: AdminRefusal) -> Mistake {
         "\(withoutActingCharacters(given)) is no name for a project or a token: a name is lower-case "
         + "letters, digits and hyphens, a letter first, \(maxNameLength) characters at most (shop-ios)"
     )
-  case .vigilsOwnName:
-    Mistake(
-      words:
-        "vigil is no name for a token: it is the author of what vigil itself writes in a finding's log, and an agent's "
-        + "words there would read as vigil's: give another name (daily-agent, shop-ci)")
   case .notABinaryName(let given):
     Mistake(
       words:
-        "\(withoutActingCharacters(given)) is no binary's name: give the file name a setup gap shows "
+        "\(withoutActingCharacters(given)) is no binary's name: give the file name that a noSymbolFile line of vigil status shows "
         + "(libvendor.so, VendorKit): letters, digits and . _ + - without a path, \(maxBinaryNameBytes) bytes "
         + "at most")
   case .binaryDeclared(let project, let name):
@@ -919,17 +914,16 @@ func words(_ failure: ListenFailure, listenAddress: String) -> Mistake {
   }
 }
 
-/// Each second, in this order: the daily pass at start and every 24 hours, the verifications due (`looksPerPass` at the
-/// most, and the next second's the rest), and the worker woken for a failed read come due; then the watchdog is fed, as it is after each step of the daily pass, whose
-/// sweep may take longer than its time. What is due is read from the domain rows,
-/// so a start's pass is the ordinary one. What a start alone does is done outside these passes: `serve` deletes the
+/// Each second, in this order: the sweep at start and every 24 hours, and the worker woken for a failed read come due; then the
+/// watchdog is fed, as it is after each step of the sweep, which may take longer than its time. What is due is read from the domain rows,
+/// so a start's sweep is the ordinary one. What a start alone does is done outside these passes: `serve` deletes the
 /// uploads that were cut off before it listens, and the worker, before its first pass, counts the reading that the vigil
 /// before this one did not end (`countUnendedReading`).
 func runPasses(
   _ service: Service, notifier: SystemdNotifier?,
   wake: AsyncStream<Void>.Continuation
 ) async throws {
-  var nextDaily = now()
+  var nextSweep = now()
   var isCaughtUp = false
   var declared: [DeclaredBinary]?
   var settings: [ProjectServiceSettings]?
@@ -940,16 +934,13 @@ func runPasses(
       try await Task.sleep(for: .seconds(1))
       continue
     }
-    if now() >= nextDaily {
-      // a pass the database or the disk stopped is run again within the hour, not a day on
-      let isDone = await watched(
-        .daily, { await daily(service) { notify("WATCHDOG=1", by: notifier) } })
-      nextDaily = now().adding(isDone ? 86_400_000_000 : 3_600_000_000)
+    if now() >= nextSweep {
+      // one the database or the disk stopped is run again within the hour, not a day on
+      let isDone = await watched { await sweep(service) { notify("WATCHDOG=1", by: notifier) } }
+      nextSweep = now().adding(isDone ? 86_400_000_000 : 3_600_000_000)
     }
-    // a stop ends the round at the step it came in: the passes and the two journals swallow it, so it is asked for
-    // after them, and no line says the start's passes ran
-    try Task.checkCancellation()
-    await watched(.verify, { await verify(service) })
+    // a stop ends the round at the step it came in: the sweep and the two journals swallow it, so it is asked for
+    // after them, and no line says the start's sweep ran
     try Task.checkCancellation()
     declared = await journalDeclarations(service, since: declared)
     settings = await journalSettings(service, since: settings)
@@ -976,7 +967,7 @@ func notify(_ state: String, by notifier: SystemdNotifier?) {
 
 /// Journals each symbol-less binary declared or undeclared since `known`, the declarations of the tick before (nil
 /// at start, when those standing are no news), and answers those standing now: an admin command is another process,
-/// whose output no journal keeps, so serve says what it sees changed. A database that fails is the other passes' to
+/// whose output no journal keeps, so serve says what it sees changed. A database that fails is the sweep's and the worker's to
 /// say, and the next tick compares again.
 func journalDeclarations(_ service: Service, since known: [DeclaredBinary]?) async
   -> [DeclaredBinary]?
@@ -1051,32 +1042,26 @@ struct BinaryDeclaration: JournalEvent {
   var reason: String?
 }
 
-/// How long a pass of the tick runs before the journal names it. The sweep of a month at once, as after a stop as long,
+/// How long a sweep runs before the journal says so. That of a month at once, as after a stop as long,
 /// took 12 s for 1.9 million rows in 747 pages, half of a database of 1.2 GB, the longest page 0.4 s, on a Core Ultra 7
 /// 270K Plus with an NVMe disk.
-let passRunsLongAfter: Duration = .seconds(30)
+let sweepRunsLongAfter: Duration = .seconds(30)
 
-/// Runs one pass of the tick, journaled by name when it runs long, so the line before systemd's `Watchdog timeout`
-/// says which pass did not return.
-func watched<T>(_ pass: TickPass, _ run: () async -> T) async -> T {
+/// Runs the sweep, journaled when it runs long, so the line before systemd's `Watchdog timeout` says what did not return.
+func watched<T>(_ sweep: () async -> T) async -> T {
   let startedAt = now()
   return await saying(
-    after: passRunsLongAfter,
-    { journal(PassRunningLong(pass: pass, startedAtMs: startedAt.milliseconds)) }, while: run)
+    after: sweepRunsLongAfter,
+    { journal(SweepRunningLong(startedAtMs: startedAt.milliseconds)) }, while: sweep)
 }
 
-enum TickPass: String, Encodable {
-  case daily, verify
-}
-
-struct PassRunningLong: JournalEvent {
+struct SweepRunningLong: JournalEvent {
   var level: JournalLevel { .warning }
-  var msg = "serve: pass running long"
-  var pass: TickPass
+  var msg = "sweep: running long"
   var startedAtMs: Int64
 
   enum CodingKeys: String, CodingKey {
-    case msg, pass
+    case msg
     case startedAtMs = "started_at_ms"
   }
 }
@@ -1114,8 +1099,7 @@ struct InterruptedUploadsDeleted: JournalEvent {
   var files: Int
 }
 
-/// The start's passes ran: what a test waits for before it reads what they decided. Of more deploys due than a pass looks
-/// at, the next ticks look at the rest.
+/// The start's sweep ran: what a test waits for before it reads what is left.
 struct CaughtUp: JournalEvent {
   var level: JournalLevel { .info }
   var msg = "serve: caught up"
@@ -1394,6 +1378,9 @@ private func keyOfTheInput(readsOneLine: Bool) throws -> String {
   return key
 }
 
+/// The most bytes of the reason why a binary has no symbol file: a guess, far more than a sentence takes.
+let maxReasonBytes = 16 << 10
+
 struct BinaryCommand: AsyncParsableCommand {
   static let configuration = CommandConfiguration(
     commandName: "binary",
@@ -1401,7 +1388,7 @@ struct BinaryCommand: AsyncParsableCommand {
     discussion: """
       A symbol-less binary is one the app ships that has no symbol file and never will (a vendor's library). \
       Declared, its frames are read as a platform's are, by the binary's name and offset: its crashes make \
-      groups, and no deploy waits for its file. Errors already read stay as they were read.
+      groups, and status asks for no file of it. Errors already read stay as they were read.
       """,
     subcommands: [Declare.self, List.self, Undeclare.self])
 
@@ -1413,17 +1400,19 @@ struct BinaryCommand: AsyncParsableCommand {
     @Argument(help: "The project's name.")
     var project: String
 
-    @Argument(help: "The binary's file name, as the project's setup gap shows it (libvendor.so).")
+    @Argument(
+      help:
+        "The binary's file name, as a noSymbolFile line of vigil status shows it (libvendor.so).")
     var name: String
 
     @Option(help: "Why it has no symbol file (the vendor ships it stripped).")
     var reason: String
 
     func run() async throws {
-      guard !reason.isEmpty, reason.utf8.count <= maxVerbTextBytes else {
+      guard !reason.isEmpty, reason.utf8.count <= maxReasonBytes else {
         throw Mistake(
           words:
-            "--reason is \(reason.utf8.count) bytes: say why in 1 to \(maxVerbTextBytes) bytes")
+            "--reason is \(reason.utf8.count) bytes: say why in 1 to \(maxReasonBytes) bytes")
       }
       try await admin { service throws(AdminRefusal) in
         try await service.declareSymbolless(

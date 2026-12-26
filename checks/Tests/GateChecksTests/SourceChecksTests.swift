@@ -5,7 +5,7 @@ import Testing
 
 let manifest = Manifest(targets: [
   Target(name: "Domain", type: .regular, dependencies: []),
-  Target(name: "Verify", type: .regular, dependencies: [.byName("Domain")]),
+  Target(name: "Grouping", type: .regular, dependencies: [.byName("Domain")]),
   Target(name: "Store", type: .regular, dependencies: [.byName("Domain"), .product("OneSQLite")]),
   Target(name: "StoreTests", type: .test, dependencies: [.byName("Store"), .product("OneSQLite")]),
   Target(
@@ -16,12 +16,12 @@ let manifest = Manifest(targets: [
   Target(
     name: "Outbound", type: .regular,
     dependencies: [.product("AsyncHTTPClient"), .product("NIOCore")]),
-  Target(name: "VerifyTests", type: .test, dependencies: [.byName("Verify")]),
+  Target(name: "GroupingTests", type: .test, dependencies: [.byName("Grouping")]),
 ])
 
 /// Each finding's `line:column`.
 func places(
-  _ text: String, path: String = "F.swift", target: String = "Verify", isTest: Bool = false
+  _ text: String, path: String = "F.swift", target: String = "Grouping", isTest: Bool = false
 ) -> [String] {
   let file = SourceFile(path: path, target: target, isTest: isTest, text: text)
   return check(file, in: manifest, at: "server/Package.swift").map {
@@ -89,7 +89,7 @@ func places(
 }
 
 @Test func aTestTargetsDictionaryStands() {
-  #expect(places("let counts: [String: Int] = [:]", target: "VerifyTests", isTest: true) == [])
+  #expect(places("let counts: [String: Int] = [:]", target: "GroupingTests", isTest: true) == [])
 }
 
 @Test func jsonEncoderIsMadeOnlyByTheGeneratedWire() {
@@ -105,7 +105,7 @@ func places(
   #expect(places("let e = `JSONEncoder`()") == ["1:9"])
   #expect(places("// a JSONEncoder\nlet e = \"JSONEncoder\"") == [])
   let made = SourceFile(
-    path: "F.swift", target: "Verify", isTest: false, text: "let e = JSONEncoder()")
+    path: "F.swift", target: "Grouping", isTest: false, text: "let e = JSONEncoder()")
   let refusal = check(made, in: manifest, at: "server/Package.swift").first?.message
   #expect(refusal?.contains("write try OneRPCWire.json(of: value, nameOfTheWhole: ") == true)
 }
@@ -203,7 +203,7 @@ func aJSONDecoderOfNoFunctionIsToBeMovedIntoOne(_ member: String) throws {
 @Test func whatReadsTheTestsOwnServerAndATestMayDecode() {
   let harness = decoding("VigilHarness", "Harness.swift", "listeningPort")
   let test = SourceFile(
-    path: "T.swift", target: "VerifyTests", isTest: true, text: "let d = JSONDecoder()")
+    path: "T.swift", target: "GroupingTests", isTest: true, text: "let d = JSONDecoder()")
   #expect(refusals(asListed + [harness, test]) == [])
 }
 
@@ -237,7 +237,7 @@ func aJSONDecoderOfNoFunctionIsToBeMovedIntoOne(_ member: String) throws {
 
 @Test func anEntryPointReadsTheClock() {
   #expect(places("let a = Date()\nlet b = ContinuousClock.now", target: "HTTP") == [])
-  #expect(places("let a = Date()", target: "VerifyTests", isTest: true) == [])
+  #expect(places("let a = Date()", target: "GroupingTests", isTest: true) == [])
 }
 
 @Test func foundationNetworkingIsRefusedInEveryTarget() {
@@ -245,7 +245,7 @@ func aJSONDecoderOfNoFunctionIsToBeMovedIntoOne(_ member: String) throws {
   #expect(
     places(
       "#if canImport(FoundationNetworking)\n  import FoundationNetworking\n#endif",
-      target: "VerifyTests",
+      target: "GroupingTests",
       isTest: true) == ["2:3"])
 }
 
@@ -324,7 +324,7 @@ func aJSONDecoderOfNoFunctionIsToBeMovedIntoOne(_ member: String) throws {
   let text =
     "let a = SQL(trusted: text)\nlet b: SQL = .init(trusted: text)\nlet c: SQL = \"SELECT 1\""
   #expect(places(text, target: "Store") == ["1:9", "2:14"])
-  #expect(places(text, target: "VerifyTests", isTest: true) == [])
+  #expect(places(text, target: "GroupingTests", isTest: true) == [])
 }
 
 @Test func anExportedImportIsRefused() {
@@ -333,11 +333,12 @@ func aJSONDecoderOfNoFunctionIsToBeMovedIntoOne(_ member: String) throws {
 
 @Test func anImportOfATargetNotDependedOnIsRefused() {
   #expect(places("import Domain") == [])
-  #expect(places("import Domain", target: "VerifyTests", isTest: true) == ["1:1"])
+  #expect(places("import Domain", target: "GroupingTests", isTest: true) == ["1:1"])
   #expect(
-    places("@testable import Verify\nimport struct Domain.X", target: "VerifyTests", isTest: true)
+    places(
+      "@testable import Grouping\nimport struct Domain.X", target: "GroupingTests", isTest: true)
       == ["2:1"])
-  #expect(places("import Foundation\nimport Testing", target: "VerifyTests", isTest: true) == [])
+  #expect(places("import Foundation\nimport Testing", target: "GroupingTests", isTest: true) == [])
 }
 
 @Test func anSDKTargetsImportIsCheckedAgainstTheSDKsManifest() {
@@ -369,7 +370,7 @@ func aJSONDecoderOfNoFunctionIsToBeMovedIntoOne(_ member: String) throws {
     let urls = fileManager.enumerator(at: url, includingPropertiesForKeys: nil)
     for case let url as URL in (urls!) {}
     """
-  #expect(places(text, target: "VerifyTests", isTest: true) == ["1:32", "2:13", "4:32", "6:28"])
+  #expect(places(text, target: "GroupingTests", isTest: true) == ["1:32", "2:13", "4:32", "6:28"])
 }
 
 @Test func aForInOverAnEnumeratorsObjectsStands() {
@@ -387,7 +388,7 @@ func aJSONDecoderOfNoFunctionIsToBeMovedIntoOne(_ member: String) throws {
   #expect(
     places("struct Ivar {}\nfinal class Category {}\nactor Protocol {}") == ["1:8", "2:13", "3:7"])
   #expect(
-    places("typealias IMP = Int\nprotocol Selector {}", target: "VerifyTests", isTest: true) == [
+    places("typealias IMP = Int\nprotocol Selector {}", target: "GroupingTests", isTest: true) == [
       "1:11", "2:10",
     ])
 }
@@ -425,7 +426,7 @@ func aJSONDecoderOfNoFunctionIsToBeMovedIntoOne(_ member: String) throws {
   #expect(places("let ids = storedJSON(Array(Set(debugIDs)).sorted())") == [])
   #expect(places("let ids = Set(debugIDs).sorted { $0 < $1 }") == [])
   #expect(places("// lookup: membership only\nvar seen = Set<Int>()") == [])
-  #expect(places("var seen = Set<Int>()", target: "VerifyTests", isTest: true) == [])
+  #expect(places("var seen = Set<Int>()", target: "GroupingTests", isTest: true) == [])
 }
 
 @Test func aBlockingWaitInsideAWriteIsRefused() {
@@ -630,14 +631,15 @@ func aJSONDecoderOfNoFunctionIsToBeMovedIntoOne(_ member: String) throws {
 }
 
 @Test func aCClockReadInADecisionIsRefused() {
-  #expect(places("let seconds = time(nil)", target: "Verify") == ["1:15"])
+  #expect(places("let seconds = time(nil)", target: "Grouping") == ["1:15"])
   #expect(
-    places("var spec = timespec()\nclock_gettime(CLOCK_REALTIME, &spec)", target: "Findings") == [
-      "2:1"
-    ])
+    places("var spec = timespec()\nclock_gettime(CLOCK_REALTIME, &spec)", target: "AgentAnswers")
+      == [
+        "2:1"
+      ])
   #expect(places("let start = CFAbsoluteTimeGetCurrent()", target: "Keep") == ["1:13"])
   #expect(places("let seconds = time(nil)", target: "Service") == [])
-  #expect(places("let at = window.time(of: 3)", target: "Verify") == [])
+  #expect(places("let at = window.time(of: 3)", target: "Grouping") == [])
 }
 
 @Test func aRequestsBodyIsReadByItsOneReaderAlone() {
@@ -663,14 +665,14 @@ func aJSONDecoderOfNoFunctionIsToBeMovedIntoOne(_ member: String) throws {
   let reading = "let a = try OneRPCWire.read(A.self, from: sent, nameOfTheWhole: \"the body\")"
   #expect(places(reading, path: "Sources/HTTP/MCP.swift", target: "HTTP") == ["1:13"])
   #expect(places(reading, path: "Sources/HTTP/Callers.swift", target: "HTTP") == [])
-  #expect(places(reading, path: "Sources/Verify/A.swift", target: "Verify") == [])
+  #expect(places(reading, path: "Sources/Grouping/A.swift", target: "Grouping") == [])
   let withItsModule = reading.replacing("OneRPCWire", with: "VigilWire.OneRPCWire")
   #expect(places(withItsModule, path: "Sources/HTTP/MCP.swift", target: "HTTP") == ["1:13"])
 }
 
 @Test func theEnvironmentIsReadOnlyAtTheEntry() {
   #expect(
-    places("let keys = ProcessInfo.processInfo.environment.keys", target: "Verify") == ["1:12"])
+    places("let keys = ProcessInfo.processInfo.environment.keys", target: "Grouping") == ["1:12"])
   #expect(places("let home = getenv(\"HOME\")", target: "Service") == ["1:12"])
   #expect(
     places(
@@ -738,7 +740,7 @@ func aJSONDecoderOfNoFunctionIsToBeMovedIntoOne(_ member: String) throws {
       "func f() {\n  // bounded: four bytes\n  let n = xs.reduce(0) { $0 + $1 }\n}",
       target: "DebugInfo")
       == [])
-  #expect(places("let n = xs.reduce(0) { $0 + $1 }", target: "Verify") == [])
+  #expect(places("let n = xs.reduce(0) { $0 + $1 }", target: "Grouping") == [])
 }
 
 /// A reader takes its budget from its caller, so no reader makes one of its own to spend; Symbolicate gives each symbol
@@ -835,7 +837,7 @@ func aBudgetsInitializerWithNoFirstLabelIsAskedForOne(initializer: String) throw
 
 @Test func aLoopOutsideTheBudgetedReadersStands() {
   let loop = "for x in xs {\n  use(x)\n}"
-  #expect(places(loop, target: "Verify") == [])
+  #expect(places(loop, target: "Grouping") == [])
   #expect(places(loop, target: "SwiftDemangle") == [])
   #expect(places(loop, target: "DebugInfo", isTest: true) == [])
 }

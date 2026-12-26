@@ -18,8 +18,7 @@ private let flood = 12
 private struct Line: Decodable, Equatable {
   var project: String?
   var calls: Int?
-  var lines: Int?
-  var operations: Int?
+  var runs: Int?
   var commits: Int?
 }
 
@@ -35,10 +34,8 @@ private func linesOnceItPassed(_ server: Server, _ msg: String, count: Int) asyn
   return try lines(server, msg)
 }
 
-private func batch(_ id: UUID = UUID(), span: Int = 1) throws -> Data {
-  try makeBatch(
-    logs: [log(runStartMilliseconds, .info, "a"), log(runStartMilliseconds, .info, "b")],
-    operations: [operation(span: span)], batchID: id)
+private func batch(_ id: UUID = UUID()) throws -> Data {
+  try appBatch([appRun(), appRun("open")], id: id)
 }
 
 /// An app's key is in every copy of the app: a flood sent with it has a line for each call up to the bound, and then one for all
@@ -47,18 +44,18 @@ private func batch(_ id: UUID = UUID(), span: Int = 1) throws -> Data {
   try await withServer { server in
     let shop = try await createProject(server, "shop")
     let bank = try await createProject(server, "bank")
-    for number in 1...flood {
-      #expect(try await sendRecords(server, key: shop, batch(span: number)).status == 200)
+    for _ in 1...flood {
+      #expect(try await sendAppBatch(server, key: shop, batch()).status == 200)
     }
-    #expect(try await sendRecords(server, key: bank, batch()).status == 200)
-    func own(_ project: String) -> Line { Line(project: project, lines: 2, operations: 1) }
+    #expect(try await sendAppBatch(server, key: bank, batch()).status == 200)
+    func own(_ project: String) -> Line { Line(project: project, runs: 2) }
     let ofTheSecond = Array(repeating: own("shop"), count: linesOfAKind) + [own("bank")]
-    #expect(try lines(server, "ingest: stored") == ofTheSecond)
+    #expect(try lines(server, "ingest: batch stored") == ofTheSecond)
     let rest = flood - linesOfAKind
     let said = try await linesOnceItPassed(
-      server, "ingest: stored", count: ofTheSecond.count + 1)
+      server, "ingest: batch stored", count: ofTheSecond.count + 1)
     #expect(
-      said == ofTheSecond + [Line(project: "shop", calls: rest, lines: 2 * rest, operations: rest)])
+      said == ofTheSecond + [Line(project: "shop", calls: rest, runs: 2 * rest)])
   }
 }
 
@@ -71,14 +68,13 @@ private func batch(_ id: UUID = UUID(), span: Int = 1) throws -> Data {
     let agent = try await createToken(server, "daily-agent")
     let bearer = { (token: String) in [(name: "Authorization", value: "Bearer \(token)")] }
     let id = UUID()
-    let first = try await sendRecords(server, key: shop, batch(id))
+    let first = try await sendAppBatch(server, key: shop, batch(id))
     #expect(first.status == 200)
     let release = "/api/v1/releases?project=shop&service=android&version=1&build=1"
     let commit = Data(String(repeating: "a", count: 40).utf8)
     for _ in 0..<flood {
-      #expect(try await sendRecords(server, key: shop, batch(id)).status == 200)
-      #expect(try await sendRecords(server, key: shop, Data("{}".utf8)).status == 400)
-      #expect(try await getSettings(server, key: shop, settingsCall()).status == 200)
+      #expect(try await sendAppBatch(server, key: shop, batch(id)).status == 200)
+      #expect(try await sendAppBatch(server, key: shop, Data("{}".utf8)).status == 400)
       #expect(
         try await server.send(.post, release, headers: bearer(ci), body: commit).status == 200)
       #expect(
@@ -87,11 +83,11 @@ private func batch(_ id: UUID = UUID(), span: Int = 1) throws -> Data {
       #expect(
         try await uploadSymbolFile(server, ci: ci, project: "shop", Data()).status == 400)
       #expect(try await server.send(.get, "/api/v1/status", headers: bearer(agent)).status == 200)
-      #expect(try await server.send(.get, "/api/v1/logs", headers: bearer(agent)).status == 400)
+      #expect(try await server.send(.get, "/api/v1/groups", headers: bearer(agent)).status == 400)
     }
     // a tool's refusals are a kind apart from its answers
     let kinds = [
-      ("ingest: already stored", 1), ("ingest: refused", 1), ("settings: answered", 1),
+      ("ingest: already stored", 1), ("ingest: refused", 1),
       ("releases: registered", 1), ("symbols: stored", 1), ("api: refused", 1), ("tool", 2),
     ]
     for (msg, count) in kinds {
@@ -111,33 +107,31 @@ private func batch(_ id: UUID = UUID(), span: Int = 1) throws -> Data {
   }
 }
 
-/// The server's own lines are held back by no flood: with the bound of a second met, in which the clock stands, the passes that
-/// the database stops have their lines, and so has the verdict once it is mended.
-@Test func aVerdictHasItsLineWhileAFloodWaits() async throws {
+/// The server's own lines are held back by no flood: with the bound of a second met, in which the clock stands, a sweep that
+/// the database stops has its line, and so has the next one once it is mended.
+@Test func theSweepHasItsLineWhileAFloodWaits() async throws {
   try await withFolder { folder in
     let lever = lever(in: folder)
     try await withServer(in: folder, environment: [lever.setting]) { server in
       let key = try await createProject(server, "shop")
-      try await launches(server, key: key, version: "1.0", count: 4)
+      try await waitForTheStartPasses(server)
       try Data("writes".utf8).write(to: lever.file)
-      // past the time an app's deploy is decided by whatever it had
-      try server.clock.advance(seconds: 15 * daySeconds)
+      try server.clock.advance(seconds: daySeconds)
       for _ in 0..<flood {
-        #expect(try await sendRecords(server, key: key, batch()).status == 500)
+        #expect(try await sendAppBatch(server, key: key, batch()).status == 500)
       }
-      let failed = #""path":"/v1/SendRecords""#
+      let failed = #""path":"/v1/SendBatch""#
       func failures() throws -> [String] {
         try server.journal().filter {
           $0.contains(#""msg":"api: unexpected""#) && $0.contains(failed)
         }
       }
-      try await waitForJournal(server, #""msg":"verify: stopped""#, count: 2)
-      #expect(try lines(server, "verdict").isEmpty)
-      try FileManager.default.removeItem(at: lever.file)
-      try await waitForJournal(server, #""msg":"verdict""#)
+      try await waitForJournal(server, #""msg":"sweep: stopped""#)
       let ofTheSecond = try failures()
       #expect(ofTheSecond.count == linesOfAKind, "\(ofTheSecond)")
-      try server.clock.advance(seconds: 1)
+      try FileManager.default.removeItem(at: lever.file)
+      try server.clock.advance(seconds: hourSeconds)
+      try await waitForJournal(server, #""msg":"sweep""#, count: 2)
       try await waitForJournal(server, failed, count: linesOfAKind + 1)
       let last = try failures().last ?? ""
       #expect(last.contains(#""calls":\#(flood - linesOfAKind),"#), "\(last)")
@@ -150,15 +144,15 @@ private func batch(_ id: UUID = UUID(), span: Int = 1) throws -> Data {
   try await withServer { server in
     let key = try await createProject(server, "shop")
     for _ in 0..<flood {
-      #expect(try await sendRecords(server, key: key, batch()).status == 200)
+      #expect(try await sendAppBatch(server, key: key, batch()).status == 200)
     }
-    #expect(try lines(server, "ingest: stored").count == linesOfAKind)
+    #expect(try lines(server, "ingest: batch stored").count == linesOfAKind)
     try server.askToStop()
     #expect(try await server.end() == .exited(0))
-    let said = try lines(server, "ingest: stored")
+    let said = try lines(server, "ingest: batch stored")
     #expect(said.count == linesOfAKind + 1)
     let calls = said.map { $0.calls ?? 1 }.reduce(0, +)
     #expect(calls == flood)
-    #expect(said.compactMap(\.lines).reduce(0, +) == 2 * flood)
+    #expect(said.compactMap(\.runs).reduce(0, +) == 2 * flood)
   }
 }

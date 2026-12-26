@@ -1,3 +1,4 @@
+import AgentAnswers
 import Blobs
 import Domain
 import Foundation
@@ -103,34 +104,24 @@ private func reportBodies(_ service: Service) throws -> [String] {
   }
 }
 
-/// The lists of an agent hold every project's findings, each with the group or the service it is of: a project that is
-/// half gone, for a moment or since its deletion was killed, leaves them readable after each row that went.
-@Test func aProjectHalfDeletedLeavesEveryProjectsStatusAndFindingsReadable() async throws {
+/// The status holds every project: one that is half gone, for a moment or since its deletion was killed, leaves it readable after each
+/// row that went, and the groups of another whole.
+@Test func aProjectHalfDeletedLeavesTheStatusAndAnothersGroupsReadable() async throws {
   try await withService { service, app, _ in
     try await service.store.write { tx in
       let other = try #require(try tx.insertProject(slug: "other"))
       let ios = try tx.ensureService(project: other, name: "ios").id
-      for (project, app) in [(shop, app), (other, ios)] {
-        let release = try tx.ensureRelease(service: app, version: "1", build: "", at: now)
-        _ = try tx.makeDeploy(of: release, at: now)
-        for title in ["open", "fixed"] {
+      for app in [app, ios] {
+        let release = try tx.ensureRelease(service: app, version: "1", build: "1", at: now)
+        let day = ArrivalDay(service: app, sender: .app, at: now)
+        for title in ["one", "two"] {
           let group = try #require(
             try tx.group(
-              service: app, fingerprint: title, title: title, outcome: .crash, release: release,
-              at: now))
+              fingerprint: title, title: title, outcome: .crash, release: release, on: day)
+          )
+          _ = try tx.countEvents(1, in: group, release: release, at: now, on: day)
           _ = try tx.countErrors(
             1, in: group, release: release, instance: "i", launch: nil, at: now)
-          let finding = try tx.openUntracked(
-            project: project,
-            Untracked(
-              subject: .group(group, installs: GroupInstalls(installs: 1, isAtLeast: false)),
-              events: 1, exposure: .whole(1), from: now, to: now), by: vigil, at: now)
-          guard title == "fixed" else { continue }
-          try tx.move(
-            finding,
-            to: .fixed(
-              commit: CommitSHA(rawValue: String(repeating: "c9", count: 20)), declaredAt: now,
-              by: TokenName(rawValue: "a")), by: "a", at: now)
         }
       }
     }
@@ -138,13 +129,11 @@ private func reportBodies(_ service: Service) throws -> [String] {
     while try await service.store.write({ tx in try tx.deletePage(of: shop, rows: 1) }) > 0 {
       pages += 1
       _ = try await service.status(slug: nil, now: now)
-      _ = try await service.workList(all: true, after: nil, limit: 100, now: now)
+      let groups = try await service.groups(
+        slug: "other", service: "ios", window: askedWindow(from: nil, to: nil, now: now), skip: 0)
+      #expect(groups.groups.count == 2)
     }
     #expect(pages > 10)
-    let left = try await service.store.read { tx in
-      try tx.findings(all: true, after: nil, limit: 100).count
-    }
-    #expect(left == 2, "the other project's")
   }
 }
 

@@ -165,20 +165,3 @@ public struct DayUse: Equatable, Sendable {
     DayUse(rows: a.rows + b.rows, bytes: a.bytes + b.bytes)
   }
 }
-
-/// What a service's batches stored of a day by the rate of one service.
-public struct ServiceDay: Equatable, Sendable {
-  public var service: String
-  /// The service whose rate sampled it.
-  public var origin: String
-  /// The origin's rate now, which need not be the one that sampled it.
-  public var rate: SamplingRate
-  public var use: DayUse
-
-  public init(service: String, origin: String, rate: SamplingRate, use: DayUse) {
-    self.service = service
-    self.origin = origin
-    self.rate = rate
-    self.use = use
-  }
-}

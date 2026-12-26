@@ -164,7 +164,7 @@ let noDatabaseExitStatus: Int32 = 66
 struct Vigil: AsyncParsableCommand {
   static let configuration = CommandConfiguration(
     commandName: "vigil",
-    abstract: "vigil verifies the deploys of apps and servers.",
+    abstract: "vigil keeps the crashes and the errors of apps and servers, for agents to read.",
     discussion: """
       The agents' tools, with VIGIL_URL and VIGIL_TOKEN (an agent token):
       \(tools.map { "  \($0.name.rawValue)  \($0.summary)" }.joined(separator: "\n"))

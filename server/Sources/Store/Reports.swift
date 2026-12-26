@@ -196,33 +196,6 @@ extension ReadTx {
       ]), textsHoldTheError: logged != nil,
       symbolication: try row.json("symbolication"))
   }
-
-  /// The project's newest reports the worker read that joined no group and kept their bodies, newest first, at
-  /// most `limit`: the unsymbolicated errors someone can still read. A server's key names any number of services, so what
-  /// is held follows `limit` alone: the ids that each service's index holds, cut to `limit` after each, and then the
-  /// symbolications of those that stay.
-  public func keptUngroupedReports(project: ProjectID, limit: Int) throws -> [(
-    id: ReportID, symbolication: Symbolication
-  )] {
-    var newest: [Int64] = []
-    for service in try services(project: project) {
-      newest += try db.values(newestKeptUngroupedQuery(service: service.id, limit: limit))
-      newest = Array(newest.sorted(by: >).prefix(limit))
-    }
-    return try db.rows(symbolicationsQuery(of: newest)).map {
-      (try $0.raw("id"), try $0.json("symbolication"))
-    }
-  }
-
-  /// The service's newest report since the minute that the worker read, that joined no group and kept its body, and that
-  /// has a frame whose symbol file was there and could not be read (`Naming.unreadable`).
-  public func newestReportOfAnUnreadableFile(service: ServiceID, since minute: Int64) throws
-    -> ReportID?
-  {
-    try db.row(newestReportOfAnUnreadableFileQuery(service: service, since: minute)).map {
-      try $0.raw("id")
-    }
-  }
 }
 
 /// Whether the row holds anything of a report's body, which `ReadTx.report` answers: its file, or a text of its own. A server's
@@ -237,44 +210,12 @@ private func textsOfARow(_ columns: [(name: String, json: String?)]) -> String? 
   return held.isEmpty ? nil : "{\(held.joined(separator: ","))}"
 }
 
-/// A row of `reports` that `ReadTx.keptUngroupedReports` reads, as the partial index over them says it: none of a timed batch's
-/// (`at`), which is counted by the hour alone. The JSON is asked
-/// last, so that it is parsed of no report that is in a group or lost its body.
+/// A row of `reports` that `ReadTx.keptUnsymbolicatedBodies` counts, as the partial index over them says it: none of a timed batch's
+/// (`at`), which is counted by the hour alone. The JSON is asked last, so that it is parsed of no report that is in a group or lost
+/// its body.
 let isKeptUngrouped: SQL = """
   group_id IS NULL AND blob_key IS NOT NULL AND at IS NULL AND json_type(symbolication, '$.done') IS NOT NULL
   """
-
-/// The ids that `ReadTx.keptUngroupedReports` asks of one service, newest first, which the index alone answers.
-func newestKeptUngroupedQuery(service: ServiceID, limit: Int) -> SQL {
-  """
-  SELECT id FROM reports WHERE service_id = \(service.rawValue) AND \(sql: isKeptUngrouped)
-  ORDER BY id DESC LIMIT \(limit)
-  """
-}
-
-/// What was read of the reports that `ReadTx.keptUngroupedReports` answers, newest first.
-func symbolicationsQuery(of reports: [Int64]) throws -> SQL {
-  """
-  SELECT id, symbolication FROM reports WHERE id IN (SELECT value FROM json_each(\(try storedJSON(reports))))
-  ORDER BY id DESC
-  """
-}
-
-/// A row of `reports` that `ReadTx.newestReportOfAnUnreadableFile` reads, as the partial index over them says it:
-/// `Naming.unreadable` as `storedJSON` writes it. A key of the stored JSON is a name of Domain's alone, and what an app sent
-/// is a value of it, whose quotes are escaped, so only a frame's naming has these bytes. The index is asked as a
-/// report is written, so the read parses no report's JSON, which of a crafted one is 5 MB.
-let hasAnUnreadableFile: SQL = """
-  group_id IS NULL AND blob_key IS NOT NULL AND at IS NULL AND instr(symbolication, '"unreadable":{') > 0
-  """
-
-/// The read of `ReadTx.newestReportOfAnUnreadableFile`.
-func newestReportOfAnUnreadableFileQuery(service: ServiceID, since minute: Int64) -> SQL {
-  """
-  SELECT id FROM reports WHERE service_id = \(service.rawValue) AND \(sql: hasAnUnreadableFile)
-  AND received_at >= \(minute * 60_000_000) ORDER BY id DESC LIMIT 1
-  """
-}
 
 extension WriteTx {
   /// Says that the worker begins to read the report, stored before it does: a reading may end the process, and then nothing

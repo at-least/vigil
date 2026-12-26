@@ -84,13 +84,14 @@ struct Routes: Sendable {
         return try await naming(token: token) { try await register(request, on: connection) }
       default:
         if let tool = tools.first(where: { $0.path == path }),
-          request.method.rawValue == tool.method.rawValue
+          request.method == .get
         {
           let token = try await token(request, scope: .agent)
           let answer = try await naming(token: token) {
-            try await withArguments(of: tool, in: request, on: connection) {
-              await call(tool, $0, token: token)
-            }
+            await call(
+              tool,
+              Arguments(request.parameters.map { .init(name: $0.name, value: $0.value) }),
+              token: token)
           }
           return response(
             answer.status, contentType: answer.contentType, answer.body,
@@ -108,8 +109,7 @@ struct Routes: Sendable {
   /// A 405 for a path another method serves, else a 404.
   func unrouted(_ method: HTTPRequest.Method, _ path: String) -> APIError {
     let paths =
-      Routes.routes
-      + tools.map { (method: $0.method == .post ? HTTPRequest.Method.post : .get, path: $0.path) }
+      Routes.routes + tools.map { (method: HTTPRequest.Method.get, path: $0.path) }
     let taken = paths.filter { $0.path == path }.map(\.method.rawValue)
     if !taken.isEmpty {
       return APIError(

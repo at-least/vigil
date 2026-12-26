@@ -43,7 +43,7 @@ extension Store {
     let bound = Timestamp(rawValue: (time.day - Int64(keptDays)) * day)
     for _ in 0..<2_000 {
       let page = try await write { tx in
-        try tx.sweepPage(eventsBefore: bound, aggregatesBefore: bound, rows: rows)
+        try tx.sweepPage(before: bound, rows: rows)
       }
       guard let page else { return swept }
       swept += page
@@ -306,7 +306,7 @@ extension Store {
 
 /// A release that nobody registered goes with its counts by the hour once no call named it for the kept days, whatever a page
 /// ends after, and so do the groups that were met in none but such ones: so a year holds the counts of the releases alone that
-/// are registered. One that a finding's group was met in stays, and a group that was met in a registered one too.
+/// are registered. A group that was met in a registered one too stays.
 @Test(arguments: [1, 2, 1_000]) func aReleaseThatNobodyRegisteredGoesWithItsHours(rows: Int)
   async throws
 {
@@ -320,45 +320,32 @@ extension Store {
       _ = try count(tx, shop, "kept", seen: of, happened: of.adding(-oldestRecordTaken))
       _ = try count(tx, shop, "moved on", seen: past, happened: past)
       _ = try count(tx, shop, "moved on", seen: past, happened: past, in: shop.releases[1])
-      let named = try count(tx, shop, "named by a finding", seen: past, happened: past)
-      try nameByAFinding(tx, shop, named)
     }
     let swept = try await store.sweepAll(at: noon, rows: rows)
     #expect(swept.releases == 2)
     #expect(swept.groups == 1)
-    #expect(try await store.hours() == ["runs 3", "events 3", "launches 3"])
-    #expect(try await store.titles() == ["kept", "moved on", "named by a finding"])
+    #expect(try await store.hours() == ["runs 2", "events 2", "launches 2"])
+    #expect(try await store.titles() == ["kept", "moved on"])
     #expect(
       try await store.texts("SELECT version AS what FROM releases ORDER BY 1")
-        == ["1", "2", "c1", "kept", "named by a finding"])
+        == ["1", "2", "c1", "kept"])
     #expect(
       try await store.texts(
         """
         SELECT title || iif(first_release_is_swept, ' now of ', ' of ') || version AS what
         FROM groups JOIN releases ON releases.id = first_release_id ORDER BY 1
         """)
-        == [
-          "kept of kept", "moved on now of 2", "named by a finding of named by a finding",
-        ])
+        == ["kept of kept", "moved on now of 2"])
     // the ends without a count, which give their places to others, go with the next pass
     _ = try await store.sweepAll(at: noon, rows: rows)
     #expect(
       try await store.texts("SELECT name AS what FROM run_names ORDER BY 1")
-        == ["kept", "moved on", "named by a finding"])
+        == ["kept", "moved on"])
   }
 }
 
-private func nameByAFinding(_ tx: WriteTx, _ shop: Shop, _ group: GroupID) throws {
-  _ = try tx.db.execute(
-    ofATest(
-      """
-      INSERT INTO findings (project_id, subject, state, opened_at, evidence) VALUES (\(shop.project.rawValue),
-      json_object('group', json_object('id', \(group.rawValue))), '{}', 1, '{}')
-      """))
-}
-
 /// What was counted of a registered release a year ago goes, and then a group of which no hour is left and that nobody met for
-/// the kept days, but one that a finding names; the ends and the names without a run, which give their place to others; and the
+/// the kept days; the ends and the names without a run, which give their place to others; and the
 /// days' bounds. A flow's name whose rule was said since stays, and each release that is registered.
 @Test(arguments: [1, 2, 1_000]) func aYearsOldCountsGoAndThenWhatTheyWereOf(rows: Int) async throws
 {
@@ -369,9 +356,6 @@ private func nameByAFinding(_ tx: WriteTx, _ shop: Shop, _ group: GroupID) throw
     try await store.write { tx in
       _ = try count(tx, shop, "old", seen: first, happened: first.adding(-1), in: release)
       _ = try count(tx, shop, "just kept", seen: first, happened: first, in: release)
-      let named = try count(
-        tx, shop, "named by a finding", seen: first, happened: first.adding(-1), in: release)
-      try nameByAFinding(tx, shop, named)
       // no hour of it is left, and it was met this month
       let met = try count(
         tx, shop, "met since", seen: first, happened: first.adding(-1), in: release)
@@ -389,10 +373,10 @@ private func nameByAFinding(_ tx: WriteTx, _ shop: Shop, _ group: GroupID) throw
       }
     }
     let swept = try await store.sweepAll(at: noon, rows: rows)
-    #expect(swept.countedDays == 7, "three runs, three errors, and their launches in one row")
+    #expect(swept.countedDays == 5, "two runs, two errors, and their launches in one row")
     #expect(swept.groups == 1)
     #expect(swept.releases == 0)
-    #expect(try await store.titles() == ["just kept", "met since", "named by a finding"])
+    #expect(try await store.titles() == ["just kept", "met since"])
     #expect(try await store.hours() == ["runs 1", "events 1", "launches 1"])
     #expect(
       try await store.texts("SELECT name AS what FROM run_names ORDER BY 1")
@@ -405,35 +389,10 @@ private func nameByAFinding(_ tx: WriteTx, _ shop: Shop, _ group: GroupID) throw
     // a year later the last of it
     _ = try await store.sweepAll(at: noon.adding(Int64(countedDays) * day), rows: rows)
     #expect(try await store.hours() == ["runs 0", "events 0", "launches 0"])
-    #expect(try await store.titles() == ["named by a finding"])
+    #expect(try await store.titles() == [])
     #expect(try await store.texts("SELECT COUNT(*) AS what FROM run_names") == ["0"])
     #expect(
       try await store.texts("SELECT version AS what FROM releases ORDER BY 1") == ["1", "2", "c1"])
-  }
-}
-
-/// A finding's group was first met in a release that nobody registered. Once its hours are too old to be counted no row says that
-/// it was met there but the group itself: the release stays all the same, and the group with it.
-@Test(arguments: [1, 1_000]) func theFirstReleaseOfAFindingsGroupOutlivesItsHours(rows: Int)
-  async throws
-{
-  try await withStore { store, _ in
-    let shop = try await store.write { tx in try Shop(tx) }
-    try await store.write { tx in
-      try nameByAFinding(tx, shop, try count(tx, shop, "found", seen: noon, happened: noon))
-    }
-    for (days, hours) in [(Int64(keptDays) + 1, "events 1"), (Int64(countedDays) + 1, "events 0")] {
-      for _ in 1...2 {
-        _ = try await store.sweepAll(at: noon.adding(days * day), rows: rows)
-        #expect(try await store.hours().contains(hours))
-        #expect(
-          try await store.texts(
-            """
-            SELECT title || iif(first_release_is_swept, ' now of ', ' of ') || version AS what
-            FROM groups JOIN releases ON releases.id = first_release_id
-            """) == ["found of found"])
-      }
-    }
   }
 }
 

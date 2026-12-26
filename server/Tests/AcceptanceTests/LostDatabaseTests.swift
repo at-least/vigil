@@ -49,7 +49,7 @@ private func withThreeStored(
 }
 
 private func crash(_ pid: Int32) throws -> Data {
-  try makeBatch(start: true, exits: [javaCrash(pid: pid, message: "x")])
+  try appBatch([appExit(javaCrash(pid: pid, message: "x"))], launchStart: true)
 }
 
 /// Stores the crashes, and waits until the worker, where the server has one, has read them.
@@ -57,7 +57,7 @@ private func store(
   _ pids: [Int32], _ server: Server, key: String, isRead: Bool = true
 ) async throws {
   for pid in pids {
-    try #require(try await sendRecords(server, key: key, crash(pid)).status == 200)
+    try #require(try await sendAppBatch(server, key: key, crash(pid)).status == 200)
   }
   guard isRead else { return }
   try await waitForTheWorker(server)
@@ -135,7 +135,7 @@ func aLostDatabaseIsSavedInOneCopyAndTakesNoReport(_ loss: Loss) async throws {
     try run(loss.line, in: server.folder)
     let before = try? Data(contentsOf: server.folder.appending(path: "vigil.db"))
 
-    let refused = try await sendRecords(server, key: key, crash(4))
+    let refused = try await sendAppBatch(server, key: key, crash(4))
     #expect(refused.status == 503)
     let words = String(decoding: refused.body, as: UTF8.self)
     #expect(words.contains("while vigil had its database open, "), "\(words)")
@@ -162,15 +162,8 @@ func aLostDatabaseIsSavedInOneCopyAndTakesNoReport(_ loss: Loss) async throws {
     #expect(try told(of: copy) == theThree)
 
     // each other kind of call that writes
-    let settings = try await getSettings(server, key: key, settingsCall())
-    #expect(settings.status == 503)
-    for (path, body) in [
-      (sendServerRecordsPath, try serversBatch(textOf: 1)),
-      (getServerSettingsPath, try serversSettingsCall()),
-    ] {
-      let answer = try await server.send(.post, "/" + path, headers: bearer(serverKey), body: body)
-      #expect(answer.status == 503, "\(path)")
-    }
+    let ofAServer = try await sendServerBatch(server, key: serverKey, serverBatch(textOf: 1))
+    #expect(ofAServer.status == 503)
     let release = try await server.send(
       .post, "/api/v1/releases?project=shop&service=android&version=1&build=1", headers: bearer(ci),
       body: Data(String(repeating: "a", count: 40).utf8))
@@ -178,12 +171,8 @@ func aLostDatabaseIsSavedInOneCopyAndTakesNoReport(_ loss: Loss) async throws {
     let symbols = try await uploadSymbolFile(
       server, ci: ci, project: "shop", mappingNamed(anrMapID, "a.b -> c:\n"))
     #expect(symbols.status == 503)
-    let note = try await server.send(
-      .post, "/api/v1/findings/note", headers: bearer(agent),
-      body: Data(#"{"id":"1","text":"x"}"#.utf8))
-    #expect(note.status == 503)
     // a refusal is JSON whole: the line on the loss, with which a read's answer begins, would leave it unread
-    #expect(try errors(note.body).map(\.code) == ["SERVICE_UNAVAILABLE"])
+    #expect(try errors(symbols.body).map(\.code) == ["SERVICE_UNAVAILABLE"])
     // a read's answer stands, though its count is written no more
     let status = try await server.send(.get, "/api/v1/status", headers: bearer(agent))
     #expect(status.status == 200)
@@ -191,7 +180,7 @@ func aLostDatabaseIsSavedInOneCopyAndTakesNoReport(_ loss: Loss) async throws {
     // what the tools read is no news from then on, and each answer says so first, as /health does
     let told = try #require(try errors(health.body).first?.detail)
     let called = try await mcpCall(
-      server, token: agent, #"{"name":"findings","arguments":{}}"#)
+      server, token: agent, #"{"name":"status","arguments":{}}"#)
     for answer in [String(decoding: status.body, as: UTF8.self), called.text] {
       let lines = answer.split(separator: "\n", omittingEmptySubsequences: false)
       #expect(lines.first.map(String.init) == told, "\(answer)")
@@ -200,7 +189,7 @@ func aLostDatabaseIsSavedInOneCopyAndTakesNoReport(_ loss: Loss) async throws {
 
     // what comes back lacks what was written since
     try run(loss.back, in: server.folder)
-    #expect(try await sendRecords(server, key: key, crash(4)).status == 503)
+    #expect(try await sendAppBatch(server, key: key, crash(4)).status == 503)
     try server.clock.advance(seconds: 1)
     #expect(try await server.send(.get, "/health").status == 503)
     // a refusal is told once, by the line of the loss
@@ -238,12 +227,9 @@ func aBodyThatComesOnceTheDatabaseIsLostIsWrittenNowhere(_ call: BringsABody) as
     do {
       answer =
         switch call {
-        case .batch: try await sendRecords(server, key: key, crash(4))
+        case .batch: try await sendAppBatch(server, key: key, crash(4))
         case .serversBatchWithAnError:
-          try await server.send(
-            .post, "/" + sendServerRecordsPath,
-            headers: [(name: "Authorization", value: "Bearer \(serverKey)")],
-            body: try serversBatch(textOf: 1, isAnError: true))
+          try await sendServerBatch(server, key: serverKey, serverBatch(textOf: 1))
         case .symbolFile:
           try await uploadSymbolFile(
             server, ci: ci, project: "shop", mappingNamed(anrMapID, "a.b -> c:\n"))
@@ -276,7 +262,7 @@ func aBodyThatComesOnceTheDatabaseIsLostIsWrittenNowhere(_ call: BringsABody) as
 func aDatabaseWhosePagesAreGoneIsSaidToBeSoAndNoSmallerCopyIsMade(_ loss: Loss) async throws {
   try await withThreeStored { server, key in
     try run(loss.line, in: server.folder)
-    let refused = try await sendRecords(server, key: key, crash(4))
+    let refused = try await sendAppBatch(server, key: key, crash(4))
     #expect(refused.status == 503)
     #expect(String(decoding: refused.body, as: UTF8.self).contains(loss.found))
     try server.clock.advance(seconds: 1)
@@ -462,7 +448,7 @@ func aCopyIsInDoubtByAFileThatComesOnceTheLossWasFound(
       server, key in
       if comes == .beforeTheCopyIsMade { try Data("copy held".utf8).write(to: lever) }
       try run("mv vigil.db away.db", in: server.folder)
-      #expect(try await sendRecords(server, key: key, crash(4)).status == 503)
+      #expect(try await sendAppBatch(server, key: key, crash(4)).status == 503)
       if comes == .beforeASecondCopyIsAskedFor {
         try await waitForJournal(server, #""msg":"database: copied""#)
         let first = try #require(try databaseLines(server).last)
@@ -496,7 +482,7 @@ func aCopyIsInDoubtByAFileThatComesOnceTheLossWasFound(
   // the worker's own write at the signal would find the loss
   try await withThreeStored(environment: ["WORKER_OFF=1"]) { server, key in
     let headers = [(name: "Authorization", value: "Bearer \(key)")]
-    try await server.whilePosting("/v1/SendRecords", declaringBytes: 1_000, headers: headers) {
+    try await server.whilePosting("/v1/SendBatch", declaringBytes: 1_000, headers: headers) {
       try server.askToStop()
       try run("rm vigil.db*", in: server.folder)
     }
@@ -513,7 +499,7 @@ func aCopyIsInDoubtByAFileThatComesOnceTheLossWasFound(
     let folder = server.folder
     try run("mkdir away; mv vigil.db away; chmod 0555 .", in: folder)
     do {
-      #expect(try await sendRecords(server, key: key, crash(4)).status == 503)
+      #expect(try await sendAppBatch(server, key: key, crash(4)).status == 503)
       try await waitForJournal(server, #""msg":"database: not copied""#)
     } catch {
       try run("chmod 0755 .", in: folder)
@@ -526,7 +512,7 @@ func aCopyIsInDoubtByAFileThatComesOnceTheLossWasFound(
     #expect(try copies(in: folder) == [])
 
     // nothing tries again by itself: a refused batch neither
-    #expect(try await sendRecords(server, key: key, crash(4)).status == 503)
+    #expect(try await sendAppBatch(server, key: key, crash(4)).status == 503)
     #expect(try databaseLines(server).count == 3)
 
     for made in 1...2 {
@@ -560,7 +546,7 @@ func aCopyIsInDoubtByAFileThatComesOnceTheLossWasFound(
     try await waitForJournal(server, #""msg":"database: not copied""#)
     #expect(try databaseLines(server).map(\.msg) == ["database: not copied"])
     #expect(try copies(in: server.folder) == [])
-    #expect(try await sendRecords(server, key: key, crash(4)).status == 200)
+    #expect(try await sendAppBatch(server, key: key, crash(4)).status == 200)
   }
 }
 
@@ -577,7 +563,7 @@ func aCopyIsInDoubtByAFileThatComesOnceTheLossWasFound(
         try await store([1, 2, 3], server, key: key)
         try Data("copy held".utf8).write(to: lever)
         try run("rm vigil.db", in: folder)
-        #expect(try await sendRecords(server, key: key, crash(4)).status == 503)
+        #expect(try await sendAppBatch(server, key: key, crash(4)).status == 503)
 
         let ofACopy = "EXTEND_TIMEOUT_USEC=60000000\nWATCHDOG=1"
         func waitForMore(_ state: String) async throws {
@@ -615,12 +601,12 @@ func aCopyIsInDoubtByAFileThatComesOnceTheLossWasFound(
         let headers = [(name: "Authorization", value: "Bearer \(key)")]
         // fed, as the server ends a body that brings nothing for its `bodyStretch`, which this machine may take to the stop
         try await server.whilePosting(
-          "/v1/SendRecords", declaringBytes: batchLimitBytes, headers: headers,
+          "/v1/SendBatch", declaringBytes: batchLimitBytes, headers: headers,
           fedUpTo: batchLimitBytes - 1
         ) {
           try run(
             "head -c $(stat -c %s vigil.db) /dev/urandom > noise; cp noise vigil.db", in: folder)
-          #expect(try await sendRecords(server, key: key, crash(4)).status == 503)
+          #expect(try await sendAppBatch(server, key: key, crash(4)).status == 503)
           try await waitForJournal(server, #""msg":"database: not copied""#)
           try server.askToStop()
           let ofACopy = "EXTEND_TIMEOUT_USEC=60000000\nWATCHDOG=1"

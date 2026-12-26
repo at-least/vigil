@@ -40,7 +40,30 @@ func createToken(_ server: Server, _ name: String, scope: String = "agent") asyn
   return String(secret)
 }
 
+/// Runs a tool's command as an agent, answering how it ended and its output.
+func verb(_ server: Server, token: String, _ arguments: [String]) async throws -> Run {
+  try await server.run(arguments, environment: ["VIGIL_TOKEN=\(token)"])
+}
+
+/// Registers the release `version` (build the same) of the service, the fixtures' batches' `android` unless named.
+func registerRelease(
+  _ server: Server, ci: String, _ version: String, _ commits: [String], service: String = "android"
+) async throws {
+  let response = try await server.send(
+    .post, "/api/v1/releases?project=shop&service=\(service)&version=\(version)&build=\(version)",
+    headers: [(name: "Authorization", value: "Bearer \(ci)")],
+    body: Data(commits.joined(separator: "\n").utf8))
+  guard response.status == 200 else {
+    throw HarnessError(description: "register \(version): \(response.status)")
+  }
+}
+
+/// The SHAs of commits that tests name.
+let c1 = "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1"
+let c2 = "c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2"
+
 let hourSeconds: Int64 = 3_600
+let daySeconds: Int64 = 86_400
 
 /// A time `milliseconds` since the epoch, as the API carries one.
 func at(_ milliseconds: Int64) -> Date {
@@ -59,56 +82,84 @@ extension API.Platform {
   }
 }
 
-/// A line of `severity` at `milliseconds`, sent of itself by a sampled install, or as the context of the record at
-/// `contextOf`.
-func log(
-  _ milliseconds: Int64, _ severity: API.LogSeverity, _ message: String,
-  attributes: [API.Attribute] = [], contextOf: Int? = nil
-) -> API.LogLine {
-  API.LogLine(
-    at: at(milliseconds), severity: severity, message: message, attributes: attributes,
-    traceID: nil, spanID: nil, contextOf: contextOf)
-}
-
-/// An operation the app ended, its span told from another's by `span`.
-func operation(
-  _ name: String = "checkout", span: Int, outcome: API.OperationOutcome = .ok,
-  reason: String? = nil, milliseconds: Int64 = 120
-) -> API.Operation {
-  // 16 lowercase hex digits; String(format:) takes a CVarArg, which macOS's strict memory safety refuses unmarked
-  let hex = String(span, radix: 16)
-  return API.Operation(
-    name: name, traceID: "4bf92f3577b34da6a3ce929d0e0e4736",
-    spanID: String(repeating: "0", count: 16 - hex.count) + hex, parentSpanID: nil,
-    start: at(runStartMilliseconds - 5_000),
-    durationMs: milliseconds, outcome: outcome, reason: reason, attributes: [], count: 1)
-}
-
-/// A batch as an SDK sends it: the launch's first when `start`. Its records are the lines, then the operations, the
-/// exit records, the diagnostics and the logged errors, in that order, which a `contextOf` counts places by.
-func makeBatch(
-  start: Bool = false, logs: [API.LogLine] = [], operations: [API.Operation] = [],
-  exits: [API.AndroidExit] = [], diagnostics: [String] = [], logged: [API.LoggedError] = [],
-  install: UUID = UUID(), batchID: UUID = UUID(), environment: API.Environment = .production,
-  platform: API.Platform = .android(r8MapID: nil), version: String = "1.4.0",
-  build: String = "212", sampled: Bool = true, rate: Double = 1,
-  threshold: API.LogSeverity = .error
-) throws -> Data {
-  let launch = API.Launch(
+/// An app's launch, of a version and a build that nobody registered.
+func appLaunch(
+  _ install: UUID = UUID(), startedAt: Int64 = runStartMilliseconds,
+  environment: API.Environment = .production, version: String = "1.4.0", build: String = "212",
+  platform: API.Platform = .android(r8MapID: nil)
+) -> API.AppLaunch {
+  API.AppLaunch(
     installID: install.uuidString.lowercased(), version: version, build: build,
-    environment: environment, osVersion: "14", deviceModel: "Pixel 8", platform: platform,
-    sampled: sampled, rate: rate, threshold: threshold)
-  let records: [API.BatchRecord] =
-    logs.map { .line($0) } + operations.map { .operation($0) } + exits.map { .androidExit($0) }
-    + diagnostics.map { .metricKitDiagnostic(API.MetricKitDiagnostic(payloadJSON: $0)) }
-    + logged.map { .loggedError($0) }
-  return try OneRPCWire.json(
-    of: API.SendRecords.Input(
-      batchID: batchID.uuidString.lowercased(), launch: launch, launchStart: start,
-      records: records), nameOfTheWhole: "the batch")
+    environment: environment, osVersion: "14", deviceModel: "Pixel 8",
+    platform: platform, startedAt: at(startedAt))
 }
 
-func sendRecords(_ server: Server, key: String, _ body: Data, gzipped: Bool = false) async throws
+/// An operation the app ended, of one trace.
+func appRun(
+  _ name: String = "checkout", _ outcome: API.Outcome = .ok, word: String? = nil,
+  start: Int64 = runStartMilliseconds, microseconds: Int64 = 120_000,
+  before: [API.LineBefore] = []
+) -> API.AppRecord {
+  .operation(
+    API.AppOperation(
+      name: name, traceID: "4bf92f3577b34da6a3ce929d0e0e4736", spanID: "00f067aa0ba902b7",
+      start: at(start), durationMicroseconds: microseconds, outcome: outcome, word: word,
+      before: before))
+}
+
+func appExit(_ exit: API.AndroidExit, before: [API.LineBefore] = []) -> API.AppRecord {
+  .androidExit(API.AppExit(exit: exit, before: before))
+}
+
+/// A MetricKit payload that the system gave the app at the run's start.
+func appDiagnostic(_ payload: String, before: [API.LineBefore] = []) -> API.AppRecord {
+  .metricKitDiagnostic(
+    API.AppDiagnostic(
+      at: at(runStartMilliseconds), diagnostic: API.MetricKitDiagnostic(payloadJSON: payload),
+      before: before))
+}
+
+/// The place where the app logs an error, unless a test says another.
+let cartSaves = API.LogSite.jvm(
+  API.JVMSite(frames: [
+    API.JVMFrame(className: "app.shop.Cart", method: "save", file: "Cart.kt", line: 8)
+  ]))
+
+/// An error the app logged at a place of its own.
+func appError(
+  _ message: String = "cannot open", at time: Int64 = runStartMilliseconds,
+  attributes: [API.Attribute] = [], count: Int = 1, site: API.LogSite = cartSaves,
+  traceID: String? = nil, spanID: String? = nil, before: [API.LineBefore] = []
+) -> API.AppRecord {
+  .loggedError(
+    API.AppError(
+      at: at(time), severity: .error, message: message, attributes: attributes, count: count,
+      site: site, traceID: traceID, spanID: spanID, before: before))
+}
+
+/// A line that came before a record.
+func lineBefore(
+  _ message: String, _ time: Int64 = runStartMilliseconds,
+  attributes: [API.Attribute] = [API.Attribute(key: "screen", value: "cart")]
+) -> API.LineBefore {
+  API.LineBefore(at: at(time), severity: .info, message: message, attributes: attributes)
+}
+
+/// A batch as an app's SDK sends it: the launch's first when `launchStart`.
+func appBatch(
+  _ records: [API.AppRecord], launch: API.AppLaunch = appLaunch(), launchStart: Bool = false,
+  sentAt: Int64 = runStartMilliseconds, id: UUID = UUID()
+) throws -> Data {
+  try OneRPCWire.json(
+    of: API.SendBatch.Input(
+      batchID: id.uuidString.lowercased(), sentAt: at(sentAt), launch: launch,
+      launchStart: launchStart, records: records), nameOfTheWhole: "the batch")
+}
+
+/// Where an app's batch is sent, for a test of both APIs, whose types have one name.
+let sendAppBatchPath = API.SendBatch.path
+
+func sendAppBatch(_ server: Server, key: String, _ body: Data, gzipped: Bool = false) async throws
   -> Response
 {
   var headers = [(name: "Authorization", value: "Bearer \(key)")]
@@ -116,7 +167,7 @@ func sendRecords(_ server: Server, key: String, _ body: Data, gzipped: Bool = fa
     headers.append((name: "Content-Encoding", value: "gzip"))
   }
   return try await server.send(
-    .post, "/" + API.SendRecords.path, headers: headers, body: gzipped ? try gzip(body) : body)
+    .post, "/" + sendAppBatchPath, headers: headers, body: gzipped ? try gzip(body) : body)
 }
 
 /// MCP's tools/call, answering the result's text and isError.
@@ -183,117 +234,4 @@ func blobFiles(_ server: Server) throws -> [String] {
       atPath: root.appending(path: path).path, isDirectory: &folder)
       && !folder.boolValue
   }.sorted()
-}
-
-/// The release step of the app `key` is of, where the test has not registered the release itself: its commits are one of
-/// its own, then those of the release registered last, so the range of each deploy is known.
-func releaseStep(
-  _ server: Server, key: String, version: String, build: String? = nil,
-  platform: API.Platform = .android(r8MapID: nil)
-) async throws {
-  struct Registered: Decodable {
-    var slug: String
-    var service: String?
-    var version: String?
-    var build: String?
-    var commits: String?
-  }
-  let build = build ?? version
-  let service =
-    switch platform {
-    case .ios: "ios"
-    case .android: "android"
-    }
-  let rows = try JSONDecoder().decode(
-    [Registered].self,
-    from: Data(
-      try command([
-        "sqlite3", "-bail", "-json", server.folder.appending(path: "vigil.db").path,
-        """
-        SELECT projects.slug, services.name AS service, releases.version, releases.build,
-        json(releases.commits) AS commits
-        FROM ingest_keys JOIN projects ON projects.id = ingest_keys.project_id
-        LEFT JOIN services ON services.project_id = projects.id AND services.name = '\(service)'
-        LEFT JOIN releases ON releases.service_id = services.id AND releases.registered_at IS NOT NULL
-        WHERE ingest_keys.key = '\(key)' ORDER BY releases.registered_at, releases.id
-        """,
-      ]).utf8))
-  guard let project = rows.first?.slug else {
-    throw HarnessError(description: "the release step of \(version): no project has the key \(key)")
-  }
-  guard !rows.contains(where: { $0.version == version && $0.build == build }) else { return }
-  let before = try rows.last?.commits.map {
-    try JSONDecoder().decode([String].self, from: Data($0.utf8))
-  }
-  let own = (UUID().uuidString + UUID().uuidString).lowercased().filter(\.isHexDigit).prefix(40)
-  let ci = try await createToken(
-    server, "release-step-\(UUID().uuidString.lowercased().prefix(8))", scope: "ci")
-  // a version is any text a client sent, a newline and a `&` among it
-  func escaped(_ text: String) throws -> String {
-    guard let escaped = text.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else {
-      throw HarnessError(description: "the release step of \(version): no URL holds \(text)")
-    }
-    return escaped
-  }
-  let response = try await server.send(
-    .post,
-    "/api/v1/releases?project=\(project)&service=\(service)&version=\(try escaped(version))&build=\(try escaped(build))",
-    headers: [(name: "Authorization", value: "Bearer \(ci)")],
-    body: Data(([String(own)] + (before ?? [])).joined(separator: "\n").utf8))
-  guard response.status == 200 else {
-    throw HarnessError(
-      description:
-        "the release step of \(version): \(response.status) \(String(decoding: response.body, as: UTF8.self))"
-    )
-  }
-}
-
-/// The installs that deploy a registered release, as the server counts them.
-let liveInstallsInTests = 3
-
-/// Sends a batch of the release from an install, again a second of the server's clock later when the rate limit answers
-/// 429.
-func sendRelease(
-  _ server: Server, key: String, version: String, start: Bool = false, logs: [API.LogLine] = [],
-  exits: [API.AndroidExit] = [], diagnostics: [String] = [], logged: [API.LoggedError] = [],
-  install: UUID, platform: API.Platform = .android(r8MapID: nil)
-) async throws {
-  let batch = try makeBatch(
-    start: start, logs: logs, exits: exits, diagnostics: diagnostics, logged: logged,
-    install: install, platform: platform, version: version, build: version)
-  var response = try await sendRecords(server, key: key, batch)
-  if response.status == 429 {
-    try server.clock.advance(seconds: 1)
-    response = try await sendRecords(server, key: key, batch)
-  }
-  guard response.status == 200 else {
-    throw HarnessError(description: "a batch of \(version): \(response.status)")
-  }
-}
-
-/// `count` sessions of the release, after its release step, from four installs, which deploys it at the third; the exit records, then the
-/// diagnostics, then the logged errors, ride in the launches after those three, one a launch, so each arrives in the deploy's window (one sent
-/// before the deploy's minute is outside it), or from the first when there are too few launches for that. The first two
-/// sessions count in the deploy's window only in its minute, which the server's clock, standing still, stays in.
-func launches(
-  _ server: Server, key: String, version: String, count: Int, exits: [API.AndroidExit] = [],
-  diagnostics: [String] = [], logged: [API.LoggedError] = [],
-  platform: API.Platform = .android(r8MapID: nil)
-) async throws {
-  try await releaseStep(server, key: key, version: version, platform: platform)
-  let installs = (0..<4).map { _ in UUID() }
-  typealias Ride = (exits: [API.AndroidExit], diagnostics: [String], logged: [API.LoggedError])
-  let reports: [Ride] =
-    exits.map { ([$0], [], []) } + diagnostics.map { ([], [$0], []) }
-    + logged.map { ([], [], [$0]) }
-  let first = max(0, min(liveInstallsInTests, count - reports.count))
-  for index in 0..<count {
-    let rides = index >= first && index - first < reports.count
-    let report: Ride = rides ? reports[index - first] : ([], [], [])
-    try await sendRelease(
-      server, key: key, version: version, start: true, exits: report.exits,
-      diagnostics: report.diagnostics, logged: report.logged,
-      install: installs[index % installs.count], platform: platform)
-  }
-  try await waitForTheWorker(server)
 }

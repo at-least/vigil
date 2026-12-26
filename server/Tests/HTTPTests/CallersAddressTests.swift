@@ -206,7 +206,7 @@ private let shop = CallsASecond.Caller(project: ProjectID(rawValue: 1), kind: .a
       return await routes.respond(to: request, on: connection).status.code
     }
     // a body that is no batch is answered 400 where the call is admitted
-    for (path, key, last) in [(sendRecordsPath, app, 429), (sendServerRecordsPath, server, 400)] {
+    for (path, key, last) in [(sendBatchPath, app, 429), (sendServerBatchPath, server, 400)] {
       for number in 1...callsPerAddressPerSecond {
         #expect(try await status(path, key: key, claiming: "203.0.113.\(number)") == 400)
       }

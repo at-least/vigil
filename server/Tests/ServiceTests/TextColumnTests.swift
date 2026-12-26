@@ -47,7 +47,7 @@ private let columns: [(name: String, held: Held)] = [
   ("release_debug_ids.kind", .checked), ("release_debug_ids.debug_id", .checked),
   ("release_debug_ids.binary", .text(maxBinaryNameBytes)),
   ("instances.instance", .checked), ("instances.host", .text(maxReleaseTextBytes)),
-  ("deploys.range", .checked), ("deploys.verification", .checked), ("batches.batch_id", .checked),
+  ("batches.batch_id", .checked),
   (
     "batch_launches.launch",
     .json(200 + maxAppBinaries * (maxBinaryNameBytes + 3) + 2 * maxDeviceTextBytes)
@@ -88,9 +88,6 @@ private let columns: [(name: String, held: Held)] = [
   ("lines.instance", .checked), ("lines.severity", .checked),
   ("lines.message", .text(maxMessageBytes)), ("lines.attributes", .json(attributesJSON)),
   ("lines.trace_id", .checked), ("lines.span_id", .checked),
-  ("findings.subject", .ofNoBatch), ("findings.state", .ofNoBatch),
-  ("findings.evidence", .ofNoBatch),
-  ("finding_log.author", .ofNoBatch), ("finding_log.entry", .ofNoBatch),
   ("symbol_files.debug_id", .ofNoBatch), ("symbol_files.kind", .ofNoBatch),
   ("symbol_files.blob_key", .ofNoBatch),
   ("tool_days.tool", .ofNoBatch), ("tool_days.token", .ofNoBatch),

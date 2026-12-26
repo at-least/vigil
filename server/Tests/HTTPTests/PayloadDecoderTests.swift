@@ -27,36 +27,34 @@ extension PayloadDecoder {
 }
 
 /// A batch of `records`, as an app sends it.
-func aBatch(of records: String) -> String {
-  let id = UUID().uuidString
-  return
-    #"{"batchID":"\#(id)","launchStart":false,"launch":{"installID":"\#(id)","version":"2","build":"2","#
-    + #""environment":"production","osVersion":"26","deviceModel":"iPhone","platform":{"ios":{"#
-    + #""executableUUID":"\#(id)","appBinaries":[]}},"sampled":true,"rate":1,"threshold":"error"},"records":[\#(records)]}"#
+func aBatch(of records: [API.AppRecord]) -> API.SendBatch.Input {
+  let id = UUID().uuidString.lowercased()
+  let at = Date(timeIntervalSince1970: 1_765_400_000)
+  return API.SendBatch.Input(
+    batchID: id, sentAt: at,
+    launch: API.AppLaunch(
+      installID: id, version: "2", build: "2", environment: .production, osVersion: "26",
+      deviceModel: "iPhone",
+      platform: .ios(API.IOSBuild(executableUUID: id, appBinaries: [])), startedAt: at),
+    launchStart: false, records: records)
 }
+
+func jsonOf(_ batch: API.SendBatch.Input) throws -> String {
+  String(decoding: try OneRPCWire.json(of: batch, nameOfTheWhole: "the batch"), as: UTF8.self)
+}
+
+/// A payload that is JSON and no diagnostic: it is decoded all the same.
+private let payload = API.AppRecord.metricKitDiagnostic(
+  API.AppDiagnostic(
+    at: Date(timeIntervalSince1970: 1_765_400_000),
+    diagnostic: API.MetricKitDiagnostic(payloadJSON: "{}"), before: []))
 
 /// An app's call with a batch of `records`.
-private func call(_ records: String, key: String) -> Request {
-  var head = HTTPRequest(method: .post, scheme: "http", authority: "vigil", path: sendRecordsPath)
+private func call(_ records: [API.AppRecord], key: String) throws -> Request {
+  var head = HTTPRequest(method: .post, scheme: "http", authority: "vigil", path: sendBatchPath)
   head.headerFields[.authorization] = "Bearer \(key)"
-  return Request(head: head, body: RequestBody(buffer: ByteBuffer(string: aBatch(of: records))))
-}
-
-/// A batch of one payload, whose release was read.
-private func planned(_ id: String) -> IngestPlan {
-  let release = ReleaseName(version: "2", build: "2")
-  return IngestPlan(
-    batchID: id, instance: "install-1", service: .ios, release: release, counts: true,
-    startsSession: false, sampled: false, rate: .whole, debugIDs: [], mapIDLeftOut: false,
-    lines: [],
-    operations: [],
-    reports: [
-      PlannedReport(
-        kind: .metricKitDiagnostic, release: release, dedupeKey: id, body: Data("{}".utf8),
-        loggedAt: nil)
-    ], unreadable: 0,
-    launch: ReportLaunch(osVersion: "26", deviceModel: "iPhone", appBinaries: [], sampledAt: nil),
-    appBinariesLeftOut: 0, deviceTextsCut: 0, attributesLeftOut: 0)
+  return Request(
+    head: head, body: RequestBody(buffer: ByteBuffer(string: try jsonOf(aBatch(of: records)))))
 }
 
 /// A call's payload is decoded once the one before it is, as the decoder's memory for each is many times its bytes. A batch
@@ -74,11 +72,9 @@ private func planned(_ id: String) -> IngestPlan {
     let (project, key) = try await service.createProject(slug: "shop", now: now)
     let (full, _) = try await service.createProject(slug: "full", now: now)
     try await service.store.write { tx in
-      let ios = try tx.ensureService(project: full.id, name: "ios").id
-      var use = DayUse.none
-      use.add(rows: rowsPerProjectDay, bytes: 0, isSampled: false)
       _ = try tx.addToDay(
-        [(ios, use)], of: ios, project: full.id, tx.read.projectDay(now.day, of: full.id), at: now)
+        rows: rowsPerSenderDay, bytes: 0, of: full.id, sender: .app, SenderDay(day: now.day),
+        at: now)
     }
     let (began, ends) = (DispatchSemaphore(value: 0), DispatchSemaphore(value: 0))
     let decoding = Task { await service.payloads.decode(began: began, until: ends) }
@@ -90,23 +86,23 @@ private func planned(_ id: String) -> IngestPlan {
     }
     let isAnswered = Mutex(false)
     async let bringing = {
-      let answer = await routes.respond(
-        to: call(#"{"metricKitDiagnostic":{"payloadJSON":"{}"}}"#, key: key),
+      let answer = try await routes.respond(
+        to: call([payload], key: key),
         on: CallersConnection(channel: NIOAsyncTestingChannel(), from: anyAddress))
       isAnswered.withLock { $0 = true }
       return answer.status
     }()
-    let plan = planned("read before the others")
-    #expect(try await service.ingest(plan, project: project.id, now: now).0 != .alreadyStored)
+    let read = try plan(aBatch(of: [payload]), arrival: now)
+    #expect(try await service.ingest(read, project: project.id, now: now) != .alreadyStored)
     let isCounted = Mutex(false)
     async let counting = {
-      let outcome = try await service.ingest(plan, project: full.id, now: now).0
+      let outcome = try await service.ingest(read, project: full.id, now: now)
       isCounted.withLock { $0 = true }
       return outcome
     }()
     #expect(
-      await routes.respond(
-        to: call("", key: key),
+      try await routes.respond(
+        to: call([], key: key),
         on: CallersConnection(channel: NIOAsyncTestingChannel(), from: anyAddress)
       ).status == .ok)
     // time for an answer that would come at once were its payload decoded beside the other
@@ -116,7 +112,7 @@ private func planned(_ id: String) -> IngestPlan {
     let isCountedMeanwhile = isCounted.withLock { $0 }
     #expect(!isCountedMeanwhile)
     ends.signal()
-    #expect(await bringing == .ok)
+    #expect(try await bringing == .ok)
     guard case .stored(let stored) = try await counting else {
       Issue.record("the batch was stored before")
       return

@@ -24,6 +24,12 @@ public struct Timestamp: RawRepresentable, Hashable, Comparable, Sendable, Codab
         ?? (milliseconds < 0 ? .min : .max))
   }
 
+  /// The start of an hour since the epoch, held to what Int64 microseconds can say.
+  public init(clampingHours hours: Int64) {
+    let (start, overflow) = hours.multipliedReportingOverflow(by: 3_600_000_000)
+    self.init(rawValue: overflow ? (hours < 0 ? .min : .max) : start)
+  }
+
   /// The time `span` microseconds later (earlier for a negative span), held to what Int64 microseconds can say.
   public func adding(_ span: Int64) -> Timestamp {
     let (sum, overflow) = rawValue.addingReportingOverflow(span)
@@ -63,16 +69,6 @@ public struct GroupID: RawRepresentable, Hashable, Sendable, Codable {
   public init(rawValue: Int64) { self.rawValue = rawValue }
 }
 
-public struct DeployID: RawRepresentable, Hashable, Sendable, Codable {
-  public var rawValue: Int64
-  public init(rawValue: Int64) { self.rawValue = rawValue }
-}
-
-public struct FindingID: RawRepresentable, Hashable, Sendable, Codable {
-  public var rawValue: Int64
-  public init(rawValue: Int64) { self.rawValue = rawValue }
-}
-
 public struct CommitSHA: RawRepresentable, Hashable, Sendable, Codable {
   public var rawValue: String
   public init(rawValue: String) { self.rawValue = rawValue }
@@ -90,12 +86,6 @@ public struct CommitSHA: RawRepresentable, Hashable, Sendable, Codable {
     rawValue = hex
   }
 }
-
-/// Which commit `fix --commit` is given, as its help, its refusal and a brief say it. A branch's own commit is none where
-/// the merge makes another (a squash, a rebase), and a deploy registers those of the branch it is built from alone.
-public let fixCommit =
-  "the fix's whole commit SHA on the branch that is deployed, once it is merged there (git fetch origin, then git "
-  + "rev-parse origin/<that branch>; where more was merged since, the fix's own commit in git log origin/<that branch>)"
 
 /// An API token's name: who moved a finding.
 public struct TokenName: RawRepresentable, Hashable, Sendable, Codable {

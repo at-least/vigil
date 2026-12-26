@@ -8,66 +8,14 @@ import VigilServerWire
 // What a server sends by SendServerBatch, from its key to the rows and the counts. As in TimedAppTests, a batch is of the
 // time at which it arrives unless the test gives one by the server's clock.
 
-private let trace = "4bf92f3577b34da6a3ce929d0e0e4736"
-
-func serverRun(
-  _ instance: UUID = UUID(), service: String = "shop-api", version: String = c1,
-  environment: API.ServerEnvironment = .production, host: String = "web-1",
-  startedAt: Int64 = runStartMilliseconds
-) -> API.ServerProcessRun {
-  API.ServerProcessRun(
-    service: service, version: version, environment: environment,
-    instance: instance.uuidString.lowercased(), host: host, startedAt: at(startedAt))
-}
-
-private func operation(
-  _ kind: API.OperationKind = .flow, _ name: String = "signIn", part: String? = nil,
-  _ outcome: API.Outcome = .ok, word: String? = nil, start: Int64 = runStartMilliseconds,
-  microseconds: Int64 = 30_000, database: Int64 = 0, outside: Int64 = 0
-) -> API.ServerOperation {
-  API.ServerOperation(
-    kind: kind, name: name, part: part, traceID: trace, spanID: "00f067aa0ba902b7",
-    start: at(start), durationMicroseconds: microseconds, outcome: outcome, word: word,
-    databaseMicroseconds: database, outsideMicroseconds: outside, calls: [], callsLeftOut: 0)
-}
-
-private func body(
-  _ records: [API.ServerSent], process: API.ServerProcessRun = serverRun(),
-  sentAt: Int64 = runStartMilliseconds, id: UUID = UUID()
-) throws -> Data {
-  try OneRPCWire.json(
-    of: API.SendServerBatch.Input(
-      batchID: id.uuidString.lowercased(), sentAt: at(sentAt), process: process, records: records),
-    nameOfTheWhole: "the batch")
-}
-
-private func send(_ server: Server, key: String, _ body: Data) async throws -> Response {
-  try await server.send(
-    .post, "/" + API.SendServerBatch.path,
-    headers: [(name: "Authorization", value: "Bearer \(key)")], body: body)
-}
-
 /// Sends a batch that is to be stored.
 private func store(_ server: Server, key: String, _ body: Data) async throws {
-  let answer = try await send(server, key: key, body)
+  let answer = try await sendServerBatch(server, key: key, body)
   try #require(answer.status == 200, "\(String(decoding: answer.body, as: UTF8.self))")
 }
 
-private func error(
-  _ message: String, _ severity: API.ErrorSeverity = .error, line: Int = 41,
-  requestID: String? = nil,
-  at time: Int64 = runStartMilliseconds, before: [API.LineBefore] = []
-) -> API.ServerSent {
-  .loggedError(
-    API.ServerError(
-      at: at(time), severity: severity, message: message,
-      attributes: [API.ServerAttribute(key: "shop", value: "7")],
-      site: API.ServerSite(fileID: "Shop/Orders.swift", function: "place(_:)", line: line),
-      traceID: trace, spanID: "00f067aa0ba902b7", requestID: requestID, before: before))
-}
-
 /// Each hour of a day two processes send requests, flows and work of every outcome, part and word: what is counted is what
-/// was sent, with the time in the database and in other services, and what today's methods fill stays empty.
+/// was sent, with the time in the database and in other services.
 @Test func whatAServerSendsInADayIsWhatIsCounted() async throws {
   try await withServer { server in
     _ = try await createProject(server, "shop")
@@ -98,7 +46,7 @@ private func error(
             let (database, outside) = (Int64(run * 1_000 + number), Int64(number * 100))
             records.append(
               .operation(
-                operation(
+                serverOperation(
                   end.kind, end.name, part: end.part, end.outcome, word: end.word, start: start,
                   microseconds: Int64(run * 90_000 + 2_000), database: database, outside: outside)))
             tally.add(
@@ -107,17 +55,16 @@ private func error(
               word: end.word ?? "", atMilliseconds: start, database: database, outside: outside)
           }
         }
-        try await store(server, key: key, try body(records, process: process, sentAt: now))
+        try await store(server, key: key, try serverBatch(records, process: process, sentAt: now))
       }
     }
     // the rows of the hours are of one release, which both processes run
     #expect(try countedRuns(server) == tally.rows)
     try requireRows(server, "SELECT count(*) FROM runs", is: ["\(tally.count)"])
     try requireRows(server, "SELECT count(*) FROM launch_hours", is: ["0"])
-    #expect(try filledByToday(server) == [])
     try await store(
       server, key: key,
-      try body([.operation(operation())], process: serverRun(environment: .debug)))
+      try serverBatch([.operation(serverOperation())], process: serverRun(environment: .debug)))
     #expect(try countedRuns(server) == tally.rows)
     try requireRows(server, "SELECT count(*) FROM runs WHERE NOT counts", is: ["1"])
   }
@@ -127,7 +74,8 @@ private func error(
 @Test func anAppsKeySendsNoServersBatch() async throws {
   try await withServer { server in
     let appKey = try await createProject(server, "shop")
-    let refused = try await send(server, key: appKey, try body([.operation(operation())]))
+    let refused = try await sendServerBatch(
+      server, key: appKey, try serverBatch([.operation(serverOperation())]))
     #expect(refused.status == 403)
     let words = String(decoding: refused.body, as: UTF8.self)
     #expect(words.contains("a server's call is refused with"), "\(words)")
@@ -141,7 +89,7 @@ private func error(
   try await withServer { server in
     _ = try await createProject(server, "shop")
     let key = try await createServerKey(server, "shop")
-    var run = operation(
+    var run = serverOperation(
       .flow, "pay", part: "card", .refused, word: "declined", database: 20_000, outside: 25_000)
     run.parentSpanID = "b7ad6b7169203331"
     run.detail = "TW"
@@ -153,7 +101,7 @@ private func error(
     }
     run.callsLeftOut = 2
     let process = serverRun()
-    try await store(server, key: key, try body([.operation(run)], process: process))
+    try await store(server, key: key, try serverBatch([.operation(run)], process: process))
     let now = try server.clock.milliseconds()
     let (at, instance): (Int64, String) = try {
       let row = try #require(
@@ -177,7 +125,7 @@ private func error(
       json_array_length(calls, '$.rows'), calls ->> '$.rows[2].name' FROM runs
       """,
       is: [
-        "30000|20000|10000|TW|hash:9f2c|order-7|3F2504E0-4F89-11D3-9A0C-0305E82C3301|\(trace)|00f067aa0ba902b7|b7ad6b7169203331|1|1|6|3|q3"
+        "30000|20000|10000|TW|hash:9f2c|order-7|3F2504E0-4F89-11D3-9A0C-0305E82C3301|\(theTrace)|00f067aa0ba902b7|b7ad6b7169203331|1|1|6|3|q3"
       ])
   }
 }
@@ -202,9 +150,10 @@ private func error(
     }
     try await store(
       server, key: key,
-      try body(
+      try serverBatch(
         [
-          error("no stock of 7", requestID: "r-1", at: now, before: lines), more(300, line: 41),
+          serverError("no stock of 7", requestID: "r-1", at: now, before: lines),
+          more(300, line: 41),
           more(5, line: 90, .warn),
         ], sentAt: now))
     try requireRows(
@@ -212,12 +161,34 @@ private func error(
       """
       SELECT group_id, kind, request_id, trace_id, span_id, attributes ->> '$[0].value', json_array_length(before),
       before ->> '$[0].message', symbolication -> 'done' IS NOT NULL, blob_key IS NULL FROM reports
-      """, is: ["1|loggedError|r-1|\(trace)|00f067aa0ba902b7|7|20|line 6|1|1"])
+      """, is: ["1|loggedError|r-1|\(theTrace)|00f067aa0ba902b7|7|20|line 6|1|1"])
     let hour = now / hourMilliseconds
     try requireRows(
       server, "SELECT group_id, hour, events FROM group_hours ORDER BY 1, 2",
       is: ["1|\(hour - 1)|300", "1|\(hour)|1", "2|\(hour - 1)|5"])
-    #expect(try filledByToday(server) == [])
+  }
+}
+
+/// A row of counts stays at the most it holds, so no sum over them passes what SQLite adds up. An answer says such a count as at
+/// least that, and never as the number.
+@Test func aCountPastWhatARowHoldsIsSaidToBeAtLeastThat() async throws {
+  try await withServer { server in
+    _ = try await createProject(server, "shop")
+    let key = try await createServerKey(server, "shop")
+    let agent = try await createToken(server, "daily-agent")
+    let site = API.ServerSite(fileID: "Shop/Orders.swift", function: "place(_:)", line: 41)
+    // twice in one hour, so the second finds a row that already holds the most
+    for _ in 0..<2 {
+      let more = API.MoreErrors(
+        at: at(runStartMilliseconds), site: site, severity: .error, message: "no stock",
+        count: 1_000_000_000)
+      try await store(server, key: key, try serverBatch([.moreErrors(more)]))
+    }
+    let asked = ["--project", "shop", "--service", "shop-api"] + wholeRun
+    let groups = try await lines(server, token: agent, ["groups"] + asked)
+    #expect(try groups.records("groups").values("events") == ["1000000000+"])
+    let group = try await lines(server, token: agent, ["groups", "--group", "1"] + asked)
+    #expect(try group.records("hours").values("events") == ["1000000000+"])
   }
 }
 
@@ -233,7 +204,7 @@ private func error(
     ) async throws {
       try await store(
         server, key: key,
-        try body(
+        try serverBatch(
           [
             .flow(
               API.FlowRule(
@@ -258,7 +229,8 @@ private func error(
         #"{"faults":["noMail"],"followedBy":[{"flow":"verify","withinSeconds":900,"word":"asNew"}],"longestSilenceSeconds":3600,"repeatedAfter":5}"#
       ])
     // the flow of a span by the same name stays a flow
-    try await store(server, key: key, try body([.operation(operation(.work, "signUp"))]))
+    try await store(
+      server, key: key, try serverBatch([.operation(serverOperation(.work, "signUp"))]))
     try requireRows(server, "SELECT kind FROM run_names", is: ["flow"])
   }
 }
@@ -280,17 +252,17 @@ private func error(
         """)
     }
     func beginning(_ last: Int64) -> String { "web-1|\(start)|\(start - 60_000)|\(last)" }
-    try await store(server, key: key, try body([], process: process, sentAt: start))
+    try await store(server, key: key, try serverBatch([], process: process, sentAt: start))
     #expect(try row() == ["\(beginning(start))||\(c1)|1"])
     try server.clock.advance(seconds: 60)
     let next = start + 60_000
-    try await store(server, key: key, try body([], process: process, sentAt: next))
+    try await store(server, key: key, try serverBatch([], process: process, sentAt: next))
     #expect(try row() == ["\(beginning(next))||\(c1)|1"])
     try await store(
       server, key: key,
-      try body(
+      try serverBatch(
         [.stopped(API.Stopped(at: at(next - 5)))], process: process, sentAt: next))
-    try await store(server, key: key, try body([], process: process, sentAt: next))
+    try await store(server, key: key, try serverBatch([], process: process, sentAt: next))
     #expect(try row() == ["\(beginning(next))|\(next - 5)|\(c1)|1"])
   }
 }
@@ -304,10 +276,10 @@ private func error(
     _ = try await createProject(server, "shop")
     let key = try await createServerKey(server, "shop")
     let records =
-      (1...words + 3).map { operation(.flow, "a", .refused, word: "word \($0)") }
-      + (1...parts + 2).map { operation(.flow, "a", part: "part \($0)") }
-      + (2...names + 5).map { operation(.request, "GET /orders/\($0)") }
-    try await store(server, key: key, try body(records.map(API.ServerSent.operation)))
+      (1...words + 3).map { serverOperation(.flow, "a", .refused, word: "word \($0)") }
+      + (1...parts + 2).map { serverOperation(.flow, "a", part: "part \($0)") }
+      + (2...names + 5).map { serverOperation(.request, "GET /orders/\($0)") }
+    try await store(server, key: key, try serverBatch(records.map(API.ServerSent.operation)))
     try requireRows(server, "SELECT count(*) FROM run_names", is: ["\(names + 1)"])
     try requireRows(
       server,
@@ -324,7 +296,8 @@ private func error(
     let flood = 12
     for _ in 0..<flood {
       try await store(
-        server, key: key, try body([.operation(operation(.request, "GET /orders/999"))]))
+        server, key: key,
+        try serverBatch([.operation(serverOperation(.request, "GET /orders/999"))]))
     }
     func said() throws -> Int {
       try server.journal().count { $0.contains(#""msg":"ingest: counted as other""#) }
@@ -355,7 +328,10 @@ private func error(
     #expect(full.contains(#""level":"notice""#), "\(full)")
     try await store(
       server, key: key,
-      try body([.operation(operation()), .operation(operation(.request, "GET /")), error("e")]))
+      try serverBatch([
+        .operation(serverOperation()), .operation(serverOperation(.request, "GET /")),
+        serverError("e"),
+      ]))
     try requireRows(
       server, "SELECT rows, problems_alone_since IS NULL FROM sender_days WHERE sender = 'server'",
       is: ["3|1"])
@@ -383,8 +359,9 @@ func aServersFullDaySaysWhatBecomesOfWhatComes(rows: Int, stores: String, what: 
     _ = try await createProject(server, "shop")
     let key = try await createServerKey(server, "shop")
     func sent() throws -> Data {
-      try body([
-        .operation(operation()), .operation(operation(.flow, "signIn", .failed)), error("e"),
+      try serverBatch([
+        .operation(serverOperation()), .operation(serverOperation(.flow, "signIn", .failed)),
+        serverError("e"),
       ])
     }
     try await store(server, key: key, try sent())
@@ -425,11 +402,12 @@ func aServersFullDaySaysWhatBecomesOfWhatComes(rows: Int, stores: String, what: 
   try await withServer { server in
     _ = try await createProject(server, "shop")
     let key = try await createServerKey(server, "shop")
-    try await store(server, key: key, try body([.operation(operation())]))
+    try await store(server, key: key, try serverBatch([.operation(serverOperation())]))
     try change(server, "UPDATE sender_days SET new_counts = 37499")
     for number in 1...3 {
       try await store(
-        server, key: key, try body([.operation(operation(.request, "GET /\(number)"))]))
+        server, key: key, try serverBatch([.operation(serverOperation(.request, "GET /\(number)"))])
+      )
     }
     let line = try await lastLine(server, "ingest: sender's counts full")
     for words in [
@@ -450,7 +428,7 @@ func aServersFullDaySaysWhatBecomesOfWhatComes(rows: Int, stores: String, what: 
 }
 
 /// An agent that reads a report which a timed batch brought days after it happened is told both times, and what the report's row
-/// holds of what was sent: by the report's id, among its group's and among what a trace has.
+/// holds of what was sent: by the report's id and among its group's.
 @Test func aReportThatLayIsShownByItsOwnTimeWithWhatItsRowHolds() async throws {
   try await withServer { server in
     let appKey = try await createProject(server, "shop")
@@ -462,13 +440,15 @@ func aServersFullDaySaysWhatBecomesOfWhatComes(rows: Int, stores: String, what: 
       at: at(ago - 7), severity: .info, message: "opened the cart", attributes: [])
     try await store(
       server, key: key,
-      try body(
+      try serverBatch(
         [
-          error("cannot save", requestID: "req-7", at: ago, before: [line]),
-          .operation(operation(start: ago + 1_000)),
+          serverError("cannot save", requestID: "req-7", at: ago, before: [line]),
+          .operation(serverOperation(start: ago + 1_000)),
         ], sentAt: now))
     let sent = try await sendAppBatch(
-      server, key: appKey, try appBatchOfALoggedError(ago, sentAt: now))
+      server, key: appKey,
+      try appBatch(
+        [appError("cannot open", at: ago, before: [lineBefore("tapped", ago)])], sentAt: now))
     #expect(sent.status == 200)
     try await waitForTheWorker(server)
     let happened = "happened=\(shownTime(ago))"
@@ -488,16 +468,10 @@ func aServersFullDaySaysWhatBecomesOfWhatComes(rows: Int, stores: String, what: 
       #expect(logged.contains(words), "\(words): \(logged)")
     }
 
-    // the trace begins where the error happened, a second before the run
-    let traced = try await lines(
-      server, token: agent, ["trace", "--project", "shop", "--id", trace])
-    #expect(traced.head.contains("at_ms counts from \(shownTime(ago))"), "\(traced.head)")
-    #expect(try traced.records("errors").values("at_ms") == ["0"])
-
     let group = try await lines(
       server, token: agent,
       ["groups", "--project", "shop", "--service", "shop-api", "--group", "1"]
-        + ["--from", shownTime(now - 1_000), "--to", shownTime(now + 1_000)])
+        + ["--from", shownTime(ago), "--to", shownTime(ago)])
     let listed = group.records("reports")
     #expect(try listed.values("happened") == [shownTime(ago)])
     #expect(try listed.values("arrived") == [shownTime(now)])
@@ -505,14 +479,15 @@ func aServersFullDaySaysWhatBecomesOfWhatComes(rows: Int, stores: String, what: 
   }
 }
 
-/// The bounds of today's methods hold for these: a body's bytes, and a second's calls of a project's keys of one kind.
+/// A batch's bytes are bounded, and a second's calls of a project's keys of one kind.
 @Test func theBoundsOfABodyAndOfASecondsCallsHold() async throws {
   try await withServer { server in
     let appKey = try await createProject(server, "shop")
     let key = try await createServerKey(server, "shop")
     let past = Data(repeating: 32, count: 5 << 20 + 1)
     let refused = [
-      try await send(server, key: key, past), try await sendAppBatch(server, key: appKey, past),
+      try await sendServerBatch(server, key: key, past),
+      try await sendAppBatch(server, key: appKey, past),
     ]
     for answer in refused {
       #expect(answer.status == 400)
@@ -522,7 +497,8 @@ func aServersFullDaySaysWhatBecomesOfWhatComes(rows: Int, stores: String, what: 
     try server.clock.advance(seconds: 1)
     // each kind's calls take nothing of the other's
     for (path, key, batch) in [
-      (API.SendServerBatch.path, key, try body([])), (sendAppBatchPath, appKey, try appBatch([])),
+      (API.SendServerBatch.path, key, try serverBatch([])),
+      (sendAppBatchPath, appKey, try appBatch([])),
     ] {
       // of the bodies that come at once a project's apps have room for fewer than 200
       var statuses: [Int?] = []
@@ -551,7 +527,7 @@ func aServersFullDaySaysWhatBecomesOfWhatComes(rows: Int, stores: String, what: 
         let key = try await createServerKey(server, "shop")
         let id = UUID()
         let records = (0..<runsEach).map { number in
-          var run = operation(
+          var run = serverOperation(
             .request, "GET /orders/\(number % 20)", number % 50 == 0 ? .failed : .ok,
             word: number % 50 == 0 ? "500" : nil, microseconds: Int64(number * 311 % 900_000))
           run.caller = API.Caller(kind: .device, id: "device-\(number)")
@@ -559,7 +535,7 @@ func aServersFullDaySaysWhatBecomesOfWhatComes(rows: Int, stores: String, what: 
           return API.ServerSent.operation(run)
         }
         let whole = String(
-          decoding: try body(records, process: serverRun(), id: id), as: UTF8.self)
+          decoding: try serverBatch(records, process: serverRun(), id: id), as: UTF8.self)
         var before = 0
         for number in 0..<batches / atOnce {
           // the first tenth is what a day has, and shows what the server takes for it
@@ -568,7 +544,7 @@ func aServersFullDaySaysWhatBecomesOfWhatComes(rows: Int, stores: String, what: 
             for _ in 0..<atOnce {
               let next = whole.replacing(
                 id.uuidString.lowercased(), with: UUID().uuidString.lowercased())
-              group.addTask { try await send(server, key: key, Data(next.utf8)).status }
+              group.addTask { try await sendServerBatch(server, key: key, Data(next.utf8)).status }
             }
             group.addTask {
               try await sendAppBatch(server, key: appKey, try appBatch([appRun("beside")])).status

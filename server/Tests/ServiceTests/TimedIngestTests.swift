@@ -124,8 +124,7 @@ private struct NotStored: Error {}
   }
 }
 
-/// A crash whose group a symbol file would tell is counted in its launch and stands with its file in no group. It is none of
-/// those that today's answers list: it is counted by the hour, and they count by the minute.
+/// A crash whose group a symbol file would tell is counted in its launch and stands with its file in no group.
 @Test func aCrashWithoutItsSymbolFileCountsInItsLaunchAlone() async throws {
   try await withService { service, _, _ in
     _ = try await service.send([exit(1, file: unread)])
@@ -136,10 +135,6 @@ private struct NotStored: Error {}
     for table in ["unsymbolicated_minutes", "exposure_minutes", "error_minutes", "group_releases"] {
       #expect(try await service.store.storedRows(table, []).isEmpty, "\(table)")
     }
-    let listed = try await service.store.read { tx in
-      try tx.keptUngroupedReports(project: shop, limit: 10).count
-    }
-    #expect(listed == 0)
   }
 }
 

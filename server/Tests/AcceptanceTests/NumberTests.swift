@@ -57,10 +57,15 @@ struct NumberSample {
 /// Every number a caller may send by a schema's methods, read off the schema: each field, of a type an `Input` leads to,
 /// whose own type is neither a text, a Bool nor one the schema declares.
 func sentNumbers(ofSchema folder: String) throws -> [SentNumber] {
-  try sentNumbers(
-    in: String(
-      contentsOf: checkout.appending(path: "sdk/swift/Schema/\(folder)/Batches.swift"),
-      encoding: .utf8))
+  let schema = try String(
+    contentsOf: checkout.appending(path: "sdk/swift/Schema/\(folder)/Batches.swift"),
+    encoding: .utf8)
+  // of the methods, the ones that the SDKs call
+  let read = schema.components(separatedBy: "\n}\n").filter {
+    !$0.contains(": SignedIn {") || $0.contains("enum SendBatch:")
+      || $0.contains("enum SendServerBatch:")
+  }
+  return try sentNumbers(in: read.joined(separator: "\n}\n"))
 }
 
 /// The same of a schema's text. A line in no form read here ends it, as it may declare a number: a field in another
@@ -99,51 +104,8 @@ func sentNumbers(in text: String) throws -> [SentNumber] {
   return numbers.sorted()
 }
 
-/// A batch of each number an app sends by today's method.
+/// A batch of each number an app sends.
 private func appSamples() -> [NumberSample] {
-  func sample(_ field: String, _ batch: @escaping (Int) throws -> Data) -> NumberSample {
-    NumberSample(field: field, path: API.SendRecords.path, batch: batch)
-  }
-  func exit(_ field: String) -> NumberSample {
-    sample(field) { try makeBatch(exits: [javaCrash(pid: Int32($0 + 1), message: "x")]) }
-  }
-  func logged(_ field: String, _ site: API.LogSite) -> NumberSample {
-    sample(field) { index in
-      try makeBatch(logged: [
-        API.LoggedError(
-          at: at(runStartMilliseconds + Int64(index)), severity: .error, message: "no stock",
-          count: 1, site: site)
-      ])
-    }
-  }
-  let swift = API.LogSite.swift(
-    API.SwiftSite(fileID: "Shop/Cart.swift", function: "load()", line: 7))
-  let jvm = API.LogSite.jvm(
-    API.JVMSite(frames: [
-      API.JVMFrame(className: "app.shop.Cart", method: "load", file: "Cart.kt", line: 8)
-    ]))
-  let run = { (index: Int) in try makeBatch(operations: [operation(span: index + 1)]) }
-  return [
-    sample("Launch.rate") { _ in try makeBatch(start: true) },
-    sample("LogLine.at") { _ in try makeBatch(logs: [log(0, .info, "a")]) },
-    sample("LogLine.contextOf") {
-      try makeBatch(
-        logs: [log(0, .info, "a", contextOf: 1)],
-        operations: [operation(span: 100 + $0, outcome: .failed, reason: "http 500")],
-        sampled: false)
-    },
-    sample("Operation.start", run), sample("Operation.durationMs", run),
-    sample("Operation.count", run),
-    logged("LoggedError.at", swift), logged("LoggedError.count", swift),
-    logged("SwiftSite.line", swift), logged("JVMFrame.line", jvm),
-    exit("AndroidExit.reason"), exit("AndroidExit.status"), exit("AndroidExit.importance"),
-    exit("AndroidExit.pssKB"), exit("AndroidExit.rssKB"), exit("AndroidExit.at"),
-    exit("AndroidExit.pid"),
-  ]
-}
-
-/// A batch of each number an app sends in one that says its own time.
-private func timedAppSamples() -> [NumberSample] {
   func sample(_ field: String, _ batch: @escaping (Int) throws -> Data) -> NumberSample {
     NumberSample(field: field, path: API.SendBatch.path, batch: batch)
   }
@@ -153,25 +115,15 @@ private func timedAppSamples() -> [NumberSample] {
   func exit(_ field: String) -> NumberSample {
     sample(field) {
       let exit = javaCrash(pid: Int32($0 + 1), message: "x")
-      return try appBatch([.androidExit(API.AppExit(exit: exit, before: []))])
+      return try appBatch([appExit(exit)])
     }
   }
   func logged(_ field: String, _ site: API.LogSite) -> NumberSample {
-    holding(
-      field,
-      .loggedError(
-        API.AppError(
-          at: at(runStartMilliseconds), severity: .error, message: "no stock", attributes: [],
-          count: 1, site: site, traceID: nil, spanID: nil, before: [])))
+    holding(field, appError(site: site))
   }
   let swift = API.LogSite.swift(
     API.SwiftSite(fileID: "Shop/Cart.swift", function: "load()", line: 7))
-  let jvm = API.LogSite.jvm(
-    API.JVMSite(frames: [
-      API.JVMFrame(className: "app.shop.Cart", method: "load", file: "Cart.kt", line: 8)
-    ]))
-  let line = API.LineBefore(
-    at: at(runStartMilliseconds), severity: .info, message: "before it", attributes: [])
+  let line = lineBefore("before it")
   let dropped = API.AppRecord.dropped(
     API.Dropped(at: at(runStartMilliseconds), what: .lines, count: 1))
   return [
@@ -181,13 +133,8 @@ private func timedAppSamples() -> [NumberSample] {
     holding("AppOperation.durationMicroseconds", appRun()),
     holding("LineBefore.at", appRun("checkout", .failed, before: [line])),
     logged("AppError.at", swift), logged("AppError.count", swift),
-    logged("SwiftSite.line", swift), logged("JVMFrame.line", jvm),
-    holding(
-      "AppDiagnostic.at",
-      .metricKitDiagnostic(
-        API.AppDiagnostic(
-          at: at(runStartMilliseconds), diagnostic: API.MetricKitDiagnostic(payloadJSON: "{}"),
-          before: []))),
+    logged("SwiftSite.line", swift), logged("JVMFrame.line", cartSaves),
+    holding("AppDiagnostic.at", appDiagnostic("{}")),
     holding(
       "KeptLines.at",
       .lines(API.KeptLines(at: at(runStartMilliseconds), lines: [], leftOut: 0))),
@@ -220,56 +167,31 @@ private func timedAppSamples() -> [NumberSample] {
 }
 
 /// Whatever number a client or a server's SDK sends, at the ends of what its field holds, is stored or refused by the
-/// name of its field, and nothing that reads it later ends the server: a look, a daily pass and every answer. The fields
+/// name of its field, and nothing that reads it later ends the server: the worker, the sweep and every answer. The fields
 /// are read off the two schemas, so one added to them fails here until a batch holds it.
 @Test func everyNumberSentIsStoredOrRefusedByItsFieldAndEndsNothing() async throws {
-  let serverSamples = serverSamples() + timedServerSamples()
-  let schemas = [("v1", appSamples() + timedAppSamples()), ("server-v1", serverSamples)]
+  let schemas = [("v1", appSamples()), ("server-v1", serverSamples())]
   for (schema, samples) in schemas {
     let sampled = Set(samples.map(\.field)).sorted()
     #expect(sampled == (try sentNumbers(ofSchema: schema).map(\.field)), "\(schema)")
   }
-  let credentials = Credentials()
   try await withFolder { folder in
-    try await withServer(in: folder) { server in
+    let agent = try await withServer(in: folder) { server in
+      let agent = try await createToken(server, "daily-agent")
       let appKey = try await createProject(server, "shop")
       let serverKey = try await createServerKey(server, "shop")
-      await credentials.set(
-        key: appKey, ci: "", agent: try await createToken(server, "daily-agent"))
-      // what the samples are sent of is each service's second release, so it is compared with a first
-      for version in ["1.3.0", "1.4.0"] {
-        try await launches(server, key: appKey, version: version, count: 4)
-      }
-      // the build the samples' installs run
-      try await releaseStep(server, key: appKey, version: "1.4.0", build: "212")
-      func send(_ body: Data, of sample: NumberSample, _ schema: String) async throws -> Response {
-        let key = schema == "v1" ? appKey : serverKey
-        return try await server.send(
-          .post, "/" + sample.path, headers: [(name: "Authorization", value: "Bearer \(key)")],
-          body: body)
-      }
-      for sample in serverSamples {
-        let first = String(decoding: try sample.batch(0), as: UTF8.self).replacing(c1, with: c2)
-        let answer = try await send(Data(first.utf8), of: sample, "server-v1")
-        #expect(answer.status == 200, "\(sample.field)")
-      }
-      // so what is sent as sampled at the least rate is held, and weighs a million
-      for service in ["android", "shop-api"] {
-        let set = try await server.run([
-          "service", "set", "shop", service, "--rate", "0.000001",
-        ])
-        #expect(set.end == .exited(0), "\(set.stderr)")
-      }
       var index = 0
       for (schema, samples) in schemas {
         let numbers = try sentNumbers(ofSchema: schema)
+        let key = schema == "v1" ? appKey : serverKey
         for sample in samples {
           // the clock stands, and a project may call so many times a second
           try server.clock.advance(seconds: 1)
           for value in numbers.first(where: { $0.field == sample.field })?.values ?? [] {
             index += 1
-            let answer = try await send(
-              try sample.batch(index, holding: value), of: sample, schema)
+            let answer = try await server.send(
+              .post, "/" + sample.path, headers: [(name: "Authorization", value: "Bearer \(key)")],
+              body: try sample.batch(index, holding: value))
             guard answer.status != 200 else { continue }
             let words =
               "\(sample.field) of \(value): \(String(decoding: answer.body, as: UTF8.self))"
@@ -280,32 +202,18 @@ private func timedAppSamples() -> [NumberSample] {
         }
       }
       try await waitForTheWorker(server)
-      try await askEverything(server, token: await credentials.agent)
+      try await askEverything(server, token: agent)
+      return agent
     }
-    // the first releases' deploys are decided, then the server's second, and at last the app's, its first day swept
-    for hours in [2, 30, 24 * 40] as [Int64] {
+    // an hour later, and once every day of it is swept
+    for hours in [2, 24 * 40] as [Int64] {
       try await withServer(in: folder, clockOffsetSeconds: hours * hourSeconds) { server in
         try await waitForTheStartPasses(server)
-        try await askEverything(server, token: await credentials.agent)
-        if hours == 2 {
-          let status = try Lines(
-            await answered(server, token: await credentials.agent, ["status"]))
-          // `-` is a service with none
-          let exposures = try status.records("services").values("sessions_or_roots/sampled")
-            .compactMap(\.self)
-          for exposure in exposures {
-            let after = exposure.split(separator: ">").last ?? ""
-            let estimate = after.split(separator: "/").first.flatMap { Int($0) } ?? 0
-            #expect(estimate >= 1_000_000, "\(exposure)")
-          }
-          #expect(exposures.count == 2, "\(exposures)")
-        }
+        try await askEverything(server, token: agent)
         let stopped = try server.journal().filter {
           $0.contains(#": stopped""#) || $0.contains(#": failed""#)
         }
         #expect(stopped.isEmpty, "\(hours) h: \(stopped)")
-        let isDecided = try server.journal().contains { $0.contains(#""msg":"verdict""#) }
-        #expect(isDecided, "\(hours) h")
       }
     }
   }
@@ -335,18 +243,11 @@ private func answered(_ server: Server, token: String, _ call: [String]) async t
   return text
 }
 
-/// Asks each query of an agent, of each service, and each finding's brief.
+/// Asks each query of an agent, of each service.
 private func askEverything(_ server: Server, token: String) async throws {
   try await answered(server, token: token, ["status"])
-  for finding in try await work(server, token: token, all: true) {
-    try await answered(server, token: token, ["brief", "--id", finding.id])
-  }
-  try await answered(
-    server, token: token,
-    ["trace", "--project", "shop", "--id", "4bf92f3577b34da6a3ce929d0e0e4736"])
   for service in ["android", "shop-api"] {
     let asked = ["--project", "shop", "--service", service]
-    try await answered(server, token: token, ["operations"] + asked + wholeRun)
     let groups = try Lines(
       await answered(server, token: token, ["groups"] + asked + wholeRun))
     for group in try groups.records("groups").values("id").compactMap(\.self) {
@@ -356,11 +257,6 @@ private func askEverything(_ server: Server, token: String) async throws {
         try await answered(server, token: token, ["report", "--id", report])
       }
     }
-    // the days the numbers sent as times are in: the first the API takes is before any a call can name
-    for day in ["1970-01-01", "9999-12-31"] {
-      let window = ["--from", "\(day)T00:00:00Z", "--to", "\(day)T23:59:59Z"]
-      try await answered(server, token: token, ["logs"] + asked + window)
-    }
   }
 }
 
@@ -369,7 +265,7 @@ private func askEverything(_ server: Server, token: String) async throws {
   try await withServer { server in
     let key = try await createProject(server, "shop")
     let agent = try await createToken(server, "daily-agent")
-    try await launches(server, key: key, version: "1.0", count: 1, exits: [crashG(1)])
+    try await send(server, key: key, [javaCrash(pid: 1, message: "x")])
     let whole = ["-9223372036854775808", "-1", "0", "9223372036854775807", "9223372036854775808"]
     // the years a time is read in, whose ends lie further apart than an Int64 of microseconds, and two past them
     let times = [
@@ -380,21 +276,17 @@ private func askEverything(_ server: Server, token: String) async throws {
     var calls: [[String]] = []
     for value in whole {
       calls += [["report", "--id", value], ["report", "--id", "1", "--skip", value]]
-      calls += [["findings", "--cursor", value], ["groups", "--group", value] + service]
-      calls += ["groups", "operations", "logs"].map { [$0, "--skip", value] + service }
-      calls += [["logs", "--limit", value] + service, ["brief", "--id", value]]
+      calls += [["groups", "--group", value] + service, ["groups", "--skip", value] + service]
     }
-    for name in ["groups", "operations", "logs"] {
-      for from in times {
-        calls += [[name, "--from", from] + service, [name, "--to", from] + service]
-        calls += times.map { [name, "--from", from, "--to", $0] + service }
-      }
+    for from in times {
+      calls += [["groups", "--from", from] + service, ["groups", "--to", from] + service]
+      calls += times.map { ["groups", "--from", from, "--to", $0] + service }
     }
     for call in calls {
       let answer = try await query(server, token: agent, call)
       let text = String(decoding: answer.body, as: UTF8.self)
       #expect([200, 400, 404].contains(answer.status), "\(call): \(answer.status) \(text)")
     }
-    try await must(server, token: agent, ["status"])
+    _ = try await lines(server, token: agent, ["status"])
   }
 }

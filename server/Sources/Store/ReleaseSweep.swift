@@ -1,17 +1,17 @@
 public import Domain
 import OneSQLite
 
-/// A release of an app's that nobody registered: any copy of the app may name one, and only one that CI registered becomes
-/// a deploy. A server's, whose build is empty, is its deploy all the same. The partial index `releases_unregistered` and
+/// A release of an app's that nobody registered: any copy of the app may name one. A server's, whose build is empty, is named by
+/// a server's key alone. The partial index `releases_unregistered` and
 /// the queries that use it say it in the same words.
 let isUnregistered: SQL = "registered_at IS NULL AND build <> ''"
 
-/// Every other release: those that may be a deploy. The partial index `releases_registered` says it in the same words.
+/// Every other release. The partial index `releases_registered` says it in the same words.
 let isRegisteredOrAServers: SQL = "(registered_at IS NOT NULL OR build = '')"
 
 extension WriteTx {
-  /// Deletes the next page of the groups that no event was counted of since `day` began, of which no count by the hour is left
-  /// and that no finding names, with what hangs on them, `rows` rows at the most: nil once none is left. Their reports and the
+  /// Deletes the next page of the groups that no event was counted of since `day` began, of which no count by the hour is left,
+  /// with what hangs on them, `rows` rows at the most: nil once none is left. Their reports and the
   /// counts of their events by the minute are swept before them. One that is met again is a new one.
   func sweepGroups(before day: Int64, rows: Int) throws -> Swept? {
     let going: [Int64] = try db.rows(groupsNobodyMet(since: day, limit: rows)).map { try $0["id"] }
@@ -31,10 +31,10 @@ extension WriteTx {
     return swept
   }
 
-  /// Deletes the next page of the releases that nobody registered, that no call named since `day` began and that no finding's
-  /// group was met in, with what hangs on them, the counts by the hour among it, `rows` rows at the most: nil once none is left.
+  /// Deletes the next page of the releases that nobody registered, that no call named since `day` began,
+  /// with what hangs on them, the counts by the hour among it, `rows` rows at the most: nil once none is left.
   /// Their events, runs and counts by the minute are swept before them, being older than their last call. A group first met in
-  /// one is from then on of the first of its other releases, and new in none (`isNewIn`); one that was met in none but such ones
+  /// one is from then on of the first of its other releases; one that was met in none but such ones
   /// goes with them, whichever way it was counted.
   func sweepReleases(before day: Int64, rows: Int) throws -> Swept? {
     let going: [Int64] = try db.rows(releasesNobodyNamed(since: day, limit: rows)).map {
@@ -78,12 +78,10 @@ let groupReleasesOfARelease = ReferringTable(name: "group_releases", column: "re
 let groupHoursOfARelease = ReferringTable(
   name: "group_hours", column: "release_id", key: "group_id, release_id, hour")
 
-/// The groups that a page of `sweepGroups` takes. The `+` lets a finding be sought in `findings_by_group`, whose values are of
-/// no column.
+/// The groups that a page of `sweepGroups` takes.
 func groupsNobodyMet(since day: Int64, limit: Int) -> SQL {
   """
-  SELECT id FROM groups WHERE has_hours = 0 AND seen_day < \(day)
-  AND NOT EXISTS (SELECT 1 FROM findings WHERE json_extract(subject, '$.group.id') = +groups.id) LIMIT \(limit)
+  SELECT id FROM groups WHERE has_hours = 0 AND seen_day < \(day) LIMIT \(limit)
   """
 }
 
@@ -98,20 +96,11 @@ let ofARelease: [ReferringTable] = [
 /// The ids of a JSON list, as rows.
 func idsListed(_ json: String) -> SQL { "SELECT value FROM json_each(\(json))" }
 
-/// The releases that a page of `sweepReleases` takes. A finding's group keeps its first release though nothing is counted of it
-/// any more, as the hours in which it was met go after `countedDays` and the finding does not. What the findings name is read
-/// once and from their side, as they are few and a release may have any number of groups.
+/// The releases that a page of `sweepReleases` takes.
 func releasesNobodyNamed(since day: Int64, limit: Int) -> SQL {
   """
-  WITH named AS MATERIALIZED (SELECT group_releases.release_id FROM findings CROSS JOIN group_releases
-  ON group_releases.group_id = json_extract(findings.subject, '$.group.id')
-  UNION SELECT group_hours.release_id FROM findings CROSS JOIN group_hours
-  ON group_hours.group_id = json_extract(findings.subject, '$.group.id')
-  UNION SELECT groups.first_release_id FROM findings CROSS JOIN groups
-  ON groups.id = json_extract(findings.subject, '$.group.id'))
   SELECT id FROM releases INDEXED BY releases_unregistered WHERE \(sql: isUnregistered)
-  AND seen_day < \(day)
-  AND id NOT IN (SELECT release_id FROM named) LIMIT \(limit)
+  AND seen_day < \(day) LIMIT \(limit)
   """
 }
 

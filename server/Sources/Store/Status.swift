@@ -1,100 +1,89 @@
 public import Domain
-import Foundation
 import OneSQLite
 
-/// A fixed finding with the deploys whose releases registered its commit.
-public struct FixedFinding: Sendable {
-  public var id: FindingID
-  public var projectID: ProjectID
-  public var evidence: FindingEvidence
-  /// Its group's outcome, nil when its subject is no group.
-  public var groupOutcome: Outcome?
-  public var commit: CommitSHA
-  public var declaredAt: Timestamp
-  /// By id.
-  public var deploys: [FixDeploy]
+/// A service's errors that arrived since a time and stand in no group, with a frame whose symbol file was missing or could not be
+/// read.
+public struct ErrorsLackingAFile: Equatable, Sendable {
+  public var count: Int
+  public var newest: ReportID
+
+  public init(count: Int, newest: ReportID) {
+    self.count = count
+    self.newest = newest
+  }
 }
 
-/// A service's newest deploy.
-public struct NewestDeploy: Equatable, Sendable {
-  public var id: DeployID
-  public var release: ReleaseID
-  public var version: String
-  public var build: String
-  public var watched: WatchedDeploy
-  /// When the service's deploy before it was, nil of its first.
-  public var previousAt: Timestamp?
-  public var verification: Verification
+/// What the releases of a service that `status` reads say of their debug ids.
+public struct ReadReleases: Equatable, Sendable {
+  /// The symbol files that they lack, each once: those of the newest release first, and one more than was asked for at the most.
+  public var missing: [NamedDebugID]
+  /// Those that hold as many debug ids as one may (`maxDebugIDsPerRelease`), the newest first.
+  public var full: [ReleaseName]
+
+  public init(missing: [NamedDebugID], full: [ReleaseName]) {
+    self.missing = missing
+    self.full = full
+  }
 }
-
-/// An open finding's row, as the partial index over them says it: SQLite uses the index for a query of the same words.
-let isOpen: SQL = "json_extract(state, '$.open') IS NOT NULL"
-
-/// A fixed finding's row, as the partial index over them says it.
-let isFixed: SQL = "json_extract(state, '$.fixed') IS NOT NULL"
 
 extension ReadTx {
-  /// The service's newest deploy, nil of a service with none.
-  public func newestDeploy(of service: ServiceID) throws -> NewestDeploy? {
-    try db.row(
-      """
-      SELECT deploys.id, deploys.release_id, releases.version, releases.build, deploys.verification,
-      (SELECT previous.at FROM deploys AS previous WHERE previous.id = deploys.previous_id) AS previous_at,
-      \(sql: watchedColumns) FROM deploys JOIN releases ON releases.id = deploys.release_id
-      JOIN services ON services.id = releases.service_id WHERE deploys.id = (SELECT MAX(made.id)
-      FROM releases AS of JOIN deploys AS made ON made.release_id = of.id WHERE of.service_id = \(service.rawValue))
-      """
-    ).map { row in
-      NewestDeploy(
-        id: try row.raw("id"), release: try row.raw("release_id"), version: try row["version"],
-        build: try row["build"], watched: try WatchedDeploy(row: row),
-        previousAt: (try row["previous_at"] as Int64?).map(Timestamp.init(rawValue:)),
-        verification: try row.json("verification"))
-    }
-  }
-
-  /// The events of every group of the service: its other releases' in the minutes `before`, `release`'s in the minutes
-  /// `after`.
-  public func errorEvents(
-    service: ServiceID, release: ReleaseID, before: ClosedRange<Int64>, after: ClosedRange<Int64>
-  ) throws -> (before: WholeCount, after: WholeCount) {
-    func events(_ releases: SQL, _ minutes: ClosedRange<Int64>) throws -> WholeCount {
-      WholeCount(problems: try db.value(errorEventsQuery(of: releases, in: minutes)) ?? 0)
-    }
-    return (
-      try events(
-        otherReleases(of: service, than: release), before), try events("\(release.rawValue)", after)
-    )
-  }
-
-  /// The project's open findings by service and rule, the rules by their name.
-  public func openFindings(project: ProjectID) throws -> [(
-    service: ServiceID, rule: String, count: Int
-  )] {
-    try db.rows(openFindingsQuery(project: project)).map {
-      (service: try $0.raw("service_id"), rule: try $0["rule"], count: try $0["count"])
-    }
-  }
-
-  /// How many names the service's operations are counted under.
-  public func operationNameCount(of service: ServiceID) throws -> Int {
-    try db.value("SELECT COUNT(*) FROM operation_names WHERE service_id = \(service.rawValue)") ?? 0
-  }
-
   /// When the oldest report the worker has not read arrived.
   public func oldestWaitingReport() throws -> Timestamp? {
     try db.row(oldestWaitingReportQuery)?.rawIfAny("oldest")
   }
 
-  /// Every fixed finding, by id.
-  public func fixedFindings() throws -> [FixedFinding] {
-    try db.rows(everyFixedFindingQuery).map { row in
-      let (finding, fix) = try fixedFinding(row)
-      return FixedFinding(
-        id: finding.id, projectID: finding.projectID, evidence: finding.evidence,
-        groupOutcome: finding.groupOutcome, commit: fix.commit, declaredAt: fix.declaredAt,
-        deploys: try deploys(holding: fix.commit, service: finding.serviceID))
+  /// The service's release that was first named last, by a batch or by its registration.
+  public func newestRelease(of service: ServiceID) throws -> ReleaseName? {
+    try db.row(newestReleaseQuery(of: service)).map {
+      ReleaseName(version: try $0["version"], build: try $0["build"])
     }
+  }
+
+  /// The service's errors that arrived since `time` and that lack a symbol file; nil of none.
+  public func errorsLackingAFile(of service: ServiceID, since time: Timestamp) throws
+    -> ErrorsLackingAFile?
+  {
+    guard let row = try db.row(errorsLackingAFileQuery(of: service, since: time)),
+      let newest: ReportID = try row.rawIfAny("newest")
+    else { return nil }
+    return ErrorsLackingAFile(count: try row["count"], newest: newest)
+  }
+
+  /// Of the service's releases with a debug id that a call named on the day `keptFrom` or later: what the newest
+  /// `maxReleasesRead` of those that a release step registered lack, and as many that nobody did. It ends at one file more
+  /// than `limit`, so where many are lacked it reads few of the ids.
+  public func readReleases(of service: ServiceID, project: ProjectID, keptFrom: Int64, limit: Int)
+    throws -> ReadReleases
+  {
+    var read = ReadReleases(missing: [], full: [])
+    for row in try db.rows(releasesWithDebugIDsQuery(of: service, keptFrom: keptFrom)) {
+      if try row["is_full"] {
+        read.full.append(ReleaseName(version: try row["version"], build: try row["build"]))
+      }
+      guard read.missing.count <= limit else { continue }
+      let missing = try db.rows(
+        missingFilesQuery(of: try row.raw("id"), project: project, limit: limit + 1)
+      ).map {
+        NamedDebugID(
+          DebugID(kind: try $0.raw("kind"), id: try $0["debug_id"]), binary: try $0["binary"])
+      }
+      for file in missing where !read.missing.contains(where: { $0.debugID == file.debugID }) {
+        read.missing.append(file)
+      }
+    }
+    read.missing = Array(read.missing.prefix(limit + 1))
+    return read
+  }
+
+  /// The newer of `days` on which what the project's apps, or its servers, sent made as many new groups as a day may.
+  public func dayFullOfNewGroups(
+    of project: ProjectID, sender: IngestKeyKind, among days: ClosedRange<Int64>
+  ) throws -> Int64? {
+    try db.value(
+      """
+      SELECT MAX(day) FROM sender_days WHERE project_id = \(project.rawValue) AND sender = \(sender.rawValue)
+      AND day BETWEEN \(days.lowerBound) AND \(days.upperBound) AND new_groups >= \(maxNewGroupsPerDay)
+      """)
   }
 }
 
@@ -105,48 +94,52 @@ let oldestWaitingReportQuery: SQL = """
   WHERE symbolication = \(sql: waitingLiteral)
   """
 
-/// The events of every group of the releases `releases` selects, in the minutes.
-func errorEventsQuery(of releases: SQL, in minutes: ClosedRange<Int64>) -> SQL {
+/// The read of `ReadTx.newestRelease`.
+func newestReleaseQuery(of service: ServiceID) -> SQL {
+  "SELECT version, build FROM releases WHERE service_id = \(service.rawValue) ORDER BY id DESC LIMIT 1"
+}
+
+/// A row of `reports` that `ReadTx.errorsLackingAFile` counts, as the partial index over them says it: `Naming.noSymbolFile` and
+/// `Naming.unreadable` as `storedJSON` writes them. A key of the stored JSON is a name of Domain's alone, and what an app sent
+/// is a value of it, whose quotes are escaped, so only a frame's naming has these bytes. The JSON is parsed last, of a report that
+/// has them, as that of a crafted one is 5 MB.
+let isAnErrorLackingAFile: SQL = """
+  group_id IS NULL AND counts
+  AND (instr(symbolication, '"noSymbolFile":{') > 0 OR instr(symbolication, '"unreadable":{') > 0)
+  AND json_extract(symbolication, '$.done._0.outcome') IN ('crash', 'hang', 'loggedError')
   """
-  SELECT COALESCE(SUM(count), 0) FROM error_minutes WHERE release_id IN (\(sql: releases))
-  AND minute BETWEEN \(minutes.lowerBound) AND \(minutes.upperBound)
+
+/// The read of `ReadTx.errorsLackingAFile`, which the index alone answers.
+func errorsLackingAFileQuery(of service: ServiceID, since time: Timestamp) -> SQL {
+  """
+  SELECT COUNT(*) AS count, MAX(id) AS newest FROM reports INDEXED BY reports_lacking_a_file
+  WHERE service_id = \(service.rawValue) AND received_at >= \(time.rawValue) AND \(sql: isAnErrorLackingAFile)
   """
 }
 
-/// A finding read as one whose state is fixed, with the fix it holds.
-func fixedFinding(_ row: SQLiteRow) throws -> (finding: StoredFinding, fix: DeclaredFix) {
-  let finding = try StoredFinding(row: row)
-  guard let fix = DeclaredFix(finding.state) else {
-    fatalError(
-      "the finding \(finding.id.rawValue) is not fixed, and was read as one whose state is fixed")
+/// The releases of `ReadTx.readReleases`, the newest first, each kind by an index of its own.
+func releasesWithDebugIDsQuery(of service: ServiceID, keptFrom: Int64) -> SQL {
+  func newest(_ kind: SQL, by index: SQL) -> SQL {
+    """
+    SELECT id, version, build, debug_ids >= \(maxDebugIDsPerRelease) AS is_full FROM (SELECT * FROM releases
+    INDEXED BY \(sql: index) WHERE \(sql: kind) AND service_id = \(service.rawValue) AND seen_day >= \(keptFrom)
+    AND debug_ids > 0 ORDER BY id DESC LIMIT \(maxReleasesRead))
+    """
   }
-  return (finding, fix)
+  return """
+    \(sql: newest(isRegisteredOrAServers, by: "releases_registered")) UNION ALL
+    \(sql: newest(isUnregistered, by: "releases_unregistered_by_day")) ORDER BY id DESC
+    """
 }
 
-/// The read of `ReadTx.fixedFindings` of every service.
-let everyFixedFindingQuery: SQL = fixedFindingsQuery(which: "")
-
-/// The read of `ReadTx.fixedFindings` of one service's subjects, whose commit the release registered.
-func fixedFindingsQuery(service: ServiceID, heldBy release: ReleaseID) -> SQL {
-  fixedFindingsQuery(
-    which: """
-      AND \(sql: subjectService) = \(service.rawValue)
-      AND json_extract(findings.state, '$.fixed.commit') IN (\(sql: registeredCommits(of: release)))
-      """)
-}
-
-private func fixedFindingsQuery(which: SQL) -> SQL {
+/// The first `limit` of the debug ids that the release named and that have neither a symbol file nor a binary that was declared
+/// symbol-less.
+func missingFilesQuery(of release: ReleaseID, project: ProjectID, limit: Int) -> SQL {
   """
-  SELECT \(sql: findingColumns) FROM findings INDEXED BY findings_fixed WHERE \(sql: isFixed) \(sql: which)
-  ORDER BY id
-  """
-}
-
-/// The read of `ReadTx.openFindings`.
-func openFindingsQuery(project: ProjectID) -> SQL {
-  """
-  SELECT \(sql: subjectService) AS service_id, COALESCE(json_extract(subject, '$.group.rule'),
-  json_extract(subject, '$.operation.rule'), 'crashRate') AS rule, COUNT(*) AS count FROM findings
-  WHERE project_id = \(project.rawValue) AND \(sql: isOpen) GROUP BY 1, 2 ORDER BY 1, 2
+  SELECT kind, debug_id, binary FROM release_debug_ids AS ids WHERE release_id = \(release.rawValue)
+  AND NOT EXISTS (SELECT 1 FROM symbol_files WHERE project_id = \(project.rawValue) AND kind = ids.kind
+  AND debug_id = ids.debug_id) AND NOT EXISTS (SELECT 1 FROM symbolless_binaries
+  WHERE project_id = \(project.rawValue) AND name = ids.binary)
+  ORDER BY kind, debug_id LIMIT \(limit)
   """
 }

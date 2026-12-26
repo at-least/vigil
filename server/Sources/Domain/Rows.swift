@@ -59,14 +59,3 @@ public struct GroupHour: Equatable, Sendable {
     self.events = events
   }
 }
-
-public struct GroupInstalls: Equatable, Sendable, Codable {
-  public var installs: Int
-  /// An hour of a release held `installsPerHour`, so there were at least `installs`.
-  public var isAtLeast: Bool
-
-  public init(installs: Int, isAtLeast: Bool) {
-    self.installs = installs
-    self.isAtLeast = isAtLeast
-  }
-}

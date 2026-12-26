@@ -270,12 +270,6 @@ public struct LackedFile: Hashable, Sendable {
       }
     }
 
-    /// "a, b or c" of the states in which the server could not read a file that is there, as `report` writes each.
-    static var wordsOfThoseNotRead: String {
-      let words = allCases.filter(\.couldNotBeRead).map(\.rawValue)
-      return words.dropLast().joined(separator: ", ") + " or " + words.suffix(1).joined()
-    }
-
     /// The same in a sentence.
     public var words: String { rawValue.replacing("_", with: " ") }
   }

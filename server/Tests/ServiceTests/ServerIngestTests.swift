@@ -2,7 +2,6 @@ import AgentAnswers
 import Blobs
 import Budget
 import Domain
-import Findings
 import Foundation
 import Reports
 import Testing
@@ -292,36 +291,9 @@ extension Service {
         parts: [part("t-1", sampledAt: quarter, spans: [span("t-1", "1", failed: true)])]))
     #expect(sent.operations == 1)
     #expect(sent.roots == 0)
-    #expect(sent.deploy == nil)
     #expect(try await service.exposure().isEmpty)
     #expect(
       try await service.store.storedRows("operation_minutes", ["name"], by: "name").isEmpty)
-  }
-}
-
-@Test func aServersReleaseIsADeployAtItsFirstRecord() async throws {
-  try await withService { service, _, _ in
-    let first = try await service.send(batch("b-1"))
-    #expect(first.deploy != nil)
-    // the next process of the release, and the first one's next batch, find it deployed
-    #expect(try await service.send(batch("b-2", process: process(instance: "i-2"))).deploy == nil)
-    #expect(try await service.send(batch("b-3")).deploy == nil)
-    #expect(
-      try await service.recordProcess(answeringSettingsFor: process(), project: shop, now: now)
-        .deploy == nil)
-    // a debug process's release waits for a production one, whose settings call is enough
-    let debug = process(version: "9c1", counts: false)
-    #expect(
-      try await service.recordProcess(answeringSettingsFor: debug, project: shop, now: now).deploy
-        == nil)
-    let next = try await service.recordProcess(
-      answeringSettingsFor: process(version: "9c1"), project: shop, now: now.adding(1))
-    #expect(next.deploy != nil)
-    // a release rolled back to was deployed before, and its records are taken as any
-    #expect(try await service.send(batch("b-4")).deploy == nil)
-    #expect(
-      try await service.store.storedRows("deploys", ["id", "previous_id"])
-        == [["INTEGER 1", "NULL"], ["INTEGER 2", "INTEGER 1"]])
   }
 }
 
@@ -362,7 +334,7 @@ extension Service {
       failed?.description
         == "a fault of vigil's: a server's logged error at a.b.c was read and made no group, so its batch is not stored"
     )
-    for table in ["batches", "releases", "deploys", "instances", "groups", "reports", "lines"] {
+    for table in ["batches", "releases", "instances", "groups", "reports", "lines"] {
       #expect(try await service.store.storedRows(table, []).isEmpty, "\(table)")
     }
     let sent = try await service.send(errors(line("no stock", isError: true)))
@@ -393,7 +365,7 @@ extension Service {
       let held = try #require(try tx.read.service(project: shop, name: "ios"))
       try tx.setSettings(held.settings.settingRate(quarter, at: now), of: app)
     }
-    let (answer, _) = try await service.recordProcess(
+    let answer = try await service.recordProcess(
       answeringSettingsFor: process(), project: shop, now: now)
     #expect(answer.settings.rate == quarter)
     #expect(
@@ -438,26 +410,6 @@ extension Service {
         "TEXT \(otherOperations)",
         #"TEXT [{"key":"\#(ownNameAttribute)","value":"GET /\#(maxOperationNames)"}]"#,
       ])
-  }
-}
-
-/// A duration's brief shows runs its p95 was read of, and one sent as a problem's context is none.
-@Test func aBriefsSampleIsNeverAProblemsContext() async throws {
-  try await withService { service, _, server in
-    _ = try await service.send(
-      batch(parts: [
-        part(
-          "t-1", sampledAt: nil,
-          spans: [span("t-1", "1"), span("t-1", "2", name: "db", failed: true)]),
-        part("t-2", sampledAt: quarter, spans: [span("t-2", "3")]),
-        part(
-          "t-3", sampledAt: nil,
-          spans: [span("t-3", "4"), span("t-3", "5", name: "db", failed: true)]),
-      ]))
-    let samples = try await service.store.read { tx in
-      try tx.sampleOperations(service: server, name: "GET /orders", problemsAlone: false, newest: 2)
-    }
-    #expect(samples.map(\.traceID) == ["t-2"])
   }
 }
 
@@ -954,181 +906,6 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
   return outcome
 }
 
-/// A server's rows are counted under the service whose rate sampled the trace that made them, apart from those a lower
-/// rate would not leave out: an error's report, what came from outside the sample, and the process's own lines. A
-/// problem's trace in the sample would be left out with it past the keep rule. A counted problem is no row, and a batch
-/// sent again adds none.
-@Test func aBatchsRowsAreCountedByTheOriginOfTheirTrace() async throws {
-  try await withService { service, _, _ in
-    let sent = batch(
-      parts: [
-        part("t-1", sampledAt: quarter, spans: [span("t-1", "1")], lines: [line("one")]),
-        part(
-          "t-2", sampledAt: quarter, spans: [span("t-2", "2")], lines: [line("two", isError: true)]),
-        part(
-          "t-3", origin: "ios", sampledAt: half,
-          spans: [span("t-3", "3"), span("t-3", "4", isRoot: false)], lines: [line("three")]),
-        part("t-4", sampledAt: quarter, spans: [span("t-4", "5", failed: true)]),
-        part("t-5", sampledAt: nil, spans: [span("t-5", "6", failed: true)]),
-      ],
-      loose: [
-        PlannedLooseLine(line: line("four"), sampledAt: quarter, before: []),
-        PlannedLooseLine(
-          line: line("five", isError: true), sampledAt: nil, before: [line("b").line]),
-      ],
-      counted: [
-        PlannedCount(subject: .operation("GET /orders", origin: "shop-api"), count: 7)
-      ], own: [line("six").line])
-    _ = try await service.send(sent)
-    _ = try await service.ingest(sent, project: shop, now: now)
-    let days = try await service.store.read { tx in try tx.serviceDays(now.day, of: shop) }
-    // the server's of the sample: t-1's span and line, t-2's span and line, four, and t-4's span; the others: t-2's
-    // report, five with its report and the line before it, t-5's span, and six
-    #expect(days.map(\.service) == ["shop-api", "shop-api"])
-    #expect(days.map(\.origin) == ["ios", "shop-api"])
-    #expect(days.map(\.rate) == [half, quarter])
-    #expect(
-      days.map(\.use.rows) == [
-        Portion(all: 3, sampled: 3), Portion(all: 12, sampled: 6),
-      ])
-  }
-}
-
-/// An app's rows a lower rate would leave out are its sampled install's lines and operations, a problem's too: past the
-/// keep rule one from outside the sample is no row. A report and the lines beside it come from any install.
-@Test func anAppsRowsAreCountedApartFromItsReports() async throws {
-  try await withService { service, _, _ in
-    let release = ReleaseName(version: "1", build: "1")
-    func beside(_ context: ContextTarget?) -> PlannedLine {
-      PlannedLine(line: line("beside").line, contextOf: context, weight: Estimated(weight: 0))
-    }
-    func plan(_ id: String, sampled: Bool) -> IngestPlan {
-      IngestPlan(
-        batchID: id, instance: "i-1", service: .ios, release: release,
-        counts: true, startsSession: false, sampled: sampled, rate: half, debugIDs: [],
-        mapIDLeftOut: false,
-        lines: [beside(.operation(0)), beside(.report(0))] + (sampled ? [beside(nil)] : []),
-        operations: [span("t-1", "\(id)1", name: "pay", failed: true).operation]
-          + (sampled ? [span("t-1", "\(id)2", name: "pay").operation] : []),
-        reports: [
-          PlannedReport(
-            kind: .loggedError, release: release, dedupeKey: id, body: Data("{}".utf8),
-            loggedAt: nil)
-        ], unreadable: 0,
-        launch: ReportLaunch(
-          osVersion: "18", deviceModel: "iPhone", appBinaries: [], sampledAt: nil),
-        appBinariesLeftOut: 0, deviceTextsCut: 0, attributesLeftOut: 0)
-    }
-    _ = try await ingest(plan("a", sampled: true), by: service)
-    _ = try await ingest(plan("b", sampled: false), by: service)
-    let days = try await service.store.read { tx in try tx.serviceDays(now.day, of: shop) }
-    // of the sample: both operations, the line beside the first and the launch's own; then a report, its batch's launch and
-    // its line of each, and the operation from outside the sample with its line
-    #expect(days.map(\.use.rows) == [Portion(all: 12, sampled: 4)])
-  }
-}
-
-/// The SDKs sample a debug build at the service's rate as they do production, so a lower one leaves its rows out too.
-@Test func aDebugBuildsRowsInTheSampleAreCountedAsSampled() async throws {
-  try await withService { service, _, _ in
-    _ = try await ingest(
-      IngestPlan(
-        batchID: "a", instance: "i-1", service: .ios,
-        release: ReleaseName(version: "1", build: "1"),
-        counts: false, startsSession: false, sampled: true, rate: half, debugIDs: [],
-        mapIDLeftOut: false,
-        lines: [
-          PlannedLine(line: line("one").line, contextOf: nil, weight: Estimated(weight: 0))
-        ],
-        operations: [span("t-1", "1", name: "pay").operation], reports: [], unreadable: 0,
-        launch: ReportLaunch(
-          osVersion: "18", deviceModel: "iPhone", appBinaries: [], sampledAt: nil),
-        appBinariesLeftOut: 0, deviceTextsCut: 0, attributesLeftOut: 0),
-      by: service)
-    _ = try await service.ingest(
-      batch(
-        process: process(counts: false),
-        parts: [part("t-2", sampledAt: quarter, spans: [span("t-2", "2")], lines: [line("two")])],
-        loose: [PlannedLooseLine(line: line("three"), sampledAt: quarter, before: [])]),
-      project: shop, now: now)
-    let days = try await service.store.read { tx in try tx.serviceDays(now.day, of: shop) }
-    #expect(
-      days.map(\.use.rows) == [
-        Portion(all: 2, sampled: 2), Portion(all: 3, sampled: 3),
-      ])
-  }
-}
-
-/// An iOS app's frame whose symbol file is missing is known as the app's by the binaries its report listed, so the brief
-/// of its finding shows it where it leaves the system's out.
-@Test func aBriefShowsAnAppsFrameAmongMoreOfTheSystemsThanItHolds() async throws {
-  try await withService { service, app, _ in
-    let frames = (0..<40).map { place in
-      Frame.native(
-        NativeFrame(
-          binary: place == 35 ? "Shop" : "UIKitCore", offset: UInt64(place), function: nil,
-          file: nil,
-          line: nil, naming: .noSymbolFile(DebugID(kind: .machO, id: "3aa44474"))))
-    }
-    let listed = ReportLaunch(
-      osVersion: "26.1", deviceModel: "iPhone17,1", appBinaries: ["Shop"], sampledAt: .whole)
-    try await service.store.write { tx in
-      let release = try tx.ensureRelease(service: app, version: "1", build: "1", at: now)
-      let group = try #require(
-        try tx.group(
-          service: app, fingerprint: "f", title: "t", outcome: .crash, release: release, at: now))
-      let id = try #require(
-        try tx.insertReport(
-          service: app, release: release, instance: "i-1", at: now, kind: .metricKitDiagnostic,
-          dedupeKey: "k", loggedAt: nil, blobKey: "r", counts: true,
-          launch: tx.insertLaunch(listed, service: app, release: release, at: now).id))
-      _ = try tx.setSymbolication(
-        .done(
-          Resolved(
-            outcome: .crash, unreadTrace: nil,
-            exceptions: [
-              Thrown(
-                type: "SIGABRT", message: nil,
-                frames: frames)
-            ])), of: id)
-      try tx.setGroup(group, of: id)
-      _ = try tx.countErrors(
-        1, in: group, release: release, instance: "i-1", launch: listed, at: now)
-      _ = try tx.openUntracked(
-        project: shop,
-        Untracked(
-          subject: .group(group, installs: GroupInstalls(installs: 1, isAtLeast: false)), events: 1,
-          exposure: .whole(1),
-          from: now.adding(-untrackedWeek), to: now), by: "vigil", at: now)
-    }
-    let brief = try await service.brief("1", now: now)
-    #expect(brief.contains("\n  \"Shop +0x23\""), "\(brief)")
-    #expect(!brief.contains("\"UIKitCore +0x22\""), "\(brief)")
-  }
-}
-
-/// A server of many services answers its status all the same: past the names one call reads, a service's operations are
-/// not compared, and its answer says that they were not.
-@Test func theStatusReadsTheOperationsOfAsManyNamesAsItsTimeAllows() async throws {
-  try await withService { service, _, _ in
-    try await service.store.write { tx in
-      for index in 1...5 {
-        let id = try tx.ensureService(project: shop, name: "s\(index)").id
-        let release = try tx.ensureRelease(service: id, version: "1", build: "", at: now)
-        _ = try tx.insertDeploy(
-          of: release, at: now, range: .unknown(reason: .baseline),
-          verification: .made(firstLookAt: now))
-        for name in 1...maxOperationNames {
-          _ = try tx.operationName("op\(name)", service: id)
-        }
-      }
-    }
-    let status = try await service.status(slug: nil, now: now)
-    let deploys = status.projects.flatMap(\.services).compactMap(\.newest)
-    #expect(deploys.map(\.comparison?.areOperationsRead) == [true, true, true, true, false])
-  }
-}
-
 /// A symbol file whose row could not be written replaces nothing and leaves nothing.
 @Test func anUploadThatFailsKeepsTheFileItWouldHaveReplaced() async throws {
   try await withFolder { folder in
@@ -1154,30 +931,5 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
       throw error
     }
     await service.close()
-  }
-}
-
-/// The time before a deploy holds the one before it where the two are within the hours compared, and then only.
-@Test func theStatusSaysThatTheTimeBeforeHoldsAnotherDeploy() async throws {
-  try await withService { service, _, _ in
-    let hour: Int64 = 3_600_000_000
-    try await service.store.write { tx in
-      for (name, hoursApart) in [("near", 1), ("far", 30)] {
-        let id = try tx.ensureService(project: shop, name: name).id
-        for (version, at) in [("1", now), ("2", now.adding(Int64(hoursApart) * hour))] {
-          let release = try tx.ensureRelease(service: id, version: version, build: "", at: now)
-          _ = try tx.insertDeploy(
-            of: release, at: at, range: .unknown(reason: .baseline),
-            verification: .made(firstLookAt: at))
-        }
-      }
-    }
-    // two hours after the newest of each, so as many before it are compared
-    func previous(_ name: String, hours: Int64) async throws -> Timestamp? {
-      let status = try await service.status(slug: nil, now: now.adding(hours * hour))
-      return status.projects.flatMap(\.services).first { $0.name == name }?.newest?.previousWithin
-    }
-    #expect(try await previous("near", hours: 3) == now)
-    #expect(try await previous("far", hours: 32) == nil)
   }
 }
