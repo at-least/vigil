@@ -158,6 +158,7 @@ private let swift = """
     public enum Outcome: Sendable {
       case ok
       case failed(reason: String), skipped(String)
+      case refused(_ word: String, _: Int)
     }
 
     enum Kind {
@@ -199,7 +200,7 @@ private let swift = """
       "vigil", "vigil.version", "vigil.installid", "vigil.start",
       "vigil.severity",
       "vigil.outcome", "vigil.outcome.ok", "vigil.outcome.failed", "vigil.outcome.failed.reason",
-      "vigil.outcome.skipped",
+      "vigil.outcome.skipped", "vigil.outcome.refused", "vigil.outcome.refused.word",
       "options", "options.url", "options.init", "options.subscript", "options.close",
       "options.retries",
       "sink", "sink.write", "sender.send",

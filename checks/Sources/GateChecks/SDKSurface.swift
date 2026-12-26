@@ -471,7 +471,7 @@ func swiftSurface(_ source: String) -> [String] {
 
 /// Every declaration of `source` that who takes the package can name, by its enclosing types' names and its own, with its
 /// line: one that says `public` or `open`, or sits in a public extension or protocol, and a public enum's cases with the
-/// labels of their values, as Kotlin's enum entries and a sealed type's classes with their properties are. A module
+/// names of their values, as Kotlin's enum entries and a sealed type's classes with their properties are. A module
 /// imported by `@_exported`, whose every name is given on, is one by its own name. `conformances` are what each type, public
 /// or not, and each extension names after its colon, as it is written there.
 func swiftDeclarations(_ source: String) -> (
@@ -544,8 +544,10 @@ private final class SwiftSurface: SyntaxVisitor {
     for element in node.elements {
       append(element.name.text, at: element.name)
       for value in element.parameterClause?.parameters ?? [] {
-        if let label = value.firstName, label.tokenKind != .wildcard {
-          append("\(element.name.text).\(label.text)", at: label)
+        // `_ word:` gives a value without a label, and a name to what an app reads of it, as Kotlin's property has one
+        let names = [value.firstName, value.secondName].compactMap { $0 }
+        if let name = names.first(where: { $0.tokenKind != .wildcard }) {
+          append("\(element.name.text).\(name.text)", at: name)
         }
       }
     }
