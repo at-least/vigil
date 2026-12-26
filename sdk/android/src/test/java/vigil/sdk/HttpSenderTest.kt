@@ -197,7 +197,9 @@ class HttpSenderTest {
         errorBody = "<html>Bad Gateway</html>" + " ".repeat(1_000_000)
         assertEquals(
             Sent.Later(
-                "http 502: not vigil's answer: <html>Bad Gateway</html>" + " ".repeat(176),
+                "http 502: not vigil's answer, as it is longer than 65536 bytes: " +
+                    "<html>Bad Gateway</html>" +
+                    " ".repeat(176),
             ),
             sender.send(batch),
         )
@@ -266,9 +268,9 @@ class HttpSenderTest {
 
     /**
      * An answer is read to its bound and no further, as what answers may be no vigil: of one that
-     * promises a million bytes and stops a byte past the bound, the first are its answer. Read
-     * whole, it would be waited for until the call's time is up; the JVM's own connection then ends
-     * with its read's 30 s, which the time given here is past.
+     * promises a million bytes and stops a byte past the bound, that byte tells that it is longer.
+     * Read whole, it would be waited for until the call's time is up; the JVM's own connection then
+     * ends with its read's 30 s, which the time given here is past.
      */
     @Test(timeout = 60_000)
     fun anAnswerIsReadNoFurtherThanItsBound() {
@@ -280,7 +282,62 @@ class HttpSenderTest {
                 it.socket.getOutputStream().write((head + "x".repeat(65_537)).toByteArray())
                 it.done.get()
             }
-        assertEquals(Sent.Later("http 200: not vigil's answer: " + "x".repeat(200)), sent)
+        assertEquals(
+            Sent.Later(
+                "http 200: not vigil's answer, as it is longer than 65536 bytes: " +
+                    "x".repeat(200),
+            ),
+            sent,
+        )
+    }
+
+    /**
+     * [json], and spaces behind it until it is one byte longer than is read of an answer, or as
+     * long as the most where it [fits]: up to the cut it reads as vigil's either way.
+     */
+    private fun padded(json: String, fits: Boolean) = json.padEnd(65_536 + if (fits) 0 else 1)
+
+    private val refusal =
+        """{"errors":[{"code":"BUSY","detail":"no","status":"400","title":"Busy",""" +
+            """"meta":{"retry_after_seconds":7}}]}"""
+
+    /**
+     * An answer longer than is read of one is vigil's of no kind, whatever stands before the cut:
+     * taken for a stored or a refused one, it would delete a batch that vigil may never have had.
+     * The time that its head names counts.
+     */
+    @Test
+    fun anAnswerThatWasCutIsLaterWhateverItSays() {
+        val stored = storedBody
+        for ((http, json) in
+            listOf(200 to stored, 400 to refusal, 429 to refusal, 503 to refusal, 500 to refusal)) {
+            status = http
+            storedBody = padded(json, fits = false)
+            errorBody = storedBody
+            retryAfter = "2"
+            val said = storedBody.take(200)
+            assertEquals(
+                Sent.Later(
+                    "http $http: not vigil's answer, as it is longer than 65536 bytes: $said",
+                    if (http == 429 || http == 503) 2_000L else null,
+                ),
+                sender.send(batch),
+            )
+            retryAfter = null
+            assertEquals("$http", null, (sender.send(batch) as Sent.Later).afterMs)
+        }
+    }
+
+    /** An answer of the most bytes that are read is whole. */
+    @Test
+    fun anAnswerOfTheMostBytesIsRead() {
+        storedBody = padded(storedBody, fits = true)
+        assertEquals(Sent.Stored, sender.send(batch))
+        status = 400
+        errorBody = padded(refusal, fits = true)
+        assertEquals(Sent.Refused("no"), sender.send(batch))
+        status = 503
+        assertEquals(Sent.Later("http 503: no", 7_000L), sender.send(batch))
     }
 
     /** A connection a test answers byte for byte, and whether the sender is done with it. */
