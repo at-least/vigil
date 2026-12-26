@@ -4,60 +4,88 @@ import Testing
 
 @testable import Retrace
 
-/// A frame with no line, whose name 200,000 methods share.
-@Test func aFrameWithoutALineBecomesAtMostItsBoundOfFrames() throws {
-  let mapping = try parse(Crafted.mappingOfOneName(count: 200_000, mapID: "ab"))
+/// A name that 100,000 methods share: a frame of it is one call, with a few of them written out and the number of the rest.
+@Test(arguments: [nil, 5]) func aFrameOfManyMethodsIsOneCall(line: Int?) throws {
+  let mapping = try parse(Crafted.mappingOfOneName(count: 100_000, mapID: "ab"))
   let got = try remapAll(
-    [ObfuscatedFrame(className: "a", method: "a", line: nil)], thrown: nil, using: [mapping])
-  guard case .known(let frames)? = got.first else {
-    Issue.record("a.a is not known: \(got)")
-    return
+    [ObfuscatedFrame(className: "a", method: "a", line: line)], thrown: nil, by: mapping)
+  let methods = ["m0", "m1", "m10", "m100"].map {
+    OriginalCall.Method(
+      className: "com.example.Main", name: $0, file: "Main.java", lines: line.map { [$0] } ?? [])
   }
-  #expect(frames.count == maxFramesPerFrame)
+  #expect(
+    got == [.calls([OriginalCall(methods: methods, methodsLeftOut: 99_996)], leftOut: 0)])
 }
 
-/// The names a frame becomes are drawn before they are made: 1,024 frames of 100,000 bytes twice each.
+/// An entry may stand for any number of lines: they are counted, and no list of them is made.
+@Test func aFrameAtOneOfManyLinesSaysTheirNumber() throws {
+  func lines(_ entries: String) throws -> OriginalCall.Method? {
+    let mapping = try parse(Array("A -> a:\n\(entries)".utf8))
+    let frame = ObfuscatedFrame(className: "a", method: "a", line: 5)
+    guard case .calls(let calls, _)? = try remapAll([frame], thrown: nil, by: mapping).first else {
+      return nil
+    }
+    let call = try #require(calls.first)
+    try #require(calls.count == 1)
+    try #require(call.methods.count == 1)
+    return call.methods.first
+  }
+  let all = try lines("    void m():1:\(Int.max) -> a\n")
+  #expect(all?.lines == [1, 2, 3, 4])
+  #expect(all?.linesLeftOut == Int.max - 4)
+  // those of two methods of a name overlap, and one is within the other's
+  let together = try lines(
+    "    void m():10:20 -> a\n    void m(int):15:30 -> a\n    void m(long):12 -> a\n")
+  #expect(together?.lines == [10, 11, 12, 13])
+  #expect(together?.linesLeftOut == 17)
+}
+
+/// The names a frame becomes are drawn before they are made: 1,024 calls of 100,000 bytes twice each.
 @Test func aFrameWhoseNamesPassTheBudgetIsRefused() throws {
   let mapping = try parse(Crafted.mappingOfLongName(length: 100_000, mapID: "ab"))
   var budget = WorkBudget(bytes: 1 << 20, steps: 1 << 30)
-  var remapper = try Remapper(thrown: nil, using: [mapping], budget: &budget)
+  var remapper = try Remapper(thrown: nil, budget: &budget)
   #expect(throws: TooMuchWork(resource: .bytes, limit: 1 << 20)) {
-    try remapper.remap(ObfuscatedFrame(className: "a", method: "a", line: 1), budget: &budget)
+    try remapper.remap(
+      ObfuscatedFrame(className: "a", method: "a", line: 1), by: mapping, named: anID(),
+      budget: &budget)
   }
 }
 
-/// A frame with no line, whose name methods of two names share, becomes a frame of each before they are sorted and cut:
-/// each is drawn.
-@Test func theFramesSortedForAFrameWithoutALineAreDrawn() throws {
-  let methods = String(repeating: " v b():1 -> a\n v c():1 -> a\n", count: 10_000)
-  let mapping = try parse(Array("A -> a:\n\(methods)".utf8))
+/// The methods that a frame may be are gathered and sorted before they are cut to a few: each is drawn.
+@Test func theMethodsThatAFrameIsOneOfAreDrawn() throws {
+  let mapping = try parse(Crafted.mappingOfOneName(count: 20_000, mapID: "ab"))
   var budget = WorkBudget(bytes: 1 << 20, steps: 1 << 30)
-  var remapper = try Remapper(thrown: nil, using: [mapping], budget: &budget)
+  var remapper = try Remapper(thrown: nil, budget: &budget)
   #expect(throws: TooMuchWork(resource: .bytes, limit: 1 << 20)) {
-    try remapper.remap(ObfuscatedFrame(className: "a", method: "a", line: nil), budget: &budget)
+    try remapper.remap(
+      ObfuscatedFrame(className: "a", method: "a", line: nil), by: mapping, named: anID(),
+      budget: &budget)
   }
 }
 
-/// The file guessed of a class is made once for the frames that share it, so what they cost beside their own names does
-/// not grow with their number: each frame draws its names' bytes, and the file is made of the class's name once.
-@Test func theFramesOfOneClassShareTheFileGuessedOfIt() throws {
-  let length = 10_000
-  let mapping = try parse(Crafted.mappingOfLongName(length: length, mapID: "ab"))
-  var budget = WorkBudget(reading: 0)
-  var remapper = try Remapper(thrown: nil, using: [mapping], budget: &budget)
-  let before = budget.bytesSpent
-  guard
-    case .known(let frames) = try remapper.remap(
-      ObfuscatedFrame(className: "a", method: "a", line: 1), budget: &budget)
-  else {
-    Issue.record("a.a is not known")
-    return
+/// The file guessed of a class is made once for the calls that share it, so what they cost beside their own names does
+/// not grow with their number.
+@Test func theCallsOfOneClassShareTheFileGuessedOfIt() throws {
+  func spent(length: Int) throws -> Int {
+    let mapping = try parse(Crafted.mappingOfLongName(length: length, mapID: "ab"))
+    var budget = WorkBudget(reading: 0)
+    var remapper = try Remapper(thrown: nil, budget: &budget)
+    guard
+      case .calls(let calls, _) = try remapper.remap(
+        ObfuscatedFrame(className: "a", method: "a", line: 1), by: mapping, named: anID(),
+        budget: &budget)
+    else {
+      Issue.record("a.a is not known")
+      return 0
+    }
+    #expect(calls.count == 1_024)
+    let file = String(repeating: "A", count: length) + ".java"
+    #expect(calls.allSatisfy { $0.methods.map(\.file) == [file] })
+    return budget.bytesSpent
   }
-  #expect(frames.count == 1_024)
-  let file = String(repeating: "A", count: length) + ".java"
-  #expect(frames.allSatisfy { $0.file == file })
-  let named = frames.count * (length + 1 + file.utf8.count + MemoryLayout<OriginalFrame>.stride)
-  #expect(budget.bytesSpent - before == named + file.utf8.count)
+  // of a byte more in the class's name, each call holds its name's and its file's, and the file is made once
+  #expect(try spent(length: 10_001) - spent(length: 10_000) == 1_024 * 2 + 1)
 }
 
 /// A class's long name is drawn where it is read, as many steps with ten methods as with ten thousand. That no key holds
@@ -73,15 +101,6 @@ import Testing
   let ofMany = try steps(length: 100_000, methods: 10_000) - steps(length: 10, methods: 10_000)
   #expect(ofTen == ofMany)
   #expect(ofMany < 3 * 100_000)
-}
-
-/// A line of white space is looked past to the end of all of it, and each look is drawn.
-@Test func linesOfWhiteSpaceAreRefusedOncePastTheBudget() throws {
-  let bytes = Crafted.mappingOfBlankLines(lines: 50_000, mapID: "ab")
-  var budget = WorkBudget(bytes: 1 << 20, steps: 1 << 20)
-  #expect(throws: TooMuchWork(resource: .steps, limit: 1 << 20)) {
-    _ = try Mapping(parsing: bytes, budget: &budget)
-  }
 }
 
 /// A mapping as R8 writes one spends a small part of its budget for each of its bytes, so one of any size is read.
@@ -105,19 +124,8 @@ import Testing
   let numbers = String(repeating: "1,", count: 50_000) + "1"
   let bytes = Array("A -> a:\n# {\"id\":\"x\",\"y\":[\(numbers)]}\n".utf8)
   var budget = WorkBudget(bytes: 1 << 20, steps: 1 << 20)
-  #expect(throws: TooMuchWork(resource: .bytes, limit: 1 << 20)) {
+  #expect(throws: MappingError.tooMuchWork(TooMuchWork(resource: .bytes, limit: 1 << 20))) {
     _ = try Mapping(parsing: bytes, budget: &budget)
-  }
-}
-
-/// The header's line is copied while it is looked at, and given back whether an id is found in it or not.
-@Test func theLineOfAMapIDIsGivenBackOnceItIsRead() throws {
-  let comment = "# " + String(repeating: "c", count: 10_000) + "\n"
-  for end in ["# pg_map_id: 5cb7\n", "com.example.Main -> a:\n"] {
-    var budget = WorkBudget(bytes: 11_000, steps: 1 << 20)
-    let id = try MapID(mapping: Array((comment + comment + end).utf8), budget: &budget)
-    #expect(id?.rawValue == (end.hasPrefix("#") ? "5cb7" : nil))
-    #expect(budget.bytesSpent == (id?.rawValue.utf8.count ?? 0))
   }
 }
 

@@ -1,3 +1,4 @@
+import CraftedInputs
 import Foundation
 import Testing
 import VigilHarness
@@ -426,9 +427,8 @@ func platformCrash(_ number: Int, version: String, build: String? = nil) throws 
     let key = try await createProject(server, "shop")
     let agent = try await createToken(server, "daily-agent")
     let ci = try await createToken(server, "release-step", scope: "ci")
-    // lines each looked past to the end of all of them: more steps than a mapping of its size may take
-    let costly = mappingNamed(
-      otherMapID, "A -> a:\n    void m() -> a\n" + String(repeating: " \n", count: 1_000_000))
+    // headers that each take a decoder of JSON: more steps than a mapping of its size may take
+    let costly = Data(Crafted.mappingOfEmptyHeaders(count: 300_000, mapID: otherMapID))
     let uploaded = try await uploadSymbolFile(server, ci: ci, project: "shop", costly)
     try #require(uploaded.status == 200)
     try await send(server, key: key, (1...2).map { obfuscatedCrash(pid: $0, mapID: otherMapID) })

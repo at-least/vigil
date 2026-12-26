@@ -27,7 +27,7 @@ class TraceTest {
         fun given(key: String): String =
             checkNotNull(properties.getProperty(key)) { "$file gives no `$key`" }
         val server = given("server")
-        val traceIDs = File(given("traces"))
+        val traceIds = File(given("traces"))
         val http = HttpSender(given("vigil"), given("key"))
         val answers = CopyOnWriteArrayList<Sent>()
         val threads = folder.nextLaunch()
@@ -63,7 +63,7 @@ class TraceTest {
             listOf(Sent.Stored, Sent.Stored),
             answers,
         )
-        traceIDs.writeText(traces.joinToString("\n") { it.first })
+        traceIds.writeText(traces.joinToString("\n") { it.first })
     }
 
     private enum class Failure(override val word: String) : Vigil.Word {

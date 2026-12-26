@@ -42,6 +42,16 @@ import vigil.sdk.api.SendBatch
  */
 internal fun File.names(): List<String> = checkNotNull(list()) { "$this is no folder" }.toList()
 
+/** The names in a queue's folder that are a sealed batch's. */
+internal fun File.batchNames(): List<String> = names().filter { it.endsWith(".batch") }
+
+/**
+ * The line after the first that is [line], or null where this text has no such line or none after
+ * it.
+ */
+internal fun String.lineAfter(line: String): String? =
+    lines().zipWithNext().firstOrNull { it.first == line }?.second
+
 /** What is written on System.err while [body] runs, by any thread. */
 internal fun saidOnSystemErr(body: () -> Unit): String {
     val said = ByteArrayOutputStream()
@@ -298,4 +308,12 @@ internal fun errorOf(
 internal enum class Declined(override val word: String) : Vigil.Word {
     NO_STOCK("noStock"),
     CARD("card"),
+}
+
+/**
+ * An exception that throws as its message is read, by which it can be neither printed nor named.
+ */
+internal class SilentError : RuntimeException() {
+    override val message: String
+        get() = throw this
 }

@@ -207,8 +207,9 @@ internal class Recorder(
         val text = kept.readText()
         val crashedAt = text.substringBefore("\n").toLongOrNull() ?: return exit
         return if (atMsOf(exit) >= crashedAt - CLOCK_SLACK_MS) {
-            // cut again: a stack an older SDK kept was cut at no bound
-            exit.copy(javaStackTrace = boundedStack(text.substringAfter("\n"), MAX_STACK_BYTES))
+            // as it was kept, where it was cut: a second cut may take the line on the causes left
+            // out for a frame, and take frames for it
+            exit.copy(javaStackTrace = text.substringAfter("\n"))
         } else {
             exit
         }
@@ -382,7 +383,7 @@ internal class Recorder(
             }
         return Vigil.Operation(ids.traceparent()) { outcome ->
             // the end of one that waits or runs is dropped by no bound: it would stay running, and
-            // there are no more of them than of those
+            // there are no more of them than of those, as each ends once
             if (isGiven) {
                 val durationMs = elapsedMs() - startElapsedMs
                 val end = End.of(outcome)
@@ -396,7 +397,7 @@ internal class Recorder(
      * is not recorded, said in a line, as one named "" is.
      */
     private fun ended(begun: Begun, end: End, durationMs: Long) {
-        // one refused never ran, and a second end finds none
+        // one refused never ran
         if (running.remove(begun.spanID) == null) return
         if (end.word == "") {
             append(Severity.WARN, "vigil.operation status=refused reason=empty_word")
@@ -483,7 +484,11 @@ internal class Recorder(
                 underWay = null
                 run {
                     answer.onSuccess { take(it, file) }.onFailure(::halt)
-                    if (!stopped) sendNext()
+                    // after a failure the next call is the next [send]'s, which lists the queue
+                    // anew: read again here, the clock of a device that slept may be past the
+                    // wait, and the batch that failed is no longer among those listed
+                    val isFailed = answer.getOrNull() is Sent.Later
+                    if (!stopped && !isFailed) sendNext()
                 }
             }
         }

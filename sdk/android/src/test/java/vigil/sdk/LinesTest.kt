@@ -189,11 +189,11 @@ class LinesTest {
         val first = held.next()
         r.sendLines()
         r.drain(10_000)
-        assertEquals(2, folder.root.names().count { it.endsWith(".batch") })
+        assertEquals(2, folder.root.batchNames().size)
         first.answer(Sent.Stored)
         held.next().answer(Sent.Stored)
         r.settle()
-        assertEquals(0, folder.root.names().count { it.endsWith(".batch") })
+        assertEquals(0, folder.root.batchNames().size)
     }
 
     /** With no line on the device nothing is sent. */

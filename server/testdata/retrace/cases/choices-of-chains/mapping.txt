@@ -1,0 +1,17 @@
+app.ShorterFirst -> a:
+    1:1:void x.I.in1():10:10 -> a
+    1:1:void x.I.in2():11:11 -> a
+    1:1:void foo(int):20 -> a
+    2:2:void other():9:9 -> a
+    1:1:void zoo():30:30 -> a
+app.OneInlinedCall -> b:
+    1:1:void a.I.in1():10:10 -> a
+    1:1:void foo(int):20 -> a
+    2:2:void other():9:9 -> a
+    1:1:void a.I.in1():10:10 -> a
+    1:1:void zoo():30:30 -> a
+app.NoLine -> c:
+    0:0:void x.I.in():1:1 -> a
+    0:0:void foo():7:7 -> a
+    void bar(int) -> a
+    void baz(long) -> a

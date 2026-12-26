@@ -24,7 +24,7 @@ class DroppedTest {
 
     private fun dropped() = device.sent.flatMap { it.dropped }.map { it.what.rawValue to it.count }
 
-    private fun batches() = dir.names().filter { it.endsWith(".batch") }
+    private fun batches() = dir.batchNames()
 
     /**
      * A batch of more than 7 days ago by the device's clock is deleted unsent and counted, as vigil
@@ -76,8 +76,9 @@ class DroppedTest {
         File(dir, "1765400000000-1-0-0-$INSTALL.batch").writeText("""{"batchID":"$INSTALL"}""")
         val nested = "[".repeat(65) + "]".repeat(65)
         File(dir, "0000000000001.batch").writeText("""{"x":$nested}""")
-        val r = started()
-        r.settle()
+        lateinit var r: Recorder
+        val said = saidOnSystemErr { r = started().apply { settle() } }
+        assertEquals("each is said once: $said", 2, said.lines().count { it.isNotEmpty() })
         r.tickNow()
         assertEquals(
             mapOf("batches" to 2L),

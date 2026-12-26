@@ -40,7 +40,7 @@ private func demangleFunction(_ name: String, language: Language) -> Demangled {
 }
 
 /// No app that reports here holds Rust, so no Rust demangler is carried.
-@Test(arguments: [Language.unknown, .rust])
+@Test(arguments: [Language.unknown, Language(dwarf: 0x1c)])
 func aRustNameIsNotDemangled(_ language: Language) {
   #expect(
     demangleFunction("_ZN4core3fmt5write17h0123456789abcdefE", language: language)
@@ -64,6 +64,10 @@ func aRustNameIsNotDemangled(_ language: Language) {
   let tooLong = Demangled.refused(why: "longer than 8192 bytes")
   #expect(demangleFunction("_Z9000\(long)v", language: .cpp) == tooLong)
   #expect(demangleFunction("$s\(long)", language: .swift) == tooLong)
+  // a name of any length that does not begin as a mangled one, as a Swift unit's C functions have
+  for language in [Language.swift, .cpp, .unknown] {
+    #expect(demangleFunction(long, language: language) == .notMangled)
+  }
   let printed = String(long.prefix(5_000))
   #expect(
     demangleFunction("_Z5000\(printed)v", language: .cpp)

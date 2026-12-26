@@ -242,18 +242,36 @@ struct StringTable {
 }
 
 /// The string of a file's `bytes`, each run of combining marks cut, as every string is made here before a table or a set
-/// hashes it; drawn for what it holds. Bytes that are no UTF-8 are repaired: the string may hold
-/// U+FFFD, three bytes, for each of them, and is written a character at a time, which is drawn in steps too.
+/// hashes it. What it holds stays drawn, and what is held beside it as it is made is drawn for as long. Bytes that are no
+/// UTF-8 are repaired: the string may hold U+FFFD, three bytes, for each of them, and is written a character at a time, which
+/// is drawn in steps too.
 func string(decoding bytes: ArraySlice<UInt8>, budget: inout WorkBudget) throws(ParseError)
   -> String
 {
   if (try? UTF8Span(validating: bytes.span)) != nil {
     try budget.draw(bytes: inString(bytes.count))
-  } else {
-    try budget.draw(steps: 3 * bytes.count)
-    try budget.draw(bytes: inString(3 * bytes.count))
+    return try cutAtLongMarkRuns(String(decoding: bytes, as: UTF8.self), budget: &budget)
   }
-  return withoutLongMarkRuns(String(decoding: bytes, as: UTF8.self))
+  try budget.draw(steps: 3 * bytes.count)
+  // The repaired string grows by doubling and ends with room for four times the bytes at the most: six times are held as it
+  // grows for the last time, and seven as it is made again of its own bytes without that room.
+  let repairing = 4 * bytes.count + inString(3 * bytes.count)
+  try budget.draw(bytes: repairing)
+  let text = String(decoding: String(decoding: bytes, as: UTF8.self).utf8, as: UTF8.self)
+  budget.letGo(repairing)
+  try budget.draw(bytes: inString(text.utf8.count))
+  return try cutAtLongMarkRuns(text, budget: &budget)
+}
+
+/// `text`, whose bytes are drawn, with each long run of combining marks cut: a cut one is written out in an array and then
+/// in a string of its own, both drawn while they are held beside it.
+private func cutAtLongMarkRuns(_ text: String, budget: inout WorkBudget) throws(ParseError)
+  -> String
+{
+  let copies = 2 * inString(text.utf8.count)
+  try budget.draw(bytes: copies)
+  defer { budget.letGo(copies) }
+  return withoutLongMarkRuns(text)
 }
 
 /// The string of a name of a fixed width, whose bytes end at its first NUL.

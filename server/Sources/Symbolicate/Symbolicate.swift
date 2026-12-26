@@ -221,10 +221,13 @@ private struct ParsedFiles {
       return file
     }
     let file = parse(id) { (bytes, budget) throws(SymbolFileError) in
-      do throws(TooMuchWork) {
+      do throws(MappingError) {
         return try Mapping(parsing: bytes, budget: &budget)
       } catch {
-        throw .tooMuchWork(error)
+        switch error {
+        case .broken(let line): throw .malformed("\(line.words): \(line.start)")
+        case .tooMuchWork(let spent): throw .tooMuchWork(spent)
+        }
       }
     }
     mappings[id] = file
@@ -373,23 +376,22 @@ private func named(_ frame: SentNativeFrame, files: inout ParsedFiles) -> [Frame
   }
 }
 
-/// Each exception is remapped with the mappings its own frames name, in their ids' order. Where that takes more than the
-/// lookups may, those mappings are unreadable from that frame on, as which of them took it is not told.
+/// Each frame is remapped by the mapping that its file names. The exception's class, which names none, is given its name by the
+/// first that knows it, in their ids' order, of those that its frames name. A mapping is unreadable from the frame on
+/// whose lookup takes more than the lookups may, and each of them where the look for the class does.
 private func retraced(
   _ exception: SentException, files: inout ParsedFiles, budget: inout WorkBudget
 )
   throws(TooMuchWork) -> Thrown
 {
-  var sent: [SentJavaFrame] = []
+  var sent: [(frame: SentJavaFrame, id: MapID?)] = []
   for frame in exception.frames {
     try budget.step()
     if case .java(let java) = frame {
-      sent.append(java)
+      sent.append((java, java.file.flatMap(MapID.init(sourceFile:))))
     }
   }
-  let ids = Set(sent.compactMap { $0.file.flatMap(MapID.init(sourceFile:)) }).sorted {
-    $0.rawValue < $1.rawValue
-  }
+  let ids = Set(sent.compactMap(\.id)).sorted { $0.rawValue < $1.rawValue }
   var mappings: [Mapping] = []
   for id in ids {
     try budget.step()
@@ -398,10 +400,11 @@ private func retraced(
     }
   }
   var type = exception.type
+  // nil where every mapping is refused, so that none is asked
   var remapper: Remapper?
   do throws(TooMuchWork) {
     type = try originalClass(of: type, in: mappings, budget: &files.lookups) ?? type
-    remapper = try Remapper(thrown: exception.type, using: mappings, budget: &files.lookups)
+    remapper = try Remapper(thrown: type, budget: &files.lookups)
   } catch {
     for id in ids {
       try budget.step()
@@ -410,48 +413,76 @@ private func retraced(
   }
   var frames: [Frame] = []
   var leftOut = 0
-  for frame in sent {
+  for (frame, mapID) in sent {
     try budget.step()
     guard frames.count < maxFramesPerException else {
       leftOut += 1
       continue
+    }
+    guard let mapID else {
+      remapper?.passOver()
+      frames.append(.java(JavaFrame(frame, naming: .asSent)))
+      continue
+    }
+    let id = r8(mapID)
+    let mapping: Mapping
+    switch files.mapping(id) {
+    case .notUploaded:
+      remapper?.passOver()
+      frames.append(.java(JavaFrame(frame, naming: .noSymbolFile(id))))
+      continue
+    case .unreadable(let why):
+      remapper?.passOver()
+      frames.append(.java(JavaFrame(frame, naming: .unreadable(id, why: why))))
+      continue
+    case .read(let read):
+      mapping = read
     }
     var answer = Remapped.unknown
     do throws(TooMuchWork) {
       answer =
         try remapper?.remap(
           ObfuscatedFrame(className: frame.className, method: frame.method, line: frame.line),
-          budget: &files.lookups) ?? .unknown
+          by: mapping, named: mapID, budget: &files.lookups) ?? .unknown
     } catch {
-      remapper = nil
-      for id in ids {
-        try budget.step()
-        files.refuse(r8(id), error)
-      }
-    }
-    guard let id = frame.file.flatMap(MapID.init(sourceFile:)).map(r8) else {
-      frames.append(.java(JavaFrame(frame, naming: .asSent)))
+      files.refuse(id, error)
+      frames.append(.java(JavaFrame(frame, naming: .unreadable(id, why: .pastItsBudget))))
       continue
     }
-    switch (files.mapping(id), answer) {
-    case (.notUploaded, _):
-      frames.append(.java(JavaFrame(frame, naming: .noSymbolFile(id))))
-    case (.unreadable(let why), _):
-      frames.append(.java(JavaFrame(frame, naming: .unreadable(id, why: why))))
-    case (.read, .unknown):
+    switch answer {
+    case .unknown:
       frames.append(.java(JavaFrame(frame, naming: .unnamed(id))))
-    case (.read, .known(let originals)):
-      let kept = originals.prefix(maxFramesPerException - frames.count)
-      leftOut += originals.count - kept.count
-      frames += kept.map {
-        .java(
-          JavaFrame(
-            className: $0.className, method: $0.method, file: $0.file, line: $0.line,
-            naming: .named(by: id)))
-      }
+    case .leftOut:
+      break
+    case .calls(let calls, let past):
+      let kept = calls.prefix(maxFramesPerException - frames.count)
+      leftOut += past + calls.count - kept.count
+      frames += kept.map { named($0, by: id) }
     }
   }
+  if let remapper {
+    remapper.letGo(budget: &files.lookups)
+  }
   return thrown(exception, type: type, frames, leftOut: leftOut)
+}
+
+/// A frame of the one method at the one line that the call was, or of what it may have been.
+private func named(_ call: OriginalCall, by id: DebugID) -> Frame {
+  if let method = call.methods.first, call.methods.count + call.methodsLeftOut == 1,
+    !call.mayBeNone, method.lines.count + method.linesLeftOut <= 1
+  {
+    return .java(
+      JavaFrame(
+        className: method.className, method: method.name, file: method.file,
+        line: method.lines.first, naming: .named(by: id)))
+  }
+  return .javaChoice(
+    JavaChoice(
+      methods: call.methods.map {
+        JavaChoice.Method(
+          className: $0.className, method: $0.name, file: $0.file, lines: $0.lines,
+          linesLeftOut: $0.linesLeftOut)
+      }, methodsLeftOut: call.methodsLeftOut, mayBeNone: call.mayBeNone, naming: .named(by: id)))
 }
 
 extension JavaFrame {

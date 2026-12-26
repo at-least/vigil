@@ -1,0 +1,13 @@
+app.CatchAll -> a:
+    0:65535:void foo():33:33 -> a
+    0:65535:void x.I.in():33:33 -> b
+    0:65535:void foo():34:34 -> b
+app.Zero -> b:
+    0:0:void foo():3:3 -> a
+    0:5:void bar(int):4:4 -> a
+    0:0:void foo(int):1:3 -> b
+    0:0:void bar(int):9 -> b
+    7:7:void b():1:1 -> b
+    void bar(int) -> c
+    0:0:void foo():7:7 -> c
+    void baz(long) -> c

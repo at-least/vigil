@@ -244,23 +244,43 @@ class HttpSenderTest {
      * of the launch, and nothing would say so.
      */
     @Test(timeout = 30_000)
-    fun aHeadThatTricklesFailsItsSendAlone() =
-        failsItsSendAlone(batch) { it.trickle("HTTP/1.1 200 OK", "X-Slow: ") }
+    fun aHeadThatTricklesFailsItsSendAlone() {
+        val sent = sentTo { it.trickle("HTTP/1.1 200 OK", "X-Slow: ") }
+        assertEquals(noWholeAnswer, sent)
+    }
 
     @Test(timeout = 30_000)
-    fun anAnswerThatTricklesFailsItsSendAlone() =
-        failsItsSendAlone(batch) {
-            it.trickle("HTTP/1.1 200 OK", "Content-Length: 1000000", "", "")
-        }
+    fun anAnswerThatTricklesFailsItsSendAlone() {
+        val sent = sentTo { it.trickle("HTTP/1.1 200 OK", "Content-Length: 1000000", "", "") }
+        assertEquals(noWholeAnswer, sent)
+    }
 
     @Test(timeout = 30_000)
     fun aBodyTheNetworkDoesNotTakeFailsItsSendAlone() {
         // random, as gzip leaves little of any other: far more than a socket's buffers hold
         val text = Base64.getEncoder().encodeToString(Random(1).nextBytes(32 shl 20))
-        failsItsSendAlone(batchOf(launchOf("219"), listOf(errorOf(text, atMs = 1)))) { sent ->
-            // the body is left unread until the sender is done with it
-            sent.done.get()
-        }
+        val large = batchOf(launchOf("219"), listOf(errorOf(text, atMs = 1)))
+        // the body is left unread until the sender is done with it
+        assertEquals(noWholeAnswer, sentTo(large) { it.done.get() })
+    }
+
+    /**
+     * An answer is read to its bound and no further, as what answers may be no vigil: of one that
+     * promises a million bytes and stops a byte past the bound, the first are its answer. Read
+     * whole, it would be waited for until the call's time is up; the JVM's own connection then ends
+     * with its read's 30 s, which the time given here is past.
+     */
+    @Test(timeout = 60_000)
+    fun anAnswerIsReadNoFurtherThanItsBound() {
+        val sent =
+            sentTo(callTimeoutMs = 10_000) {
+                val head =
+                    listOf("HTTP/1.1 200 OK", "Content-Length: 1000000", "", "")
+                        .joinToString("\r\n")
+                it.socket.getOutputStream().write((head + "x".repeat(65_537)).toByteArray())
+                it.done.get()
+            }
+        assertEquals(Sent.Later("http 200: not vigil's answer: " + "x".repeat(200)), sent)
     }
 
     /** A connection a test answers byte for byte, and whether the sender is done with it. */
@@ -275,19 +295,31 @@ class HttpSenderTest {
         }
     }
 
-    private fun failsItsSendAlone(batch: SendBatch.Input, answer: (Raw) -> Unit) {
+    /** What a call that [sentTo] gives its 500 ms ends as where no whole answer comes. */
+    private val noWholeAnswer =
+        Sent.Later("java.net.SocketTimeoutException: no whole answer in 500 ms")
+
+    /**
+     * What [sent] came to at an address where [answer] is given its connection, on a thread that
+     * has ended as this returns.
+     */
+    private fun sentTo(
+        sent: SendBatch.Input = batch,
+        callTimeoutMs: Long = 500,
+        answer: (Raw) -> Unit,
+    ): Sent {
         val done = CompletableFuture<Unit>()
-        ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { listener ->
-            thread { runCatching { listener.accept().use { answer(Raw(it, done)) } } }
-            val sender = HttpSender("http://127.0.0.1:${listener.localPort}/", "k", 500)
-            try {
-                assertEquals(
-                    Sent.Later("java.net.SocketTimeoutException: no whole answer in 500 ms"),
-                    sender.send(batch),
-                )
-            } finally {
-                done.complete(Unit)
-            }
+        val listener = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
+        // a write to a connection that the sender hung up throws
+        val answering = thread { runCatching { listener.accept().use { answer(Raw(it, done)) } } }
+        try {
+            return HttpSender("http://127.0.0.1:${listener.localPort}/", "k", callTimeoutMs)
+                .send(sent)
+        } finally {
+            done.complete(Unit)
+            // ends the wait for a connection that never came
+            listener.close()
+            answering.join()
         }
     }
 

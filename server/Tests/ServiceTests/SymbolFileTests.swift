@@ -95,16 +95,31 @@ private func deleteInterruptedUploads(_ service: Service) async throws -> Int {
   }
 }
 
+/// A mapping cut in the midst of a line is refused as every other file is: neither a file nor a row of it stands, and what was
+/// uploaded for its id before does.
+@Test func aRefusedMappingLeavesTheOneUploadedBefore() async throws {
+  try await withService { service, _, _ in
+    let whole = mapping("0a", "a.b -> c:\n    void m() -> a\n")
+    let ids = try await store(whole, in: service)
+    let files = try symbolFiles(service)
+    await #expect(throws: UploadRefusal.self) {
+      try await store(Data(whole.dropLast(3)), in: service)
+    }
+    #expect(try symbolFiles(service) == files)
+    #expect(try await read(ids, in: service) == [whole])
+  }
+}
+
 /// A file that the disk holds no longer, as a backup may lack one, is no reason to refuse the upload that brings it back.
 @Test func anUploadReplacesAFileThatIsGone() async throws {
   try await withService { service, _, _ in
-    let ids = try await store(mapping("0a", "first"), in: service)
+    let ids = try await store(mapping("0a", "# first"), in: service)
     _ = try service.blobs.deleteSymbolFiles(of: shop)
     let stored = try await service.storeSymbolFile(
-      project: shop, now: now, receiving: { append in try append(mapping("0a", "second")) },
+      project: shop, now: now, receiving: { append in try append(mapping("0a", "# second")) },
       readingAlone: { read in try read() })
     #expect(stored.replacedLeft == [])
-    #expect(try await read(ids, in: service) == [mapping("0a", "second")])
+    #expect(try await read(ids, in: service) == [mapping("0a", "# second")])
   }
 }
 

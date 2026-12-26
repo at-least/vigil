@@ -2,6 +2,7 @@ package vigil.sdk
 
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -18,8 +19,7 @@ class LaunchTest {
     private val sent
         get() = device.sent
 
-    private fun queuedBytes() =
-        dir.listFiles { f -> f.name.endsWith(".batch") }.orEmpty().sumOf { it.length() }
+    private fun queuedBytes() = dir.batchNames().sumOf { File(dir, it).length() }
 
     /**
      * A launch that dies before its first tick (an app crashing at start) still sends its start and
@@ -56,7 +56,11 @@ class LaunchTest {
                 queuedBytes() <= QUEUE_LIMIT_BYTES,
             )
         }
-        assertTrue("the oldest alone went", queuedBytes() > QUEUE_LIMIT_BYTES - 2 * trace.length)
+        val least = QUEUE_LIMIT_BYTES - 2 * trace.length
+        assertTrue(
+            "the oldest alone went: ${queuedBytes()} bytes are left, want over $least",
+            queuedBytes() > least,
+        )
     }
 
     /**
@@ -87,7 +91,7 @@ class LaunchTest {
                 pid = 1,
             )
         opened.tickWrites()
-        val left = dir.names().filter { it.endsWith(".batch") }.sorted()
+        val left = dir.batchNames().sorted()
         val own = listOf("0000000000008.batch", "0000000000009.batch")
         assertEquals("with the launch's start and the count of the two", names.drop(2) + own, left)
     }
@@ -137,23 +141,29 @@ class LaunchTest {
                     .uncaughtException(Thread.currentThread(), crash)
                 r.tickNow()
             }
-            assertTrue("the crash reached the handler before", passedOn === crash)
+            assertSame("what the handler before was given", crash, passedOn)
             assertTrue(
                 said,
                 said.contains("could not write a crash's stack: vigil.sdk.SilentError"),
             )
             r.reportExits { historyOf(exitOf(pid, device.nowMs + 100, reason = 4)) }
             r.settle()
-            val line = Ring(File(dir, "ring.lines")).last().last().message
+            val line = Ring(File(dir, "ring.lines")).last().lastOrNull()?.message.orEmpty()
             assertEquals("vigil.crash thread=${Thread.currentThread().name}", line.lines().first())
-            val kept = sent.flatMap { it.exits }.last().exit.javaStackTrace
-            assertEquals(exitRecords, kept != null)
+            val exit = sent.flatMap { it.exits }.lastOrNull()?.exit
+            assertEquals("the exit record sent last", pid, exit?.pid)
+            val kept = exit?.javaStackTrace
+            assertEquals("a stack was kept: $kept", exitRecords, kept != null)
             for (stack in listOfNotNull(line.substringAfter("\n"), kept)) {
-                val lines = stack.lines()
-                assertEquals("java.lang.IllegalStateException", lines[0])
-                assertEquals("\tat ${crash.stackTrace[0]}", lines[1])
-                val cause = lines.indexOf("Caused by: vigil.sdk.SilentError")
-                assertTrue(stack, cause > 1 && lines[cause + 1].startsWith("\tat vigil.sdk."))
+                assertEquals(
+                    listOf("java.lang.IllegalStateException", "\tat ${crash.stackTrace.first()}"),
+                    stack.lines().take(2),
+                )
+                val under = stack.lineAfter("Caused by: vigil.sdk.SilentError")
+                assertTrue(
+                    "under the cause's line: $under, in\n$stack",
+                    under.orEmpty().startsWith("\tat vigil.sdk."),
+                )
             }
         }
         assertEquals(1, sent.flatMap { it.errors }.size)
@@ -176,7 +186,7 @@ class LaunchTest {
             }
         val crash = IllegalStateException("the remote service broke")
         other.uncaughtException(Thread.currentThread(), crash)
-        assertTrue("the crash reached the handler before", passedOn === crash)
+        assertSame("what the handler before was given", crash, passedOn)
         assertEquals(listOf("crash-5001"), dir.names().filter { it.startsWith("crash-") })
 
         val next = device.launch()
@@ -190,12 +200,4 @@ class LaunchTest {
         )
         assertEquals(2, sent.count { it.launchStart })
     }
-}
-
-/**
- * An exception that throws as its message is read, by which it can be neither printed nor named.
- */
-private class SilentError : RuntimeException() {
-    override val message: String
-        get() = throw this
 }

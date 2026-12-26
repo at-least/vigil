@@ -1,6 +1,8 @@
 package app.vigil.e2e;
 
 import android.app.Activity;
+import android.content.Context;
+import android.content.ContextWrapper;
 import android.os.Bundle;
 import vigil.sdk.Vigil;
 
@@ -34,6 +36,23 @@ public final class MainActivity extends Activity {
     // Whether an activity of this process has done the launch's work.
     private static boolean launched;
 
+    // A start that throws, here for a Context with no ActivityManager, begins nothing: the
+    // start after it is the launch's first, and the test counts one launch of the two.
+    private void startThatThrows(String url, String key) {
+        Context without = new ContextWrapper(getApplicationContext()) {
+            @Override
+            public Object getSystemService(String name) {
+                return ACTIVITY_SERVICE.equals(name) ? null : super.getSystemService(name);
+            }
+        };
+        try {
+            Vigil.INSTANCE.start(without, url, key);
+        } catch (IllegalStateException e) {
+            return;
+        }
+        throw new AssertionError("Vigil.start took a Context with no ActivityManager");
+    }
+
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -43,7 +62,10 @@ public final class MainActivity extends Activity {
             return;
         }
         launched = true;
-        Vigil.INSTANCE.start(getApplicationContext(), getIntent().getStringExtra("vigil"), getIntent().getStringExtra("key"));
+        String url = getIntent().getStringExtra("vigil");
+        String key = getIntent().getStringExtra("key");
+        startThatThrows(url, key);
+        Vigil.INSTANCE.start(getApplicationContext(), url, key);
         String crash = getIntent().getStringExtra("crash");
         Vigil.INSTANCE.log(Vigil.Severity.INFO, "e2e launched crash=" + crash);
         if ("jvm".equals(crash)) {

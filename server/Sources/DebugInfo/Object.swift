@@ -34,8 +34,6 @@ struct Object {
   let hasDebugInfo: Bool
   /// In `sortedSymbols`' order.
   let symbols: [Symbol]
-  /// What the symbols' names hold, each counted once however many symbols share it.
-  let heldBySymbolNames: Int
 
   /// The format comes from the content, not the file's name.
   init(_ data: [UInt8], debugID: String, budget: inout WorkBudget) throws(SymbolFileError) {
@@ -99,7 +97,7 @@ struct Object {
     isRelocatable = file.fileType == MachOFileType.object
     loadAddress = file.segments.first { $0.name == "__TEXT" }?.address ?? 0
     hasDebugInfo = try file.hasSection("debug_info", budget: &budget)
-    (symbols, heldBySymbolNames) = try sortedSymbols(
+    symbols = try sortedSymbols(
       try file.functionSymbols(above: loadAddress, budget: &budget), budget: &budget)
   }
 
@@ -109,14 +107,14 @@ struct Object {
     isRelocatable = file.fileType == ELFFileType.relocatable
     loadAddress = file.loadAddress ?? 0
     hasDebugInfo = try file.hasSection("debug_info", budget: &budget)
-    (symbols, heldBySymbolNames) = try sortedSymbols(
+    symbols = try sortedSymbols(
       try file.functionSymbols(above: loadAddress, budget: &budget), budget: &budget)
   }
 
-  /// Gives `take` each function of the debug info, and answers what the paths hold that their lines name.
-  func functions(budget: inout WorkBudget, take: FunctionSink) throws(ParseError) -> Int {
+  /// Gives `take` each function of the debug info.
+  func functions(budget: inout WorkBudget, take: FunctionSink) throws(ParseError) {
     guard hasDebugInfo else {
-      return 0
+      return
     }
     let sections: DWARFSections
     let dwarf: DWARF
@@ -130,20 +128,19 @@ struct Object {
     } catch {
       throw error.within("read DWARF")
     }
-    let heldByPaths = try dwarfFunctions(
+    try dwarfFunctions(
       dwarf, symbols: symbols, loadAddress: loadAddress, isRelocatable: isRelocatable,
       budget: &budget, take: take)
     budget.letGo(sections.held)
-    return heldByPaths
   }
 }
 
 /// The symbols in naming order: of several symbols on one body, llvm-symbolizer and atos name an external one before a
 /// local one, then the least name in bytes. Each name's string is ranked once, so a name many symbols share is not
 /// compared again for each of them. The answer is held in place of `symbols`, which were drawn, and what sorts them is
-/// let go. Answers what the names hold too.
+/// let go.
 private func sortedSymbols(_ symbols: [Symbol], budget: inout WorkBudget) throws(ParseError)
-  -> (symbols: [Symbol], heldByNames: Int)
+  -> [Symbol]
 {
   let sorting =
     symbols.count
@@ -186,7 +183,7 @@ private func sortedSymbols(_ symbols: [Symbol], budget: inout WorkBudget) throws
       < ($1.symbol.address, $1.symbol.isExternal ? 0 : 1, $1.rank)
   }.map(\.symbol)
   budget.letGo(sorting)
-  return (sorted, heldByNames)
+  return sorted
 }
 
 /// Whether `a` is before `b` by their bytes, which are compared a run at a time and not one by one.

@@ -412,16 +412,19 @@ internal class BatchQueue(
         return if (began == null) null else readWhole(file)
     }
 
-    private fun headIn(line: String?, file: File): BatchHead? =
-        readOrNull(line.orEmpty(), serializer<BatchHead>(), "the head of ${file.name}")
+    private fun headIn(line: String?, file: File, isSaid: Boolean = true): BatchHead? =
+        readOrNull(line.orEmpty(), serializer<BatchHead>(), "the head of ${file.name}", isSaid)
 
-    /** What [file] holds, or null where any line of it does not read. */
-    private fun readWhole(file: File): SealedBatch? {
+    /**
+     * What [file] holds, or null where any line of it does not read, which [isSaid] on System.err.
+     */
+    private fun readWhole(file: File, isSaid: Boolean = true): SealedBatch? {
         val lines = file.readText().removeSuffix("\n").split("\n")
-        val head = headIn(lines.first(), file) ?: return null
+        val head = headIn(lines.first(), file, isSaid) ?: return null
         val records =
             lines.drop(1).map {
-                readOrNull(it, serializer<AppRecord>(), "a record of ${file.name}") ?: return null
+                readOrNull(it, serializer<AppRecord>(), "a record of ${file.name}", isSaid)
+                    ?: return null
             }
         return SealedBatch(head, records)
     }
@@ -446,10 +449,12 @@ internal class BatchQueue(
 
     /**
      * Deletes the batch [file] unsent, and returns what went with it: itself, and what the counts
-     * in it say went before, which vigil would else never be told.
+     * in it say went before, which vigil would else never be told. What of it does not read is not
+     * said here: [read] said it of one that was to be sent.
      */
     fun throwAway(file: File): List<Dropped> {
-        val counts = readWhole(file)?.records.orEmpty().filterIsInstance<AppRecord.dropped>()
+        val counts =
+            readWhole(file, isSaid = false)?.records.orEmpty().filterIsInstance<AppRecord.dropped>()
         val at = Instant.fromEpochMilliseconds(file.lastModified())
         deleteOrThrow(file)
         return counts.map { it.value } + Dropped(at, DroppedKind.batches, 1)
@@ -492,13 +497,18 @@ internal class BatchQueue(
 
 /**
  * [text], which is [nameOfTheWhole] as this SDK or another version of it wrote it, or null after
- * saying on System.err why it does not read: it was cut, or lacks a field.
+ * saying on System.err, where it [isSaid], why it does not read: it was cut, or lacks a field.
  */
-internal fun <T> readOrNull(text: String, serializer: KSerializer<T>, nameOfTheWhole: String): T? =
+internal fun <T> readOrNull(
+    text: String,
+    serializer: KSerializer<T>,
+    nameOfTheWhole: String,
+    isSaid: Boolean = true,
+): T? =
     try {
         oneRPCRead(text, serializer, nameOfTheWhole)
     } catch (e: OneRPCUnreadableJson) {
-        System.err.println("vigil could not read $nameOfTheWhole: ${e.why.inWords()}")
+        if (isSaid) System.err.println("vigil could not read $nameOfTheWhole: ${e.why.inWords()}")
         null
     }
 

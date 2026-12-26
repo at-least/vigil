@@ -10,6 +10,7 @@ import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -74,7 +75,7 @@ class RecorderTest {
         val batch = device.withRecords().single()
         assertEquals(launchOf("219"), batch.launch)
         assertEquals(listOf("checkout", "sync"), batch.operations.map { it.name })
-        assertEquals(emptyList<String>(), dir.names().filter { it.endsWith(".batch") })
+        assertEquals(emptyList<String>(), dir.batchNames())
         recorder.tickNow()
         assertEquals("a stored batch is deleted", 2, device.sent.size)
     }
@@ -269,6 +270,44 @@ class RecorderTest {
     }
 
     /**
+     * A device that sleeps through the whole wait as a send fails sends no later batch before the
+     * one that failed: the next call is the next tick's, and is the first batch's.
+     */
+    @Test
+    fun aSendThatFailedIsFollowedByNoCallUntilTheNextTick() {
+        device.answer = Sent.Later("offline")
+        recorder.start()
+        operation("checkout")
+        recorder.tickNow()
+        val answers = ArrayDeque(listOf<Sent>(Sent.Later("offline")))
+        var uptimeMs = 0L
+        val asleep =
+            device.launch(
+                "220",
+                // 30 s pass between two readings, the whole of the first wait
+                elapsedMs = {
+                    uptimeMs += 30_000
+                    uptimeMs
+                },
+                sender = { batch ->
+                    device.sent += batch
+                    answers.removeFirstOrNull() ?: Sent.Stored
+                },
+            )
+        device.sent.clear()
+        val calls = { device.sent.map { it.launch.version to it.records.size } }
+        asleep.start()
+        asleep.settle()
+        assertEquals("the calls before the next tick", listOf("219" to 0), calls())
+        asleep.tickNow()
+        assertEquals(
+            "from the first, with the start's batch, the last",
+            listOf("219" to 0, "219" to 0, "219" to 1, "220" to 0),
+            calls(),
+        )
+    }
+
+    /**
      * A time to wait that vigil names is the wait, shorter or longer than the backoff, and never
      * longer than the longest backoff.
      */
@@ -305,7 +344,7 @@ class RecorderTest {
             operation("operation $n")
             recorder.tickNow()
         }
-        assertEquals(30, dir.names().count { it.endsWith(".batch") })
+        assertEquals(30, dir.batchNames().size)
         val all = CountDownLatch(30)
         val taken = mutableListOf<Boolean>()
         // the real clock, as the wait is a real one: one that a thread of the test's sets may lag
@@ -375,7 +414,7 @@ class RecorderTest {
         operation("sync")
         recorder.tickNow()
         assertEquals("each sent once", 3, device.sent.size)
-        assertEquals(emptyList<String>(), dir.names().filter { it.endsWith(".batch") })
+        assertEquals(emptyList<String>(), dir.batchNames())
         assertEquals(
             listOf("release is required", "the body is not a batch").map {
                 "vigil.send status=refused reason=$it"
@@ -582,6 +621,34 @@ class RecorderTest {
         busy.countDown()
     }
 
+    /**
+     * An operation ends once: called again and again while the disk is slow, `end` gives the
+     * writing thread one piece of work, as an end is outside the bound of the calls that wait.
+     */
+    @Test
+    fun anOperationEndedManyTimesGivesTheWritingThreadOnePieceOfWork() {
+        val writing = ScheduledThreadPoolExecutor(1, ThreadPoolExecutor.DiscardPolicy())
+        val ending = device.launch(own = folder.nextLaunch(writing = writing))
+        ending.start()
+        val operation = ending.begin("checkout")
+        ending.settle()
+        val busy = CountDownLatch(1)
+        val isHeld = CountDownLatch(1)
+        writing.execute {
+            isHeld.countDown()
+            busy.await()
+        }
+        isHeld.await()
+        val before = writing.queue.size
+        operation.end(Vigil.Outcome.Failed(Declined.CARD))
+        repeat(999) { operation.end() }
+        val given = writing.queue.size - before
+        busy.countDown()
+        assertEquals("the pieces of work that 1,000 ends gave", 1, given)
+        ending.tickNow()
+        assertEquals(listOf("card"), device.sent.flatMap { it.operations }.map { it.word })
+    }
+
     /** A crash's line is the last its process logs, and is written however much waits. */
     @Test
     fun aCrashsLineIsWrittenWhateverWaits() {
@@ -649,9 +716,10 @@ class RecorderTest {
         }
         recorder.tickNow()
         assertEquals("the start, which failed", listOf(true), device.sent.map { it.launchStart })
+        val kept = dir.batchNames().sumOf { File(dir, it).length() }
         assertTrue(
-            "the two are past a batch's limit together",
-            dir.listFiles().orEmpty().sumOf { it.length() } > BATCH_LIMIT_BYTES,
+            "the two are past a batch's limit together: $kept bytes, want over $BATCH_LIMIT_BYTES",
+            kept > BATCH_LIMIT_BYTES,
         )
         device.answer = Sent.Stored
         device.nowMs += 30_000
@@ -672,7 +740,7 @@ class RecorderTest {
         val history = {
             (16L downTo 1L).map { pid ->
                 ExitRecord(exit(pid, device.nowMs + pid).copy(traceBase64 = null)) {
-                    queuedAtEachRead += dir.names().count { it.endsWith(".batch") }
+                    queuedAtEachRead += dir.batchNames().size
                     "ACJtYWluIg=="
                 }
             }
@@ -772,7 +840,7 @@ class RecorderTest {
             historyOf(late, killedWhileItsCrashDialogShowed, anotherProcessOfThatPidBefore)
         }
         third.tickNow()
-        val lateStack = exitBatches().last().exits.single().exit.javaStackTrace.orEmpty()
+        val lateStack = exits().singleOrNull { it.pid == 4999L }?.javaStackTrace.orEmpty()
         assertTrue(
             lateStack,
             lateStack.startsWith("java.lang.IllegalStateException: its record never came\n"),
@@ -796,21 +864,70 @@ class RecorderTest {
             IllegalStateException("cart was null", root).apply {
                 stackTrace = Array(9_000) { StackTraceElement("a.B$it", "c", "B.kt", it) }
             }
+        val before = crash.stackTraceToString().substringBefore("Caused by: ").toByteArray().size
         assertTrue(
-            "the root is past the bound",
-            crash.stackTraceToString().indexOf("Caused by: ") > MAX_STACK_BYTES,
+            "the root is past the bound: after $before bytes, want over $MAX_STACK_BYTES",
+            before > MAX_STACK_BYTES,
         )
         recorder.keepCrash(4711, crash)
         recorder.start()
         recorder.reportExits { historyOf(exit(4711, device.nowMs)) }
         recorder.tickNow()
         val stack = exitBatches().single().exits.single().exit.javaStackTrace.orEmpty()
-        assertTrue("${stack.length} bytes", stack.toByteArray().size <= MAX_STACK_BYTES)
-        val lines = stack.lines()
-        assertEquals("\tat a.B0.c(B.kt:0)", lines[1])
-        val rootsLine = lines.indexOf("Caused by: java.io.IOException: the disk is full")
-        assertTrue("its root and the root's first frame", rootsLine > 0)
-        assertTrue(lines[rootsLine + 1], lines[rootsLine + 1].startsWith("\tat "))
+        val bytes = stack.toByteArray().size
+        assertTrue("$bytes bytes, want at most $MAX_STACK_BYTES", bytes <= MAX_STACK_BYTES)
+        assertEquals(
+            listOf("java.lang.IllegalStateException: cart was null", "\tat a.B0.c(B.kt:0)"),
+            stack.lines().take(2),
+        )
+        assertHasTheRoot(stack)
+    }
+
+    /**
+     * A crash's stack is cut once, as it is kept. This one's frames end a byte within their room,
+     * which the line on the cause left out is then past: a second cut would take that line for a
+     * frame, and take frames for it.
+     */
+    @Test
+    fun aStackCutAsItWasKeptIsNotCutAgain() {
+        val framesRoom = MAX_STACK_BYTES * 3 / 4 - 64
+        fun frame(method: String, place: Int) = StackTraceElement("a.B", method, "B.kt", place)
+        fun bytes(frame: StackTraceElement) = "\tat $frame\n".toByteArray().size
+        // 66 exceptions, of which 64 and the root are kept: a frame each, and the first has the
+        // rest
+        val causes = (1..65).map { frame("c", 100 + it) }
+        val left = framesRoom - 1 - 64 * bytes(causes[0])
+        val some = List(left / 100 - 1) { frame("m".repeat(100 - bytes(frame("", 100))), 100) }
+        val last = left - some.sumOf(::bytes)
+        val firsts = some + frame("m".repeat(last - bytes(frame("", 100))), 100)
+        val crash =
+            causes
+                .foldRight<StackTraceElement, Throwable?>(null) { one, cause ->
+                    IllegalStateException("cause", cause).apply { stackTrace = arrayOf(one) }
+                }
+                .let { cause ->
+                    IllegalStateException("cart was null", cause).apply {
+                        stackTrace = firsts.toTypedArray()
+                    }
+                }
+        val once = boundedStack(crash.stackTraceToString(), MAX_STACK_BYTES)
+        assertEquals(
+            "every frame of the first",
+            firsts.size,
+            once.lines().count { "(B.kt:100)" in it },
+        )
+        val twice = boundedStack(once, MAX_STACK_BYTES)
+        assertTrue(
+            "a second cut takes frames: ${once.lines().size} lines, then ${twice.lines().size}",
+            twice.lines().size < once.lines().size,
+        )
+        recorder.keepCrash(4711, crash)
+        recorder.start()
+        recorder.reportExits { historyOf(exit(4711, device.nowMs)) }
+        recorder.tickNow()
+        val sentStack = exitBatches().single().exits.single().exit.javaStackTrace.orEmpty()
+        assertEquals("its lines", once.lines().size, sentStack.lines().size)
+        assertEquals(once, sentStack)
     }
 
     /**
@@ -830,18 +947,30 @@ class RecorderTest {
         recorder.log(Severity.FATAL, "vigil.crash thread=main", short, siteAt(1))
         recorder.log(Severity.FATAL, "購".repeat(30_000), long, siteAt(2))
         recorder.tickNow()
-        val (whole, cut) = kept()
-        assertEquals(kept(), device.sent.flatMap { it.errors }.map { it.message })
+        val messages = kept()
+        assertEquals("the lines kept", 2, messages.size)
+        assertEquals(messages, device.sent.flatMap { it.errors }.map { it.message })
+        val (whole, cut) = messages
         assertEquals("vigil.crash thread=main\n${short.stackTraceToString()}", whole)
         val bytes = cut.toByteArray().size
-        assertTrue("$bytes bytes", bytes <= 64 * 1024)
-        val lines = cut.lines()
-        assertTrue(lines[0], lines[0].startsWith("購購") && lines[0].endsWith("_bytes"))
-        assertEquals("java.lang.IllegalStateException: cart was null", lines[1])
-        assertEquals("\tat a.B0.c(B.kt:0)", lines[2])
-        val rootsLine = lines.indexOf("Caused by: java.io.IOException: the disk is full")
-        assertTrue("its root and the root's first frame", rootsLine > 0)
-        assertTrue(lines[rootsLine + 1], lines[rootsLine + 1].startsWith("\tat "))
+        assertTrue("$bytes bytes, want at most 65536", bytes <= 64 * 1024)
+        val words = cut.lines().first()
+        assertTrue(words, words.startsWith("購購") && words.endsWith("_bytes"))
+        assertEquals(
+            listOf("java.lang.IllegalStateException: cart was null", "\tat a.B0.c(B.kt:0)"),
+            cut.lines().drop(1).take(2),
+        )
+        assertHasTheRoot(cut)
+    }
+
+    /** [stack] has the line of the root, that the disk is full, and a frame of it under it. */
+    private fun assertHasTheRoot(stack: String) {
+        val under = stack.lineAfter("Caused by: java.io.IOException: the disk is full")
+        val heads = stack.lines().filter { !it.startsWith("\t") }
+        assertTrue(
+            "under the root's line: $under; the lines that are no frame: $heads",
+            under.orEmpty().startsWith("\tat "),
+        )
     }
 
     /**
@@ -864,10 +993,14 @@ class RecorderTest {
         assertEquals("${device.nowMs}\n${crash.stackTraceToString()}", kept.readText())
 
         // and the recorder thread leaves the file a stack is being written to
-        val beingWritten = File(dir, "crash-5000.tmp").apply { writeText("") }
+        File(dir, "crash-5000.tmp").writeText("")
         recorder.start()
         recorder.reportExits { emptyList() }
         recorder.tickNow()
-        assertTrue("a stack being written is left to its writer", beingWritten.exists())
+        assertEquals(
+            "a stack being written is left to its writer",
+            listOf("crash-5000.tmp"),
+            dir.names().filter { it.endsWith(".tmp") },
+        )
     }
 }

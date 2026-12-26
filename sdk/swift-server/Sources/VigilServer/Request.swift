@@ -70,6 +70,10 @@ private let longestAttributeName = attributeSendings.keys.reduce(0) { max($0, $1
 /// above leaves them out of a span, and `loggedHeaders` out of a line's `hb.request.headers`.
 private let signInHeaders = ["authorization", "cookie", "set-cookie"]
 
+/// The bytes of the longest of them. A longer name is none of them, and is neither lowercased nor compared to find that
+/// out, as one comparison of a String with a run of combining marks takes the square of its length.
+private let maxSignInHeaderBytes = signInHeaders.map(\.utf8.count).max() ?? 0
+
 /// The request headers whose whole meaning is the caller's address or port, each by who writes it.
 private let callerHeaders = [
   "forwarded",  // RFC 7239
@@ -191,7 +195,10 @@ func loggedHeaders(_ value: Logger.Metadata.Value) -> String? {
     headers = given.map { ($0.key, String(reflecting: $0.value)) }
   default: return nil
   }
-  return dictionaryWords(headers.filter { !signInHeaders.contains($0.name.lowercased()) })
+  return dictionaryWords(
+    headers.filter {
+      $0.name.utf8.count > maxSignInHeaderBytes || !signInHeaders.contains($0.name.lowercased())
+    })
 }
 
 /// A value of a line's metadata, in swift-log's own words for it (its `description`), but for the order of a
@@ -212,11 +219,11 @@ private func elementWords(of value: Logger.Metadata.Value) -> String {
   }
 }
 
-/// As Swift writes a dictionary of the pairs, whose names differ, in the order of the names. Each value is given as it is
-/// to stand.
+/// As Swift writes a dictionary of the pairs, whose names differ, in the order of the names' UTF-8 bytes: as Strings, two
+/// names with a run of combining marks take the square of its length to compare. Each value is given as it is to stand.
 private func dictionaryWords(_ pairs: [(name: String, value: String)]) -> String {
   guard !pairs.isEmpty else { return "[:]" }
-  let written = pairs.sorted { $0.name < $1.name }.map {
+  let written = pairs.sorted { $0.name.utf8.lexicographicallyPrecedes($1.name.utf8) }.map {
     "\(String(reflecting: $0.name)): \($0.value)"
   }
   return "[\(written.joined(separator: ", "))]"

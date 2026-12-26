@@ -14,15 +14,65 @@ let craftedID = String(repeating: "ab", count: 32)
 /// What the worker gives a report's symbol files.
 let allThereIs = WorkBudget(bytes: maxBytes, steps: maxSteps)
 
-/// A stack's frames each name a method that 200,000 methods of a mapping share.
+/// A stack's frames each name 1,024 calls inlined into one another.
 @Test func anExceptionsFramesAreRetracedUpToItsBound() throws {
   let stack =
     "java.lang.Error: x\n"
-    + String(repeating: "\tat a.a(r8-map-id-\(craftedID))\n", count: maxFramesPerException)
+    + String(repeating: "\tat a.a(r8-map-id-\(craftedID):1)\n", count: maxFramesPerException)
   let report = try readReport(.androidExit, body: exitBody(reason: 4, javaStackTrace: stack))
-  let mapping = Crafted.mappingOfOneName(count: 200_000, mapID: craftedID)
+  let mapping = Crafted.mappingOfLongName(length: 10, mapID: craftedID)
   let resolved = try resolve(report, files: [DebugID(kind: .r8Mapping, id: craftedID): mapping])
   #expect(resolved.exceptions.map(\.frames.count) == [maxFramesPerException])
+  #expect(resolved.framesLeftOut == maxFramesPerException - 1)
+}
+
+/// What a stack overflow brings: `maxFramesPerException` frames of one obfuscated name, each at the line that `line` gives it.
+private func overflow(line: (Int) -> Int?) throws -> SentReport {
+  let frames = (1...maxFramesPerException).map {
+    "\tat a.a(r8-map-id-\(craftedID)\(line($0).map { ":\($0)" } ?? ""))\n"
+  }
+  return try readReport(
+    .androidExit,
+    body: exitBody(
+      reason: 4, javaStackTrace: "java.lang.StackOverflowError: x\n" + frames.joined()))
+}
+
+/// Every method of a class may have the one obfuscated name, thousands of them: what is only worked with for a frame is
+/// given back, and no frame of a stack overflow is past the budget.
+@Test func aStackOverflowInANameOfManyMethodsIsNamedWhole() throws {
+  let methods = (1...4_500).map {
+    "    \($0):\($0):void onCheckoutStep\($0)(int):\($0):\($0) -> a\n"
+  }
+  let mapping = Array("# pg_map_id: \(craftedID)\nshop.Cart -> a:\n\(methods.joined())".utf8)
+  // no two frames are at one line, so no answer is another's
+  let report = try overflow { $0 }
+  let resolved = try resolve(report, files: [craftedMapping: mapping])
+  #expect(
+    resolved.exceptions.map(\.frames) == [
+      (1...maxFramesPerException).map {
+        .java(
+          JavaFrame(
+            className: "shop.Cart", method: "onCheckoutStep\($0)", file: "Cart.java", line: $0,
+            naming: .named(by: craftedMapping)))
+      }
+    ])
+}
+
+/// The frames of a stack overflow with no line are each one of all the methods of their name.
+@Test func aStackOverflowWithNoLinesIsNamedWhole() throws {
+  let methods = (0..<600).map { "    void onCheckoutStep\($0)(int) -> a\n" }
+  let mapping = Array("# pg_map_id: \(craftedID)\nshop.Cart -> a:\n\(methods.joined())".utf8)
+  let resolved = try resolve(try overflow { _ in nil }, files: [craftedMapping: mapping])
+  let choice = JavaChoice(
+    methods: [0, 1, 10, 100].map {
+      JavaChoice.Method(
+        className: "shop.Cart", method: "onCheckoutStep\($0)", file: "Cart.java", lines: [],
+        linesLeftOut: 0)
+    }, methodsLeftOut: 596, mayBeNone: false, naming: .named(by: craftedMapping))
+  #expect(
+    resolved.exceptions.map(\.frames) == [
+      Array(repeating: .javaChoice(choice), count: maxFramesPerException)
+    ])
 }
 
 /// 64 causes name one mapping, whose parse is nearly all the work: a parse of it for each would take 65 times the one
@@ -119,7 +169,7 @@ private func javaCrash(frames: [String]) throws -> SentReport {
 
 /// A mapping whose parse passes its budget is unreadable, with which of the two it passed and the limit.
 @Test func aFilePastItsBudgetIsSaidWithTheBudgetItPassed() throws {
-  let mapping = Crafted.mappingOfBlankLines(lines: 10_000, mapID: craftedID)
+  let mapping = Crafted.mappingOfEmptyHeaders(count: 300_000, mapID: craftedID)
   let steps = WorkBudget(reading: mapping.count).stepsLimit
   var budget = WorkBudget(reading: 0)
   let read = try symbolicate(
@@ -228,7 +278,8 @@ private func reading(_ frames: Int, of name: String) throws -> SymbolicatedRepor
 }
 
 /// A C++ name prints a char array's literals, each a number in the mangled name, as the bytes of a string, and a vendor's
-/// operator right after its operand: the marks of the one or the other stand in a row in the demangled name alone.
+/// operator right after its operand; a Swift name prints an identifier right after another, and the same again for each
+/// substitution: their marks stand in a row in the demangled name alone.
 @Test func aRunOfCombiningMarksMadeByDemanglingIsCut() throws {
   func marks(_ count: Int) -> String { String(repeating: "\u{301}", count: count) }
   func source(_ name: String) -> String { "\(name.utf8.count)\(name)" }
@@ -237,15 +288,17 @@ private func reading(_ frames: Int, of name: String) throws -> SymbolicatedRepor
     "_Z1fIXtlA63_c\(bytes)EEEvv",
     "_Z1fIXv2\(source("o\(marks(20))"))L_Z\(source("a\(marks(20))"))EL_Z\(source("b"))EEEvv",
     "_Z1fIXv2\(source(marks(20)))L_Z\(source("a\(marks(20))"))EL_Z\(source("b"))EEEvv",
+    "$s\(source(marks(30)))\(source(String(repeating: "\u{316}", count: 30)))A33a33B",
   ]
   var budget = WorkBudget(reading: 0)
   let read = try symbolicate(
-    try crash(at: [0x10, 0x20, 0x30]), files: [craftedLibrary: Crafted.elfFunctions(named: names)],
+    try crash(at: [0x10, 0x20, 0x30, 0x40]),
+    files: [craftedLibrary: Crafted.elfFunctions(named: names)],
     budget: &budget, sharing: allThereIs)
   #expect(
     nativeFrames(read.resolved).map(\.function) == [
       "f<\"x\(marks(30))\">()", "f<a\(marks(20))o\(marks(20))b>()",
-      "f<a\(marks(30))b>()",
+      "f<a\(marks(30))b>()", marks(30),
     ])
 }
 
@@ -324,10 +377,10 @@ private func reading(_ frames: Int, of name: String) throws -> SymbolicatedRepor
       reason: 4,
       javaStackTrace: "java.lang.Error: x\n"
         + ids.map { "\tat a.a(r8-map-id-\($0):1)\n" }.joined()))
-  // each takes some 4 million steps of the 16 million a small file may
+  // each takes some 6 million steps of the 28 million that a file as large as all of them may
   let files = Dictionary(
     uniqueKeysWithValues: ids.map {
-      (DebugID(kind: .r8Mapping, id: $0), Crafted.mappingOfBlankLines(lines: 1_400, mapID: $0))
+      (DebugID(kind: .r8Mapping, id: $0), Crafted.mappingOfEmptyHeaders(count: 60_000, mapID: $0))
     })
   var budget = WorkBudget(reading: 0)
   let read = try symbolicate(report, files: files, budget: &budget, sharing: allThereIs)
@@ -420,7 +473,7 @@ private func crashInTwoLibraries() throws -> SentReport {
 
 /// A file as large as `maxSteps` is met by takes what any file may, and is not said to take more than its size needs.
 @Test func aFileThatTakesAllTheStepsThereAreIsSaidToHavePassedThose() throws {
-  let mapping = Crafted.mappingOfBlankLines(lines: 4_000, mapID: craftedID)
+  let mapping = Crafted.mappingOfEmptyHeaders(count: 300_000, mapID: craftedID)
   let own = WorkBudget(reading: mapping.count).stepsLimit
   func reason(sharing steps: Int) throws -> [String] {
     var budget = WorkBudget(reading: 0)

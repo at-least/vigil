@@ -148,6 +148,35 @@ func aReportShowsTheRootsInnermostFrameWhateverIsCut(count: Int) {
     answer.components(separatedBy: "the body has all as they were sent").count == 2, "\(answer)")
 }
 
+/// Each row of the frames is one call: one that may be either of several methods is a row that says so.
+@Test func aReportSaysThatAFrameIsOneOfSeveral() {
+  func choice(_ names: [String], lines: [Int], leftOut: Int = 0, linesLeftOut: Int = 0) -> Frame {
+    .javaChoice(
+      JavaChoice(
+        methods: names.map {
+          JavaChoice.Method(
+            className: "app.shop.Cart", method: $0, file: "Cart.kt", lines: lines,
+            linesLeftOut: linesLeftOut)
+        }, methodsLeftOut: leftOut, mayBeNone: false, naming: .named(by: mapping)))
+  }
+  let answer = answered(
+    crash([
+      choice(["add", "save"], lines: [7]),
+      choice(["add", "clear", "load", "pay"], lines: [], leftOut: 596),
+      choice(["add"], lines: [1, 2, 3, 4], linesLeftOut: 596), java(.named(by: mapping)),
+    ]))
+  #expect(
+    answer.contains(
+      """
+      frames: e f frame(untrusted)
+      1 - "one of 2 methods: app.shop.Cart.add (Cart.kt:7) or app.shop.Cart.save (Cart.kt:7)"
+      1 - "one of 600 methods: app.shop.Cart.add (Cart.kt), app.shop.Cart.clear (Cart.kt), app.shop.Cart.load (Cart.kt), app.shop.Cart.pay (Cart.kt) or 596 others"
+      1 - "app.shop.Cart.add (Cart.kt at one of 600 lines: 1, 2, 3, 4 or 596 others)"
+      1 - "app.shop.Cart.load (Cart.kt:8)"
+
+      """), "\(answer)")
+}
+
 /// The root has the number that it has in the chain as it was sent.
 @Test func aReportCountsTheCausesThatAreNotRead() {
   func thrown(_ type: String) -> Thrown {

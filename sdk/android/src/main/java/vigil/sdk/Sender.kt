@@ -26,7 +26,7 @@ import vigil.sdk.api.sendBatch
  * How long a call may take, its answer's last byte among it: a guess, measured on no app, which
  * leaves a batch at its limit the time a slow network needs.
  */
-internal const val CALL_TIMEOUT_MS = 5 * 60 * 1000L
+private const val CALL_TIMEOUT_MS = 5 * 60 * 1000L
 
 /** What vigil said to a batch. */
 internal sealed interface Sent {

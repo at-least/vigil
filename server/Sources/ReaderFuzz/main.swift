@@ -159,17 +159,19 @@ func read(_ input: Input) {
   case .mapping:
     _ = try? identify(input.bytes, sharing: maxBytes)
     var budget = WorkBudget(reading: input.bytes.count)
-    guard let mapping = try? Mapping(parsing: input.bytes, budget: &budget) else { return }
+    guard let mapping = try? Mapping(parsing: input.bytes, budget: &budget),
+      let anID = MapID(rawValue: "ab")
+    else { return }
     var lookups = WorkBudget(reading: 0)
-    guard var remapper = try? Remapper(thrown: "a", using: [mapping], budget: &lookups) else {
-      return
-    }
+    _ = try? originalClass(of: "a", in: [mapping], budget: &lookups)
+    guard var remapper = try? Remapper(thrown: "a", budget: &lookups) else { return }
     for className in ["a", "b", "c", "a.a", "a.b.c"] {
       for (method, line) in [("a", nil), ("b", nil), ("c", nil), ("m", nil), ("a", 1)]
         as [(String, Int?)]
       {
         _ = try? remapper.remap(
-          ObfuscatedFrame(className: className, method: method, line: line), budget: &lookups)
+          ObfuscatedFrame(className: className, method: method, line: line), by: mapping,
+          named: anID, budget: &lookups)
       }
     }
     // a report of 64 causes, each a frame of the mapping, symbolicated as the worker does
@@ -273,6 +275,10 @@ func crafted() -> [Input] {
     Input(
       kind: .symbolFile, name: "elf-file-of-a-long-directory",
       bytes: Crafted.elfFileOfALongDirectory(length: 5_000_000)),
+    // a list of its segments, of 32 bytes for each two of the path's, passes the process's bound
+    Input(
+      kind: .symbolFile, name: "elf-file-of-many-segments",
+      bytes: Crafted.elfFileOfManySegments(count: 28_000_000)),
     Input(
       kind: .symbolFile, name: "elf-compressed-symtab",
       bytes: Crafted.elfCompressedRelocations(count: 1, claim: 240_000_000)),
@@ -369,6 +375,7 @@ let fixtures: [Input] = [
   ("debuginfo/SwiftApp.dSYM", .symbolFile), ("debuginfo/SwiftShapes.dSYM", .symbolFile),
   ("symbolicate/libcrasher.so", .symbolFile), ("symbolicate/app-arm64.dwarf", .symbolFile),
   ("symbolicate/mapping.txt", .mapping), ("retrace/two-mappings/first.txt", .mapping),
+  ("retrace/cases/choices/mapping.txt", .mapping),
   ("android/tombstone.pb", .tombstone), ("ios/crash-diagnostic.json", .metricKit),
 ].map { Input(kind: $1, name: $0, bytes: fixture($0)) }
 

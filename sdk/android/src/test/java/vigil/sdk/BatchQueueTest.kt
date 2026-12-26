@@ -71,6 +71,64 @@ class BatchQueueTest {
         assertEquals("each batch has its own id: $ids", 4, ids.toSet().size)
     }
 
+    /**
+     * A record equal in every field to one just sealed is another record: what a killed launch left
+     * has the id of its own batch in its first line, and is no part of the batch in the folder,
+     * whatever the records say.
+     */
+    @Test
+    fun aRecordEqualToOneJustSealedIsSealedByTheNextLaunch() {
+        val killed = opened()
+        killed.append("a")
+        killed.seal()
+        killed.append("a")
+        val next = opened("220", nowMs = 20)
+        val batches = next.sealed().filter { it.records.isNotEmpty() }
+        assertEquals(listOf(listOf("a"), listOf("a")), batches.map { it.messages() })
+        val ids = batches.map { it.head.batchID }
+        assertEquals("each batch has its own id: $ids", 2, ids.toSet().size)
+    }
+
+    /**
+     * A batch is the file its records were appended to, under the id written before the first of
+     * them and renamed: a kill at any point leaves a record in one of the two, so the next launch
+     * seals no record a second time, under another id, by which vigil would store both.
+     */
+    @Test
+    fun recordsThatAKilledLaunchHadSealedAreSealedNoSecondTime() {
+        val killed = opened()
+        killed.append("a")
+        val current = File(dir, "current.records")
+        val text = current.readText()
+        killed.seal()
+        assertEquals("the file of what is not sealed is gone", false, current.exists())
+        val sealed = killed.batches().last()
+        assertEquals("the batch, with the id it had before", text, sealed.readText())
+        val next = opened("220", nowMs = 20)
+        assertEquals(listOf("a"), next.sealed().flatMap { it.messages() })
+    }
+
+    /**
+     * What is pending is renamed and not read where each site came once, so a file that does not
+     * read is said once, as it is to be sent.
+     */
+    @Test
+    fun aBatchWhoseSitesCameOnceIsRenamedAndNotRead() {
+        val q = opened()
+        q.append("a")
+        File(dir, "current.records").appendBytes("{\n".toByteArray())
+        assertEquals("", saidOnSystemErr { q.seal() })
+        val file = q.batches().last()
+        val said = saidOnSystemErr {
+            assertNull(q.read(file, nowMs = 10))
+            q.throwAway(file)
+        }
+        assertEquals(
+            "vigil could not read a record of ${file.name}: not JSON: it ends too early\n",
+            said,
+        )
+    }
+
     /** A kill as the file of records was begun leaves no record, and no batch of none. */
     @Test
     fun aHeadWithNoRecordIsNoBatch() {

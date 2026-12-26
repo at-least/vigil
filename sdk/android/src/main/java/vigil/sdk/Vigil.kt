@@ -66,7 +66,8 @@ public object Vigil {
      * A disk that cannot be written does not fail the app: it is one line on System.err, [log]
      * drops its lines for the launch, and [installId] lasts for the launch. A second [start]
      * throws, as does that of an app whose versionName is missing, empty or longer than vigil
-     * takes, which vigil would refuse every batch of; and so does [installId] before [start].
+     * takes, which vigil would refuse every batch of, and one with a [context] that has no
+     * ActivityManager, on Android 11 and later; and so does [installId] before [start].
      *
      * It works on the disk before it returns, on the caller's thread: it reads the install's id,
      * and at the first launch writes it, as [installId] answers it from then on. Another process of
@@ -111,12 +112,24 @@ public object Vigil {
             )
         }
         val dir = File(context.noBackupFilesDir, "vigil")
-        val exitRecords = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
-        val am = context.getSystemService(ActivityManager::class.java)
+        // Android keeps exit records from 11 on, and they alone are what the SDK asks it for
+        val am =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                checkNotNull(context.getSystemService(ActivityManager::class.java)) {
+                    "Vigil.start: the Context has no ActivityManager, which Android gives every " +
+                        "app's: call Vigil.start with the Application, in its onCreate"
+                }
+            } else {
+                null
+            }
+        // before anything else of the launch: a process that dies right after start is the one
+        // whose release matters most
+        if (am != null) plantRelease(am, release)
         val process = processName()
         if (process != null && !isMainProcess(process, context.applicationInfo.processName)) {
-            return startOtherProcess(process, dir, exitRecords, am, release)
+            return startOtherProcess(process, dir, exitRecords = am != null)
         }
+        // what may throw is above: a start that threw has opened no recorder on the queue
         val r =
             open(
                 dir,
@@ -130,16 +143,11 @@ public object Vigil {
                 Executors.newSingleThreadExecutor(daemon("vigil-send")),
                 Process.myPid().toLong(),
             )
-        if (exitRecords) {
-            // before anything else of the launch: a process that dies right after start is the
-            // one whose release matters most
-            plantRelease(am, release)
-            r.reportExits { readExits(am) }
-        }
+        if (am != null) r.reportExits { readExits(am) }
         Thread.setDefaultUncaughtExceptionHandler(
             mainProcessHandler(
                 r,
-                exitRecords,
+                exitRecords = am != null,
                 { Process.myPid().toLong() },
                 Thread.getDefaultUncaughtExceptionHandler(),
             ),
@@ -160,8 +168,6 @@ public object Vigil {
         process: String,
         dir: File,
         exitRecords: Boolean,
-        am: ActivityManager,
-        release: PlantedRelease,
     ): Started {
         val installId =
             try {
@@ -180,7 +186,6 @@ public object Vigil {
                     )
                 }
             }
-        if (exitRecords) plantRelease(am, release)
         Thread.setDefaultUncaughtExceptionHandler(
             otherProcessHandler(
                 dir,
@@ -195,7 +200,8 @@ public object Vigil {
 
     /**
      * The main process's handler: it keeps the crash's stack for the exit record, says the crash in
-     * a line, and waits a moment for the disk.
+     * a line, and waits a moment for the disk. Internal for a test, which has no Context to [start]
+     * with.
      */
     internal fun mainProcessHandler(
         r: Recorder,
@@ -223,6 +229,7 @@ public object Vigil {
     /**
      * Another process's handler: it keeps the crash's stack in the main process's directory, under
      * its own pid, written whole, so the main process's next launch joins it to the record.
+     * Internal for a test, as [mainProcessHandler] is.
      */
     internal fun otherProcessHandler(
         dir: File,
@@ -356,14 +363,17 @@ public object Vigil {
         public val traceparent: String,
         private val ended: (Outcome) -> Unit,
     ) {
+        // an atomic, as `end` is called on any thread and cannot wait for the recorder's: asked
+        // there, each further call would give it a piece of work, which no bound holds
+        private val hasEnded = AtomicBoolean(false)
+
         /**
          * Records the operation with [outcome], `Ok` where none is given, and its duration; a
-         * second call records nothing, as the recorder keeps the operation until its first. One
-         * whose word is "" is not recorded: a `warn` line says so.
+         * second call does nothing. One whose word is "" is not recorded: a `warn` line says so.
          */
         @JvmOverloads
         public fun end(outcome: Outcome = Outcome.Ok()) {
-            ended(outcome)
+            if (hasEnded.compareAndSet(false, true)) ended(outcome)
         }
 
         internal companion object {
@@ -557,13 +567,17 @@ public object Vigil {
      * names such a release, and one that was cut would name another than was registered.
      */
     internal fun versionOf(versionName: String?): String {
-        check(
-            !versionName.isNullOrEmpty() &&
-                versionName.toByteArray().size <= MAX_RELEASE_TEXT_BYTES,
-        ) {
-            "Vigil.start: the app has no versionName, or an empty one, or one of more than " +
-                "$MAX_RELEASE_TEXT_BYTES bytes, which vigil refuses; set versionName in the app's " +
-                "build.gradle defaultConfig"
+        val bytes = versionName?.toByteArray()?.size
+        check(versionName != null && bytes in 1..MAX_RELEASE_TEXT_BYTES) {
+            val found =
+                when (bytes) {
+                    null -> "the app has no versionName"
+                    0 -> "the app's versionName is empty"
+                    else -> "the app's versionName takes $bytes bytes"
+                }
+            "Vigil.start: $found, and vigil refuses every batch of such a release: set " +
+                "versionName, of 1 to $MAX_RELEASE_TEXT_BYTES bytes, in the app's build.gradle " +
+                "defaultConfig"
         }
         return versionName
     }

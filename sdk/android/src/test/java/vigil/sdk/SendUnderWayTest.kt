@@ -174,7 +174,7 @@ class SendUnderWayTest {
             dir.setWritable(true)
         }
         assertEquals(1, sent.get())
-        val file = File(dir, dir.names().single { it.endsWith(".batch") })
+        val file = File(dir, dir.batchNames().single())
         assertEquals(
             listOf("vigil stopped recording: java.io.IOException: delete $file"),
             errLines(),
@@ -258,7 +258,7 @@ class SendUnderWayTest {
         device.answer = Sent.Later("offline")
         measured.recordABatch(0)
         measured.settle()
-        val size = dir.listFiles { f -> f.name.endsWith(".batch") }.orEmpty().single().length()
+        val size = File(dir, dir.batchNames().single()).length()
         dir.listFiles().orEmpty().forEach(::deleteOrThrow)
         val recorder = started(queueLimit = 4 * size + size / 2)
         held.next().answer(Sent.Stored)
