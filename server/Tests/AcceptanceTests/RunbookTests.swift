@@ -81,7 +81,8 @@ import VigilHarness
     try await waitForTheWorker(server)
     #expect(try stored(server, query) == [row])
     let line = try await lastLine(server, "ingest: batch stored")
-    #expect(line.contains(#""launches":0"#) && line.contains(#""reports":1"#), "\(line)")
+    #expect(line.contains(#""launches":0"#), "\(line)")
+    #expect(line.contains(#""reports":1"#), "\(line)")
     _ = try await lastLine(server, "worker: symbolicated")
     let agent = try await createToken(server, "shop-agent")
     let answer = try await verb(server, token: agent, ["status"]).stdout
