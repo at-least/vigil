@@ -7,7 +7,7 @@ import Testing
 /// What a frame `a.a` at a line becomes, as printStackTrace prints it.
 private func retraced(_ mapping: String, line: Int? = 1) throws -> String {
   let stack = "\tat a.a(SourceFile\(line.map { ":\($0)" } ?? ""))\n"
-  return try retraceText([try parse(Array(mapping.utf8))], Array(stack.utf8))
+  return try retraceText(try parse(Array(mapping.utf8)), Array(stack.utf8))
 }
 
 @Test func aCommentOfOneMarkLeavesTheLineAfterItToItself() throws {

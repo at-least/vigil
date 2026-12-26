@@ -8,7 +8,7 @@ import Testing
 @Test func aFrameWithoutALineBecomesAtMostItsBoundOfFrames() throws {
   let mapping = try parse(Crafted.mappingOfOneName(count: 200_000, mapID: "ab"))
   let got = try remapAll(
-    [ObfuscatedFrame(className: "a", method: "a", line: nil)], thrown: nil, using: [mapping])
+    [ObfuscatedFrame(className: "a", method: "a", line: nil)], thrown: nil, by: mapping)
   guard case .known(let frames)? = got.first else {
     Issue.record("a.a is not known: \(got)")
     return
@@ -20,9 +20,11 @@ import Testing
 @Test func aFrameWhoseNamesPassTheBudgetIsRefused() throws {
   let mapping = try parse(Crafted.mappingOfLongName(length: 100_000, mapID: "ab"))
   var budget = WorkBudget(bytes: 1 << 20, steps: 1 << 30)
-  var remapper = try Remapper(thrown: nil, using: [mapping], budget: &budget)
+  var remapper = try Remapper(thrown: nil, budget: &budget)
   #expect(throws: TooMuchWork(resource: .bytes, limit: 1 << 20)) {
-    try remapper.remap(ObfuscatedFrame(className: "a", method: "a", line: 1), budget: &budget)
+    try remapper.remap(
+      ObfuscatedFrame(className: "a", method: "a", line: 1), by: mapping, named: anID,
+      budget: &budget)
   }
 }
 
@@ -32,9 +34,11 @@ import Testing
   let methods = String(repeating: " v b():1 -> a\n v c():1 -> a\n", count: 10_000)
   let mapping = try parse(Array("A -> a:\n\(methods)".utf8))
   var budget = WorkBudget(bytes: 1 << 20, steps: 1 << 30)
-  var remapper = try Remapper(thrown: nil, using: [mapping], budget: &budget)
+  var remapper = try Remapper(thrown: nil, budget: &budget)
   #expect(throws: TooMuchWork(resource: .bytes, limit: 1 << 20)) {
-    try remapper.remap(ObfuscatedFrame(className: "a", method: "a", line: nil), budget: &budget)
+    try remapper.remap(
+      ObfuscatedFrame(className: "a", method: "a", line: nil), by: mapping, named: anID,
+      budget: &budget)
   }
 }
 
@@ -44,11 +48,12 @@ import Testing
   let length = 10_000
   let mapping = try parse(Crafted.mappingOfLongName(length: length, mapID: "ab"))
   var budget = WorkBudget(reading: 0)
-  var remapper = try Remapper(thrown: nil, using: [mapping], budget: &budget)
+  var remapper = try Remapper(thrown: nil, budget: &budget)
   let before = budget.bytesSpent
   guard
     case .known(let frames) = try remapper.remap(
-      ObfuscatedFrame(className: "a", method: "a", line: 1), budget: &budget)
+      ObfuscatedFrame(className: "a", method: "a", line: 1), by: mapping, named: anID,
+      budget: &budget)
   else {
     Issue.record("a.a is not known")
     return

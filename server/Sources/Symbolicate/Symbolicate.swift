@@ -376,23 +376,22 @@ private func named(_ frame: SentNativeFrame, files: inout ParsedFiles) -> [Frame
   }
 }
 
-/// Each exception is remapped with the mappings its own frames name, in their ids' order. Where that takes more than the
-/// lookups may, those mappings are unreadable from that frame on, as which of them took it is not told.
+/// Each frame is remapped by the mapping that its file names. The exception's class, which names none, is given its name by the
+/// first that knows it, in their ids' order, of those that its frames name. A mapping is unreadable from the frame on
+/// whose lookup takes more than the lookups may, and each of them where the look for the class does.
 private func retraced(
   _ exception: SentException, files: inout ParsedFiles, budget: inout WorkBudget
 )
   throws(TooMuchWork) -> Thrown
 {
-  var sent: [SentJavaFrame] = []
+  var sent: [(frame: SentJavaFrame, id: MapID?)] = []
   for frame in exception.frames {
     try budget.step()
     if case .java(let java) = frame {
-      sent.append(java)
+      sent.append((java, java.file.flatMap(MapID.init(sourceFile:))))
     }
   }
-  let ids = Set(sent.compactMap { $0.file.flatMap(MapID.init(sourceFile:)) }).sorted {
-    $0.rawValue < $1.rawValue
-  }
+  let ids = Set(sent.compactMap(\.id)).sorted { $0.rawValue < $1.rawValue }
   var mappings: [Mapping] = []
   for id in ids {
     try budget.step()
@@ -401,10 +400,11 @@ private func retraced(
     }
   }
   var type = exception.type
+  // nil where every mapping is refused, so that none is asked
   var remapper: Remapper?
   do throws(TooMuchWork) {
     type = try originalClass(of: type, in: mappings, budget: &files.lookups) ?? type
-    remapper = try Remapper(thrown: exception.type, using: mappings, budget: &files.lookups)
+    remapper = try Remapper(thrown: type, budget: &files.lookups)
   } catch {
     for id in ids {
       try budget.step()
@@ -413,37 +413,46 @@ private func retraced(
   }
   var frames: [Frame] = []
   var leftOut = 0
-  for frame in sent {
+  for (frame, mapID) in sent {
     try budget.step()
     guard frames.count < maxFramesPerException else {
       leftOut += 1
       continue
+    }
+    guard let mapID else {
+      remapper?.passOver()
+      frames.append(.java(JavaFrame(frame, naming: .asSent)))
+      continue
+    }
+    let id = r8(mapID)
+    let mapping: Mapping
+    switch files.mapping(id) {
+    case .notUploaded:
+      remapper?.passOver()
+      frames.append(.java(JavaFrame(frame, naming: .noSymbolFile(id))))
+      continue
+    case .unreadable(let why):
+      remapper?.passOver()
+      frames.append(.java(JavaFrame(frame, naming: .unreadable(id, why: why))))
+      continue
+    case .read(let read):
+      mapping = read
     }
     var answer = Remapped.unknown
     do throws(TooMuchWork) {
       answer =
         try remapper?.remap(
           ObfuscatedFrame(className: frame.className, method: frame.method, line: frame.line),
-          budget: &files.lookups) ?? .unknown
+          by: mapping, named: mapID, budget: &files.lookups) ?? .unknown
     } catch {
-      remapper = nil
-      for id in ids {
-        try budget.step()
-        files.refuse(r8(id), error)
-      }
-    }
-    guard let id = frame.file.flatMap(MapID.init(sourceFile:)).map(r8) else {
-      frames.append(.java(JavaFrame(frame, naming: .asSent)))
+      files.refuse(id, error)
+      frames.append(.java(JavaFrame(frame, naming: .unreadable(id, why: .pastItsBudget))))
       continue
     }
-    switch (files.mapping(id), answer) {
-    case (.notUploaded, _):
-      frames.append(.java(JavaFrame(frame, naming: .noSymbolFile(id))))
-    case (.unreadable(let why), _):
-      frames.append(.java(JavaFrame(frame, naming: .unreadable(id, why: why))))
-    case (.read, .unknown):
+    switch answer {
+    case .unknown:
       frames.append(.java(JavaFrame(frame, naming: .unnamed(id))))
-    case (.read, .known(let originals)):
+    case .known(let originals):
       let kept = originals.prefix(maxFramesPerException - frames.count)
       leftOut += originals.count - kept.count
       frames += kept.map {

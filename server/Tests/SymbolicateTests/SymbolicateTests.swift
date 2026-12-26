@@ -173,6 +173,44 @@ func nativeFrames(_ resolved: Resolved) -> [NativeFrame] {
   #expect(Namings(missing).noSymbolFile == 3)
 }
 
+/// Both mappings have a class `a`: a frame is given its names by the one that its file names, and the thrown class, which
+/// names none, by the first in their ids' order that knows it.
+@Test func aFrameIsRetracedByTheMappingThatItsFileNames() throws {
+  let first = DebugID(kind: .r8Mapping, id: String(repeating: "11", count: 32))
+  let second = DebugID(kind: .r8Mapping, id: String(repeating: "22", count: 32))
+  let stack = """
+    d: message
+    \tat a.a(r8-map-id-\(first.id):1)
+    \tat a.a(r8-map-id-\(second.id):1)
+    \tat d.a(r8-map-id-\(first.id):1)
+    \tat d.a(r8-map-id-\(second.id):1)
+    \tat a.a(SourceFile:1)
+
+    """
+  let report = try readReport(.androidExit, body: exitBody(reason: 4, javaStackTrace: stack))
+  let resolved = try resolve(
+    report,
+    files: [
+      first: try read("retrace/two-mappings/first.txt"),
+      second: try read("retrace/two-mappings/second.txt"),
+    ])
+  let thrown = try #require(resolved.exceptions.first)
+  #expect(thrown.type == "com.example.Second")
+  func frame(_ name: String, _ file: String, _ line: Int, _ naming: Naming) -> Frame {
+    let parts = name.split(separator: "/").map(String.init)
+    return .java(
+      JavaFrame(className: parts[0], method: parts[1], file: file, line: line, naming: naming))
+  }
+  #expect(
+    thrown.frames == [
+      frame("com.example.Shop/checkout", "Shop.kt", 20, .named(by: first)),
+      frame("com.example.Other/other", "Other.java", 9, .named(by: second)),
+      frame("d/a", "r8-map-id-\(first.id)", 1, .unnamed(first)),
+      frame("com.example.Second/second", "Second.java", 11, .named(by: second)),
+      frame("a/a", "SourceFile", 1, .asSent),
+    ])
+}
+
 @Test func anExceptionIsSymbolicatedUpToItsBoundOfFrames() throws {
   let id = "5cb7076925f9237da96d422c5ca8b86b05a41c0103bed12bbbb794f42b022cf5"
   let members = String(repeating: "    void m():1:600 -> m\n", count: 2)

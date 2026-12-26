@@ -159,17 +159,19 @@ func read(_ input: Input) {
   case .mapping:
     _ = try? identify(input.bytes, sharing: maxBytes)
     var budget = WorkBudget(reading: input.bytes.count)
-    guard let mapping = try? Mapping(parsing: input.bytes, budget: &budget) else { return }
+    guard let mapping = try? Mapping(parsing: input.bytes, budget: &budget),
+      let anID = MapID(rawValue: "ab")
+    else { return }
     var lookups = WorkBudget(reading: 0)
-    guard var remapper = try? Remapper(thrown: "a", using: [mapping], budget: &lookups) else {
-      return
-    }
+    _ = try? originalClass(of: "a", in: [mapping], budget: &lookups)
+    guard var remapper = try? Remapper(thrown: "a", budget: &lookups) else { return }
     for className in ["a", "b", "c", "a.a", "a.b.c"] {
       for (method, line) in [("a", nil), ("b", nil), ("c", nil), ("m", nil), ("a", 1)]
         as [(String, Int?)]
       {
         _ = try? remapper.remap(
-          ObfuscatedFrame(className: className, method: method, line: line), budget: &lookups)
+          ObfuscatedFrame(className: className, method: method, line: line), by: mapping,
+          named: anID, budget: &lookups)
       }
     }
     // a report of 64 causes, each a frame of the mapping, symbolicated as the worker does

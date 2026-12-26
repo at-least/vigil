@@ -51,67 +51,62 @@ public func originalClass(of className: String, in mappings: [Mapping], budget: 
   return nil
 }
 
-/// Remaps one exception's frames in turn, innermost first, so its caller can stop once it keeps enough of them: what
-/// one frame leaves for the next (an outline's position, whether a rewrite rule may still apply) is kept here.
+/// Remaps one exception's frames in turn, innermost first, each by the mapping that its file names, so its caller can stop
+/// once it keeps enough of them: what one frame leaves for the next (an outline's position, whether a rewrite rule may
+/// still apply) is kept here.
 public struct Remapper {
-  private let mappings: [Mapping]
-  /// The thrown class's descriptor as each mapping knows it, nil where it holds no such name, so no rule of it is about
-  /// the class; all nil once rewrite rules no longer apply: only the first frame that is no outline can be rewritten.
-  private var thrownDescriptors: [NameID?]
-  private var outlinePositions: [Int?]
+  /// The thrown class's, nil once rewrite rules no longer apply: only the first frame that is no outline can be rewritten.
+  private var thrownDescriptor: [UInt8]?
+  /// Where an outline that was called stood in itself, for the frame that called it, which is of the same mapping.
+  private var outline: (mapping: MapID, position: Int)?
 
-  /// `thrown` is the obfuscated class of the exception the frames were thrown with.
-  public init(thrown: String?, using mappings: [Mapping], budget: inout WorkBudget)
-    throws(TooMuchWork)
-  {
-    self.mappings = mappings
-    thrownDescriptors = [NameID?](repeating: nil, count: mappings.count)
+  /// `thrown` is the original class of the exception the frames were thrown with.
+  public init(thrown: String?, budget: inout WorkBudget) throws(TooMuchWork) {
     if let thrown {
-      let original = try originalClass(of: thrown, in: mappings, budget: &budget) ?? thrown
-      try budget.allocate(original.utf8.count)
-      let descriptor = descriptor(ofClass: original)[...]
-      for (i, mapping) in mappings.enumerated() {
-        try budget.step()
-        thrownDescriptors[i] = try mapping.names.id(of: descriptor, budget: &budget)
-      }
+      try budget.allocate(thrown.utf8.count)
+      thrownDescriptor = descriptor(ofClass: thrown)
     }
-    outlinePositions = [Int?](repeating: nil, count: mappings.count)
+  }
+
+  /// A frame that no mapping is asked for: the next one is not the first, nor an outline's caller.
+  public mutating func passOver() {
+    thrownDescriptor = nil
+    outline = nil
   }
 
   /// Draws the bytes of the names of each frame it answers before it makes them.
-  public mutating func remap(_ frame: ObfuscatedFrame, budget: inout WorkBudget)
-    throws(TooMuchWork) -> Remapped
-  {
-    let (className, method) = (Array(frame.className.utf8)[...], Array(frame.method.utf8)[...])
-    for (i, mapping) in mappings.enumerated() {
-      try budget.step()
-      guard let className = try mapping.names.id(of: className, budget: &budget) else {
-        // a frame that follows an outline takes its position, whichever class it is of
-        outlinePositions[i] = nil
-        continue
-      }
-      let lookup = Lookup(
-        className: className, method: try mapping.names.id(of: method, budget: &budget),
-        line: frame.line.flatMap { $0 > 0 ? $0 : nil })
-      switch try mapping.remap(
-        lookup, rewritingFor: thrownDescriptors[i], outlinePosition: &outlinePositions[i],
-        budget: &budget)
-      {
-      case .outline:
-        return .known([])
-      case .unknown:
-        continue
-      case .known(let frames):
-        stopRewriting()
-        return .known(try mapping.originals(of: frames, sentAs: frame.method, budget: &budget))
-      }
+  public mutating func remap(
+    _ frame: ObfuscatedFrame, by mapping: Mapping, named id: MapID, budget: inout WorkBudget
+  ) throws(TooMuchWork) -> Remapped {
+    var position = outline.flatMap { $0.mapping == id ? $0.position : nil }
+    let thrown = thrownDescriptor
+    passOver()
+    guard
+      let className = try mapping.names.id(of: Array(frame.className.utf8)[...], budget: &budget)
+    else {
+      return .unknown
     }
-    stopRewriting()
-    return .unknown
-  }
-
-  private mutating func stopRewriting() {
-    thrownDescriptors = [NameID?](repeating: nil, count: mappings.count)
+    let lookup = Lookup(
+      className: className,
+      method: try mapping.names.id(of: Array(frame.method.utf8)[...], budget: &budget),
+      line: frame.line.flatMap { $0 > 0 ? $0 : nil })
+    // nil where the mapping holds no such name, so no rule of it is about the class
+    var descriptor: NameID?
+    if let thrown {
+      descriptor = try mapping.names.id(of: thrown[...], budget: &budget)
+    }
+    switch try mapping.remap(
+      lookup, rewritingFor: descriptor, outlinePosition: &position, budget: &budget)
+    {
+    case .outline:
+      thrownDescriptor = thrown
+      outline = position.map { (id, $0) }
+      return .known([])
+    case .unknown:
+      return .unknown
+    case .known(let frames):
+      return .known(try mapping.originals(of: frames, sentAs: frame.method, budget: &budget))
+    }
   }
 }
 

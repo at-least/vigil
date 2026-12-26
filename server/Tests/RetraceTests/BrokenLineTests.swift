@@ -45,7 +45,7 @@ private func mappings() throws -> [String] {
   }
   return paths.filter {
     $0.hasSuffix("/mapping.txt")
-      || $0.hasPrefix("retrace/two-mappings/") && !$0.hasSuffix("/stack.txt")
+      || $0.hasPrefix("retrace/two-mappings/")
   }.sorted()
 }
 
