@@ -74,16 +74,10 @@ final class Listener: Sendable {
   init(_ answers: [Answer], hangsUp: Bool = false) throws {
     // a client that hung up is a write that fails, and no end of the process
     signal(SIGPIPE, SIG_IGN)
-    #if canImport(Glibc)
-      let stream = Int32(SOCK_STREAM.rawValue)
-    #else
-      let stream = SOCK_STREAM
-    #endif
-    let socket = openSocket(stream)
+    let socket = openSocket()
     guard socket >= 0 else { throw ListenerError(call: "socket") }
-    var address = sockaddr_in()
-    address.sin_family = sa_family_t(AF_INET)
-    address.sin_addr.s_addr = unsafe inet_addr("127.0.0.1")
+    // port 0: the system picks one that is free
+    var address = thisMachine(port: 0)
     var length = socklen_t(MemoryLayout<sockaddr_in>.size)
     let isBound = withUnsafeMutablePointer(to: &address) { pointer in
       unsafe pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
@@ -105,9 +99,15 @@ final class Listener: Sendable {
 
   /// Takes no connection more, and lets those that stay open go.
   func stop() {
-    state.withLock { $0.isStopped = true }
-    // wakes the `accept` that waits
-    shutdown(socket, Int32(SHUT_RDWR))
+    let wasStopped = state.withLock {
+      defer { $0.isStopped = true }
+      return $0.isStopped
+    }
+    // the port may be another's by now
+    guard !wasStopped else { return }
+    // wakes the `accept` that waits, on each system: on macOS `shutdown` of a listening socket may leave it waiting. An error
+    // is no matter, as nothing waits then
+    _ = connectionError(to: port)
   }
 
   private func serve() {
@@ -115,6 +115,10 @@ final class Listener: Sendable {
     while true {
       let connection = accept(socket, nil, nil)
       guard connection >= 0 else { return }
+      if state.withLock({ $0.isStopped }) {
+        close(connection)
+        return
+      }
       if hangsUp {
         state.withLock { $0.hangUps += 1 }
         close(connection)
@@ -168,5 +172,34 @@ final class Listener: Sendable {
   }
 }
 
+/// Connects to `port` of this machine and closes the connection at once. Answers the system's error where that failed, nil
+/// where it did not.
+func connectionError(to port: UInt16) -> Int32? {
+  let connection = openSocket()
+  guard connection >= 0 else { return errno }
+  defer { close(connection) }
+  var address = thisMachine(port: port)
+  let status = withUnsafePointer(to: &address) { pointer in
+    unsafe pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+      unsafe connect(connection, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+    }
+  }
+  return status == 0 ? nil : errno
+}
+
+private func thisMachine(port: UInt16) -> sockaddr_in {
+  var address = sockaddr_in()
+  address.sin_family = sa_family_t(AF_INET)
+  address.sin_addr.s_addr = unsafe inet_addr("127.0.0.1")
+  address.sin_port = port.bigEndian
+  return address
+}
+
 // free: inside Listener, `socket` is its own property and not the C library's function
-private func openSocket(_ stream: Int32) -> Int32 { socket(AF_INET, stream, 0) }
+private func openSocket() -> Int32 {
+  #if canImport(Glibc)
+    socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)
+  #else
+    socket(AF_INET, SOCK_STREAM, 0)
+  #endif
+}
