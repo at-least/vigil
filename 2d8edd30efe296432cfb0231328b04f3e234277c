@@ -1,0 +1,55 @@
+https://github.com/at-least/vigil/actions/runs/52017548132
+-- Linux
+server: tests-on-linux failed after 438s: all it printed: /home/runner/.cache/one-gate/failures/gate-3582_102499b129463b0-cd305045/vigil-2026-12-26-224656-B672.txt
+one-gate test --all --note ended with exit status 1
+the whole output of each program that failed, whose path a line of this note names under /home/runner/.cache/one-gate/failures, is in this run's artifact failures-Linux
+-- its last lines
+down error: Already closed
+withEmulator: the run's adb server was asked to end by /tmp/og-zWRVpb/vigil-473FD612-F60E-4F47-8931-176AF510A54C/sdk/platform-tools/adb -H 127.0.0.1 -P 21672 kill-server: exited(1) and "error: failed to read response from server
+2026-12-26T22:41:35+0000 error hummingbird: [HummingbirdCore] Server shutdown error: Already closed
+2026-12-26T22:41:51+0000 error hummingbird: [HummingbirdCore] Server shutdown error: Already closed
+2026-12-26T22:41:52+0000 error hummingbird: [HummingbirdCore] Server shutdown error: Already closed
+2026-12-26T22:41:56+0000 error hummingbird: [HummingbirdCore] Server shutdown error: Already closed
+2026-12-26T22:42:05+0000 error hummingbird: [HummingbirdCore] Server shutdown error: Already closed
+✘ Test uploadsSentAtOnceTakeTheMemoryOfOne() recorded an issue at UploadTests.swift:285:7: Expectation failed: statuses == [200, 200, 200]
+↳ statuses == [200, 200, 200] → false
+↳   statuses → [200, 429, 200]
+✘ Test uploadsSentAtOnceTakeTheMemoryOfOne() failed after 194.195 seconds with 1 issue.
+↳ /// Uploads sent at once take the memory of one: twice that of a body's bytes would be two of them.
+◇ Test rootOpensNothingInAFolderOfVigilsUser() started.
+✔ Test rootOpensNothingInAFolderOfVigilsUser() passed after 0.052 seconds.
+◇ Test everyCommandOfThePageIsGivenByATest() started.
+✔ Test everyCommandOfThePageIsGivenByATest() passed after 0.022 seconds.
+✔ Suite RunbookCommandsTests passed after 424.740 seconds.
+idle 51 MiB, at its most 488, once all was read 65
+✔ Test readingsAndBatchesTogetherStayWithinTheSumAndGiveTheirMemoryBack() passed after 432.617 seconds.
+✘ Test run with 1492 tests in 1 suite failed after 432.677 seconds with 1 issue.
+Note: Some test targets reported failures:
+  - vigil-serverPackageTests (Swift Testing)
+swift test ended with exit status 1: mend what failed, as each test target's tests were to run and pass, AcceptanceTests 399, AgentAnswersTests 74, BlobsTests 25, BriefTests 63, CxxDemangleTests 33, DebugInfoTests 78, DomainTests 38, FindingsTests 61, GroupingTests 19, HTTPTests 90, HarnessTests 40, IngestTests 78, JournalTests 10, KeepTests 2, MarkRunsTests 9, OutboundTests 8, ReportsTests 34, Re
+one-gate.json says why tests-on-linux is there: every target but those that a step of their own runs, each named, as OneGate refuses a target of the package that no step names; its tests also build the Kotlin SDK with e2e/trace, start e2e/android/emulator.sh, run RUNBOOK.md's queries and commands and compare the server with deploy/vigil.service
+server: android-end-to-end: its output holds no warning of its tests
+server: android-end-to-end: 2 tests ran, as swift test list lists them
+server: android-end-to-end passed (171s)
+server: tests-on-macos not run here, as it is left to macOS
+server: fuzz-tests: its output holds no warning of its tests
+server: fuzz-tests: 2 tests ran, as swift test list lists them
+server: fuzz-tests passed (0s)
+server: fuzz: ReaderFuzz: seed 1798325393, its address space held to 2048 MiB; the input being read is /tmp/og-zWRVpb/vigil-fuzz-1798325393-E8452EC6-D61F-40F2-9834-3AB379032D08/input
+server: fuzz: ReaderFuzz: 478 inputs, seed 1798325393: none aborted, hung or grew past its bounds
+server: fuzz passed (48s)
+kotlin-sdk: detekt passed (26s)
+kotlin-sdk: compile passed (37s)
+kotlin-sdk: unit: 183 tests ran, as sdk/android/src/test declare
+kotlin-sdk: unit passed (17s)
+kotlin-sdk: passed detekt compile unit
+server-sdk: build passed (167s)
+server-sdk: root-build passed (159s)
+server-sdk: test-list-sdk-swift-server passed (1s)
+server-sdk: unit: its output holds no warning of its tests
+server-sdk: unit: 163 tests ran, as swift test list lists them
+server-sdk: unit passed (20s)
+server-sdk: passed build root-build test-list-sdk-swift-server unit
+swift-sdk: not run here, as it is left to macOS
+gate: failed at server/tests-on-linux
+gate: its times are noted on 2d8edd30efe2, refs/notes/gate-times/linux: one-gate times compares them
