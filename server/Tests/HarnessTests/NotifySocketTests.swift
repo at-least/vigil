@@ -16,13 +16,14 @@ import Testing
     let notify = try FakeNotifySocket(path: folder.appending(path: "n").path)
     let receiver = Thread { notify.receive() }
     receiver.start()
-    // a failure before the body's own stop ends the thread and the socket too
-    defer { notify.stop() }
+    let stopped = Mutex(0)
+    // a failure before the body's own stop ends the thread and the socket too; behind one that returned, a second that never
+    // does would hang here and hide what the test says of it
+    defer { if stopped.withLock({ $0 }) == 0 { notify.stop() } }
     let states = ["READY=1", "WATCHDOG=1", "STOPPING=1"]
     for state in states { try send(state, to: notify.path) }
     let isTaken = try await becomesTrue { notify.taken == states }
     #expect(isTaken, "\(notify.taken)")
-    let stopped = Mutex(0)
     let stopping = Thread {
       for _ in 0..<2 {
         notify.stop()
