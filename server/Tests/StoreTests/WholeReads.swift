@@ -81,6 +81,9 @@ private let boundedTables: [String: String] = [
   "symbolless_binaries": "a person declares each",
   "services": "a project has a few: an app's two, and a server's each by its name",
   "operation_names": "a service has `maxOperationNames` at the most",
+  "run_names": "a service has `maxRunNames` at the most, and one more",
+  "run_ends": "a name has `maxPartsPerName` parts and `maxWordsPerName` words at the most",
+  "sender_days": "a project has two rows for each kept day",
   "project_days": "a project has a row for each kept day",
   "service_days": "a service has a row for each kept day and origin",
 ]
@@ -109,6 +112,7 @@ private let boundedOwners: [String: (column: String, why: String)] = [
 /// The columns of which a value is shared by any number of rows: what holds to them alone reads each kept day of these.
 private let owners: Set<String> = [
   "project_id", "service_id", "origin_service_id", "release_id", "group_id", "name", "severity",
+  "end_id",
 ]
 
 /// Whether the seek holds to an owner that the statement wants to be none: the reports of no group are those of every project.
@@ -129,6 +133,7 @@ private func isOfAllThatAnOwnerHas(_ table: String, by columns: [String], in sql
 private let tablesOfATime: Set<String> = [
   "lines", "operations", "reports", "batches", "batch_launches", "error_minutes",
   "operation_minutes", "exposure_minutes", "unsymbolicated_minutes", "group_installs",
+  "runs", "run_hours", "group_hours", "launch_hours",
 ]
 
 /// Whether the statement asks for the rows of a time, so that a seek by their owner alone reads rows that it then leaves out.
@@ -207,6 +212,12 @@ private struct Excuse {
 }
 
 private let excuses: [Excuse] = [
+  Excuse(
+    statements: ["WITH named AS MATERIALIZED (SELECT group_releases.release_id FROM findings"],
+    line: "SEARCH group_hours USING PRIMARY KEY (group_id=?)",
+    why:
+      "a page of the sweep lists the releases that a finding's group was met in: of each such group a row an hour of the kept "
+      + "days, and then one a day"),
   Excuse(
     statements: [#"DELETE FROM "deploys" WHERE (rowid) IN"#],
     line: "SCAN deploys USING INDEX sqlite_autoindex_deploys_1",

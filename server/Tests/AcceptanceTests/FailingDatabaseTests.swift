@@ -206,10 +206,10 @@ func lever(in folder: URL) -> (file: URL, setting: String) {
 }
 
 /// Where a stop finds the server: its daily pass, the first at a start, or its worker once it read `read` reports, by two
-/// writes each after the start's one, where the one or the other of what the next one writes waits: that its reading
+/// writes each after the start's two, where the one or the other of what the next one writes waits: that its reading
 /// begins, or what was read.
 @Test(arguments: [
-  (freeWrites: 0, read: 0), (freeWrites: 19, read: 9), (freeWrites: 20, read: 9),
+  (freeWrites: 0, read: 0), (freeWrites: 20, read: 9), (freeWrites: 21, read: 9),
 ])
 func aStopIsNoFailureInTheJournal(freeWrites: Int, read: Int) async throws {
   let inWorker = read > 0
@@ -227,7 +227,7 @@ func aStopIsNoFailureInTheJournal(freeWrites: Int, read: Int) async throws {
         // outside the server: a stop in the moment between the ninth's line and it passes the case too.
         try await waitForJournal(server, #""msg":"worker: symbolicated""#, count: read)
       }
-      if freeWrites == 20 {
+      if freeWrites == 21 {
         let waits = try await becomesTrue { try isBeingRead(server, report: Int64(read) + 1) }
         #expect(waits, "the next report's reading began, and what was read waits")
       }
@@ -254,9 +254,9 @@ func aStopIsNoFailureInTheJournal(freeWrites: Int, read: Int) async throws {
   }
 }
 
-/// Where a stop finds the look of the one deploy due: its own write, the next after the daily pass's one, waits, or it
+/// Where a stop finds the look of the one deploy due: its own write, the next after the daily pass's two, waits, or it
 /// failed and the write of its next look waits.
-@Test(arguments: [(freeWrites: 1, lookFails: false), (freeWrites: 2, lookFails: true)])
+@Test(arguments: [(freeWrites: 2, lookFails: false), (freeWrites: 3, lookFails: true)])
 func aStopInALookIsNoFailureInTheJournal(freeWrites: Int, lookFails: Bool) async throws {
   let spilledBytes = 16 << 20
   try await withFolder { folder in

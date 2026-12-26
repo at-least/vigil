@@ -279,7 +279,7 @@ struct IngestHandler: OneRPCSignedInHandler {
 
 /// The refusal of a call whose own release is a new one past the day's most: 429, as an SDK keeps what is answered so and sends it
 /// again. Whoever has the app may have named the others, so the journal counts such calls as it does any stranger's.
-private func tooManyNewReleases(at time: Timestamp) -> APIError {
+func tooManyNewReleases(at time: Timestamp) -> APIError {
   let day: Int64 = 86_400_000_000
   let left = (time.day + 1) * day - time.rawValue
   return APIError(

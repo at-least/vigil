@@ -62,7 +62,7 @@ extension Routes {
   }
 }
 
-/// The handler of `SendServerRecords` and `GetServerSettings`: a batch planned, stored in one transaction and said in the
+/// The handler of the servers' methods: a batch planned, stored in one transaction and said in the
 /// journal; a settings call answered.
 struct ServerIngestHandler: OneRPCSignedInHandler {
   let service: Service
@@ -224,7 +224,8 @@ extension APIError {
       self.init(
         status: .notFound, code: .notFound,
         detail:
-          "\(path) is no method: the servers' SDK sends \(sendServerRecordsPath) and \(getServerSettingsPath)"
+          "\(path) is no method: the servers' SDK sends \(sendServerBatchPath), \(sendServerRecordsPath) and "
+          + "\(getServerSettingsPath)"
       )
     case .wrongVerb(let method, let allowed):
       self.init(

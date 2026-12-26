@@ -11,6 +11,12 @@ public struct Swept: Equatable, Sendable {
   public var minutes = 0
   /// Of `group_installs`: an install that met a group in an hour.
   public var installs = 0
+  /// Of `runs`.
+  public var runs = 0
+  /// The rows of an hour's counts that were added to their day's.
+  public var hoursFolded = 0
+  /// The rows of a whole day's counts, past `countedDays`.
+  public var countedDays = 0
   /// Those nobody registered and no call named for the kept days.
   public var releases = 0
   /// Those that no event was counted of for the kept days and that no finding names.
@@ -25,6 +31,9 @@ public struct Swept: Equatable, Sendable {
     sum.batches += page.batches
     sum.minutes += page.minutes
     sum.installs += page.installs
+    sum.runs += page.runs
+    sum.hoursFolded += page.hoursFolded
+    sum.countedDays += page.countedDays
     sum.releases += page.releases
     sum.groups += page.groups
   }
@@ -209,8 +218,10 @@ extension WriteTx {
     let counts = try sweepCounts(before: aggregatesBefore, rows: rows)
     if counts != Swept() { return counts }
     let named = min(eventsBefore, aggregatesBefore).day
-    if let groups = try sweepGroups(before: named, rows: rows) { return groups }
-    if let releases = try sweepReleases(before: named, rows: rows) { return releases }
+    if let groups = try sweepGroups(before: named, haveHours: false, rows: rows) { return groups }
+    if let releases = try sweepReleases(before: named, haveHours: false, rows: rows) {
+      return releases
+    }
     for statement in lastSwept(before: aggregatesBefore) { try db.execute(statement) }
     return nil
   }

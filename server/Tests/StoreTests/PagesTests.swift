@@ -1,4 +1,5 @@
 import Domain
+import Foundation
 import OneSQLite
 import Testing
 
@@ -6,6 +7,15 @@ import Testing
 
 private let start = Timestamp(rawValue: 1_765_400_000_000_000)
 private let minute: Int64 = 60_000_000
+
+/// A run of the end that says no more than it must.
+func run(of end: RunEndID, at time: Timestamp) -> RunInput {
+  RunInput(
+    end: end, at: time, durationMicroseconds: 5, databaseMicroseconds: 1, outsideMicroseconds: 1,
+    calls: [], detail: nil, caller: "device:a", subject: nil, requestID: "r",
+    traceID: Data(repeating: 7, count: 16), spanID: Data(repeating: 7, count: 8), parentSpanID: nil,
+    before: [], counts: true)
+}
 
 extension WriteTx {
   /// Sweeps in pages of so few rows that a test's fill many of them.
@@ -42,7 +52,12 @@ extension WriteTx {
     try db.execute("INSERT INTO group_shares VALUES (\(group.rawValue), 'os', '17', 1)")
     try db.execute("INSERT INTO release_installs VALUES (\(release.rawValue), 1)")
     try db.execute("INSERT INTO release_debug_ids VALUES (\(release.rawValue), 'elf', '0a', 'x')")
-    try db.execute("INSERT INTO instances VALUES (\(api.rawValue), 'i', 'web-1', 1)")
+    try sawInstance(
+      "i", host: "web-1", of: api, release: ofServer, startedAt: start, stoppedAt: nil,
+      counts: true,
+      at: start)
+    let name = try runName("pay", kind: .flow, of: api).id
+    let end = try runEnd(of: name, part: "", outcome: .failed, word: "noAnswer").id
     try db.execute("INSERT INTO symbol_files VALUES (\(project.rawValue), '0a', 'elf', 'k', 1)")
     try db.execute("INSERT INTO symbolless_binaries VALUES (\(project.rawValue), 'x', 'y', 1)")
     let finding = try db.insert(
@@ -73,6 +88,18 @@ extension WriteTx {
           \(at.rawValue), 1, 'ok', '[]', 1, 1, 1, \(app.rawValue), 1, 1, 0)
           """)
         guard service == app else { continue }
+        _ = try insertRun(run(of: end, at: at), release: ofServer, instance: "i")
+        var durations = RunDurations()
+        durations.add(microseconds: 5, databaseMicroseconds: 1, outsideMicroseconds: 1)
+        // an hour a batch, as a page is to have more than one of them
+        let hour = at.hour + Int64(batch)
+        try addRuns(durations, of: end, release: ofServer, hour: hour)
+        let then = Timestamp(rawValue: hour * 3_600_000_000)
+        try countLaunch(of: release, at: then, isCrashed: false)
+        try countEvents(1, in: group, release: release, at: then, now: at)
+        _ = try addToDay(
+          rows: 1, bytes: 1, of: project, sender: .server,
+          read.senderDay(at.day + Int64(batch), of: project, sender: .server), at: at)
         _ = try insertBatch(project: project, service: app, batchID: "\(batch)", at: at)
         let launch = try db.insert(
           """

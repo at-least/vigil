@@ -35,6 +35,8 @@ private enum Held {
 private let attributesJSON =
   (maxAttributes + 1) * (maxNameBytes + maxValueBytes + #"{"key":"","value":""},"#.utf8.count)
 
+private let linesBeforeJSON = maxLinesBeforeOfApp * (maxMessageBytes + attributesJSON + 100)
+
 private let columns: [(name: String, held: Held)] = [
   ("projects.slug", .ofNoBatch), ("ingest_keys.key", .ofNoBatch), ("ingest_keys.kind", .ofNoBatch),
   ("api_tokens.name", .ofNoBatch), ("api_tokens.scope", .ofNoBatch),
@@ -55,6 +57,21 @@ private let columns: [(name: String, held: Held)] = [
   ("reports.instance", .checked), ("reports.kind", .checked), ("reports.dedupe_key", .checked),
   ("reports.trace_id", .checked), ("reports.blob_key", .checked),
   ("reports.symbolication", .json(maxReadReportBytes)),
+  ("reports.span_id", .checked), ("reports.request_id", .text(maxNameBytes)),
+  (
+    "reports.logged",
+    .json(200 + maxMessageBytes + maxSiteFrames * (3 * maxSourceNameBytes + 60))
+  ),
+  ("reports.attributes", .json(attributesJSON)), ("reports.before", .json(linesBeforeJSON)),
+  ("run_names.name", .text(maxNameBytes)), ("run_names.kind", .checked),
+  ("run_names.rule", .json(200 + maxNamedByARule * (3 * maxNameBytes + 60))),
+  ("run_ends.part", .text(maxNameBytes)), ("run_ends.outcome", .checked),
+  ("run_ends.word", .text(maxNameBytes)),
+  ("runs.instance", .checked), ("runs.calls", .json(60 + maxCallsNamed * (maxNameBytes + 80))),
+  ("runs.detail", .text(maxNameBytes)), ("runs.caller", .text("browser:".count + maxNameBytes)),
+  ("runs.subject", .text(maxNameBytes)), ("runs.request_id", .text(maxNameBytes)),
+  ("runs.before", .json(linesBeforeJSON)), ("run_hours.durations", .checked),
+  ("sender_days.sender", .checked),
   // a crash's: the files of the native frames that decide its group, each with its binary's name
   (
     "unsymbolicated_minutes.missing",
@@ -171,6 +188,33 @@ private func iosBatch() throws -> IngestPlan {
     ])
 }
 
+/// A timed batch of an app's: a failed run and an error, each with more lines before it than are kept.
+private func timedAppBatch() throws -> TimedBatch {
+  let line = API.LineBefore(at: at, severity: .error, message: long, attributes: attributes)
+  let before = Array(repeating: line, count: maxLinesBeforeOfApp + 5)
+  let release = String(repeating: "7", count: maxReleaseTextBytes)
+  let frame = API.JVMFrame(className: long, method: long, file: long, line: 1)
+  return try plan(
+    API.SendBatch.Input(
+      batchID: UUID().uuidString, sentAt: at,
+      launch: API.AppLaunch(
+        installID: install, version: release, build: release, environment: .production,
+        osVersion: long, deviceModel: long, platform: .android(API.AndroidBuild()), startedAt: at),
+      launchStart: true,
+      records: [
+        .operation(
+          API.AppOperation(
+            name: long, traceID: trace, spanID: "b7ad6b7169203331", start: at,
+            durationMicroseconds: 1, outcome: .failed, word: long, before: before)),
+        .loggedError(
+          API.AppError(
+            at: at, severity: .error, message: long, count: 1,
+            site: .jvm(
+              API.JVMSite(frames: Array(repeating: frame, count: maxSiteFrames + 3))),
+            traceID: trace, spanID: "b7ad6b7169203331", before: before)),
+      ]), arrival: now)
+}
+
 /// Every column that holds text is listed with what bounds it, so one added with none fails here; and each that holds a
 /// caller's text is filled to its bound by batches of longer ones, so none is bounded in the list alone; and each that a
 /// batch can fill is filled, so none is listed as what it is not.
@@ -197,6 +241,9 @@ private func iosBatch() throws -> IngestPlan {
     let ofServer = try longServerBatch()
     #expect(ofServer.attributesLeftOut == 25)
     _ = try await service.ingest(ofServer, project: shop, now: now)
+    for timed in [try timedAppBatch(), try longTimedServerBatch(arrival: now)] {
+      _ = try await service.ingest(timed, project: shop, now: now)
+    }
     var framesLeftOut: [Int] = []
     var debugIDsLeftOut: [Int] = []
     while case .symbolicated(_, _, let kept)? = try await service.symbolicateNext(now: now) {
@@ -205,9 +252,9 @@ private func iosBatch() throws -> IngestPlan {
     }
     // of the stack the frame whose line its bound cut; of the dump, beside whose message there is room for 357 frames, each
     // its names of 1,029 bytes and `bytesPerFrame`, the others
-    #expect(framesLeftOut == [0, 1, 443, 0, 0])
+    #expect(framesLeftOut == [0, 1, 443, 0, 0, 0])
     // of the crash alone, one of whose frames says an id as long as its other texts
-    #expect(debugIDsLeftOut == [0, 0, 0, 1, 0])
+    #expect(debugIDsLeftOut == [0, 0, 0, 1, 0, 0])
     for ((name, held), before) in zip(columns, before) {
       let after = try await bytes(of: name)
       let longest = after.compactMap(\.self).max() ?? 0

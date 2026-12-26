@@ -80,6 +80,14 @@ extension Service {
       sweep.pages += 1
       stepped()
     }
+    let keeping = TimedKeeping(at: now)
+    while let page = try await store.write({ tx in
+      try tx.sweepTimedPage(keeping, rows: rowsAPage)
+    }) {
+      sweep.rows += page
+      sweep.pages += 1
+      stepped()
+    }
     try blobs.deleteDays(before: eventsBefore.day) {
       sweep.days += 1
       stepped()

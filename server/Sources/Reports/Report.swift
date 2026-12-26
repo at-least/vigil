@@ -72,5 +72,7 @@ public func read(_ kind: ReportKind, body: Data, budget: inout WorkBudget) throw
     } catch {
       throw .tooMuchWork
     }
+  case .lines:
+    fatalError("a phone's kept lines were read as a report, which waits in no queue")
   }
 }

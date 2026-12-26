@@ -12,11 +12,13 @@ let isRegisteredOrAServers: SQL = "(registered_at IS NOT NULL OR build = '')"
 extension WriteTx {
   /// Deletes the next page of the groups that no event was counted of since `day` began and that no finding names, with what
   /// hangs on them, `rows` rows at the most: nil once none is left. Their reports and the counts of their events are swept
-  /// before them. One that is met again is a new one.
-  func sweepGroups(before day: Int64, rows: Int) throws -> Swept? {
-    let going: [Int64] = try db.rows(groupsNobodyMet(since: day, limit: rows)).map {
-      try $0["id"]
-    }
+  /// before them. One that is met again is a new one. `haveHours` are those whose events are counted by the hour, which stay as
+  /// long as such counts do, and the others go on their own day.
+  func sweepGroups(before day: Int64, haveHours: Bool, rows: Int) throws -> Swept? {
+    let going: [Int64] = try db.rows(groupsNobodyMet(since: day, haveHours: haveHours, limit: rows))
+      .map {
+        try $0["id"]
+      }
     guard !going.isEmpty else { return nil }
     let groups = idsListed(try storedJSON(going))
     var swept = Swept()
@@ -33,11 +35,11 @@ extension WriteTx {
   /// group was met in, with what hangs on them, `rows` rows at the most: nil once none is left. Their events and counts are
   /// swept before them, being older than their last call, and so is each group that was met in none but such ones, as
   /// `sweepGroups` ended before. A group first met in one is from then on of the first of its other releases, and new in none
-  /// (`isNewIn`).
-  func sweepReleases(before day: Int64, rows: Int) throws -> Swept? {
-    let going: [Int64] = try db.rows(releasesNobodyNamed(since: day, limit: rows)).map {
-      try $0["id"]
-    }
+  /// (`isNewIn`). `haveHours` as of the groups.
+  func sweepReleases(before day: Int64, haveHours: Bool, rows: Int) throws -> Swept? {
+    let going: [Int64] = try db.rows(
+      releasesNobodyNamed(since: day, haveHours: haveHours, limit: rows)
+    ).map { try $0["id"] }
     guard !going.isEmpty else { return nil }
     let releases = idsListed(try storedJSON(going))
     var swept = Swept()
@@ -47,9 +49,7 @@ extension WriteTx {
       left -= deleted
       return deleted
     }
-    _ = try delete(
-      ReferringTable(name: "group_releases", column: "release_id").deletion(
-        of: releases, limit: left))
+    for table in groupsMetInARelease { _ = try delete(table.deletion(of: releases, limit: left)) }
     guard left > 0 else { return swept }
     let met: [Int64] = try db.rows(groupsFirstMet(in: releases, limit: left)).map { try $0["id"] }
     left -= try db.execute(groupsMovedOn(idsListed(try storedJSON(met))))
@@ -67,13 +67,20 @@ extension WriteTx {
 let ofAGroup: [ReferringTable] = [
   .init(name: "group_shares", column: "group_id"),
   .init(name: "group_releases", column: "group_id"),
+  .init(name: "group_hours", column: "group_id", key: "group_id, release_id, hour"),
+]
+
+/// What says that a group was met in a release.
+let groupsMetInARelease: [ReferringTable] = [
+  .init(name: "group_releases", column: "release_id"),
+  .init(name: "group_hours", column: "release_id", key: "group_id, release_id, hour"),
 ]
 
 /// The groups that a page of `sweepGroups` takes. The `+` lets a finding be sought in `findings_by_group`, whose values are of
 /// no column.
-func groupsNobodyMet(since day: Int64, limit: Int) -> SQL {
+func groupsNobodyMet(since day: Int64, haveHours: Bool, limit: Int) -> SQL {
   """
-  SELECT id FROM groups WHERE seen_day < \(day)
+  SELECT id FROM groups WHERE has_hours = \(haveHours) AND seen_day < \(day)
   AND NOT EXISTS (SELECT 1 FROM findings WHERE json_extract(subject, '$.group.id') = +groups.id) LIMIT \(limit)
   """
 }
@@ -82,18 +89,26 @@ func groupsNobodyMet(since day: Int64, limit: Int) -> SQL {
 let ofARelease: [ReferringTable] = [
   .init(name: "release_installs", column: "release_id"),
   .init(name: "release_debug_ids", column: "release_id", key: "release_id, kind, debug_id"),
+  .init(name: "run_hours", column: "release_id", key: "end_id, release_id, hour"),
+  .init(name: "launch_hours", column: "release_id", key: "release_id, hour"),
 ]
 
 /// The ids of a JSON list, as rows.
 func idsListed(_ json: String) -> SQL { "SELECT value FROM json_each(\(json))" }
 
-/// The releases that a page of `sweepReleases` takes. What the findings name is read once and from their side, as they are
+/// The releases that a page of `sweepReleases` takes. A finding's group keeps its first release though nothing is counted of it
+/// any more, as the hours in which it was met go after `countedDays` and the finding does not. What the findings name is read once and from their side, as they are
 /// few and a release may have any number of groups.
-func releasesNobodyNamed(since day: Int64, limit: Int) -> SQL {
+func releasesNobodyNamed(since day: Int64, haveHours: Bool, limit: Int) -> SQL {
   """
   WITH named AS MATERIALIZED (SELECT group_releases.release_id FROM findings CROSS JOIN group_releases
-  ON group_releases.group_id = json_extract(findings.subject, '$.group.id'))
-  SELECT id FROM releases INDEXED BY releases_unregistered WHERE \(sql: isUnregistered) AND seen_day < \(day)
+  ON group_releases.group_id = json_extract(findings.subject, '$.group.id')
+  UNION SELECT group_hours.release_id FROM findings CROSS JOIN group_hours
+  ON group_hours.group_id = json_extract(findings.subject, '$.group.id')
+  UNION SELECT groups.first_release_id FROM findings CROSS JOIN groups
+  ON groups.id = json_extract(findings.subject, '$.group.id'))
+  SELECT id FROM releases INDEXED BY releases_unregistered WHERE \(sql: isUnregistered)
+  AND has_hours = \(haveHours) AND seen_day < \(day)
   AND id NOT IN (SELECT release_id FROM named) LIMIT \(limit)
   """
 }
@@ -102,13 +117,15 @@ func groupsFirstMet(in releases: SQL, limit: Int) -> SQL {
   "SELECT id FROM groups WHERE first_release_id IN (\(sql: releases)) LIMIT \(limit)"
 }
 
-/// Of groups whose rows of `group_releases` in the releases that go are deleted already. Each has one in another release: where
+/// Of groups whose rows of `groupsMetInARelease` in the releases that go are deleted already. Each has one in another release: where
 /// it had none, its last event would be older than the last call of a release that goes, and `sweepGroups` would have taken it.
 /// So a group of none is a fault, and its NULL is refused by the column.
 func groupsMovedOn(_ groups: SQL) -> SQL {
   """
   UPDATE groups SET first_release_is_swept = 1,
-  first_release_id = (SELECT MIN(release_id) FROM group_releases WHERE group_id = groups.id)
+  first_release_id = (SELECT MIN(release_id) FROM (
+  SELECT release_id FROM group_releases WHERE group_id = groups.id
+  UNION ALL SELECT release_id FROM group_hours WHERE group_id = groups.id))
   WHERE id IN (\(sql: groups))
   """
 }

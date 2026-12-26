@@ -9,7 +9,8 @@ this file's until that stage is built. "The Go server" in it is the first vigil,
 is not in this repository.
 
 NEXT.md, at the root, holds what is decided and not built yet: sampling, settings, a deploy's verdict, findings, briefs,
-servers' ordinary lines and MCP, which this file describes, go by it. Nothing new is built on them.
+servers' ordinary lines and MCP, which this file describes, go by it. Nothing new is built on them. What of it the server has
+already, the two methods that send everything with their counts, is section 6.7.
 
 ## 1. What vigil is for
 
@@ -236,6 +237,10 @@ launch and operations, and its own row) is indexed by its arrival too, by which 
 nothing that stays: not by the first id it keeps, as a row stored while the clock was ahead would then hold back every
 one after it. Of a batch of 200 lines and 60 operations, stored beside 300,000 lines, these indexes of `lines` and
 `operations` have a write put down 116 pages where it put down 96.
+
+The columns below are those that today's methods fill. The tables of the batches that say their own time, and the columns that
+these add to `batches`, `groups`, `releases`, `instances` and `reports`, stand in Schema.swift with their comments, and section 6.7
+has the reasons.
 
 - `projects(id, slug UNIQUE)`, `ingest_keys(key, project_id, kind, created_at)` (`kind` `app` or `server`; `key list` names the newest of each),
   `api_tokens(name, hash, scope, created_at)`
@@ -2122,6 +2127,64 @@ writes nothing. Each pass is idempotent, so running one again at a restart harms
 verifications tell their caller of each thing they did once it is committed (`DailyDeed`, `VerifyOutcome`), which
 journals it then: where a later step throws or a stop ends the pass, no other pass does those again, and so none would
 write their lines.
+
+### 6.7 A batch that says its own time
+
+`SendBatch`, an app's, and `SendServerBatch`, a server's, send everything: no rate, no weight, no settings and no estimate stands
+between what happened and what is counted. They go beside today's two methods until every SDK sends them (NEXT.md), and what they
+bring goes into tables of its own (`runs`, `run_names`, `run_ends`, `run_hours`, `group_hours`, `launch_hours`, `sender_days`) and into
+`groups`, `reports`, `batch_launches`, `instances` and `releases`. It is in no count of today's, and no answer of today's shows it but
+for a group's own row: a rule that added a counted run to an estimated one would be of neither. Nothing is asked of the new tables yet.
+
+- **The door** is today's (6.1), with its bounds on a body and on a second's calls. Each method takes its own kind of key, by the
+  schema's folder it stands in: an app's key is in every copy of the app, and must never write a server's run or a flow's rule.
+- **Every time is by the server's clock.** The sender says its clock as it sends (`sentAt`), and what that clock is wrong by is
+  added to each time of the batch: a phone an hour ahead, or a year behind, counts in the hour in which the thing happened. The
+  way a batch took is in that difference too, which is seconds. Nothing is after its arrival. A count is by the hour of the thing and
+  not of its arrival, as a phone sends what it has when it next has a network, and an hour of arrivals would show a fault then.
+  So a batch may count in an hour of up to `oldestRecordTaken` ago. What is older is left out and said (`too_old`), as the id of its
+  batch, kept `timedBatchDays`, would not tell a second copy; that a process ended is taken however late, as it is counted nowhere.
+- **A bad record is left out alone**, and the batch is stored: an SDK drops a batch that is refused, and one bad name would take a
+  day of a phone's other records with it. Refused is only a batch whose id, clock, launch or process cannot be read, as nothing in it could be placed.
+- **Rows and counts are one transaction with the batch's id.** So a batch that comes twice, or twice at the same time, counts once,
+  and no reader meets a run that is not counted. The counts are never added up from the rows, of which a day may store few. An error that a symbol file has to name is the
+  one thing counted later: the worker counts it with the write that settles it, by the hour in which it happened.
+- **Counted is production alone.** A debug build's rows are kept, to be looked at while one writes the app, and counted in nothing, and its rule for a flow is
+  not taken: a test's setting would else judge what people do.
+- **A count is by the end of a run**: its name, its part, its outcome and its word, each once in `run_ends`, so a run's row holds one number
+  for the four. A name, a part or a word that holds an id would grow the tables with the traffic, so each has a bound of its own
+  (`maxRunNames` of a service, `maxPartsPerName` and `maxWordsPerName` of a name), and what is past it is `otherRuns` in that place
+  alone: a flow whose parts are too many still says how it ended. The first come keep their places, and one that nothing is
+  counted of any more gives its place back in the sweep. An hour's row holds how long the runs took by the buckets of `durationBuckets`,
+  with the time in the database and outside for each: it is by bucket, as what is asked is why the slow ones are slow. An operation's
+  time in the database and outside is held to its duration, as the three parts are to make the whole.
+- **A sender's day.** The apps of a project and its servers have a day each (`rowsPerSenderDay`, `bytesPerSenderDay`), half of what the two
+  together have today: what one project can take of the disk is as before, and an app's key cannot spend what the servers' rows
+  need. The new groups of a day (`maxNewGroupsPerDay`) are each sender's own by the same reason. Once `shareForEverything` is used,
+  the rest is for problems: a run that is not `ok`, an error, an exit, a diagnostic. Past the day everything is still counted and nothing
+  stored. An app's error is then read as it arrives, with no symbol file. Where one is needed to name it, it
+  is counted in no group, as a wrong one would be worse, and its launch has crashed all the same.
+- **An error is a row of `reports`**, a server's too, with its request's id, its texts and the lines before it. A server's needs no
+  symbol file, so ingest groups it in the batch's transaction, by what today's are grouped by (6.2), while an app's waits for the worker. What the platform wrote is
+  a file as today; the few texts of a logged error are not, as a file each would cost more than they hold. Errors past those that a minute sends whole come as
+  a count (`moreErrors`), which makes the group where none is yet: whichever of two batches comes first, the group's hour has them all.
+  An app's `warn` is left out, as the SDK sends none and nobody waits for one.
+- **A phone's kept lines** are what a person sends with a mail to support, up to a batch of them. They are a report that is in no group and
+  that the worker never reads. Any copy of an app can send them, so an install may once in `keptLinesEvery`, and a project's apps
+  `maxKeptLinesPerDay` times a day; one left out is said in the journal.
+- **A flow's rule is the code's, and the process that started last has the word.** Two releases run side by side during a deploy, each
+  saying its own at its next run; by arrival, the rule would go back and forth. `instances` holds what a process said of itself: its last sign of life by
+  the server's clock and its end, whichever of its batches comes last, so that one that fell silent is told from one that was stopped.
+- **What is kept, and how long.** An `ok` run of what is no flow goes after `soundRunDays`, as there are the most of them, its count
+  says all that is asked of it, and a week is what a person who looks into a trace needs. Every other run and every report stays
+  `keptDays`. The hours of a day are then added into that day's first hour, one row where there were up to 24, and stay `countedDays`: one
+  table and one way to read it, by day for what is old. A page of it takes the hours' rows away in the transaction that adds them, so a stop
+  between two pages neither loses nor doubles a count. A row of counts goes `oldestRecordTaken` and a day later than `countedDays`, as a batch may still
+  have counted in an hour that long before the last day on which its group or release was named (`seen_day`), and that group must not
+  go while a row of it stands. A group and a release with counts by the hour (`has_hours`) stay as long as those, today's others
+  the `keptDays` (6.3). A flow's name with a rule said within `countedDays` stays though nothing ran: that it does not run is what its rule is to tell.
+- **A project's deletion** takes the new tables among its others (`tablesOfAProject`), and `runs.release_id` is no foreign key: it would want an index on
+  the largest table for the deletion alone, which goes by the run's end.
 
 ## 7. Hazards, and what makes each impossible
 

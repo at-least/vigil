@@ -23,6 +23,13 @@ public struct ReportSender: Equatable, Sendable {
   }
 }
 
+/// Where what a waiting report is read from lies.
+public enum WaitingBody: Equatable, Sendable {
+  case file(key: String)
+  /// In its row: an app's logged error that a timed batch brought, as JSON.
+  case row(String)
+}
+
 /// A report the worker has not read, with what reading it takes.
 public struct WaitingReport: Equatable, Sendable {
   public var id: ReportID
@@ -32,7 +39,10 @@ public struct WaitingReport: Equatable, Sendable {
   public var instance: String
   public var receivedAt: Timestamp
   public var kind: ReportKind
-  public var blobKey: String
+  public var body: WaitingBody
+  /// When it happened, by its sender's corrected clock, where a timed batch brought it, which is counted by the hour; nil of
+  /// any other.
+  public var timedAt: Timestamp?
   /// Whether its sender was in production: no other report counts toward sessions, groups and rules.
   public var counts: Bool
   /// Its batch's, with the binaries its frames are told by (`reportLaunch`).
@@ -56,7 +66,9 @@ extension WaitingReport {
       serviceID: try row.raw("service_id"), releaseID: try row.raw("release_id"),
       instance: try row["instance"], receivedAt: try row.raw("received_at"),
       kind: try row.raw("kind"),
-      blobKey: try row["blob_key"], counts: try row["counts"], launch: try reportLaunch(row),
+      body: try (row["logged"] as String?).map(WaitingBody.row)
+        ?? .file(key: try row["blob_key"]),
+      timedAt: try row.rawIfAny("at"), counts: try row["counts"], launch: try reportLaunch(row),
       attempts: try row["attempts"], unendedReadings: try row["unended_readings"])
   }
 }
@@ -86,7 +98,7 @@ func reportLaunch(_ row: SQLiteRow) throws -> ReportLaunch {
 
 private let waitingReportColumns: SQL = """
   id, (SELECT project_id FROM services WHERE services.id = reports.service_id) AS project_id, service_id,
-  release_id, instance, received_at, kind, blob_key, counts, \(sql: reportLaunchColumns),
+  release_id, instance, received_at, at, kind, blob_key, logged, counts, \(sql: reportLaunchColumns),
   COALESCE(\(sql: failedAttempts), 0) AS attempts, unended_readings
   """
 
@@ -205,10 +217,11 @@ extension ReadTx {
   }
 }
 
-/// A row of `reports` that `ReadTx.keptUngroupedReports` reads, as the partial index over them says it. The JSON is asked
+/// A row of `reports` that `ReadTx.keptUngroupedReports` reads, as the partial index over them says it: none of a timed batch's
+/// (`at`), which is counted by the hour alone. The JSON is asked
 /// last, so that it is parsed of no report that is in a group or lost its body.
 let isKeptUngrouped: SQL = """
-  group_id IS NULL AND blob_key IS NOT NULL AND json_type(symbolication, '$.done') IS NOT NULL
+  group_id IS NULL AND blob_key IS NOT NULL AND at IS NULL AND json_type(symbolication, '$.done') IS NOT NULL
   """
 
 /// The ids that `ReadTx.keptUngroupedReports` asks of one service, newest first, which the index alone answers.
@@ -232,7 +245,7 @@ func symbolicationsQuery(of reports: [Int64]) throws -> SQL {
 /// is a value of it, whose quotes are escaped, so only a frame's naming has these bytes. The index is asked as a
 /// report is written, so the read parses no report's JSON, which of a crafted one is 5 MB.
 let hasAnUnreadableFile: SQL = """
-  group_id IS NULL AND blob_key IS NOT NULL AND instr(symbolication, '"unreadable":{') > 0
+  group_id IS NULL AND blob_key IS NOT NULL AND at IS NULL AND instr(symbolication, '"unreadable":{') > 0
   """
 
 /// The read of `ReadTx.newestReportOfAnUnreadableFile`.
@@ -270,7 +283,7 @@ extension WriteTx {
     let nextTryAt: Timestamp? =
       switch symbolication {
       case .failed(let failed): failed.nextTryAt
-      case .waiting, .done, .raw: nil
+      case .waiting, .done, .raw, .nothingToRead: nil
       }
     let stored = try storedJSON(symbolication)
     try db.execute(

@@ -321,6 +321,10 @@ struct SweepLine: JournalEvent {
   /// The counts a minute, and the installs that met a group in an hour.
   var minutes: Int
   var installs: Int
+  var runs: Int
+  /// The rows of an hour's counts that were added to their day's, and those of a day past `countedDays`.
+  var hoursFolded: Int
+  var countedDays: Int
   /// Those nobody registered that no call named for the kept days, and the groups that no event was counted of for as long.
   var releases: Int
   var groups: Int
@@ -332,9 +336,12 @@ struct SweepLine: JournalEvent {
   var longestStepMs: Int64
 
   enum CodingKeys: String, CodingKey {
-    case msg, reports, operations, lines, batches, minutes, installs, releases, groups, pages, days
+    case msg, reports, operations, lines, batches, minutes, installs, runs, releases, groups, pages,
+      days
     case durationMs = "duration_ms"
     case longestStepMs = "longest_step_ms"
+    case hoursFolded = "hours_folded"
+    case countedDays = "counted_days"
   }
 
   init(_ sweep: Sweep) {
@@ -344,6 +351,9 @@ struct SweepLine: JournalEvent {
     batches = sweep.rows.batches
     minutes = sweep.rows.minutes
     installs = sweep.rows.installs
+    runs = sweep.rows.runs
+    hoursFolded = sweep.rows.hoursFolded
+    countedDays = sweep.rows.countedDays
     releases = sweep.rows.releases
     groups = sweep.rows.groups
     pages = sweep.pages

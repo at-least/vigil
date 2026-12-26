@@ -88,12 +88,14 @@ let schema: [SQL] = [
     "debug_ids" INTEGER NOT NULL DEFAULT 0,
     "made_day" INTEGER NOT NULL,
     "seen_day" INTEGER NOT NULL,
+    "has_hours" INTEGER NOT NULL DEFAULT 0,
     UNIQUE ("service_id", "version", "build")
   )
   """,
-  // the sweep asks for those that no call named for the kept days, beside every one that did
+  // the sweep asks for those that no call named for the kept days, beside every one that did; one of which something is counted
+  // by the hour (`has_hours`) stays as long as such counts do
   """
-  CREATE INDEX "releases_unregistered" ON "releases"("seen_day") WHERE \(sql: isUnregistered)
+  CREATE INDEX "releases_unregistered" ON "releases"("has_hours", "seen_day") WHERE \(sql: isUnregistered)
   """,
   // a call that names a new one asks how many were new that day, and `status` of the last two days
   """
@@ -123,15 +125,24 @@ let schema: [SQL] = [
   )
   """,
   // a server's processes alone, each once: the host its SDK named. Never swept, as a process may outlive the kept days,
-  // and its row is one a start
+  // and its row is one a start. What stands after `first_seen` a timed batch alone says, and is NULL of a process that sent
+  // none: `last_at` is its last sign of life by the server's clock
   """
   CREATE TABLE "instances" (
     "service_id" INTEGER NOT NULL REFERENCES "services"("id") ON DELETE CASCADE,
     "instance" TEXT NOT NULL,
     "host" TEXT NOT NULL,
     "first_seen" INTEGER NOT NULL,
+    "release_id" INTEGER REFERENCES "releases"("id") ON DELETE CASCADE,
+    "started_at" INTEGER,
+    "last_at" INTEGER,
+    "stopped_at" INTEGER,
+    "counts" INTEGER,
     PRIMARY KEY ("service_id", "instance")
   )
+  """,
+  """
+  CREATE INDEX "instances_by_release" ON "instances"("release_id") WHERE "release_id" IS NOT NULL
   """,
   """
   CREATE TABLE "deploys" (
@@ -157,12 +168,17 @@ let schema: [SQL] = [
     "project_id" INTEGER NOT NULL REFERENCES "projects"("id") ON DELETE CASCADE,
     "batch_id" TEXT NOT NULL,
     "received_at" INTEGER NOT NULL,
+    "is_timed" INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY ("project_id", "batch_id")
   )
   """,
   // each page of the sweep asks which of the kept days' rows came first, here and in the tables of what a batch brought
   """
   CREATE INDEX "batches_by_arrival" ON "batches"("received_at")
+  """,
+  // the sweep takes the ids of timed batches sooner (`timedBatchDays`)
+  """
+  CREATE INDEX "batches_timed" ON "batches"("received_at") WHERE "is_timed"
   """,
   // what the launch of an app's batch said of where it ran, once for all the reports of the batch, however many: a row a
   // batch that sent reports, and not one a launch
@@ -199,16 +215,20 @@ let schema: [SQL] = [
     "first_release_is_swept" INTEGER NOT NULL DEFAULT 0,
     "made_at" INTEGER NOT NULL,
     "seen_day" INTEGER NOT NULL,
+    "has_hours" INTEGER NOT NULL DEFAULT 0,
     UNIQUE ("service_id", "fingerprint")
   )
   """,
   """
   CREATE INDEX "groups_by_first_release" ON "groups"("first_release_id")
   """,
-  // the sweep asks for those that no event was counted of for the kept days, beside every one that had some
+  // the sweep asks for those that no event was counted of for the kept days, beside every one that had some; one whose events
+  // are counted by the hour (`has_hours`) stays as long as such counts do
   """
-  CREATE INDEX "groups_by_day" ON "groups"("seen_day")
+  CREATE INDEX "groups_by_day" ON "groups"("has_hours", "seen_day")
   """,
+  // `at` is when it happened by its sender's corrected clock, and what stands after it is of one that a timed batch brought:
+  // `logged` an app's error that the worker reads, whose texts no file holds, and `before` the lines that came before it
   """
   CREATE TABLE "reports" (
     "id" INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -228,11 +248,21 @@ let schema: [SQL] = [
     "counts" INTEGER NOT NULL,
     "launch_id" INTEGER REFERENCES "batch_launches"("id"),
     "group_id" INTEGER REFERENCES "groups"("id") ON DELETE SET NULL,
+    "at" INTEGER,
+    "logged" JSONTEXT,
+    "span_id" TEXT,
+    "request_id" TEXT,
+    "attributes" JSONTEXT,
+    "before" JSONTEXT,
     UNIQUE ("service_id", "dedupe_key")
   )
   """,
   """
   CREATE INDEX "reports_by_arrival" ON "reports"("received_at")
+  """,
+  // a batch that brings a phone's kept lines asks when its install sent some last, and how many came that day
+  """
+  CREATE INDEX "reports_of_kept_lines" ON "reports"("service_id", "received_at") WHERE \(sql: isOfKeptLines)
   """,
   """
   CREATE INDEX "reports_by_release" ON "reports"("release_id")
@@ -546,6 +576,142 @@ let schema: [SQL] = [
     "reason" TEXT NOT NULL,
     "declared_at" INTEGER NOT NULL,
     PRIMARY KEY ("project_id", "name")
+  )
+  """,
+  // the names of a service's operations that the timed batches bring, at most `maxRunNames` and `otherRuns`. `rule` is what the
+  // code of the process that started at `rule_from` says of a flow
+  """
+  CREATE TABLE "run_names" (
+    "id" INTEGER PRIMARY KEY AUTOINCREMENT,
+    "service_id" INTEGER NOT NULL REFERENCES "services"("id") ON DELETE CASCADE,
+    "name" TEXT NOT NULL,
+    "kind" TEXT NOT NULL,
+    "rule" JSONTEXT,
+    "rule_from" INTEGER,
+    "last_ok_at" INTEGER,
+    UNIQUE ("service_id", "name")
+  )
+  """,
+  // each way in which a name ended: its part and its word are empty where it has none, as a unique key takes each NULL for
+  // another
+  """
+  CREATE TABLE "run_ends" (
+    "id" INTEGER PRIMARY KEY AUTOINCREMENT,
+    "name_id" INTEGER NOT NULL REFERENCES "run_names"("id") ON DELETE CASCADE,
+    "part" TEXT NOT NULL,
+    "outcome" TEXT NOT NULL,
+    "word" TEXT NOT NULL,
+    UNIQUE ("name_id", "part", "outcome", "word")
+  )
+  """,
+  // `release_id` refers to a release without a foreign key, which would want an index of its own on the largest table: a run
+  // is swept long before its release, whose hours are kept for `countedDays`, and a project's deletion takes the runs first
+  """
+  CREATE TABLE "runs" (
+    "id" INTEGER PRIMARY KEY,
+    "end_id" INTEGER NOT NULL REFERENCES "run_ends"("id") ON DELETE CASCADE,
+    "release_id" INTEGER NOT NULL,
+    "instance" TEXT NOT NULL,
+    "at" INTEGER NOT NULL,
+    "duration_us" INTEGER NOT NULL,
+    "database_us" INTEGER NOT NULL,
+    "outside_us" INTEGER NOT NULL,
+    "calls" JSONTEXT,
+    "detail" TEXT,
+    "caller" TEXT,
+    "subject" TEXT,
+    "request_id" TEXT,
+    "trace_id" BLOB NOT NULL,
+    "span_id" BLOB NOT NULL,
+    "parent_span_id" BLOB,
+    "before" JSONTEXT,
+    "counts" INTEGER NOT NULL
+  )
+  """,
+  """
+  CREATE INDEX "runs_by_time" ON "runs"("at")
+  """,
+  """
+  CREATE INDEX "runs_by_end" ON "runs"("end_id", "at")
+  """,
+  """
+  CREATE INDEX "runs_by_caller" ON "runs"("caller", "at") WHERE "caller" IS NOT NULL
+  """,
+  """
+  CREATE INDEX "runs_by_subject" ON "runs"("subject", "at") WHERE "subject" IS NOT NULL
+  """,
+  """
+  CREATE INDEX "runs_by_request" ON "runs"("request_id") WHERE "request_id" IS NOT NULL
+  """,
+  """
+  CREATE INDEX "runs_by_trace" ON "runs"("trace_id")
+  """,
+  // counts by the hour in which a thing happened. Once a day is older than `keptDays` its first hour's row holds the whole of it
+  """
+  CREATE TABLE "run_hours" (
+    "end_id" INTEGER NOT NULL REFERENCES "run_ends"("id") ON DELETE CASCADE,
+    "release_id" INTEGER NOT NULL REFERENCES "releases"("id") ON DELETE CASCADE,
+    "hour" INTEGER NOT NULL,
+    "runs" INTEGER NOT NULL,
+    "durations" JSONTEXT NOT NULL,
+    PRIMARY KEY ("end_id", "release_id", "hour")
+  ) WITHOUT ROWID
+  """,
+  """
+  CREATE INDEX "run_hours_by_release" ON "run_hours"("release_id")
+  """,
+  // the sweep adds the first hours before its bound to their days', and takes the days before a later one, beside every other
+  """
+  CREATE INDEX "run_hours_of_no_day" ON "run_hours"("hour", "end_id", "release_id") WHERE \(sql: isNoDays)
+  """,
+  """
+  CREATE INDEX "run_hours_of_a_day" ON "run_hours"("hour") WHERE \(sql: isADays)
+  """,
+  """
+  CREATE TABLE "group_hours" (
+    "group_id" INTEGER NOT NULL REFERENCES "groups"("id") ON DELETE CASCADE,
+    "release_id" INTEGER NOT NULL REFERENCES "releases"("id") ON DELETE CASCADE,
+    "hour" INTEGER NOT NULL,
+    "events" INTEGER NOT NULL,
+    PRIMARY KEY ("group_id", "release_id", "hour")
+  ) WITHOUT ROWID
+  """,
+  """
+  CREATE INDEX "group_hours_by_release" ON "group_hours"("release_id")
+  """,
+  """
+  CREATE INDEX "group_hours_of_no_day" ON "group_hours"("hour", "group_id", "release_id") WHERE \(sql: isNoDays)
+  """,
+  """
+  CREATE INDEX "group_hours_of_a_day" ON "group_hours"("hour") WHERE \(sql: isADays)
+  """,
+  """
+  CREATE TABLE "launch_hours" (
+    "release_id" INTEGER NOT NULL REFERENCES "releases"("id") ON DELETE CASCADE,
+    "hour" INTEGER NOT NULL,
+    "launches" INTEGER NOT NULL,
+    "crashed" INTEGER NOT NULL,
+    PRIMARY KEY ("release_id", "hour")
+  ) WITHOUT ROWID
+  """,
+  """
+  CREATE INDEX "launch_hours_of_no_day" ON "launch_hours"("hour", "release_id") WHERE \(sql: isNoDays)
+  """,
+  """
+  CREATE INDEX "launch_hours_of_a_day" ON "launch_hours"("hour") WHERE \(sql: isADays)
+  """,
+  // what a project's apps, or its servers, stored in a day by timed batches (`SenderDay`), and how many groups they made
+  """
+  CREATE TABLE "sender_days" (
+    "project_id" INTEGER NOT NULL REFERENCES "projects"("id") ON DELETE CASCADE,
+    "day" INTEGER NOT NULL,
+    "sender" TEXT NOT NULL,
+    "rows" INTEGER NOT NULL,
+    "bytes" INTEGER NOT NULL,
+    "problems_alone_since" INTEGER,
+    "counts_alone_since" INTEGER,
+    "new_groups" INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY ("project_id", "day", "sender")
   )
   """,
 ]

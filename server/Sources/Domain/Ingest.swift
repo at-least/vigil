@@ -16,6 +16,8 @@ public let gitLogOfARelease = "git log --format=%H -n \(commitsOfARelease)"
 
 public enum ReportKind: String, Sendable, Codable, CaseIterable {
   case androidExit, metricKitDiagnostic, loggedError
+  /// The lines kept on a phone, which its person had sent as they wrote to support: no error, and in no group.
+  case lines
 }
 
 /// What a symbol file is, told by the id inside it.

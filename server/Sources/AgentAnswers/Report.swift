@@ -73,6 +73,9 @@ public struct ReportAnswer: Sendable {
     switch report.symbolication {
     case .waiting:
       answer.remark("not read yet: ask again in a minute for its frames")
+    case .nothingToRead:
+      answer.remark(
+        "lines that a phone kept, sent as its person wrote to support: the body has them")
     case .raw(let reason):
       answer.remark("not read, and never will be: \(reason.rawValue)")
     case .failed(let failed):

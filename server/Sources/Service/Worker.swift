@@ -56,7 +56,11 @@ extension Service {
     var bodyBytes = 0
     do {
       guard !isGivenUp else { throw Unresolved.neverEnded }
-      let body = try readFile(.body, waiting.blobKey, blobs.read)
+      let body =
+        switch waiting.body {
+        case .file(let key): try readFile(.body, key, blobs.read)
+        case .row(let logged): Data(logged.utf8)
+        }
       bodyBytes = body.count
       var budget = WorkBudget(decodingJSON: body.count)
       let sent = try Reports.read(waiting.kind, body: body, budget: &budget)
@@ -90,7 +94,9 @@ extension Service {
     } catch let unresolved as Unresolved {
       step = .unresolved(waiting.id, unresolved)
     } catch let unread as FileUnread {
-      if unread.file == .body, !blobs.exists(BlobKey(rawValue: waiting.blobKey)) {
+      if unread.file == .body, case .file(let key) = waiting.body,
+        !blobs.exists(BlobKey(rawValue: key))
+      {
         step = .unresolved(waiting.id, .bodyMissing)
       } else {
         step = .failed(
@@ -107,9 +113,9 @@ extension Service {
         symbolless: symbolless, tx: tx)
       return (written, bodyGone)
     }
-    if bodyGone {
+    if bodyGone, case .file(let key) = waiting.body {
       // the body's day goes with the sweep, so a file left here costs nothing and stops no later report
-      try? blobs.delete(BlobKey(rawValue: waiting.blobKey))
+      try? blobs.delete(BlobKey(rawValue: key))
     }
     return written
   }
@@ -151,12 +157,12 @@ extension Service {
         step = .symbolicated(id, read, kept: kept)
       }
       let bodyGoes = try settle(waiting, read.resolved, symbolless: symbolless, tx: tx)
-      try tx.addToDay(read: stored, bodyDropped: bodyGoes ? bodyBytes : 0, of: waiting)
+      try addToDay(read: stored, bodyDropped: bodyGoes ? bodyBytes : 0, of: waiting, tx: tx)
       return bodyGoes
     case .unresolved(let id, let reason):
       _ = try tx.setSymbolication(.raw(reason), of: id)
       try tx.dropBodyAndContext(of: id)
-      try tx.addToDay(read: 0, bodyDropped: bodyBytes, of: waiting)
+      try addToDay(read: 0, bodyDropped: bodyBytes, of: waiting, tx: tx)
       return true
     case .failed(let id, let failed, _):
       _ = try tx.setSymbolication(.failed(failed), of: id)
@@ -164,6 +170,40 @@ extension Service {
     case .deleted:
       return false
     }
+  }
+
+  /// Counts the bytes on the day that bounds the batch's sender.
+  private func addToDay(read: Int, bodyDropped: Int, of report: WaitingReport, tx: WriteTx) throws {
+    if report.timedAt == nil {
+      try tx.addToDay(read: read, bodyDropped: bodyDropped, of: report)
+    } else {
+      try tx.addToAppsDay(read: read, bodyDropped: bodyDropped, of: report)
+    }
+  }
+
+  /// Counts what was read of a report that a timed batch brought, and answers whether its body goes: that of what is no error
+  /// alone, as the day of the project's apps bounds what they store. A debug build's is kept, in no group.
+  private func settleTimed(
+    _ report: WaitingReport, at time: Timestamp, _ resolved: Resolved, symbolless: [String],
+    tx: WriteTx
+  ) throws -> Bool {
+    guard resolved.outcome.isError else {
+      if report.counts {
+        _ = try tx.countTimed(
+          resolved, of: report.serviceID, release: report.releaseID,
+          appBinaries: report.launch.appBinaries, symbolless: symbolless, at: time,
+          now: report.receivedAt)
+      }
+      try tx.dropBodyAndContext(of: report.id)
+      return true
+    }
+    guard report.counts else { return false }
+    let counted = try tx.countTimed(
+      resolved, of: report.serviceID, release: report.releaseID,
+      appBinaries: report.launch.appBinaries, symbolless: symbolless, at: time,
+      now: report.receivedAt)
+    if case .group(let group) = counted { try tx.setGroup(group, of: report.id) }
+    return false
   }
 
   /// What `read` gives of a file of a report's, an error of it said to be that file's.
@@ -181,6 +221,9 @@ extension Service {
   private func settle(
     _ report: WaitingReport, _ resolved: Resolved, symbolless: [String], tx: WriteTx
   ) throws -> Bool {
+    if let time = report.timedAt {
+      return try settleTimed(report, at: time, resolved, symbolless: symbolless, tx: tx)
+    }
     guard report.counts else {
       try tx.dropBodyAndContext(of: report.id)
       return true
