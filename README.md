@@ -31,7 +31,8 @@ also enables the package trait `Server`, which is off by default, so that an app
 gets none of the packages the servers' SDK takes (DESIGN.md has the lines).
 
 An app sends every operation and every problem, which vigil stores and
-counts and its answers do not show yet. From a server it takes
+counts. Three of its answers (`report`, `groups` of one group and `trace`) show
+the problems; none shows the operations or the counts yet. From a server it takes
 enough to judge, not every record: normal traffic is sampled where it starts, at
 a rate vigil sets, while a problem (a crash, an error, a failed or too slow
 operation) is always sent with the lines that led to it.

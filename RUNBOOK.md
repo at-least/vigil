@@ -1021,8 +1021,8 @@ made, and all else is the newest call's. The lines of the server's own work (`ve
   had made its `maxNewGroupsPerDay` or `maxNewCountsPerDay` or as they came past the day and lack a symbol file, and `past_counts` the
   runs that are counted as `(other)` as the day had made its rows of counts (`ingest: sender's counts full`). Left out and counted nowhere are:
   `unreadable`, records with an id, a word or a number that is none, and reports past a batch's most or of a new release on a day whose
-  most are spent; `too_old`, records of more than 7 days before the batch came, by the sender's corrected clock, of which a phone
-  that was long without a network has some; and `kept_lines_left_out`, a phone's lines for support that came within ten minutes of its
+  most are spent; `too_old`, records of longer than `oldestRecordTaken` before the batch came, by the sender's corrected clock, of which a phone
+  that was long without a network has some; and `kept_lines_left_out`, a phone's lines for support that came within `keptLinesEvery` of its
   last or past a day's `maxKeptLinesPerDay`. `lines_before_left_out`, `attributes_left_out` and `rules_left_out` are past the most
   that a record is kept with. `releases_unread`, `app_binaries_left_out` and `device_texts_cut` are an app's alone, and as
   `ingest: stored` has them. `dropped_batches`, `dropped_records` and `dropped_lines` are what the SDK itself threw away

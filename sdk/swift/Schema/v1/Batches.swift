@@ -338,7 +338,7 @@ struct LineBefore {
 struct KeptLines {
   var at: Date
   var lines: [LineBefore]
-  /// How many more the phone had, which one batch had no room for.
+  /// How many more the phone held that did not read, as one that a kill cut.
   var leftOut: Int
 }
 

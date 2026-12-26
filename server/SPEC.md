@@ -1146,7 +1146,7 @@ record past the limit may release up to half of the limit in traces, and then dr
 queue, its oldest records go, and a `warn` line of its own at the head of the next batch says what went,
 `vigil.queue status=full dropped_lines=N dropped_payloads=M`, a payload being a logged error or a problem's span.
 No trim takes that line, as it is in no queue, but it goes with its batch where vigil refuses that or a stop loses it, so
-here too the numbers are the least that was lost. A
+the numbers are the least that was lost. A
 refused batch, and a refused call for the settings, is such a line too, in the apps' words; a batch's with how many were
 refused since the start, and only at each doubling of that count, as its reason names a record's place and value and may
 be a new one each time. What vigil cannot be told, as

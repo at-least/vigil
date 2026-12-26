@@ -481,7 +481,7 @@ func aPhonesClockIsSetRight(ahead: Int64) async throws {
     }
     #expect(bodies.count == 1)
     #expect(
-      bodies[0].contains(#""count":9"#), "two and the seven that the batch had no room for")
+      bodies[0].contains(#""count":9"#), "two and the seven that did not read")
     try server.clock.advance(seconds: 599)
     #expect(try await send(from: install) == 200)
     #expect(try kept() == ["1"])

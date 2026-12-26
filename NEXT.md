@@ -217,7 +217,7 @@ As a batch arrives: a new group of a crash or an error. Once a minute: the ends 
 | `slower` | the share of runs longer than the p95 of before rose, and the p95 is past 1.5 times that one |
 | `repeated` | one caller is refused `repeatedAfter` times in one flow with one word within 10 minutes. By the word, so that it is one problem with what else is found of that word; one whose words change is found a few refusals later |
 | `restarted` | a process started on a host, and the one before it there neither said `stopped` nor sent anything within 5 minutes of that start |
-| `silent` | a process sent nothing for 15 minutes and never said `stopped`; a flow passed its `longestSilence`; a run was not followed as its rule says |
+| `silent` | a process sent nothing for 15 minutes and never said `stopped`; a flow passed its `longestSilenceSeconds`; a run was not followed as its rule says |
 
 A fix is marked with a commit. Counted from then on are the runs of releases that hold it, and no others, as old versions
 of an app go on for months. It is `gone` when the test shows a fall and the share is under a fifth; it is `back` when it is met
