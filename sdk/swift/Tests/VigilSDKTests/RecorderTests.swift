@@ -972,6 +972,25 @@ extension String {
   }
 }
 
+/// An `install_id` longer than an id holds none, which its size says: it is replaced and not read, as one of any length would
+/// be held whole in the app's memory. This one lets nobody read it, so a launch that tried would record nothing.
+@Test(.ownFolder) func anInstallIDFileLongerThanAnIDIsReplacedUnread() async throws {
+  let dir = try temporaryDirectory()
+  let file = dir.appending(path: "install_id")
+  try Data((installA + "\n").utf8).write(to: file)
+  try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
+  let recording = Recording()
+  let started = recording.open(dir, version: "2.2")
+  started.log(.error, "cart.load_fail", site: site)
+  await started.tickNow()
+  #expect(recording.said.lines == [])
+  #expect(
+    recording.sender.sent.map(\.messages) == [
+      ["vigil.install status=unreadable_id action=new_install", "cart.load_fail"]
+    ])
+  #expect(try String(contentsOf: file, encoding: .utf8) == started.installID)
+}
+
 /// An `install_id` that holds a good id and does not read now (iOS keeps a file closed until the first unlock after a
 /// restart, a disk answers an error) stays: the launch records nothing and says so, and the next that reads it is of the
 /// same install.

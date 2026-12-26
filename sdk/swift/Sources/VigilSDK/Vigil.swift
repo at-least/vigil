@@ -182,10 +182,11 @@ public enum Vigil: Sendable {
     return recorder
   }
 
-  /// The install's id from `install_id`, written first when absent. A file that holds no lowercase UUID, or a directory
-  /// in its place, is replaced by a new id, as the Android SDK does, and `replaced` says so: stopping instead would stop every
-  /// later launch. A disk that cannot be written throws, and so does a file that cannot be read now, which stays:
-  /// replaced, a good id would be lost to an error that a later launch does not meet, and the install be another.
+  /// The install's id from `install_id`, written first when absent. A file that holds no lowercase UUID, which one
+  /// longer than an id is known by unread, or a directory in its place, is replaced by a new id, as the Android SDK does,
+  /// and `replaced` says so: stopping instead would stop every later launch. A disk that cannot be written throws, and so
+  /// does a file of an id's length that cannot be read now, which stays: replaced, a good id would be lost to an error
+  /// that a later launch does not meet, and the install be another.
   private static func storedInstallID(in dir: URL) throws -> (String, replaced: Bool) {
     var dir = dir
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -194,7 +195,8 @@ public enum Vigil: Sendable {
     try dir.setResourceValues(values)
     let idFile = dir.appendingPathComponent("install_id")
     let exists = FileManager.default.fileExists(atPath: idFile.path)
-    if exists, try idFile.resourceValues(forKeys: [.isDirectoryKey]).isDirectory != true {
+    let found = exists ? try idFile.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey]) : nil
+    if let found, found.isDirectory != true, (found.fileSize ?? 0) <= uuidBytes {
       let text = String(decoding: try Data(contentsOf: idFile), as: UTF8.self)
       if isLowercaseUUID(text) {
         return (text, false)

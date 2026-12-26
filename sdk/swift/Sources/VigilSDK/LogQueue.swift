@@ -612,6 +612,9 @@ func zeroPadded(_ value: some BinaryInteger, to width: Int, radix: Int = 10) -> 
   return String(repeating: "0", count: max(0, width - digits.count)) + digits
 }
 
+/// The bytes of a UUID's text.
+let uuidBytes = 36
+
 /// Whether `text` is an id as vigil takes one, an install's or a batch's.
 func isLowercaseUUID(_ text: String) -> Bool {
   UUID(uuidString: text)?.uuidString.lowercased() == text
