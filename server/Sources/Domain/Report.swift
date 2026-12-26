@@ -258,9 +258,10 @@ public struct JavaChoice: Equatable, Sendable, Codable {
       methods.map { method in
         let count = method.lines.count + method.linesLeftOut
         let place =
-          switch count {
-          case 0: method.file
-          case 1: "\(method.file):\(method.lines[0])"
+          switch (method.lines.first, count) {
+          case (nil, 0): method.file
+          case (nil, 1): "\(method.file) at 1 line that is left out"
+          case (let line?, 1): "\(method.file):\(line)"
           default:
             "\(method.file) at one of \(count) lines: "
               + alternatives(method.lines.map(String.init), leftOut: method.linesLeftOut)

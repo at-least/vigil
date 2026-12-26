@@ -52,6 +52,30 @@ import Testing
   }
 }
 
+/// The answers that are kept for a stack's frames to come go with the remapper: what stays drawn is what the calls hold,
+/// which is nothing of a frame that is left out.
+@Test func whatARemapperKeepsIsGivenBackWithIt() throws {
+  let mapping = try parse(read("cases/synthesized/mapping.txt"))
+  func spent(_ method: String, times: Int) throws -> (before: Int, after: Int) {
+    var budget = WorkBudget(reading: 0)
+    var remapper = try Remapper(thrown: nil, budget: &budget)
+    for line in 1...times {
+      _ = try remapper.remap(
+        ObfuscatedFrame(className: "a", method: method, line: line), by: mapping, named: anID(),
+        budget: &budget)
+    }
+    let before = budget.bytesSpent
+    remapper.letGo(budget: &budget)
+    return (before, budget.bytesSpent)
+  }
+  let leftOut = try spent("c", times: 100)
+  #expect(leftOut.before > 0)
+  #expect(leftOut.after == 0)
+  let named = try spent("a", times: 3)
+  #expect(named.after > 0)
+  #expect(named.after < named.before)
+}
+
 /// The methods that a frame may be are gathered and sorted before they are cut to a few: each is drawn.
 @Test func theMethodsThatAFrameIsOneOfAreDrawn() throws {
   let mapping = try parse(Crafted.mappingOfOneName(count: 20_000, mapID: "ab"))
@@ -138,6 +162,7 @@ import Testing
     return mapping.classes.values.flatMap { $0.members.values.joined().map(\.outlineCallsites) }
   }
   #expect(try lines("5") == [[1: 5]])
+  #expect(try lines("0") == [[1: 0]])
   #expect(try lines("1e2") == [[1: 100]])
   #expect(try lines("9223372036854775807") == [[1: .max]])
   #expect(try lines("9223372036854775808,\"2\":7") == [[2: 7]])

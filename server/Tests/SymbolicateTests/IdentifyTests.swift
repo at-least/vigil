@@ -3,8 +3,9 @@ import CraftedInputs
 import Domain
 import Foundation
 import Retrace
-import Symbolicate
 import Testing
+
+@testable import Symbolicate
 
 let testdata = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
   .deletingLastPathComponent().appending(path: "testdata")
@@ -160,6 +161,28 @@ let mapID = "5cb7076925f9237da96d422c5ca8b86b05a41c0103bed12bbbb794f42b022cf5"
     read.unreadableFiles.map(\.reason) == [
       "malformed symbol file: line 3 is not indented, and is no class: `original -> obfuscated:`: not a line"
     ])
+}
+
+/// The words of what is wrong, the longest of them too, take nothing of the bound of the line that the journal quotes.
+@Test func aBrokenLineIsQuotedToItsOwnBoundWhateverTheWordsBeforeIt() throws {
+  let file = DebugID(kind: .r8Mapping, id: mapID)
+  func reason(_ line: String) throws -> String? {
+    var budget = WorkBudget(reading: 0)
+    return try symbolicate(
+      try readReport(
+        .androidExit,
+        body: exitBody(
+          reason: 4, javaStackTrace: "java.lang.Error: x\n\tat a.a(r8-map-id-\(mapID):1)\n")),
+      files: [file: Array("A -> a:\n\(line)\n".utf8)], budget: &budget,
+      sharing: WorkBudget(bytes: maxBytes, steps: maxSteps)
+    ).unreadableFiles.first?.reason
+  }
+  let words =
+    "malformed symbol file: line 2 is indented, and is neither a field nor a method of a class: "
+    + "`type name -> obfuscated`, or `start:end:type name(arguments):start:end -> obfuscated`: "
+  let whole = " " + String(repeating: "x", count: maxQuotedBytes - 1)
+  #expect(try reason(whole) == words + whole)
+  #expect(try reason(whole + "x") == words + whole.dropLast(3) + "…")
 }
 
 /// An upload's bytes are each drawn once as its id is looked for and once as its lines are looked at, so no mapping is

@@ -1,4 +1,5 @@
 import Budget
+import CraftedInputs
 import Domain
 import Foundation
 import Reports
@@ -211,6 +212,49 @@ func nativeFrames(_ resolved: Resolved) -> [NativeFrame] {
     ])
 }
 
+/// A frame that no mapping is asked for: one that names none, one whose file was not uploaded, and one whose file does not
+/// read. What stands after it did not call the outline before it, and is not where the exception was thrown.
+@Test(arguments: [
+  "SourceFile", "r8-map-id-\(String(repeating: "22", count: 32))",
+  "r8-map-id-\(String(repeating: "33", count: 32))",
+])
+func aFrameOfNoMappingEndsWhatTheOneBeforeItLeft(file: String) throws {
+  let mapped = DebugID(kind: .r8Mapping, id: String(repeating: "11", count: 32))
+  let broken = DebugID(kind: .r8Mapping, id: String(repeating: "33", count: 32))
+  let mapping = """
+    # {"id":"com.android.tools.r8.mapping","version":"2.2"}
+    app.Outline -> o:
+        1:2:int outline() -> a
+        # {"id":"com.android.tools.r8.outline"}
+    app.Cart -> a:
+        4:4:void load():98:98 -> a
+        27:27:void load():0:0 -> a
+        # {"id":"com.android.tools.r8.outlineCallsite","positions":{"1":4},"outline":"Lo;a()I"}
+        1:1:void add():7:7 -> b
+        # {"id":"com.android.tools.r8.rewriteFrame","conditions":["throws(Ljava/lang/Error;)"],"actions":["removeInnerFrames(1)"]}
+
+    """
+  /// The method and the line of each frame that the mapping names.
+  func named(_ frames: [String]) throws -> [String] {
+    let stack = "java.lang.Error: x\n" + frames.map { "\tat \($0)\n" }.joined()
+    let report = try readReport(.androidExit, body: exitBody(reason: 4, javaStackTrace: stack))
+    let resolved = try resolve(
+      report, files: [mapped: Array(mapping.utf8), broken: Array("no mapping".utf8)])
+    return resolved.exceptions.flatMap(\.frames).compactMap { frame in
+      guard case .java(let java) = frame, java.naming == .named(by: mapped) else { return nil }
+      return "\(java.method):\(java.line ?? 0)"
+    }
+  }
+  let ofTheMapping = "r8-map-id-\(mapped.id)"
+  let (outline, caller) = ("o.a(\(ofTheMapping):1)", "a.a(\(ofTheMapping):27)")
+  let rewritten = "a.b(\(ofTheMapping):1)"
+  let between = "x.y(\(file):1)"
+  #expect(try named([outline, caller]) == ["load:98"])
+  #expect(try named([outline, between, caller]) == ["load:0"])
+  #expect(try named([rewritten]) == [])
+  #expect(try named([between, rewritten]) == ["add:7"])
+}
+
 /// Each frame is one of 600 methods, or at one of 600 lines of a method: one frame still, so that the frames that called it
 /// are kept.
 @Test func theChoicesOfOneFramePushNoCallerOut() throws {
@@ -269,6 +313,26 @@ func nativeFrames(_ resolved: Resolved) -> [NativeFrame] {
   #expect(resolved.exceptions.map(\.frames.count) == [maxFramesPerException])
   // of the second frame's 600 calls 424 are kept, and the third is not named: it counts as the one that it was sent as
   #expect(resolved.framesLeftOut == 176 + 1)
+}
+
+/// A native frame stands for the calls inlined there too: of one that has more than an exception still takes, the innermost
+/// are kept, and the rest and each frame after it are counted.
+@Test func anExceptionTakesOfANativeFrameWhatItHasRoomFor() throws {
+  let library = DebugID(kind: .elf, id: Crafted.elfBuildID)
+  // one function at 0x1000, and a call inlined into it at 0x1004: frames are 1, then 2 each, and the last room is one's
+  let offsets = [0x1000] + [Int](repeating: 0x1004, count: maxFramesPerException - 1)
+  let report = try readReport(
+    .androidExit,
+    body: exitBody(
+      reason: 5, trace: Crafted.tombstone(at: offsets, buildID: Crafted.elfBuildID)))
+  let resolved = try resolve(
+    report, files: [library: Crafted.elfInlinedCallOfLongNames(length: 1)])
+  let functions = nativeFrames(resolved).map(\.function)
+  #expect(functions.count == maxFramesPerException)
+  #expect(functions.prefix(5) == ["f", "g", "f", "g", "f"])
+  #expect(functions.last == "g")
+  let framesNamed = 1 + maxFramesPerException / 2
+  #expect(resolved.framesLeftOut == 1 + maxFramesPerException - framesNamed)
 }
 
 /// What a report's reader left out is said of it still once its frames are named.

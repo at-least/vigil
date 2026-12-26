@@ -264,14 +264,15 @@ func string(decoding bytes: ArraySlice<UInt8>, budget: inout WorkBudget) throws(
 }
 
 /// `text`, whose bytes are drawn, with each long run of combining marks cut: a cut one is written out in an array and then
-/// in a string of its own, both drawn while they are held beside it.
+/// in a string of its own, both drawn while they are held beside it. What was drawn for the bytes that are cut is given back.
 private func cutAtLongMarkRuns(_ text: String, budget: inout WorkBudget) throws(ParseError)
   -> String
 {
   let copies = 2 * inString(text.utf8.count)
   try budget.draw(bytes: copies)
-  defer { budget.letGo(copies) }
-  return withoutLongMarkRuns(text)
+  let cut = withoutLongMarkRuns(text)
+  budget.letGo(copies + inString(text.utf8.count) - inString(cut.utf8.count))
+  return cut
 }
 
 /// The string of a name of a fixed width, whose bytes end at its first NUL.

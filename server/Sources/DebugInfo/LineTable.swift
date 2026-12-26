@@ -230,7 +230,7 @@ private struct LineTableHeader {
   let opcodeBase: Int
   let opcodeLengths: [Int]
   /// DWARF 2 to 4: the include directories, the compilation directory first; DW_LNE_define_file names one.
-  let directories: [String]
+  let directories: [LineTableDirectory]
   /// File numbering starts at 1 before DWARF 5, at 0 from it.
   let files: [String?]
   let programStart: Int
@@ -288,7 +288,7 @@ private struct LineTableHeader {
         throw r.error("opcode \(i) expected to have length \(want), but has length \(length)")
       }
     }
-    let directories: [String]
+    let directories: [LineTableDirectory]
     let files: [String?]
     if version < 5 {
       directories = try readIncludeDirectories(&r, compDir: compDir, budget: &budget)
@@ -301,17 +301,17 @@ private struct LineTableHeader {
       files = names
     } else {
       let directoryFormat = try readEntryFormat(&r)
-      var list = try readEntries(
+      let list = try readEntries(
         &r, format: directoryFormat, width: width, dwarf: dwarf, directories: [], budget: &budget)
       // DWARF 5: directory 0 is the compilation directory as written, relative or not, and the others are relative
       // to it
-      for i in list.indices.dropFirst() {
+      var read: [LineTableDirectory] = []
+      for path in list {
         try budget.draw()
-        if !isAbsolute(list[i]) {
-          list[i] = try joinDWARFPath(list[0], list[i], budget: &budget)
-        }
+        try budget.draw(bytes: inArray(LineTableDirectory.self))
+        read.append(try LineTableDirectory(path, under: read.first, budget: &budget))
       }
-      directories = list
+      directories = read
       let fileFormat = try readEntryFormat(&r)
       files = try readEntries(
         &r, format: fileFormat, width: width, dwarf: dwarf, directories: directories,
@@ -327,23 +327,24 @@ private struct LineTableHeader {
 
   private static func readIncludeDirectories(
     _ r: inout ByteCursor, compDir: String, budget: inout WorkBudget
-  ) throws(ParseError) -> [String] {
-    var directories = [compDir]
+  ) throws(ParseError) -> [LineTableDirectory] {
+    let compilation = try LineTableDirectory(compDir, under: nil, budget: &budget)
+    var directories = [compilation]
     while true {
       try budget.draw()
       let directory = try r.readCString(budget: &budget)
       if directory.isEmpty {
         return directories
       }
-      try budget.draw(bytes: inArray(String.self))
+      try budget.draw(bytes: inArray(LineTableDirectory.self))
       directories.append(
-        isAbsolute(directory) ? directory : try joinDWARFPath(compDir, directory, budget: &budget))
+        try LineTableDirectory(directory, under: compilation, budget: &budget))
     }
   }
 
   /// Nil at the list's end, an empty name.
   static func readFileEntry(
-    _ r: inout ByteCursor, directories: [String], budget: inout WorkBudget
+    _ r: inout ByteCursor, directories: [LineTableDirectory], budget: inout WorkBudget
   ) throws(ParseError) -> String? {
     var name = try r.readCString(budget: &budget)
     if name.isEmpty {
@@ -354,7 +355,7 @@ private struct LineTableHeader {
       guard directoryIndex < directories.count else {
         throw r.error("directory index too large")
       }
-      name = try joinDWARFPath(directories[Int(directoryIndex)], name, budget: &budget)
+      name = try directories[Int(directoryIndex)].joined(with: name, budget: &budget)
     }
     // the modification time and the length
     _ = try r.readULEB128()
@@ -376,7 +377,7 @@ private struct LineTableHeader {
   /// A count no entry could fill is refused before anything is allocated for it.
   private static func readEntries(
     _ r: inout ByteCursor, format: [(contentType: UInt64, form: UInt64)], width: OffsetWidth,
-    dwarf: DWARF, directories: [String], budget: inout WorkBudget
+    dwarf: DWARF, directories: [LineTableDirectory], budget: inout WorkBudget
   ) throws(ParseError) -> [String] {
     let count = try r.readULEB128()
     guard count <= r.remaining || format.isEmpty && count <= 1 << 16 else {
@@ -398,10 +399,10 @@ private struct LineTableHeader {
   /// An unknown form reads no bytes.
   private static func readEntry(
     _ r: inout ByteCursor, format: [(contentType: UInt64, form: UInt64)], width: OffsetWidth,
-    dwarf: DWARF, directories: [String], budget: inout WorkBudget
+    dwarf: DWARF, directories: [LineTableDirectory], budget: inout WorkBudget
   ) throws(ParseError) -> String {
     var path = ""
-    var directory = ""
+    var directory: LineTableDirectory?
     // bounded: at most 255 fields, drawn by the caller
     for (contentType, formCode) in format {
       var text = ""
@@ -455,8 +456,8 @@ private struct LineTableHeader {
         break
       }
     }
-    if !directory.isEmpty && !path.isEmpty && !isAbsolute(path) {
-      path = try joinDWARFPath(directory, path, budget: &budget)
+    if let directory, !isAbsolute(path) {
+      path = try directory.joined(with: path, budget: &budget)
     }
     return path
   }
@@ -590,30 +591,57 @@ private func lineEntries(of program: ByteCursor, header: LineTableHeader, budget
   return (rows, files)
 }
 
-/// A relative `path` under `directory`, cleaned by who keeps it. Draws the bytes of the joined path, which is made in place.
-private func joinDWARFPath(_ directory: String, _ path: String, budget: inout WorkBudget)
-  throws(ParseError) -> String
-{
-  if directory.isEmpty || path.isEmpty {
-    return directory + path
-  }
-  let drive = path.utf8.prefix(driveLength(of: path.utf8Span.span))
-  if !drive.isEmpty {
-    let own = directory.utf8.prefix(driveLength(of: directory.utf8Span.span))
-    // a path of another drive has no use for the directory
-    guard own.elementsEqual(drive, by: { lowercased($0) == lowercased($1) }) else {
-      return path
+/// A directory of a line table. Any number of files are joined to one, so its drive is found once: that may read all of it.
+private struct LineTableDirectory {
+  private let path: String
+  /// How many of the path's bytes its drive has.
+  private let driveBytes: Int
+
+  /// `path`, under `parent` where it is relative. Draws a step for each byte that is read.
+  init(_ path: String, under parent: LineTableDirectory?, budget: inout WorkBudget)
+    throws(ParseError)
+  {
+    var path = path
+    if let parent, !isAbsolute(path) {
+      path = try parent.joined(with: path, budget: &budget)
     }
+    try budget.draw(steps: path.utf8.count)
+    driveBytes = driveLength(of: path.utf8Span.span)
+    // `//src` is `/src`: a file's path behind it would make it a host, and what follows the share
+    if driveBytes == 0, path.utf8.starts(with: "//".utf8) {
+      let relative = path.utf8.drop { $0 == UInt8(ascii: "/") }
+      try budget.draw(bytes: inString(1 + relative.count))
+      path = "/" + String(path[relative.startIndex...])
+    }
+    self.path = path
   }
-  let rest = path[drive.endIndex...]
-  // after `/` a second one would make what follows a host and its share
-  let separator = directory.utf8.last.map(isPathSeparator) == true ? "" : "/"
-  let count = directory.utf8.count + separator.utf8.count + rest.utf8.count
-  try budget.draw(bytes: inString(count))
-  var joined = ""
-  joined.reserveCapacity(count)
-  joined += directory
-  joined += separator
-  joined += rest
-  return joined
+
+  /// The relative `file` under it, cleaned by who keeps it. Draws the bytes of the joined path, which is made in place.
+  func joined(with file: String, budget: inout WorkBudget) throws(ParseError) -> String {
+    if path.isEmpty || file.isEmpty {
+      return path + file
+    }
+    let drive = file.utf8.prefix(driveLength(of: file.utf8Span.span))
+    // a file of another drive has no use for the directory
+    guard
+      drive.isEmpty
+        || path.utf8.prefix(driveBytes).elementsEqual(
+          drive, by: { lowercased($0) == lowercased($1) })
+    else {
+      return file
+    }
+    let rest = file[drive.endIndex...]
+    // `C:` alone is where that drive stands, which a separator would make its root
+    let isDriveAlone = driveBytes == 2 && path.utf8.count == 2
+    let endsWithSeparator = path.utf8.last.map(isPathSeparator) == true
+    let separator = isDriveAlone || endsWithSeparator ? "" : "/"
+    let count = path.utf8.count + separator.utf8.count + rest.utf8.count
+    try budget.draw(bytes: inString(count))
+    var joined = ""
+    joined.reserveCapacity(count)
+    joined += path
+    joined += separator
+    joined += rest
+    return joined
+  }
 }

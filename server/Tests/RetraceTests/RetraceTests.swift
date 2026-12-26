@@ -197,6 +197,54 @@ func stacksRetraceAsR8RetraceDoes(name: String) throws {
   #expect(try lineOfTheCaller(named: other) == nil)
 }
 
+/// A frame that no mapping is asked for, between an outline and a frame of its mapping: this one did not call the outline. And
+/// before a frame that has a rewrite rule: this one is not where the exception was thrown.
+@Test func aFramePassedOverEndsWhatOneFrameLeavesForTheNext() throws {
+  let rule =
+    #"# {"id":"com.android.tools.r8.rewriteFrame","conditions":["throws(Ljava/lang/Error;)"],"#
+    + #""actions":["removeInnerFrames(1)"]}"#
+  let mapping = try parse(
+    read("cases/rp-r8-outline-frame-retracing/mapping.txt")
+      + Array("\napp.Cart -> c:\n    1:1:void add():7:7 -> a\n\(rule)\n".utf8))
+  func answers(_ frames: [ObfuscatedFrame], passingOver: Bool) throws -> [Remapped] {
+    var budget = WorkBudget(reading: 0)
+    var remapper = try Remapper(thrown: "java.lang.Error", budget: &budget)
+    var answers: [Remapped] = []
+    for frame in frames {
+      if passingOver { remapper.passOver() }
+      answers.append(try remapper.remap(frame, by: mapping, named: anID(), budget: &budget))
+    }
+    return answers
+  }
+  let outlineAndCaller = [
+    ObfuscatedFrame(className: "a", method: "a", line: 1),
+    ObfuscatedFrame(className: "b", method: "s", line: 27),
+  ]
+  func caller(_ lines: [Int]) -> Remapped {
+    .calls([call("some.Class", "outlineCaller", "Class.java", lines)], leftOut: 0)
+  }
+  #expect(try answers(outlineAndCaller, passingOver: false) == [.leftOut, caller([98])])
+  #expect(try answers(outlineAndCaller, passingOver: true) == [.leftOut, caller([])])
+  let rewritten = [ObfuscatedFrame(className: "c", method: "a", line: 1)]
+  #expect(try answers(rewritten, passingOver: false) == [.leftOut])
+  #expect(
+    try answers(rewritten, passingOver: true)
+      == [.calls([call("app.Cart", "add", "Cart.java", [7])], leftOut: 0)])
+}
+
+/// Of two chains of one frame, of three calls and of one, the calls past the shorter may be none.
+@Test func aCallThatOnlySomeOfTheChoicesHaveMayBeNone() throws {
+  let mapping = try parse(read("cases/choices-of-chains/mapping.txt"))
+  let remapped = try remapAll(
+    [ObfuscatedFrame(className: "a", method: "a", line: 1)], thrown: nil, by: mapping)
+  guard case .calls(let calls, _)? = remapped.first else {
+    Issue.record("a.a is not known: \(remapped)")
+    return
+  }
+  #expect(calls.map { $0.methods.map(\.name) } == [["zoo", "in1"], ["in2"], ["foo"]])
+  #expect(calls.map(\.mayBeNone) == [false, true, true])
+}
+
 @Test func remapTellsAFrameNoMappingKnowsFromOneToLeaveOut() throws {
   let mapping = try parse(read("cases/synthesized/mapping.txt"))
   let got = try remapAll(

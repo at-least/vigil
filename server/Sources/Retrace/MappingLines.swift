@@ -24,8 +24,9 @@ public struct BrokenLine: Equatable, Sendable {
   /// The first line of the file is 1.
   public let number: Int
   public let fault: Fault
-  /// What the line holds, of a long one its first `maxStartBytes`.
+  /// The line's text from its start on, `maxStartBytes` at the most: U+FFFD, of three, for what is no UTF-8.
   public let start: String
+  /// How many of the line's bytes, as the file holds them, are not in `start`.
   public let bytesLeftOut: Int
 
   /// `line 3 is …`, as the journal and an upload's refusal say it; the line's own text is not in it.
@@ -49,15 +50,29 @@ public struct BrokenLine: Equatable, Sendable {
   fileprivate init(_ line: ArraySlice<UInt8>, number: Int, _ fault: Fault) {
     self.number = number
     self.fault = fault
-    var end = min(line.count, Self.maxStartBytes)
-    // back to where the character begins that the bound would cut
-    // bounded: at most maxStartBytes
-    while end > 0, end < line.count, line[line.startIndex + end] & 0b1100_0000 == 0b1000_0000 {
-      end -= 1
+    var read = ""
+    var bytesRead = 0
+    var bytes = line.makeIterator()
+    var parser = UTF8.ForwardParser()
+    // a character at a time, each with the bytes of the file that it stands for
+    // bounded: at most maxStartBytes, and one character past them
+    reading: while true {
+      let scalar: Unicode.Scalar
+      let count: Int
+      switch parser.parseScalar(from: &bytes) {
+      case .valid(let encoded): (scalar, count) = (UTF8.decode(encoded), encoded.count)
+      case .error(let length): (scalar, count) = ("\u{FFFD}", length)
+      case .emptyInput: break reading
+      }
+      guard read.utf8.count + scalar.utf8.count <= Self.maxStartBytes else {
+        break
+      }
+      read.unicodeScalars.append(scalar)
+      bytesRead += count
     }
-    let start = line.prefix(end)
-    self.start = withoutLongMarkRuns(String(decoding: start, as: UTF8.self))
-    bytesLeftOut = line.count - start.count
+    start = withoutLongMarkRuns(read)
+    // a mark that is cut has the bytes in the text that it has in the file
+    bytesLeftOut = line.count - bytesRead + read.utf8.count - start.utf8.count
   }
 }
 

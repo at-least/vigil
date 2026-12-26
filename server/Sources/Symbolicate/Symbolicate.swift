@@ -55,12 +55,20 @@ public struct RefusedNames: Equatable, Sendable {
 /// A symbol file that was there and could not be read, or whose lookups took more than they may.
 public struct UnreadableFile: Equatable, Sendable {
   public let file: DebugID
-  /// In words, as the journal says it, of at most `maxQuotedBytes`.
+  /// In words, as the journal says it, of at most `maxQuotedBytes`, and for a mapping's broken line as many again, which are
+  /// the line's.
   public let reason: String
 
   public init(file: DebugID, reason: String) {
     self.file = file
     self.reason = cutForTheJournal(reason)
+  }
+
+  /// The words of what is wrong are bounded by what they are, and leave the line all of its own bound.
+  init(file: DebugID, brokenAt line: BrokenLine) {
+    self.file = file
+    let start = cutForTheJournal(line.start + (line.bytesLeftOut > 0 ? "…" : ""))
+    reason = "\(SymbolFileError.malformed(line.words)): \(start)"
   }
 }
 
@@ -209,8 +217,12 @@ private struct ParsedFiles {
     if let file = tables[id] {
       return file
     }
-    let file = parse(id) { (bytes, budget) throws(SymbolFileError) in
-      try SymbolTable(reading: bytes, debugID: id.id, budget: &budget)
+    let file = parse(id) { (bytes, budget) throws(NotRead) in
+      do throws(SymbolFileError) {
+        return try SymbolTable(reading: bytes, debugID: id.id, budget: &budget)
+      } catch {
+        throw .symbolFile(error)
+      }
     }
     tables[id] = file
     return file
@@ -220,24 +232,26 @@ private struct ParsedFiles {
     if let file = mappings[id] {
       return file
     }
-    let file = parse(id) { (bytes, budget) throws(SymbolFileError) in
+    let file = parse(id) { (bytes, budget) throws(NotRead) in
       do throws(MappingError) {
         return try Mapping(parsing: bytes, budget: &budget)
       } catch {
-        switch error {
-        case .broken(let line): throw .malformed("\(line.words): \(line.start)")
-        case .tooMuchWork(let spent): throw .tooMuchWork(spent)
-        }
+        throw .mapping(error)
       }
     }
     mappings[id] = file
     return file
   }
 
+  private enum NotRead: Error {
+    case symbolFile(SymbolFileError)
+    case mapping(MappingError)
+  }
+
   /// Parses the file of `id` within a budget of its size, no more than the files still share. What it holds once it is
   /// parsed is what the others may not, and the steps of its parse are spent, read or refused.
   private mutating func parse<Parsed>(
-    _ id: DebugID, _ read: ([UInt8], inout WorkBudget) throws(SymbolFileError) -> Parsed
+    _ id: DebugID, _ read: ([UInt8], inout WorkBudget) throws(NotRead) -> Parsed
   ) -> File<Parsed> {
     guard let bytes = files[id] else {
       return .notUploaded
@@ -247,22 +261,28 @@ private struct ParsedFiles {
       bytes: min(own.bytesLimit, sharing.bytesLimit - held),
       steps: min(own.stepsLimit, sharedSteps - taken))
     let file: File<Parsed>
-    do throws(SymbolFileError) {
+    do throws(NotRead) {
       file = .read(try read(bytes, &budget))
       // what the others may not hold; of a file that is refused, nothing is
       held += budget.bytesSpent
     } catch {
-      let (why, reason): (Unreadable, String) =
+      let (why, said): (Unreadable, UnreadableFile) =
         switch error {
-        case .tooMuchWork(let spent):
+        case .symbolFile(.tooMuchWork(let spent)), .mapping(.tooMuchWork(let spent)):
           (
             .pastItsBudget,
-            "past its budget: \(whatItPassed(spent, own: own, count: bytes.count))"
+            UnreadableFile(
+              file: id,
+              reason: "past its budget: \(whatItPassed(spent, own: own, count: bytes.count))")
           )
-        case .malformed: (.malformed, error.description)
-        case .noSlice: (.noSliceOfItsID, error.description)
+        case .symbolFile(let error):
+          (
+            error == .noSlice ? .noSliceOfItsID : .malformed,
+            UnreadableFile(file: id, reason: error.description)
+          )
+        case .mapping(.broken(let line)): (.malformed, UnreadableFile(file: id, brokenAt: line))
         }
-      unreadable.append(UnreadableFile(file: id, reason: reason))
+      unreadable.append(said)
       file = .unreadable(why)
     }
     taken += budget.stepsSpent
