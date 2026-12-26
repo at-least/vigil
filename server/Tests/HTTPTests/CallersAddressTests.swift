@@ -7,6 +7,7 @@ import Ingest
 import NIOCore
 import NIOEmbedded
 import Store
+import Synchronization
 import Testing
 import VigilHarness
 
@@ -234,6 +235,44 @@ private let shop = IngestLimiter.Caller(project: ProjectID(rawValue: 1), kind: .
         #expect(try await status(path, key: key, claiming: "203.0.113.\(number)") == 400)
       }
       #expect(try await status(path, key: key, claiming: "203.0.113.99") == last, "\(path)")
+    }
+    await service.close()
+  }
+}
+
+/// A clock that stands at second 10 until it is told to pass to the next. An atomic, as `Routes.clock` waits for no owner.
+private final class SecondsClock: Sendable {
+  private let second = Atomic<Int64>(10)
+
+  var time: Timestamp { Timestamp(rawValue: second.load(ordering: .relaxed) * 1_000_000) }
+
+  func pass() { second.add(1, ordering: .relaxed) }
+}
+
+/// The server lets go of a second's addresses once it has passed, with no call after it.
+@Test func aServerWithNoCallAfterASecondHoldsNoneOfItsAddresses() async throws {
+  try await withFolder { folder in
+    let path = folder.appending(path: "vigil.db").path
+    try await Store.make(at: path)
+    let service = Service(store: try await Store(path: path), blobs: Blobs(root: folder))
+    let clock = SecondsClock()
+    let routes = Routes(
+      service: service, version: "test", callerAddressHeader: try CallerAddressHeader(example),
+      reportsStored: {}, clock: { clock.time })
+    let (untilItListens, listens) = AsyncStream.makeStream(of: Void.self)
+    try await withThrowingTaskGroup(of: Void.self) { group in
+      group.addTask {
+        try await serve(
+          routes, host: "127.0.0.1", port: 0, listening: { listens.finish() }, stopping: {})
+      }
+      for await _ in untilItListens {}
+      let one = try address("203.0.113.1")
+      #expect(await routes.limiter.admit(shop, from: one, at: 10) == .admitted)
+      #expect(await routes.limiter.addressesHeld == 1)
+      clock.pass()
+      let isGone = try await becomesTrue { await routes.limiter.addressesHeld == 0 }
+      #expect(isGone)
+      group.cancelAll()
     }
     await service.close()
   }

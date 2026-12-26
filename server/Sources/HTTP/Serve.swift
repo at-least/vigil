@@ -24,15 +24,23 @@ public func serve(
   if callerAddressHeader == nil {
     journal(CallsCountedByProjectAlone())
   }
+  try await serve(api, host: host, port: port, listening: listening, stopping: stopping)
+}
+
+/// Serves `api`, and runs beside it what it does each second, until SIGTERM or SIGINT or until its task is cancelled.
+func serve(
+  _ api: Routes, host: String, port: Int, listening: @escaping @Sendable () -> Void,
+  stopping: @escaping @Sendable () -> Void
+) async throws {
   // both are cancelled as this function ends
   async let _: Void = api.callersLines.keepSaying()
-  async let _: Void = api.limiter.keepForgetting(clock: clock)
+  async let _: Void = api.limiter.keepForgetting(clock: api.clock)
   do {
     try await listen(
-      host: host, port: port, most: maxConnections, idleTimeout: idleTimeout, clock: clock,
+      host: host, port: port, most: maxConnections, idleTimeout: idleTimeout, clock: api.clock,
       answering: { request, connection in await api.respond(to: request, on: connection) },
       listening: { channel in
-        journal(Listening(host: host, port: channel.localAddress?.port, version: version))
+        journal(Listening(host: host, port: channel.localAddress?.port, version: api.version))
         callAtTheSignal {
           stopping()
           Task { await api.uploads.stop() }
