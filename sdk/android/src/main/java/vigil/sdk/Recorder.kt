@@ -534,7 +534,11 @@ internal class Recorder(
                 underWay = null
                 run {
                     answer.onSuccess { take(it, call) }.onFailure(::halt)
-                    if (!stopped) makeNextCall()
+                    // after a failure the next call is the next [send]'s, which lists the queue
+                    // anew: read again here, the clock of a device that slept may be past the
+                    // wait, and the batch that failed is no longer among those listed
+                    val isFailed = answer.getOrNull() is Sent.Later
+                    if (!stopped && !isFailed) makeNextCall()
                 }
             }
         }

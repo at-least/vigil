@@ -527,7 +527,7 @@ alone deletes it, but its bytes count. The apps' SDKs read an answer up to `maxA
 `maxReasonBytes` of its words. An answer that comes slowly or never ends fails its send, as it would hold up every other of the launch, and so does a
 body that the network does not take. Both give a whole call `callTimeout` (`CALL_TIMEOUT_MS`), URLSession's own limit in Swift, and on Android a
 `disconnect()` from a thread beside the call, as HttpURLConnection has a limit of each read alone. Each SDK waits a failure's backoff out by a monotonic clock, so a device's date set
-back holds no send up, and awaits vigil's answer beside the queue or the thread that writes, one call at a time: a line,
+back holds no send up, and makes no further call in the turn that took the failure, so a device that slept through the wait sends no later batch first, and awaits vigil's answer beside the queue or the thread that writes, one call at a time: a line,
 an operation's begin and end and a platform's report that come while a send is under way are on the disk before its
 answer (hazard 17), and a batch sealed meanwhile goes after it without waiting for the next tick. The SDKs' limit of a batch and
 ingest's body limit are one number (`batchLimitBytes` in VigilWire), on the body as sent and as inflated; a

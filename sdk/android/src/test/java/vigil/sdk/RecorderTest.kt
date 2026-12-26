@@ -60,6 +60,7 @@ class RecorderTest {
         own: LaunchThreads = folder.nextLaunch(),
         elapsedMs: () -> Long = { nowMs },
         limits: LogQueue.Limits = LogQueue.Limits.APP,
+        answerNext: () -> Sent = { answer },
     ): Recorder {
         threads = own
         return Recorder(
@@ -67,7 +68,7 @@ class RecorderTest {
             launchOf(version).copy(deviceModel = "M511CD", installID = INSTALL),
             senderOf { batch ->
                 sent += batch
-                answer
+                answerNext()
             },
             { nowMs },
             elapsedMs,
@@ -262,6 +263,33 @@ class RecorderTest {
             failing.tickNow()
             assertEquals("30 s have passed, the date $step ms off", 2, sent.size)
         }
+    }
+
+    /**
+     * A device that sleeps through the whole wait as a send fails sends no later batch before the
+     * one that failed: the next call is the next tick's, and is the first batch's.
+     */
+    @Test
+    fun aSendThatFailedIsFollowedByNoCallUntilTheNextTick() {
+        plantBatch(1, lines = 1, bytes = 1_000, letter = 'a')
+        plantBatch(2, lines = 1, bytes = 1_000, letter = 'b')
+        val answers = ArrayDeque(listOf<Sent>(Sent.Later("offline")))
+        val asleep =
+            launch(
+                "219",
+                // 30 s pass between two readings, the whole of the first wait
+                elapsedMs = {
+                    uptimeMs += 30_000
+                    uptimeMs
+                },
+                answerNext = { answers.removeFirstOrNull() ?: storedAtOne },
+            )
+        val calls = { sent.map { batch -> batch.messages().joinToString { it.take(1) } } }
+        asleep.start()
+        asleep.settle()
+        assertEquals("the calls before the next tick", listOf("a"), calls())
+        asleep.tickNow()
+        assertEquals("with the start's batch, the last", listOf("a", "a", "b", ""), calls())
     }
 
     /** A refused batch is deleted, said in a warn line once a launch for each reason. */
