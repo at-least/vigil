@@ -51,3 +51,42 @@ import VigilHarness
     }
   }
 }
+
+/// The page's deploy check as it is given, but for the names in <> and the address: what it says of the answer, of the row and of the
+/// journal is so, and `vigil status` has the check's release, which the release smoke looks for too.
+@Test func theRunbooksDeployCheckIsStoredAsThePageSays() async throws {
+  let version = "0123abc"
+  let page = try String(contentsOf: checkout.appending(path: "RUNBOOK.md"), encoding: .utf8)
+  let section = try #require(
+    page.firstMatch(of: #/### 7\. The deploy check\n([\s\S]*?)\n## /#)?.output.1)
+  let blocks = section.split(separator: /\n```(?:sql)?\n/).map(String.init)
+  let call = try #require(blocks.first { $0.hasPrefix("curl -X POST ") })
+  let query = try #require(blocks.first { $0.hasPrefix("SELECT ") })
+  let row = try #require(blocks.first { $0.hasPrefix("1|") })
+  try await withServer { server in
+    let key = try await createProject(server, "android")
+    let batchID = UUID().uuidString.lowercased()
+    let now = try server.clock.milliseconds()
+    var lines = call
+    for (name, value) in [
+      ("https://vigil.example.com", server.url.absoluteString), ("<the app ingest key>", key),
+      ("<a lowercase UUID>", batchID), ("<now in ms>", "\(now)"), ("<vigil version>", version),
+    ] {
+      try #require(lines.contains(name), "\(lines)")
+      lines = lines.replacing(name, with: value)
+    }
+    #expect(
+      try command(["bash", "-c", "\(lines) --silent --show-error"]) == #"{"batchID":"\#(batchID)"}"#
+    )
+    try await waitForTheWorker(server)
+    #expect(try stored(server, query) == [row])
+    let line = try await lastLine(server, "ingest: batch stored")
+    #expect(line.contains(#""launches":0"#) && line.contains(#""reports":1"#), "\(line)")
+    _ = try await lastLine(server, "worker: symbolicated")
+    let agent = try await createToken(server, "shop-agent")
+    let answer = try await verb(server, token: agent, ["status"]).stdout
+    let wanted = #"android android "deploy-check (\#(version))" "#
+    let hasTheRelease = answer.split(separator: "\n").contains { $0.hasPrefix(wanted) }
+    #expect(hasTheRelease, "\(answer)")
+  }
+}

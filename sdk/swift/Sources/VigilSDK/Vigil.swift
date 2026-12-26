@@ -222,8 +222,9 @@ public enum Vigil: Sendable {
     return (id, exists)
   }
 
-  /// What `vigil logs --instance` reads this install's lines by, and every answer names it by: a
-  /// crash's event is of the same instance.
+  /// The id of this install at vigil, which its operations, its errors, its crashes and the lines of
+  /// `sendLines` are of. An app writes it into the mail to support that its user sends: by it the
+  /// reader finds the lines.
   public static var installID: String {
     switch state.withLock({ $0.started }) {
     case .recording(let recorder, _): recorder.installID

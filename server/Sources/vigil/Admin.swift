@@ -1456,7 +1456,7 @@ struct TokenCommand: AsyncParsableCommand {
       commandName: "create",
       abstract: "Create a token and print it: it is shown this once.")
 
-    @Argument(help: "Who uses it (daily-agent, shop-ci).")
+    @Argument(help: "Who uses it (claude, shop-ci).")
     var name: String
 
     @Option(help: "agent for the tools, ci for the release step.")

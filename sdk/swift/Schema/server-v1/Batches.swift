@@ -170,7 +170,7 @@ struct MoreErrors {
   var at: Date
   var site: ServerSite
   var severity: ErrorSeverity
-  /// The first one's, which titles a group no error sent whole has made.
+  /// That of the first of those counted here, which titles a group no error sent whole has made.
   var message: String
   var count: Int
 }

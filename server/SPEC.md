@@ -465,7 +465,7 @@ that names such a release with 400, every batch of it, which nobody at the app w
   it is decoded: one nested deep, and one with a long number with an exponent. No SDK sends either: a batch's types nest a
   few levels, what an app or a platform wrote stands in it as text, and an encoder writes a number in a few digits.
 - **The answer** to a stored batch, now or before, is 200 with its `batchID`. An SDK takes nothing
-  else for stored: a 200 without the `batchID`, for the apps' with another's too, is the answer of something in front of vigil (Caddy gives an empty
+  else for stored: a 200 without the `batchID`, or with another's, is the answer of something in front of vigil (Caddy gives an empty
   one where no route matches), which stored nothing, and the batch waits as after a 5xx. Deleting it would lose every
   report while one line of the Caddyfile is wrong.
 - **A launch is a session.** The first batch of a launch has `launchStart` true, later ones have it false, and a session is
@@ -651,7 +651,8 @@ no quote.
   missing is asked as it is read), `dayFull` (the day of a project's apps, or of its servers, that
   did not store all that came, 6.7: since when it stored problems alone, and nothing; what is counted all the same; and what to do
   where somebody else has the key, which is never to revoke an app's, as that stops every installed build), `tooManyNewGroups`
-  (such a day made `maxNewGroupsPerDay` groups: an error whose group would be one more is in none, 6.3; that a day has made its rows of counts, by which an error is in none too, the journal alone says, 6.7),
+  (such a day made `maxNewGroupsPerDay` groups: an error whose group would be one more is in none, 6.3; that a day has made its rows of counts, by which an error is in none too, the journal alone says, 6.7), each of these two
+  in words of its sender, as an app's day and a server's are filled by other things and mended in other ways,
   `tooManyNewReleases` (an app on which the calls of a day named `maxNewReleasesPerDay` new releases that nobody registered,
   said beside `noSignal` too, as its first batch may be the refused one: until the day is over each call whose own
   release is one more is refused, and the install's later batches wait behind it, 6.1) and `tooManyDebugIDs` (the releases
@@ -759,7 +760,7 @@ It speaks an API of its own, sdk/swift/Schema/server-v1, apart from the apps', a
 it holds and no app needs a server's. It sends everything by one call of it, `SendServerBatch` (6.7), and asks vigil for
 nothing: no rate, no threshold and no setting, so what a server sends is read in its code alone. A batch is of one process: its
 service, version, environment, instance, host and start. Its records are an operation, an error of the log, how many more
-of an error a minute had, that the process stopped as it was told to, and how much the SDK threw away.
+of an error a minute had, what the code says of a flow (its rule), that the process stopped as it was told to, and how much the SDK threw away.
 
 - **Sending.** The queue is in memory, sent each `sendInterval` and as `Vigil.run` ends, for `stopTimeout` at most: a process
   that dies loses the records of its last seconds, as a server's own crash is not vigil's to see (9). A batch holds `batchLimitBytes` at the most, ingest's limit on
@@ -825,8 +826,8 @@ of an error a minute had, that the process stopped as it was told to, and how mu
 - **An operation's time** is told in three: that in which at least one database call ran, that in which a call to another service ran and no database call,
   and the rest, which is the process's own. Calls side by side are so never added up, and the three make the whole. A
   statement is a call by `Vigil.database`, which a server writes in the one place that sends its statements, with the
-  statement's name; a call elsewhere is a span of kind `client`, AsyncHTTPClient's by itself, counted by the host that it asks
-  (`server.address`, else the span's name, masked; a name with a `/` or a `?` in it may be the URL, with a password, a query or an id in its path, and goes as `unnamed`). Neither makes a row, as a request that asks ten of each would be twenty-one rows, of which
+  statement's name; a call elsewhere is a span of kind `client`, AsyncHTTPClient's by itself, or of kind `producer`, counted by the host that it asks
+  (`server.address`, else `net.peer.name`, else the span's name, masked; a name with a `/` or a `?` in it may be the URL, with a password, a query or an id in its path, and goes as `unnamed`). Neither makes a row, as a request that asks ten of each would be twenty-one rows, of which
   nobody asks for twenty. A call is of each operation around it, the request as the work inside it. One that still runs as its operation ends counts up to that end. The
   `maxCallsNamed` names that took most go with the row, each with its count and the sum of its calls' own times, and how many names were left out; an operation tells
   `maxCallNamesPerOperation` names apart (a guess, measured on no server), and the calls past them are one, `(other)`, or a name with an id in it would hold as many as a job makes.
@@ -839,7 +840,7 @@ of an error a minute had, that the process stopped as it was told to, and how mu
   no request. Any other line is held for such an error alone and never sent, as the server's own log has it. Of a request the lines are held until the
   last of its work has let go of its context, in `maxHeldLineBytes` for all requests together (a guess, measured on no server): past it the lines of the request that has held them
   longest go, all of them, so a request that never ends costs no more than that. An error's own lines have at most `maxBytesBefore` bytes.
-  A minute sends the first `maxErrorsPerSiteAndMinute` of a site and severity whole (a guess, measured on no server), and then how many more came with the first one's message, as a loop
+  A minute sends the first `maxErrorsPerSiteAndMinute` of a site and severity whole (a guess, measured on no server), and then how many more came, with the message of the first that was not sent, as a loop
   would else send as many as it turns. A site is a place of the program's source, so the code bounds how many are counted apart.
 - **A line's words.** The metadata is the server's own words and is sent as it is, but for two keys
   of Hummingbird's `LogRequestsMiddleware`: `hb.request.path`, under which it writes each request's whole URI, and which
@@ -849,7 +850,7 @@ of an error a minute had, that the process stopped as it was told to, and how mu
   any case, and that is sent with every other header as it is. A value there that is no dictionary has no names to go by
   and is left out whole. A dictionary among the metadata, those headers' too, is written with its pairs in the order of
   their names, as swift-log's own words for it have them in another order in each process.
-- **The mask.** What is plainly a mail address, or plainly a phone number (`+` and the 8 to 15 digits of one, the first no 0, as no country's code begins with one and `+0000` is a time's, or a Taiwanese mobile's, with single spaces or hyphens between),
+- **The mask.** What is plainly a mail address, or plainly a phone number (`+` and as many digits as `phoneDigits` in Masking.swift has, the first no 0, as no country's code begins with one and `+0000` is a time's, or a Taiwanese mobile's, with single spaces or hyphens between),
   is `[mail]` or `[phone]` in a message, in an attribute's value and in a `detail` before it leaves the process: a person's data
   there is a mistake of the server's code, and this keeps the plainest of it at home. It is one pass over the bytes, and reads no more of a text than its bound and
   the longest address past it (`maxMaskedBytes`), as a line of any length is masked on a request's path: what begins before the bound is masked whole, so no part of it stands at the end.
@@ -1163,7 +1164,7 @@ none).
   reads the crashing thread's first `maxFramesPerException` frames and counts the others. Innermost frame first everywhere. A Java stack or an ANR
   dump is read up to `maxFramesPerException` frames an exception (the JVM's MaxJavaStackTraceDepth), and a chain up to its first causes and
   its last, `maxCauses` together. What is past either, and a line that begins as a frame's and does not read as one, is counted where it stood (`framesLeftOut`, `causesLeftOut`), stored with
-  the exception, and both answers say it. The last is the root: of a stack past its bound the app's SDK leaves out frames of each
+  the exception, and `report` says it. The last is the root: of a stack past its bound the app's SDK leaves out frames of each
   exception, or causes before the root, and writes a line in their place, which counts there too (5.1). Only a cause's
   first `... N more` copies frames, those of one trace `copiedBytesPerByte` times the bytes of its frame lines read so
   far at the most, so what a report allocates grows with its bytes and no faster. `... N more` stands for the outermost
@@ -1422,7 +1423,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 17, w
    refuses one inside a closure passed to a call named `write`, or inside a function handed a `WriteTx` or a member of `WriteTx` (in its
    declaration or an extension), which only run inside one.
 4. **A nil read as a value, a zero meaning none.** Optional for what may be absent, enums with associated values for
-   what depends on a case (`Symbolication`, `RawReason`). Held by the compiler, and by swift-format's NeverForceUnwrap in the gate.
+   what depends on a case (`Symbolication`, `Unresolved`). Held by the compiler, and by swift-format's NeverForceUnwrap in the gate.
 5. **A decision woven into I/O.** The decision targets (`Ingest`, `Grouping`, `AgentAnswers`, `Domain`, `VigilWire`, `VigilServerWire`, and the readers: `Budget`, `Retrace`, `DebugInfo`,
    `SwiftDemangle`, `CxxDemangle`, `Tombstone`, `Reports`, `Symbolicate`, `MarkRuns`) depend on no OneSQLite, Hummingbird,
    AsyncHTTPClient, Store, Blobs, Outbound or networking; no target but `HTTP`, and `TracedServer`, which stands for a
@@ -1653,10 +1654,9 @@ Each was met in the Go server this one replaces or in the Swift ports, but 17, w
     `read` would refuse, a value of more than 64 levels and a key of more than 30 combining marks in a row, and a refusal
     would end the process where a report's body or an answer is written, and the pass or the request where a column is. No
     caller brings one about: the types written are vigil's own, their keys the names of fields, and each text of a caller's,
-    an attribute's key and an operation's name too, is a value, which may hold any. Two lines are written of names that are
-    not vigil's: a verb's body by the CLI, which refuses such a parameter's name first, as a mistake (exit 2), and a line of
-    Hummingbird's or NIO's log, whose metadata has their keys, and which is told as `journal: line not encoded` where
-    `OneRPCWire.json` refuses it. Held by the gate: a
+    an attribute's key and an operation's name too, is a value, which may hold any. One JSON alone is written of names that are
+    not vigil's: a line of Hummingbird's or NIO's log, whose metadata has their keys, and which is told as
+    `journal: line not encoded` where `OneRPCWire.json` refuses it. Held by the gate: a
     swift-syntax check refuses the name `JSONDecoder`, as a type or in an expression, under Sources/ but in the functions
     that `decodersMayStand` (checks/Sources/GateChecks/SourceChecks.swift) names, each with how often it stands there and
     why it may, and in what reads the tests' own server; and it refuses an entry of that list which no file meets. It does
@@ -1820,7 +1820,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 17, w
     held by the manifest check against the list of section 10, by URL (its direct ones: what they bring is theirs).
   - The two SDKs offer one surface: every declaration an app can name (Swift read with swift-syntax, Kotlin by its
     declarations' keywords) has the same name on both, letter case apart, and both have the severities info, warn,
-    error and fatal; and the Swift SDK's queues hold a batch to VigilWire's limit unless a test gives another: each
+    error and fatal; and the Swift SDK's queue holds a batch to VigilWire's limit unless a test gives another: each
     argument `batch:` in that SDK is `batchLimitBytes`.
   - The servers' SDK shows a server the declarations of its set-up and of its flows alone, a type's members and what an extension adds to
     another package's type among them, and what each type it declares public conforms to (`serverSDKDeclarations`): its spans

@@ -4,10 +4,11 @@
   import TestFolder
   import Testing
 
-  /// A script of server/testdata that writes recordings, run on a copy with stand-ins for the tools it asks: whole at first, and
+  /// A script of a testdata folder that writes recordings, run on a copy with stand-ins for the tools it asks: whole at first, and
   /// then with one of them failing.
   struct Recording: Sendable, CustomTestStringConvertible {
-    /// The folder of server/testdata that is copied, and the script in it.
+    /// The folder that is copied, of server/testdata where `of` names no other, and the script in it.
+    var of = "server/testdata"
     var folder: String
     var script: String
     /// What the script is given, `corpus` a folder beside the copy.
@@ -154,21 +155,31 @@
       breaks: "echo '[ \"$1\" = --version ]' >>sdk/cmdline-tools/latest/bin/retrace",
       writes: ["retrace/retrace-version.txt", "retrace/cases"],
       says: "retraced.txt by Retrace 9.9: ", refuses: "retrace refused every case"),
+    Recording(
+      of: "sdk", folder: "testdata", script: "record-cuts.sh",
+      // it computes the same each time
+      makes: "echo former >>testdata/cuts.json",
+      // the script's program fails as it makes what it writes
+      breaks: """
+        printf '#!/bin/sh\\nsed "s/cut(text, limit)} for/made_to_fail} for/" | /usr/bin/python3 "$@"\\n' >bin/python3
+        chmod +x bin/python3
+        """,
+      writes: ["testdata/cuts.json"], says: "cuts.json: ", refuses: "made_to_fail"),
   ]
 
   /// Where a step of it fails, a script ends with an error and leaves what was recorded before, and nothing beside it.
   @Test(arguments: recordings)
   func aRecordingIsReplacedWholeOrNotAtAll(_ recording: Recording) throws {
-    let testdata = URL(filePath: #filePath).deletingLastPathComponent()
-      .appending(path: "../../../server/testdata").standardizedFileURL
+    let checkout = URL(filePath: #filePath).deletingLastPathComponent()
+      .appending(path: "../../..").standardizedFileURL
     try withFolder { folder in
       func shell(_ script: String) throws -> String {
-        try answer(["bash", "-euc", script, "bash", testdata.path], in: folder.path)
+        try answer(["bash", "-euc", script, "bash", checkout.path], in: folder.path)
       }
       _ = try shell(
-        "mkdir bin home; cp -r \"$1/\(recording.folder)\" .\n"
+        "mkdir bin home; cp -r \"$1/\(recording.of)/\(recording.folder)\" .\n"
           // the script of one folder reads which NDK the tools are of in the other's
-          + "[ -e debuginfo ] || { mkdir debuginfo; cp \"$1/debuginfo/record-llvm-symbolizer.sh\" debuginfo; }\n"
+          + "[ -e debuginfo ] || { mkdir debuginfo; cp \"$1/server/testdata/debuginfo/record-llvm-symbolizer.sh\" debuginfo; }\n"
           + recording.makes)
       let environment = ProgramEnvironment.only([
         "PATH": "\(folder.path)/bin:/usr/bin:/bin", "HOME": "\(folder.path)/home",

@@ -218,8 +218,7 @@ private struct StandingLine {
       words =
         "\(maxNewGroupsPerDay) new groups on \(shownDay(day)) of what its \(sender.rawValue)s sent, the most of a day: until 24:00 "
         + "UTC an error whose group would be one more is in no group, and no call lists it; the next day makes the group of one that "
-        + "comes again. A group is made for each different stack or place in the source, so an app or a server has a few new ones a "
-        + "day: anyone who has the app can send made-up crashes, and vigil groups lists the groups"
+        + "comes again. " + whatMakesGroups(of: sender, project: place.project)
     case .unsymbolicated(let place, let errors, let newest):
       name = "unsymbolicated"
       self.place = place
@@ -275,6 +274,23 @@ private func shownDay(_ day: Int64) -> String {
   String(shown(Timestamp(rawValue: day * 86_400_000_000)).prefix(10))
 }
 
+/// Why a day has few new groups while all is well, and what made a thousand.
+private func whatMakesGroups(of sender: IngestKeyKind, project: String) -> String {
+  switch sender {
+  case .app:
+    "A group is made for each different stack or place in the source, so an app has a few new ones a day: anyone who has the app "
+      + "can send made-up crashes, and vigil groups lists the groups"
+  case .server:
+    "A group is made for each function that logs an error, so a server has a few new ones a day: vigil groups lists them, and "
+      + "where they name functions that its source has not, somebody else has its key: \(replacingAServersKey(of: project))"
+  }
+}
+
+private func replacingAServersKey(of project: String) -> String {
+  "replace it: vigil-admin key create \(project) --kind server, give the new key to every server that has the old one, then "
+    + "vigil-admin key revoke"
+}
+
 /// What a full day left out and still counts, and what fills one.
 private func fullDayWords(
   _ day: SenderDay, of sender: IngestKeyKind, problemsAloneSince: Timestamp, project: String
@@ -284,21 +300,27 @@ private func fullDayWords(
     day.countsAloneSince.map {
       "nothing that \(senders) sent since \(shown($0)) is stored, and from \(shown(problemsAloneSince)) till then only problems"
     } ?? "since \(shown(problemsAloneSince)) only problems of what \(senders) sent are stored"
-  let unread =
-    day.countsAloneSince == nil
-    ? "" : ", but for a crash whose frames need a symbol file, which is in no group"
-  let mend =
+  let uncounted =
+    switch (sender, day.countsAloneSince) {
+    case (.app, .some):
+      ", but for two: an error whose frames need a symbol file is in no group, and only the launch that it ended is counted; and "
+        + "the lines that a person sends to support are left out"
+    // a server's error needs no symbol file, and of an app's the worker reads one that is stored
+    case (.server, _), (.app, nil): ""
+    }
+  let cause =
     switch sender {
-    case .app: "never revoke an app's, which every copy of the app holds"
+    case .app:
+      "Where an app sent too much, it crashes or runs operations in a loop (vigil groups lists its crashes), or somebody else has "
+        + "its key: never revoke that, as every copy of the app holds it"
     case .server:
-      "replace a server's: vigil-admin key create \(project) --kind server, give the new key to every server that has the "
-        + "old one, then vigil-admin key revoke"
+      "Where a server sent too much, it runs work or logs errors in a loop, or is called in one (vigil groups lists its errors), "
+        + "or somebody else has its key: \(replacingAServersKey(of: project))"
     }
   return
     "\(shownDay(day.day)) until 24:00 UTC: \(since), at \(amount(day.rows, day.bytes)) of the "
-    + "\(amount(rowsPerSenderDay, bytesPerSenderDay)) that they have a day. All that came is counted all the same\(unread). Where a "
-    + "service sent too much, it logs or crashes in a loop (vigil groups lists its crashes), or somebody else has its key: "
-    + mend
+    + "\(amount(rowsPerSenderDay, bytesPerSenderDay)) that they have a day. All that came is counted all the same\(uncounted). "
+    + cause
 }
 
 private func amount(_ rows: Int, _ bytes: Int) -> String { "\(rows) rows and \(bytes >> 20) MiB" }

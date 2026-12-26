@@ -5,8 +5,8 @@ import Tools
 
 /// The most lines a second of one kind (`CallersKind`) that the calls with a key or a token which vigil knows have written: an
 /// app's key is in every copy of the app, so whoever has one makes as many calls as `callsPerProjectPerSecond` lets through. At
-/// this bound, all day, a kind writes 432,000 lines: 170 MB of `ingest: stored`, whose line is some 400 bytes, where a line for
-/// each of those calls would be 7 GB, and 1.8 GB of a line as long as `longLineBytes` (Journal), which none of them is known to
+/// this bound, all day, a kind writes 432,000 lines: 240 MB of `ingest: batch stored`, whose line is some 550 bytes, where a line
+/// for each of those calls would be 9.6 GB, and 1.8 GB of a line as long as `longLineBytes` (Journal), which none of them is known to
 /// be. A small project has fewer calls of a kind in a second, so each has a line of its own.
 let linesOfAKindPerSecond = 5
 

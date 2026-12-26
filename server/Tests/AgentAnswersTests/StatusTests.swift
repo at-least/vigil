@@ -111,7 +111,6 @@ func aClientsTextInTheStatusEndsNoFieldAndBeginsNoLine(crafted: String) throws {
 
 @Test func eachStatusLineSaysWhatItMeansAndWhatMendsIt() {
   let place = StatusPlace(project: "shop", service: "api")
-  let project = StatusPlace(project: "shop", service: nil)
   func missing(_ count: Int) -> [NamedDebugID] {
     (1...count).map { NamedDebugID(DebugID(kind: .elf, id: "file\($0)"), binary: nil) }
   }
@@ -150,29 +149,6 @@ func aClientsTextInTheStatusEndsNoFieldAndBeginsNoLine(crafted: String) throws {
       "at least \(maxMissingCounted) symbol files missing, those"
     ),
     (
-      .tooManyNewGroups(project, of: .app, day: now.day),
-      "tooManyNewGroups shop - - 1000 new groups on 2026-12-10 of what its apps sent, the most of a day: until 24:00 UTC an "
-        + "error whose group would be one more is in no group, and no call lists it; the next day makes the group of one that "
-        + "comes again. "
-    ),
-    (
-      full(.server, rows: 400_000, mebibytes: 400),
-      "dayFull shop - - 2026-12-10 until 24:00 UTC: since 2026-12-10T19:59:00Z only problems of what its servers sent are "
-        + "stored, at 400000 rows and 400 MiB of the \(rowsPerSenderDay) rows and \(bytesPerSenderDay >> 20) MiB that they have a "
-        + "day. All that came is counted all the same. Where a service sent too much, it logs or crashes in a loop (vigil "
-        + "groups lists its crashes), or somebody else has its key: replace a server's: vigil-admin key create shop --kind "
-        + "server, give the new key to every server that has the old one, then vigil-admin key revoke"
-    ),
-    // an app's key is in every copy of the app
-    (
-      full(.app, rows: 500_000, mebibytes: 12, countsAlone: true),
-      "nothing that its apps sent since 2026-12-10T21:59:00Z is stored, and from 2026-12-10T19:59:00Z till then only problems, "
-        + "at 500000 rows and 12 MiB of the \(rowsPerSenderDay) rows and \(bytesPerSenderDay >> 20) MiB that they have a day. All "
-        + "that came is counted all the same, but for a crash whose frames need a symbol file, which is in no group. Where a "
-        + "service sent too much, it logs or crashes in a loop (vigil groups lists its crashes), or somebody else has its key: "
-        + "never revoke an app's, which every copy of the app holds"
-    ),
-    (
       .tooManyDebugIDs(
         place,
         [ReleaseName(version: "3.0", build: "9"), ReleaseName(version: "2.0", build: "8")]),
@@ -193,6 +169,68 @@ func aClientsTextInTheStatusEndsNoFieldAndBeginsNoLine(crafted: String) throws {
   for (line, expected) in words {
     let answer = text([line], [])
     #expect(answer.contains(expected), "\(answer)")
+  }
+}
+
+/// A day of the apps' and one of the servers' are full for other reasons, leave out other things and are mended in other ways: an
+/// app's key is in every copy of the app, and a server's error needs no symbol file.
+@Test func aDaysLineSaysWhatIsSoOfItsSender() {
+  let problemsAlone = "since 2026-12-10T19:59:00Z only problems of what its"
+  let nothing = "nothing that its"
+  let tillThen =
+    "sent since 2026-12-10T21:59:00Z is stored, and from 2026-12-10T19:59:00Z till then only problems"
+  let most = "\(rowsPerSenderDay) rows and \(bytesPerSenderDay >> 20) MiB that they have a day"
+  let apps =
+    "Where an app sent too much, it crashes or runs operations in a loop (vigil groups lists its crashes), or somebody else has "
+    + "its key: never revoke that, as every copy of the app holds it"
+  let newKey =
+    "replace it: vigil-admin key create shop --kind server, give the new key to every server that has the old one, then "
+    + "vigil-admin key revoke"
+  let servers =
+    "Where a server sent too much, it runs work or logs errors in a loop, or is called in one (vigil groups lists its errors), "
+    + "or somebody else has its key: \(newKey)"
+  let newGroups =
+    "the most of a day: until 24:00 UTC an error whose group would be one more is in no group, and no call lists it; the next "
+    + "day makes the group of one that comes again."
+  let project = StatusPlace(project: "shop", service: nil)
+  let lines: [(StatusLine, String)] = [
+    (
+      full(.app, rows: 400_000, mebibytes: 400),
+      "dayFull shop - - 2026-12-10 until 24:00 UTC: \(problemsAlone) apps sent are stored, at 400000 rows and 400 MiB of the "
+        + "\(most). All that came is counted all the same. \(apps)"
+    ),
+    (
+      full(.app, rows: 500_000, mebibytes: 12, countsAlone: true),
+      "dayFull shop - - 2026-12-10 until 24:00 UTC: \(nothing) apps \(tillThen), at 500000 rows and 12 MiB of the \(most). All "
+        + "that came is counted all the same, but for two: an error whose frames need a symbol file is in no group, and only the "
+        + "launch that it ended is counted; and the lines that a person sends to support are left out. \(apps)"
+    ),
+    (
+      full(.server, rows: 400_000, mebibytes: 400),
+      "dayFull shop - - 2026-12-10 until 24:00 UTC: \(problemsAlone) servers sent are stored, at 400000 rows and 400 MiB of the "
+        + "\(most). All that came is counted all the same. \(servers)"
+    ),
+    (
+      full(.server, rows: 500_000, mebibytes: 12, countsAlone: true),
+      "dayFull shop - - 2026-12-10 until 24:00 UTC: \(nothing) servers \(tillThen), at 500000 rows and 12 MiB of the \(most). "
+        + "All that came is counted all the same. \(servers)"
+    ),
+    (
+      .tooManyNewGroups(project, of: .app, day: now.day),
+      "tooManyNewGroups shop - - 1000 new groups on 2026-12-10 of what its apps sent, \(newGroups) A group is made for each "
+        + "different stack or place in the source, so an app has a few new ones a day: anyone who has the app can send made-up "
+        + "crashes, and vigil groups lists the groups"
+    ),
+    (
+      .tooManyNewGroups(project, of: .server, day: now.day),
+      "tooManyNewGroups shop - - 1000 new groups on 2026-12-10 of what its servers sent, \(newGroups) A group is made for each "
+        + "function that logs an error, so a server has a few new ones a day: vigil groups lists them, and where they name "
+        + "functions that its source has not, somebody else has its key: \(newKey)"
+    ),
+  ]
+  for (line, expected) in lines {
+    let said = text([line], []).split(separator: "\n").last { $0.contains(" shop - - ") }
+    #expect(said.map(String.init) == expected)
   }
 }
 

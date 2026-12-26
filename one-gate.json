@@ -334,6 +334,7 @@
             "sdk/testdata",
             "e2e/android",
             "e2e/trace",
+            "deploy/vigil-admin",
             "deploy/vigil.service",
             "RUNBOOK.md"
           ]
@@ -370,7 +371,7 @@
           "only-on": "macOS",
           "simulator": "iPhone 17 Pro",
           "environment": { "VIGIL_SIMULATOR": "{udid}" },
-          "reads": ["server", "sdk/swift", "sdk/swift-server", "e2e/ios", "Package.swift", "RUNBOOK.md"]
+          "reads": ["server", "sdk/swift", "sdk/swift-server", "e2e/ios", "Package.swift"]
         },
         {
           "step": "fuzz-tests",

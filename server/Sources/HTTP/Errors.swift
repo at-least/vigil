@@ -15,7 +15,6 @@ enum ErrorCode: String, Encodable {
   case forbidden = "FORBIDDEN_ERROR"
   case notFound = "NOT_FOUND"
   case methodNotAllowed = "METHOD_NOT_ALLOWED"
-  case state = "STATE_ERROR"
   case unsupportedMediaType = "UNSUPPORTED_MEDIA_TYPE"
   case unexpected = "UNEXPECTED_ERROR"
   case serviceUnavailable = "SERVICE_UNAVAILABLE"

@@ -16,6 +16,8 @@ import Testing
     let notify = try FakeNotifySocket(path: folder.appending(path: "n").path)
     let receiver = Thread { notify.receive() }
     receiver.start()
+    // a failure before the body's own stop ends the thread and the socket too
+    defer { notify.stop() }
     let states = ["READY=1", "WATCHDOG=1", "STOPPING=1"]
     for state in states { try send(state, to: notify.path) }
     let isTaken = try await becomesTrue { notify.taken == states }

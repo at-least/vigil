@@ -44,7 +44,7 @@ let package = Package(
       name: "ShellCheckTestdataTests",
       dependencies: [processRunner, "ShellCheckTestdata", "TestFolder"],
       swiftSettings: strict),
-    // the scripts of server/testdata that write a recording, with stand-ins for the tools they ask
+    // the scripts of server/testdata and of sdk/testdata that write a recording, with stand-ins for the tools they ask
     .testTarget(
       name: "RecordingScriptsTests", dependencies: [processRunner, "TestFolder"],
       swiftSettings: strict),

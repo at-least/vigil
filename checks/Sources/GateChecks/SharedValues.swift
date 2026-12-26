@@ -115,6 +115,8 @@ func sdkFloor(_ package: String) -> SharedValue {
     places: [text("server/Package.swift", #"/\#(package)\.git", exact: "([\d.]+)""#)] + floors)
 }
 
+/// The beginning of the line of `vigil status` that has the deploy check's release: a raw string that both files give the version to.
+private let statusLine = ##"= #"(android android "[^#]+\\#\(version\)\)" )"#"##
 private let ndk = #"ndk(?:Version = '|=|/|;)([\d.]+)"#
 private let dockerfile = "one-gate.Dockerfile"
 
@@ -407,6 +409,21 @@ let sharedValues: [SharedValue] =
         text("THIRD_PARTY_NOTICES.md", #"rust-proguard (\d[\d.]+\d) holds"#),
         text("THIRD_PARTY_NOTICES.md", #"`tests/` \| (\d[\d.]+\d) \|"#),
         text("server/testdata/retrace/README.md", #"rust-proguard (\d[\d.]+\d)'s tests"#),
+      ]),
+    SharedValue(
+      what: "the line of `vigil status` that names the deploy check's release",
+      why:
+        "the release smoke, which no gate runs, would refuse each good binary: the acceptance test alone meets the server's answer",
+      places: [
+        text("checks/Sources/ReleaseSmoke/ReleaseSmoke.swift", statusLine),
+        text("server/Tests/AcceptanceTests/RunbookTests.swift", statusLine),
+      ]),
+    SharedValue(
+      what: "the journal's line of a batch stored",
+      why: "the release smoke, which no gate runs, waits for it and would refuse each good binary",
+      places: [
+        text("checks/Sources/ReleaseSmoke/ReleaseSmoke.swift", #"\$0\.msg == "(ingest: [^"]+)""#),
+        text("server/Sources/HTTP/BatchLines.swift", #"var msg = "(ingest: batch [^"]+)""#),
       ]),
     SharedValue(
       what: "the simulator the iOS end-to-end test runs in",

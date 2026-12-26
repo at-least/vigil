@@ -1,7 +1,7 @@
 /// What of `text` leaves the process, of its first `limit` bytes: `[mail]` in the place of what is plainly a mail address and
-/// `[phone]` in that of what is plainly a phone number: a `+` and 8 to 15 digits, the first no 0 as no country's code begins
-/// with one (`+0000` is a time's), or a Taiwanese mobile number, `09` and 8 digits more, each with single spaces or hyphens
-/// between. A person's data in a line of a server's log is a mistake of its code, and this keeps the plainest from leaving the
+/// `[phone]` in that of what is plainly a phone number: a `+` and `phoneDigits`, the first no 0 as no country's code begins
+/// with one (`+0000` is a time's), or a Taiwanese mobile number, `mobileDigits` that begin with `09`, each with single spaces or
+/// hyphens between. A person's data in a line of a server's log is a mistake of its code, and this keeps the plainest from leaving the
 /// process. An order's number, an id and a longer run of digits stay as they are.
 ///
 /// It reads no more of a text than `maxMaskedBytes` past `limit`, as it runs on a request's path: what begins before `limit` is

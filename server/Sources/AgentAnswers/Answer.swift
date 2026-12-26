@@ -1,4 +1,4 @@
-public import Domain
+import Domain
 
 /// The most bytes of a query's answer (a guess, measured on no app): past it rows are left out, and the head line says
 /// which and how to read them.
@@ -197,20 +197,6 @@ public struct Column<Row> {
   ) -> Column {
     Column(name: name, isUntrusted: true) { row in
       list(texts(row).map { quoted($0, atMost: maxFieldBytes) }, atMost: maxBytes)
-    }
-  }
-
-  /// A client's attributes, each `"key"="value"`, a comma between two, a value at most `maxValueBytes` of itself, and
-  /// those past `maxBytes` counted.
-  public static func untrusted(
-    _ name: String, attributes: @escaping (Row) -> [Attribute], atMost maxBytes: Int,
-    eachAtMost maxValueBytes: Int = maxFieldBytes
-  ) -> Column {
-    Column(name: name, isUntrusted: true) { row in
-      list(
-        attributes(row).map {
-          quoted($0.key, atMost: maxFieldBytes) + "=" + quoted($0.value, atMost: maxValueBytes)
-        }, atMost: maxBytes)
     }
   }
 }

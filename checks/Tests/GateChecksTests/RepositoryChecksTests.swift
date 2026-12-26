@@ -981,7 +981,7 @@ private let adminSource = RepositoryFile(
 
 @Test func aTextThatNamesNoAdminCommandOfTheBinaryIsSound() {
   for (path, text) in [
-    ("RUNBOOK.md", "run vigil-admin key list shop, then `vigil fix --id 7`"),
+    ("RUNBOOK.md", "run vigil-admin key list shop, then `vigil report --id 7`"),
     ("DESIGN.md", "a vigil service lists its projects"),
     ("DESIGN.md", "the vigil token set in the environment"),
     ("DESIGN.md", "An app reports to vigil.\n\nkey create makes a key, or to vigil\n\ninit"),

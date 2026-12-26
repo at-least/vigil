@@ -7,7 +7,7 @@ import Testing
 @testable import Store
 
 /// Runs `body`, and refuses each statement of vigil's that ran on `store` meanwhile and by its plan can read all of a table that
-/// grows, or all that one service, release, group or operation has of one. So a statement that a test runs is judged with no list
+/// grows, or all that one service, release, group or end of a run has of one. So a statement that a test runs is judged with no list
 /// that names it. A test's own statement is marked by `ofATest`.
 func refusingWholeReads<T>(
   on store: Store, _ body: () async throws -> T

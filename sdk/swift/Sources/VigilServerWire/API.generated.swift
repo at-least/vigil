@@ -306,7 +306,7 @@ public enum API: Sendable {
     public var at: Foundation.Date
     public var site: ServerSite
     public var severity: ErrorSeverity
-    /// The first one's, which titles a group no error sent whole has made.
+    /// That of the first of those counted here, which titles a group no error sent whole has made.
     public var message: String
     public var count: Int
 

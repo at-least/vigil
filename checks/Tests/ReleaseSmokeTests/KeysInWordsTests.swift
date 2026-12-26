@@ -45,6 +45,15 @@ private let making = """
   chmod 755 "$1/vigil" "$1/curl"
   """
 
+/// An answer of `vigil status` as the server writes one once it holds the smoke's batch, as a shell prints it.
+private let goodStatus = """
+  cat <<'END'
+  status; newest_release is the one that a batch or a release step named first last, and last_heard when the service's newest batch arrived
+  services: project service newest_release(untrusted) last_heard
+  android android "deploy-check (test)" 2026-12-26T18:43:00Z
+  END
+  """
+
 /// Runs the smoke in `folder` with those two, whose status runs `status`. This process's PATH has them first from then on.
 private func smoke(
   in folder: URL, secret: String, status: String, timeToRun: Duration = programTimeBound
@@ -79,19 +88,21 @@ func aWarningDoesNotSpoilTheStatusAndAStatusThatIsNoneIsToldWhole() async {
   await #expect(processExitsWith: .success) {
     do {
       try withFolder {
-        try smoke(in: $0, secret: "x", status: "echo 'a warning' >&2; echo status; echo ok")
+        try smoke(in: $0, secret: "x", status: "echo 'a warning' >&2\n\(goodStatus)")
       }
-      for (first, end) in [("status", 3), ("another", 0)] {
+      let release = #"android android "deploy-check (test)" -"#
+      for (first, end) in [(release, 3), ("status; of a server without the batch", 0)] {
         let refused = try withFolder { folder in
           #expect(throws: Refused.self) {
             try smoke(
-              in: folder, secret: "x", status: "echo why >&2; echo \(first); echo ok; exit \(end)")
+              in: folder, secret: "x", status: "echo why >&2; echo '\(first)'; echo ok; exit \(end)"
+            )
           }
         }
         #expect(
           refused?.description
             == """
-            vigil status, the binary's own HTTP client, is to end with exit status 0 and an answer whose first line is status.
+            vigil status, the binary's own HTTP client, is to end with exit status 0 and an answer that has the release of the batch sent before, a line that begins android android "deploy-check (test)"\u{20}
             Its errors: why
             Its answer: \(first)
             ok
@@ -135,7 +146,7 @@ func theSmokesKeyAndTokenAreInNoProgramsWords() async throws {
         let secret = UUID().uuidString
         try smoke(
           in: folder, secret: secret,
-          status: #"echo status; echo ok; echo "asked with $VIGIL_TOKEN" >>"${0%/*}/asked""#)
+          status: goodStatus + "\n" + #"echo "asked with $VIGIL_TOKEN" >>"${0%/*}/asked""#)
         func read(_ name: String) throws -> String {
           // what is no UTF-8 is read as U+FFFD, and the secret is ASCII
           String(decoding: try Data(contentsOf: folder.appending(path: name)), as: UTF8.self)
@@ -154,4 +165,27 @@ func theSmokesKeyAndTokenAreInNoProgramsWords() async throws {
       Issue.record("\(error)")
     }
   }
+}
+
+/// RUNBOOK.md's deploy check is sent to a server by the server's own tests, so the smoke's batch is one that it takes, and its
+/// path one that it has, as long as they are the page's.
+@Test func theSmokesBatchIsTheRunbooksDeployCheck() throws {
+  let checkout = URL(filePath: #filePath).deletingLastPathComponent()
+    .appending(path: "../../..").standardizedFileURL
+  let page = try String(contentsOf: checkout.appending(path: "RUNBOOK.md"), encoding: .utf8)
+  let call = try #require(
+    page.firstMatch(of: /curl -X POST https:\/\/[^\/]+(\/\S+) \\\n.*\\\n +-d '([^']+)'/)?.output)
+  #expect(String(call.1) == batchPath)
+  /// Its JSON with the keys in order and the times and the batch's id, which each sender makes, left out.
+  func sameEachTime(_ batch: String) throws -> String {
+    let made = batch.replacing(/"batchID":"[^"]+"/, with: #""batchID":"""#)
+      .replacing(/"(sentAt|startedAt|at)":[0-9]+/) { "\"\($0.output.1)\":0" }
+    let value = try JSONSerialization.jsonObject(with: Data(made.utf8))
+    return String(
+      decoding: try JSONSerialization.data(withJSONObject: value, options: .sortedKeys),
+      as: UTF8.self)
+  }
+  let theirs = String(call.2).replacing("<now in ms>", with: "1").replacing(
+    "<vigil version>", with: "test")
+  #expect(try sameEachTime(deployCheckBatch(version: "test")) == sameEachTime(theirs))
 }

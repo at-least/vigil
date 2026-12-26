@@ -8,10 +8,10 @@ import ReleaseCheck
 /// 13's, or says another version than scripts/release-version.sh; then makes its database with `init` on an empty
 /// directory and starts it there as the unit does (umask 027, the settings of vigil.env, the unit's variables and none
 /// of this machine's), creates a project, sends RUNBOOK.md's deploy-check batch and one to /v1/batches, reads /health,
-/// asks the status tool through the binary's own CLI, and stops it with SIGTERM. curl sends every other request: the
-/// CLI's is the one that runs the release build's HTTP client before the box, and the journal holds no line of the level
-/// error or critical, and the server's standard error nothing. With `inDebian` the binary runs alone in a bare
-/// debian:trixie container holding only the run section's packages, as an account without rights; that needs Docker and
+/// asks the status tool for that batch's release through the binary's own CLI, and stops it with SIGTERM. curl sends every
+/// other request: the CLI's is the one that runs the release build's HTTP client before the box, and the journal holds no
+/// line of the level error or critical, and the server's standard error nothing. With `inDebian` the binary runs alone in a
+/// bare debian:trixie container holding only the run section's packages, as an account without rights; that needs Docker and
 /// Debian's mirror. The server has the container's variables there, and not the unit's.
 func releaseSmoke(inDebian: Bool) throws {
   let binary = URL(fileURLWithPath: "bin/vigil-linux-amd64").path
@@ -425,7 +425,7 @@ private func askEverything(
   }
   let batch = deployCheckBatch(version: version)
   try expect(
-    200, "the deploy-check batch", of: url + "/v1/SendBatch", key: String(key), body: batch)
+    200, "the deploy-check batch", of: url + batchPath, key: String(key), body: batch)
   try expect(
     400, "a batch in the format of before the API's methods", of: url + "/v1/batches", key: nil,
     body: "{}")
@@ -440,11 +440,14 @@ private func askEverything(
     of:
       "IFS= read -r VIGIL_TOKEN && export VIGIL_TOKEN && VIGIL_URL=http://127.0.0.1:\(port) exec \(box.program) status",
     given: String(secret))
-  // an answer's first line is its tool's name
-  guard end == .exited(0), output.hasPrefix("status\n") else {
+  // the batch's service and its release, read back from the database: no other answer has them
+  let wanted = #"android android "deploy-check (\#(version))" "#
+  guard end == .exited(0), output.split(separator: "\n").contains(where: { $0.hasPrefix(wanted) })
+  else {
     throw Refused(
       """
-      vigil status, the binary's own HTTP client, is to end with exit status 0 and an answer whose first line is status.
+      vigil status, the binary's own HTTP client, is to end with exit status 0 and an answer that has the release of the \
+      batch sent before, a line that begins \(wanted)
       Its errors: \(saidOnErrors)
       Its answer: \(output)
       It ended with \(whatHappened(by: end))
@@ -458,8 +461,11 @@ private func askEverything(
   }
 }
 
+/// Where the apps' SDKs send.
+let batchPath = "/v1/SendBatch"
+
 /// RUNBOOK.md's deploy check: an Android launch whose environment keeps it out of every count, and one exit record.
-private func deployCheckBatch(version: String) -> String {
+func deployCheckBatch(version: String) -> String {
   let now = Int64(Date().timeIntervalSince1970 * 1000)
   return """
     {"batchID":"\(UUID().uuidString.lowercased())","sentAt":\(now),"launch":{"installID":"dec0de00-0000-4000-8000-000000000001",\
