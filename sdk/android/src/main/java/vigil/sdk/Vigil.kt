@@ -317,13 +317,14 @@ public object Vigil {
         public val tracestate: String?,
         private val ended: (Outcome) -> Unit,
     ) {
-        /**
-         * Records the operation with [outcome] and its duration; a second call records nothing, as
-         * the recorder keeps the operation until its first.
-         */
+        // an atomic, as `end` is called on any thread and cannot wait for the recorder's: asked
+        // there, each further call would give it a piece of work, which no bound holds
+        private val hasEnded = AtomicBoolean(false)
+
+        /** Records the operation with [outcome] and its duration; a second call does nothing. */
         @JvmOverloads
         public fun end(outcome: Outcome = Outcome.Ok) {
-            ended(outcome)
+            if (hasEnded.compareAndSet(false, true)) ended(outcome)
         }
 
         internal companion object {

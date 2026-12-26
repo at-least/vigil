@@ -378,7 +378,7 @@ internal class Recorder(
             tracestate = budgets?.let { tracestate(launch.rate) },
         ) { outcome ->
             // the end of one that waits or runs is dropped by no bound: it would stay running, and
-            // there are no more of them than of those
+            // there are no more of them than of those, as each ends once
             if (isGiven) {
                 val record = begun.record(outcome, elapsedMs() - startElapsedMs, count = 1)
                 executor.execute { run { ended(begun, record) } }
@@ -392,7 +392,7 @@ internal class Recorder(
      * tick with the times its name was a problem meanwhile, as a logged error is.
      */
     private fun ended(begun: Begun, record: OperationRecord) {
-        // one refused never ran, and a second end finds none
+        // one refused never ran
         if (running.remove(begun.spanID) == null) return
         if (launch.sampled) {
             // the record first: a kill between the two leaves it ended and still running, and

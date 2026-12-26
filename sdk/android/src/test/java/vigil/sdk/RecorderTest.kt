@@ -12,6 +12,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import kotlin.time.Instant
 import kotlinx.serialization.serializer
@@ -804,6 +805,33 @@ class RecorderTest {
         info("the room is given back")
         recorder.tickNow()
         assertEquals(listOf("the room is given back"), sent.lastOrNull()?.messages())
+    }
+
+    /**
+     * An operation ends once: called again and again while the disk is slow, `end` gives the
+     * writing thread one piece of work, as an end is outside the bound of the calls that wait.
+     */
+    @Test
+    fun anOperationEndedManyTimesGivesTheWritingThreadOnePieceOfWork() {
+        val writing = ScheduledThreadPoolExecutor(1, ThreadPoolExecutor.DiscardPolicy())
+        val ending = launch("219", folder.nextLaunch(writing = writing))
+        ending.start()
+        val operation = ending.begin("checkout", emptyMap())
+        ending.settle()
+        val busy = CountDownLatch(1)
+        val isHeld = CountDownLatch(1)
+        writing.execute {
+            isHeld.countDown()
+            busy.await()
+        }
+        isHeld.await()
+        val before = writing.queue.size
+        repeat(1_000) { operation.end(Vigil.Outcome.Failed("end $it")) }
+        val given = writing.queue.size - before
+        busy.countDown()
+        assertEquals("the pieces of work that 1,000 ends gave", 1, given)
+        ending.tickNow()
+        assertEquals(listOf("end 0"), sent.flatMap { it.operations }.map { it.reason })
     }
 
     /** A crash's line is the last its process logs, and before Android 11 all it leaves. */
