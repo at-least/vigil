@@ -527,8 +527,8 @@ makes it, vigil itself of a lost database where "A log without its database" say
 
 The journal says `database: lost` or `database: copy not restored`; or the look before a stop printed other than the three files
 at their paths; or no vigil runs, and a filled vigil.db-wal or -journal is left without its vigil.db; or a start or a command was
-refused as no vigil.db, or an empty one, is where a database was, or as the file or its log may have been moved, deleted or
-replaced while it opened the database. No start and no such command is given again before one of the ways below was gone to its
+refused as no vigil.db, or an empty one, is where a database was, or as the file, its log or its vigil.db-shm may have been
+moved, deleted or replaced while it opened the database. No start and no such command is given again before one of the ways below was gone to its
 end: one that goes through opens what is there as if nothing was lost.
 
 Where vigil runs, it is not stopped, whatever backup there is, the box is not restarted, and nothing is moved, put at the path or
