@@ -37,7 +37,10 @@ internal const val QUEUE_LIMIT_BYTES = 4 * BATCH_LIMIT_BYTES
  * launch's lines are appended to `current.lines`, one JSON line each (each write reaches the OS
  * before [append] returns, which outlives the process), and [seal] turns them into a `.batch` file,
  * the API's [SendRecords.Input] as [OneRPCJson] writes it, which never changes again. A batch's
- * `batchID` is fixed when it is sealed, so every retry of it is the same batch to vigil.
+ * `batchID` is fixed when it is sealed, so every retry of it is the same batch to vigil. The id of
+ * the batch the lines are sealed in is kept before the first of them, in `current.batch`, and a new
+ * one is written there once they are sealed and the current files emptied: what a killed launch
+ * left had been sealed where a batch of that id is in the folder.
  *
  * Only a sampled launch's lines are sealed as a batch of their own. Every launch's lines also go,
  * as they leave `current.lines`, to `ring.lines`, the last [CONTEXT_LINES] the device kept, this
@@ -80,6 +83,7 @@ internal class LogQueue(
     private val exitsQueued = File(dir, "exits_queued")
     private val ring = File(dir, "ring.lines")
     private val currentPid = File(dir, "current.pid")
+    private val currentBatch = File(dir, CURRENT_BATCH)
     private val currentOperations = File(dir, "current.operations")
     private val running = File(dir, "operations.running")
 
@@ -91,6 +95,10 @@ internal class LogQueue(
     private var previousContext: List<LogLine> = emptyList()
     private var out: FileOutputStream? = null
     private var launch: Launch? = null
+
+    /** The id that the next [seal]'s batch has, as `current.batch` keeps it. */
+    private var nextBatchID = UUID.randomUUID().toString()
+
     /** The lines and operations [seal] would take. */
     var pendingRecords = 0
         private set
@@ -142,8 +150,11 @@ internal class LogQueue(
                         serializer<Launch>(),
                         "${currentLaunch.name}, the launch before",
                     )
-                seal(afterAKill = true)
+                val keptID = keptBatchID()
+                if (keptID != null) nextBatchID = keptID
+                seal(isSealed = keptID != null && holdsBatch(keptID))
             } else {
+                openCurrent()
                 SealResult(sealed = false, unreadableLines = 0)
             }
         previousLaunch = this.launch
@@ -159,10 +170,28 @@ internal class LogQueue(
             OneRPCJson.encodeToString(serializer<Launch>(), launch).toByteArray(),
         )
         writeAtomically(currentPid, pid.toString().toByteArray())
-        openCurrent()
         if (launch.sampled) writeBatch(launchStart = true)
         return left.copy(unreadableLines = left.unreadableLines + unreadableOperations)
     }
+
+    /**
+     * The id in `current.batch`, or null where there is none, as an older SDK left the folder, and
+     * where the file holds no UUID, which is said on System.err: vigil refuses a batch of such an
+     * id.
+     */
+    private fun keptBatchID(): String? {
+        if (!currentBatch.exists()) return null
+        val kept = currentBatch.readText()
+        if (Vigil.isLowercaseUUID(kept)) return kept
+        System.err.println(
+            "vigil read no batch id in ${currentBatch.name}: what the launch before left is " +
+                "sealed under a new one",
+        )
+        return null
+    }
+
+    /** Whether the folder has the batch of [id], which its name ends with. */
+    private fun holdsBatch(id: String): Boolean = batches().any { it.name.endsWith("-$id$BATCH") }
 
     /**
      * A write a kill cut short leaves its `.tmp` beside the file it would have replaced, up to a
@@ -274,12 +303,14 @@ internal class LogQueue(
      * Takes the lines out of `current.lines`: a sampled launch's into a batch, with the operations
      * of `current.operations`, every launch's into the ring.
      */
-    fun seal(): SealResult = seal(afterAKill = false)
+    fun seal(): SealResult = seal(isSealed = false)
 
     /**
-     * Seals as the other does, but [afterAKill], as a launch starts, no records that [wereSealed].
+     * Seals as the other does, but where [isSealed] empties the current files alone: the launch
+     * before was killed between its batch and that. Sealed again, the records would have another
+     * batchID, and vigil would store both.
      */
-    private fun seal(afterAKill: Boolean): SealResult {
+    private fun seal(isSealed: Boolean): SealResult {
         out?.close()
         out = null
         val lines = readLines(current, serializer<LogLine>())
@@ -287,9 +318,6 @@ internal class LogQueue(
         val logs = lines.values
         val operations = operationLines.values
         val sealing = launch
-        val records =
-            logs.map { BatchRecord.line(it) } + operations.map { BatchRecord.operation(it) }
-        val isSealed = afterAKill && sealing != null && wereSealed(records, sealing)
         // the ring first: a kill past it repeats the lines in the ring alone, which count nothing,
         // where one between the batch and the ring would leave them out of it
         if (sealing != null && !isSealed) roll(logs)
@@ -298,25 +326,18 @@ internal class LogQueue(
                 !isSealed &&
                 sealing.sampled &&
                 (logs.isNotEmpty() || operations.isNotEmpty()) &&
-                writeBatch(logs = logs, operations = operations, under = sealing) != null
+                writeBatch(
+                    logs = logs,
+                    operations = operations,
+                    under = sealing,
+                    id = nextBatchID,
+                ) != null
         val unreadable =
             (if (sealing == null) logs.size + operations.size else 0) +
                 lines.unreadable +
                 operationLines.unreadable
-        deleteOrThrow(currentOperations)
         openCurrent()
         return SealResult(sealed = sealed, unreadableLines = unreadable)
-    }
-
-    /**
-     * Whether the launch before, [under], sealed [records] and was killed before it emptied the
-     * current files of them: nothing is sealed between the two, so the newest batch begins with
-     * them. Sealed again they would have another batchID, and vigil would store both.
-     */
-    private fun wereSealed(records: List<BatchRecord>, under: Launch): Boolean {
-        if (records.isEmpty()) return false
-        val newest = batches().lastOrNull()?.let(::read) ?: return false
-        return newest.launch == under && newest.records.take(records.size) == records
     }
 
     /** Keeps the last [CONTEXT_LINES] of the ring and [lines], written whole. */
@@ -456,7 +477,8 @@ internal class LogQueue(
      * to meanwhile, the lines (its operations counted with them), reports and starts it holds,
      * which [trim] orders and counts by, and its id; a batch past its limit is never written, as
      * vigil would never take it, and is counted for [takeTooLarge] where [countTooLarge] says so. A
-     * [held] batch is named so no send reads it until [release]. Returns the file written, or null.
+     * [held] batch is named so no send reads it until [release]. [id] is a new one but for a
+     * [seal]'s. Returns the file written, or null.
      *
      * What vigil refuses of a launch's sampling is refused here first, as a 400 deletes the batch
      * and a problem with it: a sampled launch sends no line as context, and one outside the sample
@@ -470,6 +492,7 @@ internal class LogQueue(
         under: Launch? = launch,
         countTooLarge: Boolean = true,
         held: Boolean = false,
+        id: String = UUID.randomUUID().toString(),
     ): File? {
         val sealing = checkNotNull(under) { "LogQueue sealed a batch before open" }
         check(sealing.sampled || !launchStart) { "a launch outside the sample sent its start" }
@@ -480,7 +503,6 @@ internal class LogQueue(
                 "a launch outside the sample sent a line of itself"
             }
         }
-        val id = UUID.randomUUID().toString()
         val batch =
             SendRecords.Input(
                 batchID = id,
@@ -510,7 +532,7 @@ internal class LogQueue(
         val file =
             File(
                 dir,
-                "%0${NUMBER_DIGITS}d-%d-%d-%d-%s.batch"
+                "%0${NUMBER_DIGITS}d-%d-%d-%d-%s$BATCH"
                     .format(
                         Locale.ROOT,
                         nextNumber++,
@@ -601,7 +623,11 @@ internal class LogQueue(
     }
 
     /** Oldest first, by the number that a name begins with. */
-    fun batches(): List<File> = list(dir).filter { it.name.endsWith(".batch") }.sortedBy { it.name }
+    fun batches(): List<File> = list(dir).filter(::isBatch).sortedBy { it.name }
+
+    /** Whether [file] is a batch: `current.batch` is none, but the id of the next. */
+    private fun isBatch(file: File): Boolean =
+        file.name.endsWith(BATCH) && file.name != CURRENT_BATCH
 
     /**
      * The oldest batch that the last listing has and this has not returned yet, for its caller to
@@ -669,7 +695,7 @@ internal class LogQueue(
 
     /** What a batch's name says it holds; a name another SDK wrote says nothing this counts. */
     private fun heldBy(batch: File): Dropped {
-        val parts = batch.name.removeSuffix(".batch").split("-")
+        val parts = batch.name.removeSuffix(BATCH).split("-")
         if (parts.size != NAME_PARTS) return Dropped()
         return Dropped(
             lines = parts[1].toIntOrNull() ?: 0,
@@ -683,7 +709,7 @@ internal class LogQueue(
      * with none of [NUMBER_DIGITS].
      */
     private fun numberOf(file: File): Long? {
-        if (!file.name.removeSuffix(HELD).endsWith(".batch")) return null
+        if (!file.name.removeSuffix(HELD).endsWith(BATCH)) return null
         return file.name.substringBefore("-").takeIf { it.length == NUMBER_DIGITS }?.toLongOrNull()
     }
 
@@ -701,14 +727,26 @@ internal class LogQueue(
         /** The reason of an operation a killed launch never ended. */
         const val NOT_ENDED = "not ended"
 
-        /** What a held batch's name ends with beside `.batch`: no send reads it. */
+        /** What a batch's name ends with. */
+        const val BATCH = ".batch"
+
+        const val CURRENT_BATCH = "current.batch"
+
+        /** What a held batch's name ends with beside [BATCH]: no send reads it. */
         const val HELD = ".held"
     }
 
+    /**
+     * Empties the current files and then keeps the next batch's id, in this order: a kill before
+     * the id is written leaves the sealed batch's beside what is left of its records, and nothing
+     * is appended until it is.
+     */
     private fun openCurrent() {
         out?.close()
-        // empties it: a line sealed and left in place would be sealed again under another batchID
+        deleteOrThrow(currentOperations)
         out = FileOutputStream(current)
+        nextBatchID = UUID.randomUUID().toString()
+        writeAtomically(currentBatch, nextBatchID.toByteArray())
         pendingRecords = 0
         pendingBytes = 0
     }

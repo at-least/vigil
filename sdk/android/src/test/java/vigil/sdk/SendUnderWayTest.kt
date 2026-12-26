@@ -224,7 +224,7 @@ class SendUnderWayTest {
         )
     }
 
-    private fun queuedFile() = File(dir, dir.names().single { it.endsWith(".batch") })
+    private fun queuedFile() = File(dir, dir.batchNames().single())
 
     /**
      * An answer that comes after a disk failure stopped the recorder does nothing: the batch stays

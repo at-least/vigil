@@ -536,8 +536,12 @@ before they pass half the limit, so long lines make more batches instead of one 
 it (one line or one MetricKit payload past the limit) is never written, and a `warn` line of its own says what went.
 Batches are oldest first by a number that only grows, which a launch counts on from the largest in the folder: a device's
 clock set right after it was ahead sends none early and has no trim delete the newer. A launch killed after it wrote a batch and before it
-emptied the current files leaves the same records in both: the next launch seals none that the newest batch begins with, as under
-another batchID vigil would store them twice.
+emptied the current files leaves the same records in both, and under another batchID vigil would store them twice. So each SDK keeps
+the id of the next batch of lines in `current.batch`, a file of the id alone and no batch itself, and a seal gives its batch that id. A seal writes in this
+order: the ring, the batch, the current files emptied, a new id in `current.batch`, and only then is anything
+appended. What a killed launch left had been sealed where a batch of the id kept is in the folder, and the next launch empties it; else it seals
+it, under that id. A line equal in every field to one just sealed is so another line, and sent. A folder with no
+`current.batch`, an older SDK's, is sealed under a new id, and so is, on Android, one whose file holds no UUID, said in one line.
 A trim on either platform deletes log batches before starts and crash reports, oldest first within each, and says
 what it deleted in one `warn` line of the same words on both, so one query reads both platforms' trims:
 `vigil.queue status=full dropped_lines=N dropped_payloads=M dropped_starts=K`, a payload being a MetricKit

@@ -4,6 +4,7 @@ package vigil.sdk
 
 import java.io.File
 import java.io.IOException
+import java.util.UUID
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Rule
@@ -135,12 +136,17 @@ class LogQueueTest {
     /**
      * A launch killed after it wrote a batch and before it emptied the current files leaves the
      * same lines in both: the next launch seals them no second time, as vigil would store both
-     * batches. So it is where the kill came between the two files.
+     * batches. So it is where the kill came between two of the files: `current.batch`, which is
+     * written last, names the batch in the folder until then.
      */
     @Test
     fun linesThatAKilledLaunchHadSealedAreSealedNoSecondTime() {
         for (left in
-            listOf(listOf("current.lines", "current.operations"), listOf("current.lines"))) {
+            listOf(
+                listOf("current.batch", "current.lines", "current.operations"),
+                listOf("current.batch", "current.lines"),
+                listOf("current.batch"),
+            )) {
             val folder = File(dir, "${left.size}")
             val first = LogQueue(folder, noLimits)
             first.open(launch("219"), nowMs = 10, pid = 1)
@@ -164,6 +170,94 @@ class LogQueueTest {
                 listOf(emptyList(), listOf(line("a"), line("b")), emptyList(), listOf(line("b"))),
                 second.batches().map { second.readBack(it).logs },
             )
+        }
+    }
+
+    /**
+     * A line equal in every field to one just sealed is another line: what a killed launch left had
+     * been sealed where the batch that `current.batch` names is in the folder, whatever the lines
+     * say.
+     */
+    @Test
+    fun aLineEqualToOneJustSealedIsSealedByTheNextLaunch() {
+        val killed = LogQueue(dir, noLimits)
+        killed.open(launch("219"), nowMs = 10, pid = 1)
+        killed.append(line("a"))
+        killed.seal()
+        killed.append(line("a"))
+
+        val next = LogQueue(dir, noLimits)
+        next.open(launch("219"), nowMs = 20, pid = 2)
+        val batches = next.batches().map { next.readBack(it) }.filter { it.logs.isNotEmpty() }
+        assertEquals(listOf(listOf(line("a")), listOf(line("a"))), batches.map { it.logs })
+        val ids = batches.map { it.batchID }
+        assertEquals("each batch has its own id: $ids", 2, ids.toSet().size)
+    }
+
+    /**
+     * A seal keeps the next batch's id last: until it is written the lines are gone and the id is
+     * the sealed batch's, so a kill at any point leaves nothing that is sealed again.
+     */
+    @Test
+    fun aSealKeepsTheNextIdOnceTheLinesAreEmptied() {
+        val q = LogQueue(dir, noLimits)
+        q.open(launch("219"), nowMs = 10, pid = 1)
+        q.append(line("a"))
+        val file = File(dir, "current.batch")
+        val sealedAs = file.readText()
+        // what the id is written to before it is renamed: a directory there refuses the write
+        makeFolder(File(dir, "current.batch.tmp"))
+        assertThrows(IOException::class.java) { q.seal() }
+        assertEquals("the lines left", "", File(dir, "current.lines").readText())
+        assertEquals(sealedAs, file.readText())
+        assertEquals(
+            listOf(sealedAs),
+            q.batches().map { q.readBack(it) }.filter { it.logs.isNotEmpty() }.map { it.batchID },
+        )
+    }
+
+    /** A batch of lines has the id that `current.batch` held while they were appended. */
+    @Test
+    fun aSealNamesItsBatchByTheIdKeptBeforeItsFirstLine() {
+        val q = LogQueue(dir, noLimits)
+        q.open(launch("219"), nowMs = 10, pid = 1)
+        val kept =
+            listOf("a", "b").map { body ->
+                val id = File(dir, "current.batch").readText()
+                q.append(line(body))
+                q.seal()
+                id
+            }
+        val sealed = q.batches().map { q.readBack(it) }.filter { it.logs.isNotEmpty() }
+        assertEquals(kept, sealed.map { it.batchID })
+    }
+
+    /**
+     * What an older SDK left, which kept no id, is sealed. So is what is beside a `current.batch`
+     * that holds none, which is said: vigil refuses a batch whose id is no UUID.
+     */
+    @Test
+    fun linesLeftWithNoBatchIdAreSealed() {
+        for ((kept, expected) in
+            listOf(
+                null to "",
+                "" to
+                    "vigil read no batch id in current.batch: what the launch before left is " +
+                        "sealed under a new one\n",
+            )) {
+            val folder = folder.newFolder()
+            val before = LogQueue(folder, noLimits)
+            before.open(launch("219"), nowMs = 10, pid = 1)
+            before.append(line("a"))
+            val file = File(folder, "current.batch")
+            if (kept == null) deleteOrThrow(file) else file.writeText(kept)
+
+            val next = LogQueue(folder, noLimits)
+            val said = saidOnSystemErr { next.open(launch("220"), nowMs = 20, pid = 2) }
+            assertEquals(expected, said)
+            val batch = next.batches().map { next.readBack(it) }.single { it.logs.isNotEmpty() }
+            assertEquals(listOf(line("a")), batch.logs)
+            assertEquals(batch.batchID, UUID.fromString(batch.batchID).toString())
         }
     }
 

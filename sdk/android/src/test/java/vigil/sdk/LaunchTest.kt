@@ -43,8 +43,7 @@ class LaunchTest {
         )
     }
 
-    private fun queuedBytes() =
-        dir.listFiles { f -> f.name.endsWith(".batch") }.orEmpty().sumOf { it.length() }
+    private fun queuedBytes() = dir.batchNames().sumOf { File(dir, it).length() }
 
     /**
      * A launch that dies before its first tick (an app crashing at start) still sends its start and
@@ -106,7 +105,7 @@ class LaunchTest {
                 pid = 1,
             )
         opened.tickWrites()
-        assertEquals(names.drop(1), dir.names().filter { it.endsWith(".batch") }.sorted())
+        assertEquals(names.drop(1), dir.batchNames().sorted())
     }
 
     /**

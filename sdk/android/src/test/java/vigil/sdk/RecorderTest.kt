@@ -552,7 +552,7 @@ class RecorderTest {
         // in
         // the Swift SDK's words, an exit record a payload
         plantBatch(3, lines = 1, bytes = limit + 1, letter = 'c')
-        val planted = File(dir, dir.names().single { it.endsWith(".batch") })
+        val planted = File(dir, dir.batchNames().single())
         planted.renameTo(File(dir, planted.name.replace("-1-0-0-", "-1-1-1-")))
         recorder.start()
         recorder.tickNow()
@@ -590,7 +590,7 @@ class RecorderTest {
             ),
             sent.map { it.messages() },
         )
-        assertEquals(emptyList<String>(), dir.names().filter { it.endsWith(".batch") })
+        assertEquals(emptyList<String>(), dir.batchNames())
     }
 
     /**
@@ -875,7 +875,7 @@ class RecorderTest {
         val history = {
             (16L downTo 1L).map { pid ->
                 ExitRecord(exit(pid, 1_000 * pid).copy(traceBase64 = null)) {
-                    queuedAtEachRead += dir.names().count { it.endsWith(".batch") }
+                    queuedAtEachRead += dir.batchNames().size
                     "ACJtYWluIg=="
                 }
             }

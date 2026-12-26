@@ -37,6 +37,12 @@ import vigil.sdk.api.Settings
  */
 internal fun File.names(): List<String> = checkNotNull(list()) { "$this is no folder" }.toList()
 
+/** The names in a queue's folder that are a batch's: `current.batch` holds the next one's id. */
+internal fun File.batchNames(): List<String> =
+    names().filter {
+        it.endsWith(".batch") && it != "current.batch"
+    }
+
 /** What is written on System.err while [body] runs, by any thread. */
 internal fun saidOnSystemErr(body: () -> Unit): String {
     val said = ByteArrayOutputStream()

@@ -446,7 +446,7 @@ public object Vigil {
     internal fun readInstallId(dir: File): String? {
         val file = File(dir, "install_id")
         if (!file.isFile || file.length() > UUID_CHARS) return null
-        return file.readText().takeIf { isInstallId(it) }
+        return file.readText().takeIf { isLowercaseUUID(it) }
     }
 
     /** The install's id, and whether a file that held none was replaced by it. */
@@ -567,7 +567,8 @@ public object Vigil {
 
     private const val UUID_CHARS = 36
 
-    private fun isInstallId(text: String): Boolean =
+    /** Whether [text] is an id as vigil takes one, an install's or a batch's. */
+    internal fun isLowercaseUUID(text: String): Boolean =
         try {
             UUID.fromString(text).toString() == text
         } catch (expected: IllegalArgumentException) {
