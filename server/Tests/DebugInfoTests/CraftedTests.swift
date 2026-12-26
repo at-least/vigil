@@ -1,5 +1,6 @@
 import Budget
 import CraftedInputs
+import Foundation
 import Testing
 import VigilHarness
 
@@ -293,27 +294,34 @@ func anEntryIsDrawnForItsStringsAndItsListAsTheyAreHeld(_ heavy: Heavy) throws {
 }
 
 /// A string that is no UTF-8 is repaired in a string with room for four bytes for each of its own, made again without the
-/// room, and may be copied twice more as its runs of marks are cut: all are drawn while they are held, and what the last
-/// one holds stays drawn.
+/// room; and any string may be copied twice more as its runs of marks are cut. All are drawn while they are held, and what the
+/// last one holds stays drawn.
 @Test func aRepairIsDrawnForAllThatItHolds() throws {
   let count = 100_000
-  for (bytes, repaired) in [
-    ([UInt8](repeating: 0xff, count: count), 3 * count),
+  let ofRepairing = 4 * count + inString(3 * count)
+  let marks = Array(String(repeating: "\u{301}", count: count / 2).utf8)
+  for (bytes, whole, kept) in [
+    ([UInt8](repeating: 0xff, count: count), 3 * count, 3 * count),
     // a byte in ten, which is three once repaired
-    ((0..<count).map { $0 % 10 == 0 ? 0xff : 0x61 }, count / 10 * 12),
+    ((0..<count).map { $0 % 10 == 0 ? 0xff : 0x61 }, count / 10 * 12, count / 10 * 12),
+    ([UInt8](repeating: 0x61, count: count), count, count),
+    // one run of marks, of which 30 stay, 2 bytes each
+    (marks, count, 60), ([0xff] + marks.dropLast(2) + [0x61], count + 2, 3 + 60 + 1),
   ] {
-    let held = 7 * count
-    var small = WorkBudget(bytes: held, steps: .max)
+    let isRepaired = bytes.contains(0xff)
+    // the string and its two copies, where the repair held no more
+    let most = max(isRepaired ? ofRepairing : 0, 3 * inString(whole))
+    var small = WorkBudget(bytes: most - 1, steps: .max)
     do {
       _ = try string(decoding: bytes[...], budget: &small)
-      Issue.record("a repair that holds more than \(held) bytes was made within them")
+      Issue.record("a string whose making holds \(most) bytes was made within one less")
     } catch {
       guard case .tooMuchWork(let spent) = error else { throw error }
-      #expect(spent == TooMuchWork(resource: .bytes, limit: held))
+      #expect(spent == TooMuchWork(resource: .bytes, limit: most - 1))
     }
-    var budget = WorkBudget(bytes: 10 * count, steps: .max)
-    #expect(try string(decoding: bytes[...], budget: &budget).utf8.count == repaired)
-    #expect(budget.bytesSpent == inString(repaired))
+    var budget = WorkBudget(bytes: most, steps: .max)
+    #expect(try string(decoding: bytes[...], budget: &budget).utf8.count == kept)
+    #expect(budget.bytesSpent == inString(kept))
   }
 }
 
@@ -581,6 +589,72 @@ func symbolsSharingANameAreSortedWithoutComparingItForEach() throws {
     unsafe #expect((storage(got) == storage(path)) == (path == cleaned))
     var small = WorkBudget(bytes: buffer + new - 1, steps: 0)
     #expect(throws: ParseError.self) { try cleanPath(path, budget: &small) }
+  }
+}
+
+/// Each of 5,000 files is of a drive, and its directory of none, which is known once the 50,000 bytes of `//aaaa…` are read to
+/// their end, where `/aaaa…` shows it by its second byte: they are read once, and not for each file.
+@Test func aDirectorysDriveIsFoundOnceForAllItsFiles() throws {
+  func time(_ root: String) throws -> Duration {
+    let bytes = Crafted.elfFilesOfAnotherDrive(
+      files: 5_000, directory: root + String(repeating: "a", count: 50_000))
+    return try processorTime {
+      var budget = WorkBudget(reading: bytes.count)
+      try readTable(bytes, budget: &budget)
+    }
+  }
+  let (ofAHost, ofTheRoot) = (try time("//"), try time("/"))
+  #expect(ofAHost < ofTheRoot * 3, "\(ofAHost) for //, \(ofTheRoot) for /")
+}
+
+/// The most memory that this process held at once until now: getrusage counts it in KiB on Linux and in bytes on macOS.
+private func peakMemory() -> Int {
+  var usage = rusage()
+  #if os(Linux)
+    unsafe getrusage(Int32(RUSAGE_SELF.rawValue), &usage)
+    return usage.ru_maxrss * 1_024
+  #else
+    unsafe getrusage(RUSAGE_SELF, &usage)
+    return usage.ru_maxrss
+  #endif
+}
+
+/// Each of 6,000 files has no name, or one that is not read, in one directory with a name of 200,000 bytes: a copy of that for
+/// each would be 1,200 MB of which nothing is drawn. The table is read in a process of its own, whose memory no other test's
+/// adds to.
+@Test func filesOfNoNameHoldNoCopyOfTheirDirectory() async throws {
+  await #expect(processExitsWith: .success) {
+    for areUnread in [false, true] {
+      let bytes = Crafted.elfFilesOfNoName(
+        files: 6_000, areUnread: areUnread, directoryLength: 200_000)
+      let before = peakMemory()
+      var budget = WorkBudget(reading: bytes.count)
+      try readTable(bytes, budget: &budget)
+      let grown = peakMemory() - before
+      precondition(grown < 64 << 20, "\(grown) bytes for a file of \(bytes.count)")
+    }
+  }
+}
+
+/// A path that is put under an empty directory, or an empty one under a directory, is the other as it is: one storage, and
+/// nothing drawn. Any other join is a copy that is drawn before it is made.
+@Test func aPathJoinedWithAnEmptyOneIsNotCopied() throws {
+  let (long, file) = (
+    "/" + String(repeating: "d", count: 1_000), String(repeating: "f", count: 1_000)
+  )
+  var room = WorkBudget(reading: 0)
+  let (named, empty) = (
+    try LineTableDirectory(long, under: nil, budget: &room),
+    try LineTableDirectory("", under: nil, budget: &room)
+  )
+  var none = WorkBudget(bytes: 0, steps: 0)
+  unsafe #expect(storage(try named.joined(with: "", budget: &none)) == storage(long))
+  unsafe #expect(storage(try empty.joined(with: file, budget: &none)) == storage(file))
+  #expect(throws: ParseError.self) { try named.joined(with: file, budget: &none) }
+  // `//src` is made `/src`, a copy too
+  var little = WorkBudget(bytes: inString(long.utf8.count) - 1, steps: 10_000)
+  #expect(throws: ParseError.self) {
+    try LineTableDirectory("/" + long, under: nil, budget: &little)
   }
 }
 

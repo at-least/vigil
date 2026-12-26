@@ -65,7 +65,9 @@ public func plan(_ batch: API.SendServerBatch.Input, arrival: Timestamp) throws(
       }
       process.stoppedAt = at ?? process.stoppedAt
     case .dropped(let dropped):
-      leftOut.count(dropped.what.rawValue, dropped.count)
+      leftOut.count(
+        dropped.what.rawValue, dropped.count, at: dropped.at, by: clock,
+        parameter: "\(parameter).dropped")
     }
   }
   planned.sender = .server(process)
@@ -76,14 +78,10 @@ public func plan(_ batch: API.SendServerBatch.Input, arrival: Timestamp) throws(
 private func plannedRun(
   _ operation: API.ServerOperation, clock: CorrectedClock, parameter: String
 ) throws(IngestRefusal) -> PlannedRun? {
+  // `app` is a kind of vigil's own, which an app's key says
   let kind: RunKind = try word(
     operation.kind.rawValue, of: API.OperationKind.known.map(\.rawValue),
     parameter: "\(parameter).kind")
-  // `app` is a kind of vigil's own, which an app's key says
-  guard kind != .app else {
-    throw unknownWord(
-      kind.rawValue, of: API.OperationKind.known.map(\.rawValue), parameter: "\(parameter).kind")
-  }
   let name = try notEmpty(operation.name, parameter: "\(parameter).name")
   let outcome: RunOutcome = try word(
     operation.outcome.rawValue, of: API.Outcome.known.map(\.rawValue),

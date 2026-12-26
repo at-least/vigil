@@ -215,11 +215,15 @@ private func thisMachine(port: UInt16) -> sockaddr_in {
   return address
 }
 
+/// A socket that is closed in a process that another test starts, which would else hold the port open for as long as it runs. macOS has no
+/// way to open one so: a process started between the two calls there has it.
 // free: inside Listener, `socket` is its own property and not the C library's function
 private func openSocket() -> Int32 {
   #if canImport(Glibc)
-    socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)
+    return socket(AF_INET, Int32(SOCK_STREAM.rawValue | SOCK_CLOEXEC.rawValue), 0)
   #else
-    socket(AF_INET, SOCK_STREAM, 0)
+    let opened = socket(AF_INET, SOCK_STREAM, 0)
+    _ = fcntl(opened, F_SETFD, FD_CLOEXEC)
+    return opened
   #endif
 }

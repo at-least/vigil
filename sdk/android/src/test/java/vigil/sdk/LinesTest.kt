@@ -204,4 +204,26 @@ class LinesTest {
         r.tickNow()
         assertEquals("the start alone", listOf(true), device.sent.map { it.launchStart })
     }
+
+    /** Lines whose send failed give their place to newer ones that were asked for meanwhile. */
+    @Test
+    fun linesWhoseSendFailedGiveTheirPlaceToNewerOnes() {
+        val held = HeldSender()
+        val r = device.launch(sender = held).apply { start() }
+        held.next().answer(Sent.Stored)
+        r.info("first")
+        r.sendLines()
+        val first = held.next()
+        r.info("second")
+        r.sendLines()
+        r.drain(10_000)
+        first.answer(Sent.Later("offline"))
+        r.settle()
+        val queue = BatchQueue(folder.root, Long.MAX_VALUE)
+        val waiting = queue.batches().map { checkNotNull(queue.read(it, device.nowMs)).sentAt(0) }
+        assertEquals(
+            listOf(listOf("first", "second")),
+            waiting.flatMap { it.lines }.map { sent -> sent.lines.map { it.message } },
+        )
+    }
 }

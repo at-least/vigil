@@ -80,9 +80,13 @@ private func configuration(
   let longest = String(repeating: "\u{1}", count: maxSetUpBytes)
   let process = try configuration(
     service: String(repeating: "a", count: maxNameLength), version: longest, host: longest
-  ).process()
-  let batch = API.SendServerRecords.Input(
-    batchID: UUID().uuidString.lowercased(), process: process, records: [])
+  ).process(startedAt: Date())
+  let now = Date()
+  let batch = API.SendServerBatch.Input(
+    batchID: UUID().uuidString.lowercased(), sentAt: now, process: process,
+    records: ThrownAway(batches: .max, records: .max).records(at: now) + [
+      .stopped(API.Stopped(at: now))
+    ])
   let bytes = try JSONEncoder().encode(batch).count
   #expect(bytes > maxSetUpBytes * 12)
   #expect(bytes <= batchFieldsBytes)
@@ -114,8 +118,8 @@ private func configuration(
 
 @Test func aProcessIsAnInstanceOfItsOwn() throws {
   let configuration = try configuration()
-  let first = try configuration.process()
-  let second = try configuration.process()
+  let first = try configuration.process(startedAt: Date())
+  let second = try configuration.process(startedAt: Date())
   #expect(first.instance != second.instance)
   #expect(first.instance == first.instance.lowercased())
   #expect(UUID(uuidString: first.instance) != nil)
@@ -128,7 +132,7 @@ private func configuration(
 /// would be a span of the server's.
 @Test func theSDKTracesNoSendWhereTheProcessHasATracer() async {
   await #expect(processExitsWith: .success) {
-    let recorder = makeRecorder(settings(rate: 1))
+    let recorder = makeRecorder()
     InstrumentationSystem.bootstrap(VigilTracer(recorder: recorder))
     try await runToALoss(url: "http://127.0.0.1:1")
     #expect(recorder.sent().isEmpty)
@@ -139,10 +143,7 @@ private func configuration(
 @Test func aServerRunsWithNoVigilToSendTo() async throws {
   struct Stopped: Error {}
   let answer = try await Vigil.run(configuration()) { vigil in
-    let span = vigil.tracer.startSpan("GET /cart", context: .topLevel)
-    // a problem, as a process with no settings sends nothing else
-    span.setStatus(SpanStatus(code: .error, message: "no stock"))
-    span.end()
+    vigil.tracer.startSpan("GET /cart", context: .topLevel).end()
     return 7
   }
   #expect(answer == 7)
@@ -151,13 +152,11 @@ private func configuration(
   }
 }
 
-/// Runs `Vigil.run` to `url` as a server does that ends with a problem vigil cannot be sent: the stop says on standard
+/// Runs `Vigil.run` to `url` as a server does that ends with a request vigil cannot be told of: the stop says on standard
 /// error what is lost, before `run` returns.
 private func runToALoss(url: String) async throws {
   try await Vigil.run(configuration(url: url)) { vigil in
-    let span = vigil.tracer.startSpan("GET /cart", context: .topLevel)
-    span.setStatus(SpanStatus(code: .error, message: "no stock"))
-    span.end()
+    vigil.tracer.startSpan("GET /cart", context: .topLevel).end()
   }
 }
 
@@ -200,117 +199,27 @@ private func said(_ result: ExitTest.Result?) -> String {
         + "StreamLogHandler.standardError"), "\(said)")
 }
 
-/// A server that makes handlers of its own for each label meets this one, and none of its lines, whether the first send
-/// was refused, which the SDK says, before the server ended or was not.
-@Test(arguments: [false, true])
-func theLoggerThatLooksForABootstrapIsLabelledVigilAndLogsNothing(
-  isASendRefusedBeforeTheEnd: Bool
-) async {
+/// A server that makes handlers of its own for each label meets this one, and none of its lines.
+@Test func theLoggerThatLooksForABootstrapIsLabelledVigilAndLogsNothing() async {
   let result = await #expect(
     processExitsWith: .success, observing: [\.standardErrorContent]
-  ) { [isASendRefusedBeforeTheEnd = isASendRefusedBeforeTheEnd as Bool] in
-    let held = isASendRefusedBeforeTheEnd ? try HeldStandardError() : nil
+  ) {
     try await Vigil.run(configuration()) { vigil in
       LoggingSystem.bootstrap { label in
         say("made for \(label)")
         return MultiplexLogHandler([StreamLogHandler.standardError(label: label), vigil.logHandler])
       }
       InstrumentationSystem.bootstrap(vigil.tracer)
-      try await held?.letGo(onceItHas: refusedSend)
     }
   }
   let lines = said(result).split(separator: "\n")
-  let ofTheSend = lines.filter { $0.hasPrefix(refusedSend) }
-  #expect(lines.filter { !$0.hasPrefix(refusedSend) } == ["made for vigil"], "\(lines)")
-  // of the other order nothing is known: the send may have been refused all the same
-  if isASendRefusedBeforeTheEnd { #expect(ofTheSend.count == 1, "\(lines)") }
-}
-
-/// What the line begins with by which the SDK says that vigil could not be reached.
-private let refusedSend = "vigil: could not send to "
-
-/// What this process writes on its standard error, held back in a pipe from here on: by it the body of an exit test knows
-/// that a line was written.
-private struct HeldStandardError {
-  /// The one the process began with.
-  private let before: Int32
-  private let reader: Int32
-
-  init() throws {
-    var ends: [Int32] = [0, 0]
-    before = dup(STDERR_FILENO)
-    guard before >= 0, unsafe pipe(&ends) == 0, fcntl(ends[0], F_SETFL, O_NONBLOCK) == 0,
-      dup2(ends[1], STDERR_FILENO) == STDERR_FILENO
-    else { throw ListenerError(call: "dup, pipe, fcntl or dup2") }
-    close(ends[1])
-    reader = ends[0]
-  }
-
-  /// `words` were not written in time. What was held is on the standard error, which whoever reads this looks at.
-  struct NotWritten: Error, CustomStringConvertible {
-    let words: String
-    let limit: Duration
-    var description: String {
-      "in \(limit) nothing that holds \"\(words)\" was written on the standard error; what was written instead is there now"
-    }
-  }
-
-  /// Waits until `words` were written, then gives the process its standard error back with all that was held. Past `limit`
-  /// it gives it back all the same, and throws.
-  func letGo(onceItHas words: String, within limit: Duration = .seconds(60)) async throws {
-    let end = ContinuousClock.now + limit
-    var held = Data()
-    while !held.contains(Data(words.utf8)), ContinuousClock.now < end {
-      if try read(into: &held) == .nothingYet { try await Task.sleep(for: .milliseconds(5)) }
-    }
-    guard dup2(before, STDERR_FILENO) == STDERR_FILENO else { throw ListenerError(call: "dup2") }
-    // the pipe has no writer left, so it ends
-    while try read(into: &held) != .end {}
-    try FileHandle.standardError.write(contentsOf: held)
-    guard held.contains(Data(words.utf8)) else { throw NotWritten(words: words, limit: limit) }
-  }
-
-  private enum Read { case some, nothingYet, end }
-
-  private func read(into held: inout Data) throws -> Read {
-    var buffer = [UInt8](repeating: 0, count: 4_096)
-    let count = unsafe readDescriptor(reader, &buffer, buffer.count)
-    if count < 0 {
-      guard errno == EAGAIN else { throw ListenerError(call: "read") }
-      return .nothingYet
-    }
-    held += buffer[..<count]
-    return count == 0 ? .end : .some
-  }
-}
-
-// free: inside HeldStandardError, `read` is its own method and not the C library's function
-private func readDescriptor(_ file: Int32, _ buffer: UnsafeMutableRawPointer, _ count: Int) -> Int {
-  unsafe read(file, buffer, count)
+  // the SDK's own are of the stop that vigil could not be told of
+  #expect(lines.filter { !$0.hasPrefix("vigil: ") } == ["made for vigil"], "\(lines)")
 }
 
 /// Writes a line on the standard error of an exit test's process.
 private func say(_ line: String) {
   FileHandle.standardError.write(Data("\(line)\n".utf8))
-}
-
-/// Words that never come would else hold the test for good, and what the process said instead with it.
-@Test func aStandardErrorHeldForWordsThatNeverComeIsGivenBack() async {
-  let result = await #expect(
-    processExitsWith: .success, observing: [\.standardErrorContent]
-  ) {
-    let held = try HeldStandardError()
-    say("held")
-    let error = await #expect(throws: HeldStandardError.NotWritten.self) {
-      try await held.letGo(onceItHas: "never said", within: .milliseconds(50))
-    }
-    #expect(
-      error?.description
-        == "in 0.05 seconds nothing that holds \"never said\" was written on the standard error; what was written instead is there now"
-    )
-    say("given back")
-  }
-  #expect(said(result) == "held\ngiven back\n")
 }
 
 /// It made no Logger, at which alone `LoggingSystem` asks for the handler it was given.
@@ -377,10 +286,11 @@ func aServerGoesOnWhenStandardErrorsReaderIsGone(url: String, madeASocketBefore:
   // no header holds a line's end, which the client says with the value it refused
   let transport = HTTPTransport(
     client: client, base: try #require(URL(string: "http://127.0.0.1:1")), key: aKey + "\n")
-  let process = try configuration().process()
+  let process = try configuration().process(startedAt: Date())
   do throws(OneRPCCallError<HTTPTransport.Failure>) {
-    let answer = try await transport.getServerSettings(
-      API.GetServerSettings.Input(process: process))
+    let answer = try await transport.sendServerBatch(
+      API.SendServerBatch.Input(
+        batchID: UUID().uuidString.lowercased(), sentAt: Date(), process: process, records: []))
     Issue.record("a key that ends in a line's end was sent, and answered: \(answer)")
   } catch {
     let said = "\(error)"

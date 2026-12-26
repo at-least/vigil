@@ -7,7 +7,11 @@ import Testing
 
 /// The mapping whose upload `identify` refuses, as the release step's curl prints the refusal.
 private func refusal(ofMapping lines: String) throws -> APIError? {
-  let mapping = Array("# pg_map_id: 5cb7\n\(lines)".utf8)
+  try refusal(ofMapping: Array(lines.utf8))
+}
+
+private func refusal(ofMapping lines: [UInt8]) throws -> APIError? {
+  let mapping = Array("# pg_map_id: 5cb7\n".utf8) + lines
   do throws(UploadRefusal) {
     _ = try identify(mapping, sharing: maxBytes)
     return nil
@@ -44,6 +48,17 @@ private func refusal(ofMapping lines: String) throws -> APIError? {
     #expect(refused.status == .badRequest)
     #expect(refused.detail == "the R8 mapping is broken: \(words)\(end)")
   }
+}
+
+/// What is left out is counted in the file's bytes, of which one that is no UTF-8 is three of the text that is quoted.
+@Test func aBrokenLineOfNoUTF8SaysHowManyOfTheFilesBytesItLeavesOut() throws {
+  let refused = try #require(try refusal(ofMapping: [UInt8](repeating: 0xFF, count: 100)))
+  let quoted = String(repeating: "\u{FFFD}", count: 66)
+  #expect(
+    refused.detail.hasPrefix(
+      "the R8 mapping is broken: line 2 is not UTF-8; the line is \"\(quoted)\"+34_bytes. R8 writes"
+    ),
+    "\(refused.detail)")
 }
 
 @Test func anUploadTooLargeForTheServerIsWordedApartFromACraftedOne() {

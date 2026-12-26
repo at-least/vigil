@@ -57,10 +57,14 @@ extension Store {
     at time: Timestamp, rows: Int, afterEach: () async throws -> Void = {}
   ) async throws -> Swept {
     var swept = Swept()
+    var place = TimedSweepPlace.start
     for _ in 0..<2_000 {
-      let page = try await write { tx in try tx.sweepTimedPage(TimedKeeping(at: time), rows: rows) }
+      let page = try await write { [place] tx in
+        try tx.sweepTimedPage(TimedKeeping(at: time), from: place, rows: rows)
+      }
       guard let page else { return swept }
-      swept += page
+      place = page.next
+      swept += page.swept
       try await afterEach()
     }
     Issue.record("the sweep has not ended after 2,000 pages")
@@ -215,16 +219,18 @@ extension Store {
     #expect(counted.count > 50)
     var pages = 0
     var isOver = false
+    var place = TimedSweepPlace.start
     while !isOver, pages < 2_000 {
       try await withStore(at: path) { store in
-        let page = try await store.write { tx in
-          try tx.sweepTimedPage(TimedKeeping(at: noon), rows: rows)
+        let page = try await store.write { [place] tx in
+          try tx.sweepTimedPage(TimedKeeping(at: noon), from: place, rows: rows)
         }
         guard let page else {
           isOver = true
           return
         }
-        #expect(page.hoursFolded <= rows)
+        place = page.next
+        #expect(page.swept.hoursFolded <= rows)
         #expect(try await store.daysCounted() == counted, "after page \(pages)")
       }
       pages += 1
@@ -233,6 +239,32 @@ extension Store {
     // two days are before the bound: a row each for every end, group and release of each
     #expect(try await made.oldHours() == ["runs 8 8", "events 8 8", "launches 4 4"])
     #expect(try await made.daysCounted() == counted)
+  }
+}
+
+/// A page writes the days that it adds its hours to by their end, then by their release and their hour, the same in every
+/// process.
+@Test func thePagesDaysAreWrittenInAnOrder() async throws {
+  try await withStore { store, _ in
+    try await store.write { tx in
+      try fillHours(tx, Shop(tx), days: 31...32)
+      _ = try tx.db.execute(
+        ofATest("CREATE TABLE written (id INTEGER PRIMARY KEY, end_id, release_id, hour)"))
+      _ = try tx.db.execute(
+        ofATest(
+          """
+          CREATE TRIGGER day_written AFTER INSERT ON run_hours BEGIN INSERT INTO written (end_id, release_id, hour)
+          VALUES (NEW.end_id, NEW.release_id, NEW.hour); END
+          """))
+    }
+    _ = try await store.sweepTimed(at: noon, rows: 1_000)
+    let day: SQL = "end_id || ' ' || release_id || ' ' || hour"
+    let written = try await store.texts("SELECT \(sql: day) AS what FROM written ORDER BY id")
+    #expect(written.count == 8)
+    #expect(
+      try await store.texts(
+        "SELECT \(sql: day) AS what FROM run_hours ORDER BY end_id, release_id, hour")
+        == written)
   }
 }
 
@@ -380,6 +412,31 @@ private func nameByAFinding(_ tx: WriteTx, _ shop: Shop, _ group: GroupID) throw
   }
 }
 
+/// A finding's group was first met in a release that nobody registered. Once its hours are too old to be counted no row says that
+/// it was met there but the group itself: the release stays all the same, and the group with it.
+@Test(arguments: [1, 1_000]) func theFirstReleaseOfAFindingsGroupOutlivesItsHours(rows: Int)
+  async throws
+{
+  try await withStore { store, _ in
+    let shop = try await store.write { tx in try Shop(tx) }
+    try await store.write { tx in
+      try nameByAFinding(tx, shop, try count(tx, shop, "found", seen: noon, happened: noon))
+    }
+    for (days, hours) in [(Int64(keptDays) + 1, "events 1"), (Int64(countedDays) + 1, "events 0")] {
+      for _ in 1...2 {
+        _ = try await store.sweepAll(at: noon.adding(days * day), rows: rows)
+        #expect(try await store.hours().contains(hours))
+        #expect(
+          try await store.texts(
+            """
+            SELECT title || iif(first_release_is_swept, ' now of ', ' of ') || version AS what
+            FROM groups JOIN releases ON releases.id = first_release_id
+            """) == ["found of found"])
+      }
+    }
+  }
+}
+
 /// A row of counts stays at the most it holds, so none of a sum over them passes what SQLite adds up.
 @Test func aRowOfHoursHoldsAMost() async throws {
   try await withStore { store, _ in
@@ -435,5 +492,50 @@ func aGroupMetByBothWaysOutlivesItsFirstRelease(rows: Int, byTheHour: [Bool]) as
       _ = try await store.sweepAll(at: noon.adding(days * day), rows: rows)
       #expect(try await store.titles().count == left, "day \(days)")
     }
+  }
+}
+
+/// The ends that no run and no count is left of go in pages, as their number is an app's to make: no transaction deletes more
+/// than a page of them, and none that looks for the runs under the ends passes more. What is of an end that others follow, or
+/// is more than a page of one end, is found all the same.
+@Test func aPageOfASweepPassesNoMoreEndsThanItsRows() async throws {
+  try await withStore { store, _ in
+    let ends = try await store.write { tx in
+      let shop = try Shop(tx)
+      let name = try tx.runName("checkout", kind: .app, of: shop.app)
+      let ends = try (1...7).map {
+        try tx.runEnd(of: name, part: "", outcome: .ok, word: "word\($0)")
+      }
+      let old = noon.adding(-Int64(soundRunDays + 1) * day)
+      for (end, runs, at) in [(ends[2], 3, old), (ends[5], 1, old), (ends[6], 1, noon)] {
+        for _ in 0..<runs {
+          _ = try tx.insertRun(run(of: end, at: at), release: shop.releases[0], instance: "i")
+        }
+      }
+      return ends
+    }
+    let left: SQL = "SELECT COUNT(*) AS what FROM run_ends"
+    var places: [TimedSweepPlace] = []
+    var endsTaken: [Int] = []
+    var counts: [String] = []
+    var place = TimedSweepPlace.start
+    while let page = try await store.write({ [place] tx in
+      try tx.sweepTimedPage(TimedKeeping(at: noon), from: place, rows: 2)
+    }) {
+      place = page.next
+      places.append(place)
+      endsTaken.append(page.swept.runEnds)
+      counts += try await store.texts(left)
+    }
+    // the first page of runs is full, so the next one passes its ends again
+    #expect(
+      places == [
+        .soundRuns(after: ends[1]), .soundRuns(after: ends[1]), .soundRuns(after: ends[3]),
+        .soundRuns(after: ends[5]), .soundRuns(after: ends[6]), .ends(after: ends[1]),
+        .ends(after: ends[3]), .ends(after: ends[5]), .ends(after: ends[6]),
+      ])
+    #expect(counts == ["7", "7", "7", "7", "7", "5", "3", "1", "1"])
+    #expect(endsTaken == [0, 0, 0, 0, 0, 2, 2, 2, 0])
+    #expect(try await store.texts("SELECT end_id AS what FROM runs") == ["\(ends[6].rawValue)"])
   }
 }

@@ -274,6 +274,37 @@ public enum Crafted {
     )
   }
 
+  /// An ELF library whose line program has `files` files `C:a`, each in `directory`, which is of another drive or of none.
+  public static func elfFilesOfAnotherDrive(files: Int, directory: String) -> [UInt8] {
+    let file = Array("C:a".utf8) + [0, 1, 0, 0]
+    return elfOfOneUnit(
+      rootAttributes: (specs: [0x10, 0x17], values: le32(0)), abbreviations: [],
+      children: { _ in [] },
+      line: lineProgram(
+        directory: Array(directory.utf8) + [0],
+        files: Array([[UInt8]](repeating: file, count: files).joined()), rows: 0))
+  }
+
+  /// An ELF library whose DWARF 5 line program has `files` files in one directory with a name of `length` bytes, each with an
+  /// empty name, or, where `areUnread`, with one that a number of a table names (`DW_FORM_strx1`): either is one byte, 0.
+  public static func elfFilesOfNoName(files: Int, areUnread: Bool, directoryLength length: Int)
+    -> [UInt8]
+  {
+    let directory = [UInt8(ascii: "/")] + [UInt8](repeating: UInt8(ascii: "d"), count: length - 1)
+    // as in `lineProgram`; then the directories' form (DW_LNCT_path of DW_FORM_string) and the one directory
+    var header: [UInt8] = [1, 1, 1, 0xfb, 14, 13] + [0, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1]
+    header += [1, 1, 0x08, 1] + directory + [0]
+    // the files' form, with DW_LNCT_directory_index of DW_FORM_data1; the count is written in three bytes of LEB128
+    header += [2, 1, areUnread ? 0x25 : 0x08, 2, 0x0b]
+    header += [UInt8(files & 0x7f | 0x80), UInt8(files >> 7 & 0x7f | 0x80), UInt8(files >> 14)]
+    header += [UInt8](repeating: 0, count: 2 * files)
+    // version 5: addresses of 8 bytes, and segment selectors of none
+    let body = le16(5) + [8, 0] + le32(header.count) + header
+    return elfOfOneUnit(
+      rootAttributes: (specs: [0x10, 0x17], values: le32(0)), abbreviations: [],
+      children: { _ in [] }, line: le32(body.count) + body)
+  }
+
   /// An ELF object of `symbols` symbols whose `.debug_info` has `count` relocation sections, all over the bytes of the
   /// symbol table. The same 24 bytes are a symbol (its name, type and section, then its value and its size) and a
   /// relocation (its offset, then its symbol's number with its type, and its addend), so each symbol but the first two is
@@ -516,14 +547,16 @@ public enum Crafted {
       symbols: (0..<count).map { (name: name($0), address: 0x1000 + 4 * $0) })
   }
 
-  /// A DWARF 4 line program of one file "a.c" in `directory`, which ends with a NUL, with a row for each of `rows` bytes
-  /// from 0x1000 on.
-  private static func lineProgram(directory: [UInt8], rows: Int) -> [UInt8] {
+  /// A DWARF 4 line program of `files`, each its name with a NUL, its directory's number, its time and its length, with a
+  /// row of the first for each of `rows` bytes from 0x1000 on. Directory 1 is `directory`, which ends with a NUL.
+  private static func lineProgram(
+    directory: [UInt8], files: [UInt8] = Array("a.c".utf8) + [0, 1, 0, 0], rows: Int
+  ) -> [UInt8] {
     // version 4: minimum instruction length 1, maximum operations 1, default_is_stmt, line base -5, line range 14,
-    // opcode base 13 and its 12 lengths, one include directory, one file in it
+    // opcode base 13 and its 12 lengths, one include directory, the files
     let header: [UInt8] =
       [1, 1, 1, 0xfb, 14, 13] + [0, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1] + directory + [0]
-      + Array("a.c".utf8) + [0, 1, 0, 0] + [0]
+      + files + [0]
     // DW_LNE_set_address, a special opcode a row, which goes on one byte before it, then DW_LNE_end_sequence
     let program: [UInt8] =
       rows == 0

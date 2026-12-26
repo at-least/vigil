@@ -164,7 +164,7 @@ private func rows(_ answer: String) -> [String] {
       7 crash 12 10+ 3/2@2 "cart is gone"
       reports: report happened arrived r body instance trace
       90 2026-12-16T12:00:00Z 2026-12-22T12:00:00.120Z 2 kept i-1 0a
-      89 - 2026-12-22T12:00:00.120Z 2 gone i-1 -
+      89 - 2026-12-22T12:00:00.120Z 2 none i-1 -
       hours: hour events
       2026-12-22T12:00:00Z 12
       """)

@@ -4,11 +4,15 @@ package vigil.sdk
 
 import java.io.File
 import java.util.concurrent.CountDownLatch
+import kotlin.time.Instant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import vigil.sdk.Vigil.Severity
+import vigil.sdk.api.AppRecord
+import vigil.sdk.api.Dropped
+import vigil.sdk.api.DroppedKind
 
 /** What the SDK throws away is counted in a record, by what it was, and vigil is told. */
 class DroppedTest {
@@ -146,6 +150,179 @@ class DroppedTest {
         assertEquals(
             "the room is given back",
             Ring(File(dir, "ring.lines")).last().last().message,
+        )
+    }
+
+    /** Has the recorder's thread wait, and gives it lines and errors until no more may wait. */
+    private fun Recorder.fillWhatMayWait(): CountDownLatch {
+        settle()
+        val busy = CountDownLatch(1)
+        device.threads.writing.execute { busy.await() }
+        val line = "x".repeat(64 * 1024)
+        repeat(100) { log(Severity.INFO, line, null, null) }
+        repeat(100) { log(Severity.ERROR, line, null, siteAt(12)) }
+        return busy
+    }
+
+    /**
+     * The counts of what was thrown away are records of their batch, which holds no more for it.
+     */
+    @Test
+    fun countsAreAmongTheMostRecordsOfABatch() {
+        val r = started()
+        repeat(BatchQueue.MAX_RECORDS_PER_BATCH - 1) { r.begin("operation $it").end() }
+        val busy = r.fillWhatMayWait()
+        // a send with no tick before it, which would seal the operations
+        r.sendLines()
+        busy.countDown()
+        r.tickNow()
+        r.tickNow()
+        assertEquals(setOf("lines", "records"), dropped().map { it.first }.toSet())
+        assertEquals(
+            BatchQueue.MAX_RECORDS_PER_BATCH,
+            device.sent.maxOf { it.records.size },
+        )
+    }
+
+    /** The calls dropped before a crash are counted by its drain: no tick comes after it. */
+    @Test
+    fun theCallsDroppedBeforeACrashAreCountedByTheNextLaunch() {
+        val crashing = started()
+        val busy = crashing.fillWhatMayWait()
+        busy.countDown()
+        crashing.drain(10_000)
+        folder.endTheLaunch()
+        started(pid = 2).tickNow()
+        assertEquals(listOf("lines", "records"), dropped().map { it.first })
+    }
+
+    /** An interrupt ends the drain's wait and stays for the thread's own code to see. */
+    @Test
+    fun anInterruptOfTheDrainStaysSet() {
+        val r = started()
+        r.settle()
+        val busy = CountDownLatch(1)
+        device.threads.writing.execute { busy.await() }
+        Thread.currentThread().interrupt()
+        val said = saidOnSystemErr { r.drain(10_000) }
+        val isInterrupted = Thread.interrupted()
+        busy.countDown()
+        assertTrue(said, "InterruptedException" in said)
+        assertTrue("the interrupt is set again", isInterrupted)
+    }
+
+    /**
+     * Launches with no network at the queue's limit each push out what their own start takes the
+     * place of and no batch for their counts, whether they are killed or crash, whose drain is
+     * their last word. All that came is told once vigil answers.
+     */
+    @Test
+    fun launchesWithNoNetworkSealNoCountsAlone() {
+        for (crashes in listOf(false, true)) {
+            folder.endTheLaunch()
+            dir.listFiles().orEmpty().forEach(::deleteOrThrow)
+            device.answer = Sent.Later("offline")
+            val first = started(queueLimit = 3_000)
+            repeat(20) {
+                first.begin("operation $it").end()
+                first.tickNow()
+            }
+            repeat(8) { n ->
+                started(pid = 2L + n, queueLimit = 3_000).apply {
+                    settle()
+                    if (crashes) drain(10_000)
+                }
+                folder.endTheLaunch()
+                val queue = BatchQueue(dir, Long.MAX_VALUE)
+                val waiting = queue.batches().mapNotNull { queue.read(it, device.nowMs) }
+                assertEquals(
+                    "launch $n, crashes: $crashes",
+                    0,
+                    waiting.count { batch ->
+                        batch.records.isNotEmpty() && batch.records.all { it is AppRecord.dropped }
+                    },
+                )
+            }
+            device.sent.clear()
+            device.answer = Sent.Stored
+            val last = started(pid = 20, queueLimit = 3_000)
+            repeat(2) { last.tickNow() }
+            // the operations, and the starts of the first launch, the eight and the last
+            val arrived =
+                device.sent.sumOf { it.operations.size } + device.sent.count { it.launchStart }
+            assertEquals(30L, arrived + dropped().sumOf { it.second })
+        }
+    }
+
+    /** What the queue's folder holds, each file by its name. */
+    private fun files() = dir.listFiles().orEmpty().associate { it.name to it.readText() }
+
+    /**
+     * An app that does nothing, its queue at its limit and vigil out of reach, writes nothing and
+     * loses no batch: the count of what was trimmed waits for a batch of something else, or for
+     * vigil.
+     */
+    @Test
+    fun anIdleAppWithNoNetworkLosesNoBatchAndWritesNothing() {
+        device.answer = Sent.Later("offline")
+        val r = started(queueLimit = 3_000)
+        repeat(20) {
+            r.begin("operation $it").end()
+            r.tickNow()
+        }
+        val before = files()
+        repeat(1_000) {
+            device.nowMs += 30_000
+            r.tickNow()
+        }
+        assertEquals(before, files())
+        val kept = BatchQueue(dir, Long.MAX_VALUE).batches().size
+        device.answer = Sent.Stored
+        device.sent.clear()
+        device.nowMs += 30 * 60_000
+        repeat(2) { r.tickNow() }
+        val names = device.sent.flatMap { it.operations }.map { it.name }
+        assertEquals((20 - kept until 20).map { "operation $it" }, names)
+        assertEquals(21L - kept, dropped().sumOf { it.second })
+    }
+
+    /**
+     * Counts that waited for vigil longer than it takes a batch take no record with them that comes
+     * after: they are sent as of then.
+     */
+    @Test
+    fun countsThatWaitedForDaysLeaveANewRecordItsBatch() {
+        device.answer = Sent.Later("offline")
+        val r = started(queueLimit = 3_000)
+        repeat(20) {
+            r.begin("operation $it").end()
+            r.tickNow()
+        }
+        device.nowMs += 8 * 24 * 60 * 60 * 1000L
+        r.begin("after").end()
+        device.answer = Sent.Stored
+        device.sent.clear()
+        saidOnSystemErr { repeat(3) { r.tickNow() } }
+        assertEquals(
+            listOf("after"),
+            device.sent.flatMap { it.operations }.map { it.name },
+        )
+        assertEquals("all the others and the start", 21L, dropped().sumOf { it.second })
+    }
+
+    /** A batch that held counts alone is none that was lost: its counts go on as they were. */
+    @Test
+    fun aBatchOfCountsAloneIsNoBatchLost() {
+        val queue = BatchQueue(dir, Long.MAX_VALUE).apply { open(launchOf("219"), 10, 1) }
+        val at = Instant.fromEpochMilliseconds(5)
+        val count = Dropped(at, DroppedKind.lines, 3)
+        queue.append(AppRecord.dropped(count), atMs = 5)
+        queue.seal()
+        val (start, counts) = queue.batches()
+        assertEquals(listOf(count), queue.throwAway(counts))
+        assertEquals(
+            listOf("batches" to 1L),
+            queue.throwAway(start).map { it.what.rawValue to it.count },
         )
     }
 }

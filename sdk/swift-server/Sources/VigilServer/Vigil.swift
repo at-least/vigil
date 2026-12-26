@@ -12,9 +12,9 @@ public struct Vigil: Sendable {
   /// What the server's process is, and where it sends.
   public struct Configuration: Sendable {
     public enum Environment: Sendable {
-      /// Its records count: toward deploys, exposure and rules.
+      /// Its records count.
       case production
-      /// Its records are stored and judged by nothing.
+      /// Its records are stored, and counted by nothing.
       case debug
     }
 
@@ -47,7 +47,7 @@ public struct Vigil: Sendable {
   /// service manager, waits longer than this and the server's own stop together, or the last records are lost.
   public static let stopTimeout: Duration = .seconds(10)
 
-  private let recorder: Recorder
+  let recorder: Recorder
 
   /// For `InstrumentationSystem.bootstrap`.
   public var tracer: some Tracer {
@@ -63,13 +63,15 @@ public struct Vigil: Sendable {
 
   /// Runs `body`, the whole of the server's life: it bootstraps logging and tracing with what it is given, and serves.
   /// What is recorded is sent every few seconds, and once more when `body` has returned or thrown, which may take
-  /// `Vigil.stopTimeout`. It throws what `body` throws, and `SetUpRefusal` before it calls `body` where vigil would
+  /// `Vigil.stopTimeout`. That `body` returned is told to vigil as a stop that somebody asked for, and that it threw is
+  /// not, by which vigil tells a process that was stopped from one that died: a server returns from `body` when it is
+  /// told to stop. It throws what `body` throws, and `SetUpRefusal` before it calls `body` where vigil would
   /// refuse what the process sends. Where nothing was recorded and `body` did not bootstrap logging or tracing with
   /// what it is given, a line on standard error says so, a minute after the start and when `body` has returned. To learn
   /// whether logging was bootstrapped, `run` may make a Logger then, by the factory the server gave
   /// `LoggingSystem.bootstrap`, which is so called with the label `vigil`: nothing is logged to that Logger. What the
-  /// SDK cannot do while it runs fails nothing of the server's: it is a line on standard error, or a `warn` line of its own
-  /// in vigil.
+  /// SDK cannot do while it runs fails nothing of the server's: it is a line on standard error, or a count in vigil of what
+  /// was thrown away.
   ///
   /// It changes how the process takes one signal, SIGPIPE, which a write to a pipe or a socket whose reader has gone
   /// raises, and whose default is to end the process. On Linux the whole process ignores it from the call on, after `run`
@@ -83,7 +85,7 @@ public struct Vigil: Sendable {
   public static func run<Result: Sendable>(
     _ configuration: Configuration, _ body: @Sendable (Vigil) async throws -> Result
   ) async throws -> Result {
-    let process = try configuration.process()
+    let process = try configuration.process(startedAt: Date())
     #if !canImport(Darwin)
       // here, as a send can fail, and be said on standard error, before swift-nio makes a socket; and at every call, as
       // swift-nio does it once in a process, and the server may have set the signal back since
@@ -91,11 +93,11 @@ public struct Vigil: Sendable {
     #endif
     let client = HTTPClient(
       eventLoopGroup: HTTPClient.defaultEventLoopGroup, configuration: clientConfiguration())
-    let recorder = Recorder(service: configuration.service)
+    let recorder = Recorder(say: sayOnStandardError)
     let sender = Sender(
       recorder: recorder, process: process, address: configuration.url.absoluteString,
       transport: HTTPTransport(client: client, base: configuration.url, key: configuration.key),
-      say: { sayOnStandardError($0) })
+      say: sayOnStandardError)
     let outcome = await withTaskGroup(of: Void.self) { group in
       group.addTask { await sender.run() }
       let outcome: Swift.Result<Result, any Error>
@@ -109,11 +111,12 @@ public struct Vigil: Sendable {
     }
     // in a task of its own: a server is stopped by cancelling the task this runs in, and a cancelled one sends nothing
     await Task {
+      let hasReturned = if case .success = outcome { true } else { false }
       // a body that threw may have ended before it came to its calls
-      if case .success = outcome {
+      if hasReturned {
         await sender.sayMissingBootstraps()
       }
-      await sender.finish()
+      await sender.finish(isAskedFor: hasReturned)
       do {
         try await client.shutdown()
       } catch {
@@ -177,7 +180,7 @@ extension Vigil.Configuration: CustomStringConvertible, CustomDebugStringConvert
 /// server: on Linux `Vigil.run` has the process ignore the signal, and on macOS it is turned off for what standard error is
 /// at this line, as the server may have put another file in its place, and not for the process. Each is what swift-nio does
 /// for its sockets there.
-private func sayOnStandardError(_ line: String) {
+@Sendable func sayOnStandardError(_ line: String) {
   #if canImport(Darwin)
     // refused where standard error is closed, or a socket whose reader has gone: the line is dropped. By its number, as
     // FileHandle's `fileDescriptor` ends the process where the server closed that handle: it raises an Objective-C
@@ -260,7 +263,7 @@ extension Vigil.Configuration {
   }
 
   /// The process as each batch names it, an instance of its own at each start.
-  func process() throws(SetUpRefusal) -> API.ServerProcess {
+  func process(startedAt: Date) throws(SetUpRefusal) -> API.ServerProcessRun {
     guard !holdsAUser else { throw .namesAUser }
     guard isHTTPWithAHost else { throw .notAURL(url.absoluteString) }
     guard isServersName(service) else { throw .notAServersName(service) }
@@ -272,10 +275,10 @@ extension Vigil.Configuration {
       let bytes = text.utf8.count
       if bytes > maxSetUpBytes { throw .tooLong(setting, bytes: bytes, most: maxSetUpBytes) }
     }
-    return API.ServerProcess(
+    return API.ServerProcessRun(
       service: service, version: version,
       environment: environment == .production ? .production : .debug,
-      instance: UUID().uuidString.lowercased(), host: host)
+      instance: UUID().uuidString.lowercased(), host: host, startedAt: startedAt)
   }
 }
 

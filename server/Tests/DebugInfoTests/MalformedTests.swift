@@ -190,6 +190,23 @@ private let lineHeader: [UInt8] =
   #expect(table.file(1) == "/src/app/main.c")
 }
 
+/// A file with an empty name, or with one in a form that is not read, as `DW_FORM_strx1` is, has no path, so that a row of it
+/// names no folder as its source file.
+@Test(arguments: [0x08, 0x25] as [UInt8])
+func aFileOfALineTableWithNoNameHasNoPath(form: UInt8) throws {
+  let directory: [UInt8] = [1, 1, 0x08, 1] + Array("/src/app".utf8) + [0]
+  // one byte is the name in either form, an empty text or a number
+  let nameless: [UInt8] = lineHeader + directory + [2, 1, form, 2, 0x0b, 1, 0, 0]
+  // DW_LNE_set_address, DW_LNS_set_file 0, a row, DW_LNS_advance_pc 4, DW_LNE_end_sequence
+  let program: [UInt8] =
+    [0, 9, 2] + littleEndian(UInt64(0x1000)) + [4, 0, 1, 2, 4, 0, 1, 1]
+  let table = try #require(try lineTable(version: 5, header: nameless, program: program))
+  #expect(table.file(0) == nil)
+  let rows = table.rows(in: AddressRange(begin: 0x1000, end: 0x1004))
+  #expect(rows.map(\.address) == [0x1000])
+  #expect(rows.map(\.file) == [nil])
+}
+
 /// One file of a DWARF 5 line table in a directory of its own, and what a frame shows of its path.
 @Test(arguments: [
   ("/src", "/foo/../../b.c", "/b.c"), ("/foo", "../../b.c", "/b.c"),
@@ -202,6 +219,23 @@ private let lineHeader: [UInt8] =
   (#"C:/src/"#, "a/b.c", #"C:\src\a\b.c"#),
   (#"C:\src"#, #"D:\b.c"#, #"D:\b.c"#), (#"\\host\share\src"#, #"..\..\b.c"#, #"\\host\share\b.c"#),
   (#"src\a"#, #"..\b.c"#, #"src\b.c"#),
+  // two slashes are the root's one, and a host with its share only where one text holds both and a path behind them
+  ("//src", "app/main.c", "/src/app/main.c"), ("//", "src/app/main.c", "/src/app/main.c"),
+  ("///src", "app/main.c", "/src/app/main.c"), ("//src/app", "main.c", "/src/app/main.c"),
+  ("/", "//src/main.c", "/src/main.c"), ("/", "//host/share/a.c", #"\\host\share\a.c"#),
+  ("//host/share/", "foo/b.c", #"\\host\share\foo\b.c"#),
+  // two backslashes begin a host
+  (#"\\host"#, #"share\b.c"#, #"\\host\share\b.c"#),
+  (#"\\host\share"#, "b.c", #"\\host\share\b.c"#),
+  (#"\\host\share\"#, "b.c", #"\\host\share\b.c"#), ("/", #"\\host\share"#, #"\\host\share"#),
+  ("/", #"\\host/share"#, #"\\host\share"#), (#"\\host\share"#, #"..\b.c"#, #"\\host\share\b.c"#),
+  // an empty share is none, so nothing is left of it, nor of an empty host
+  ("/", #"\\a\\b.c"#, #"\a\b.c"#), ("/", "//a//b.c", "/a/b.c"), ("//a/", "/b.c", "/b.c"),
+  ("/", #"\\\a\b\c.c"#, #"\a\b\c.c"#),
+  // from where a drive stands, and from its root
+  ("/", "C:a/b.c", #"C:a\b.c"#), ("C:", "a/b.c", #"C:a\b.c"#), ("C:", "c:b.c", "C:b.c"),
+  ("C:a", "b.c", #"C:a\b.c"#), ("C:a/", "../b.c", "C:b.c"), ("C:/", "a/b.c", #"C:\a\b.c"#),
+  ("C:/a", "c:b.c", #"C:\a\b.c"#), ("", "C:a/b.c", #"C:a\b.c"#), (#"C:\a"#, "D:b.c", "D:b.c"),
 ])
 func aPathIsOneTextHoweverItsLineTableHoldsIt(directory: String, name: String, path: String) throws
 {

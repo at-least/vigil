@@ -1,3 +1,4 @@
+import CraftedInputs
 import Foundation
 import Testing
 import VigilHarness
@@ -263,6 +264,43 @@ private func errors(_ answer: Response) throws -> [API.ErrorEntry] {
   }
 }
 
+/// What a launch named past its bounds and a diagnostic whose own release does not read cost their batch nothing, and its line
+/// counts them, as it counts what an app's SDK threw away: such a record of too long ago is left out as any other.
+@Test func whatIsCutOfABatchIsSaid() async throws {
+  try await withServer { server in
+    let key = try await createProject(server, "shop")
+    var launch = appLaunch()
+    launch.platform = .ios(
+      API.IOSBuild(
+        executableUUID: UUID().uuidString,
+        appBinaries: (0..<maxAppBinariesKept + 3).map { "Kit\($0)" }))
+    launch.osVersion = String(repeating: "1", count: 300)
+    launch.deviceModel = launch.osVersion
+    let dropped = { (count: Int, time: Int64) in
+      API.AppRecord.dropped(API.Dropped(at: at(time), what: .batches, count: count))
+    }
+    try await store(
+      server, key: key,
+      try appBatch(
+        [
+          .metricKitDiagnostic(
+            API.AppDiagnostic(
+              at: at(runStartMilliseconds),
+              diagnostic: API.MetricKitDiagnostic(payloadJSON: "no JSON"),
+              before: [])), appRun(), dropped(2, runStartMilliseconds),
+          dropped(-1, runStartMilliseconds),
+          dropped(5, runStartMilliseconds - 8 * dayMilliseconds),
+        ], launch: launch))
+    let line = try await lastLine(server, "ingest: batch stored")
+    for field in [
+      #""runs":1,"#, #""reports":1,"#, #""releases_unread":1,"#, #""app_binaries_left_out":3,"#,
+      #""device_texts_cut":2,"#, #""dropped_batches":2,"#, #""too_old":1,"#, #""unreadable":1"#,
+    ] {
+      #expect(line.contains(field), "\(field): \(line)")
+    }
+  }
+}
+
 /// The clock's error is what a batch says of its sending against its arrival, and comes off every time in it: that of a
 /// phone an hour ahead and one a year behind count in the hour in which the runs were. What would lie ahead of the arrival is
 /// of the arrival.
@@ -341,7 +379,7 @@ func aPhonesClockIsSetRight(ahead: Int64) async throws {
   }
 }
 
-/// An error, a crash and a diagnostic go through the worker into their groups, counted by the hour in which they happened, a
+/// An error, an exit and a diagnostic go through the worker into their groups, counted by the hour in which they happened, a
 /// crash in its launch too, and stand with their lines. Today's counts of groups stay empty.
 @Test func anAppsReportsAreGroupedAndCountedByTheirHour() async throws {
   try await withServer { server in
@@ -369,14 +407,34 @@ func aPhonesClockIsSetRight(ahead: Int64) async throws {
           .androidExit(API.AppExit(exit: crash, before: [lineBefore("opened", ran - 5)])),
           error("cannot save 1", ran), error("cannot save 2", ran + hourMilliseconds),
         ], sentAt: now))
+    let diagnosed = ran + 2 * hourMilliseconds
+    var iPhones = appLaunch()
+    // its frames are in no binary of the app's, so they lack no symbol file
+    iPhones.platform = .ios(
+      API.IOSBuild(executableUUID: UUID().uuidString, appBinaries: ["Shop"]))
+    try await store(
+      server, key: key,
+      try appBatch(
+        [
+          .metricKitDiagnostic(
+            API.AppDiagnostic(
+              at: at(diagnosed),
+              diagnostic: API.MetricKitDiagnostic(payloadJSON: Crafted.metricKitPayload(frames: 2)),
+              before: [lineBefore("shown", diagnosed - 5), lineBefore("tapped", diagnosed - 4)]))
+        ], launch: iPhones, sentAt: now))
     try await waitForTheWorker(server)
     let hour = ran / hourMilliseconds
     let attributes = #"[{"key":"cart","value":"3 items"}]"#
     try requireRows(
       server,
       "SELECT outcome, hour, events FROM group_hours JOIN groups ON groups.id = group_id ORDER BY 1, 2",
-      is: ["crash|\(hour)|1", "loggedError|\(hour)|1", "loggedError|\(hour + 1)|1"])
-    try requireRows(server, "SELECT hour, launches, crashed FROM launch_hours", is: ["\(hour)|0|1"])
+      is: [
+        "crash|\(hour)|1", "crash|\(hour + 2)|1", "loggedError|\(hour)|1",
+        "loggedError|\(hour + 1)|1",
+      ])
+    try requireRows(
+      server, "SELECT hour, launches, crashed FROM launch_hours ORDER BY hour",
+      is: ["\(hour)|0|1", "\(hour + 2)|0|1"])
     try requireRows(
       server,
       """
@@ -387,6 +445,7 @@ func aPhonesClockIsSetRight(ahead: Int64) async throws {
         "crash|\(ran)|1|1|opened||1||".replacing("crash|", with: "androidExit|"),
         "loggedError|\(ran)|1|50|line 11|00f067aa0ba902b7|0|cannot save 1|\(attributes)",
         "loggedError|\(ran + hourMilliseconds)|1|50|line 11|00f067aa0ba902b7|0|cannot save 2|\(attributes)",
+        "metricKitDiagnostic|\(diagnosed)|1|2|shown||1||",
       ])
     #expect(try filledByToday(server) == [])
   }
@@ -423,7 +482,7 @@ func aPhonesClockIsSetRight(ahead: Int64) async throws {
     }
     #expect(bodies.count == 1)
     #expect(
-      bodies[0].contains(#""count":9"#), "two and the seven that the batch had no room for")
+      bodies[0].contains(#""count":9"#), "two and the seven that did not read")
     try server.clock.advance(seconds: 599)
     #expect(try await send(from: install) == 200)
     #expect(try kept() == ["1"])

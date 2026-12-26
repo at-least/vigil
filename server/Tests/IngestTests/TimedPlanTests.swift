@@ -137,3 +137,55 @@ private func line(_ message: String, _ severity: API.LogSeverity = .info, attrib
   #expect(kept.allSatisfy { $0.value.utf8.count <= maxValueBytes && $0.value.hasSuffix("_bytes") })
   #expect(planned.leftOut.attributes == 3)
 }
+
+/// What an app's SDK threw away is a record like any other: one of a word, a count or a time that is none, or of too long ago,
+/// is left out and counted, and adds nothing to what was thrown away.
+@Test func whatAnAppThrewAwayIsReadAsEveryRecord() throws {
+  func dropped(_ what: String, _ count: Int, _ time: Date = ago(0)) -> API.AppRecord {
+    .dropped(API.Dropped(at: time, what: API.DroppedKind(rawValue: what), count: count))
+  }
+  let planned = try plan(
+    batch([
+      dropped("batches", 2), dropped("lines", 3, ago(oldestRecordTaken)), dropped("records", 0),
+      dropped("batches", .max), dropped("lines", -1), dropped("phones", 1),
+      dropped("batches", 1, Date(timeIntervalSince1970: .infinity)),
+      dropped("batches", 5, ago(oldestRecordTaken + 1_000)),
+    ]), arrival: arrival)
+  var expected = TimedLeftOut()
+  expected.droppedBatches = 2 + maxStoredCount
+  expected.droppedLines = 3
+  expected.unreadable = 3
+  expected.tooOld = 1
+  #expect(planned.leftOut == expected)
+}
+
+/// The names of its binaries past their bound, the texts of the device that were cut and a diagnostic whose own release does
+/// not read are counted, and cost their batch nothing.
+@Test func whatIsCutOfALaunchIsCounted() throws {
+  let longest = String(repeating: "b", count: maxBinaryNameBytes)
+  let names = [longest + "b", longest] + (0..<maxAppBinaries).map { "Kit\($0)" }
+  func diagnostic(_ payload: String) -> API.AppRecord {
+    .metricKitDiagnostic(
+      API.AppDiagnostic(
+        at: ago(0), diagnostic: API.MetricKitDiagnostic(payloadJSON: payload), before: []))
+  }
+  // the first reads and names none
+  var sent = batch([diagnostic("{}"), diagnostic("no JSON"), run()])
+  sent.launch.platform = .ios(API.IOSBuild(executableUUID: UUID().uuidString, appBinaries: names))
+  sent.launch.osVersion = String(repeating: "1", count: maxDeviceTextBytes)
+  sent.launch.deviceModel = String(repeating: "購", count: 100)
+  let planned = try plan(sent, arrival: arrival)
+  guard case .app(let launch) = planned.sender else {
+    Issue.record("\(planned.sender) is no app")
+    return
+  }
+  #expect(launch.launch.appBinaries == Array(names[1...maxAppBinaries]))
+  #expect(launch.launch.deviceModel == String(repeating: "購", count: 85))
+  #expect(planned.reports.count == 2)
+  #expect(planned.runs.count == 1)
+  var expected = TimedLeftOut()
+  expected.appBinaries = 2
+  expected.deviceTextsCut = 1
+  expected.releasesUnread = 1
+  #expect(planned.leftOut == expected)
+}

@@ -328,6 +328,8 @@ struct SweepLine: JournalEvent {
   /// Those nobody registered that no call named for the kept days, and the groups that no event was counted of for as long.
   var releases: Int
   var groups: Int
+  /// The ends of runs that no run and no count by the hour is left of.
+  var runEnds: Int
   /// The transactions that deleted those rows.
   var pages: Int
   /// The days' directories of bodies.
@@ -342,6 +344,7 @@ struct SweepLine: JournalEvent {
     case longestStepMs = "longest_step_ms"
     case hoursFolded = "hours_folded"
     case countedDays = "counted_days"
+    case runEnds = "run_ends"
   }
 
   init(_ sweep: Sweep) {
@@ -356,6 +359,7 @@ struct SweepLine: JournalEvent {
     countedDays = sweep.rows.countedDays
     releases = sweep.rows.releases
     groups = sweep.rows.groups
+    runEnds = sweep.rows.runEnds
     pages = sweep.pages
     days = sweep.days
     durationMs = milliseconds(sweep.duration)

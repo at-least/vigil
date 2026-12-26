@@ -49,11 +49,17 @@ public func plan(_ batch: API.SendBatch.Input, arrival: Timestamp) throws(Ingest
       }
       if let report { reports.append(report) }
     case .dropped(let dropped):
-      leftOut.count(dropped.what.rawValue, dropped.count)
+      leftOut.count(
+        dropped.what.rawValue, dropped.count, at: dropped.at, by: clock,
+        parameter: "\(parameter).dropped")
     }
   }
   let kept = Array(
     appBinaries.lazy.filter { $0.utf8.count <= maxBinaryNameBytes }.prefix(maxAppBinaries))
+  leftOut.appBinaries = appBinaries.count - kept.count
+  leftOut.deviceTextsCut = [sent.osVersion, sent.deviceModel].count {
+    $0.utf8.count > maxDeviceTextBytes
+  }
   return TimedBatch(
     batchID: batchID, service: service.rawValue, release: release, counts: counts,
     instance: install,
@@ -114,12 +120,6 @@ private func planned(
     let severity: Severity = try word(
       sent.severity.rawValue, of: API.ErrorSeverity.known.map(\.rawValue),
       parameter: "\(parameter).severity")
-    // a word of vigil's own that is none of the wire's here
-    guard severity >= .error else {
-      throw unknownWord(
-        severity.rawValue, of: API.ErrorSeverity.known.map(\.rawValue),
-        parameter: "\(parameter).severity")
-    }
     let site = try site(sent.site, parameter: "\(parameter).site")
     let count = try atLeast(1, sent.count, parameter: "\(parameter).count")
     let traceID = try sent.traceID.map { id throws(IngestRefusal) in
@@ -161,6 +161,7 @@ private func planned(
     else { return nil }
     guard let read = planDiagnostic(sent.diagnostic.payloadJSON, launchRelease: launchRelease)
     else { throw releaseTooLong("\(parameter).metricKitDiagnostic.diagnostic") }
+    if read.isReleaseUnread { leftOut.releasesUnread += 1 }
     return report(
       read.kind, of: read.release, key: read.dedupeKey, at: at, .file(read.body),
       before: before(sent.before, &leftOut))
@@ -209,17 +210,4 @@ func runLength(_ microseconds: Int64, parameter: String) throws(IngestRefusal) -
     throw .over(parameter: parameter, value: Int(microseconds), most: Int(maxRunMicroseconds))
   }
   return microseconds
-}
-
-extension TimedLeftOut {
-  /// Counts what the sender said that it threw away. A word that this build does not know is none of the three.
-  mutating func count(_ dropped: String, _ count: Int) {
-    let count = min(max(0, count), maxStoredCount)
-    switch known(dropped) as DroppedKind? {
-    case .batches: droppedBatches += count
-    case .records: droppedRecords += count
-    case .lines: droppedLines += count
-    case nil: unreadable += 1
-    }
-  }
 }

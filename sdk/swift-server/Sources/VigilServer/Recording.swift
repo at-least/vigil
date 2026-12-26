@@ -4,52 +4,59 @@ import VigilServerWire
 
 /// A logger call, read into what vigil takes.
 struct LoggedLine: Sendable {
-  var line: API.ServerLine
+  var line: API.LineBefore
+  /// Nil below `warning`, and of the line that a flow's end writes, whose row says it all: the line is held for an error
+  /// that may come after it, and is none itself.
+  var severity: API.ErrorSeverity?
   /// Where the call is in the source.
   var site: API.ServerSite
-  /// The span the call was made in.
-  var span: LocalSpan?
+  var place: LinePlace?
+}
+
+/// Where in the server's work a line was written: the operation, and the request that it is of.
+struct LinePlace: Sendable {
+  var traceID: String
+  var spanID: String
+  var request: (number: Int, names: RequestNames)?
+
+  init(_ span: LocalSpan) {
+    traceID = span.traceID
+    spanID = span.spanID
+    request = span.request.map { ($0.number, $0.names) }
+  }
 }
 
 /// What a process records and holds until it is sent. It decides alone: every method is given the time, by the process's
-/// own clock, which never steps back.
+/// own clock, which never steps back, and by the machine's where a record says when.
 struct Recording: Sendable {
-  let service: String
   private(set) var queue: Queue
-  private var settings: HeldSettings?
-  private var held = HeldTraces()
-  private(set) var running = RunningTraces()
-  /// The last `contextLines` lines of the process, oldest first, and whether each was sent as sampled.
-  private var ring: [(line: API.ContextLine, isSampled: Bool)] = []
+  /// The last lines of each request that runs.
+  private(set) var held: HeldLines
+  /// Those of the process, whatever they are of.
+  private var last = LastLines()
   private var minuteBegan: ContinuousClock.Instant
-  private var problems = ProblemMinute()
+  private var errors = ErrorMinute()
   /// Whether a line or a span was recorded since the start, sent or not.
   private(set) var hasRecorded = false
   /// What the server asked its `Vigil` for, by the call it is for.
   // lookup: each call is asked for by itself
   private(set) var given: Set<Bootstrap> = []
-  /// The last send is over, as `Vigil.run` is about to return: a record of a server that runs on is dropped, which else
-  /// would wait for a send that never comes.
+  /// The flows whose rule waits, is on its way or was stored.
+  // lookup: each is asked for by its name
+  private var saidRules: Set<String> = []
+  /// The flow that ran first under each name, and whether another that ran under it was said: as many as the server's code has.
+  // lookup: each is asked for by its name
+  private var flows: [String: (first: any Flow.Type, isAnotherSaid: Bool)] = [:]
+  private var hasMetLongCaller = false
+  private var nextRequest = 0
+  /// Nothing is recorded any more: the last send is over, as `Vigil.run` is about to return, or none ever comes, as of
+  /// `Vigil.sendingNothing`. A record would else wait for a send that never comes.
   private var isClosed = false
 
-  /// What the held traces and the queue have together, the batch being sent among it.
-  var bytes: Int { held.bytes + queue.bytes }
-
-  init(service: String, limit: Int, now: ContinuousClock.Instant) {
-    self.service = service
-    queue = Queue(limit: limit)
+  init(queueLimit: Int, heldLineLimit: Int, now: ContinuousClock.Instant) {
+    queue = Queue(limit: queueLimit)
+    held = HeldLines(limit: heldLineLimit)
     minuteBegan = now
-  }
-
-  // MARK: The settings
-
-  mutating func take(_ answer: API.ServerSettings, at now: ContinuousClock.Instant) {
-    settings = HeldSettings(answer, answeredAt: now)
-  }
-
-  /// None once vigil may have dropped the rate they hold.
-  private func settings(at now: ContinuousClock.Instant) -> HeldSettings? {
-    settings.flatMap { now - $0.answeredAt <= rateHeldFor ? $0 : nil }
   }
 
   // MARK: What the server does
@@ -58,214 +65,149 @@ struct Recording: Sendable {
     given.insert(bootstrap)
   }
 
-  /// A local root of the trace begins, whose sampling this answers, by `draw` where it decides: `end` or `leave` is called
-  /// for it once.
-  mutating func begin(
-    traceID: String, carried: VigilEntry?, isFlagged: Bool, draw: Double,
-    at now: ContinuousClock.Instant
-  ) -> Sampling {
-    let sampling = VigilServer.sampling(
-      carried: carried, isFlagged: isFlagged, running: running.sampling(of: traceID, at: now),
-      service: service, settings: settings(at: now), draw: draw)
-    running.begin(traceID, sampling, at: now)
-    return sampling
+  /// The number by which the lines of a request that begins are held, until `forget`.
+  mutating func beginRequest() -> Int {
+    defer { nextRequest += 1 }
+    return nextRequest
   }
 
-  /// The span is gone, and will not end.
-  mutating func leave(_ place: LocalSpan) {
-    if place.spanID == place.root {
-      running.end(place.traceID)
+  mutating func forget(request: Int) {
+    held.forget(request)
+  }
+
+  /// A flow is about to run: whether it is to say its rule first, and, where another flow ran under the name before it and
+  /// that is not said yet, that one. The rule of the first alone is sent, or the two would take turns at it.
+  mutating func meet(_ flow: any Flow.Type, named name: String) -> (
+    lacksRule: Bool, firstOfTheName: (any Flow.Type)?
+  ) {
+    guard let known = flows[name] else {
+      flows[name] = (flow, false)
+      return (lacksRule(of: name), nil)
     }
+    if known.first == flow { return (lacksRule(of: name), nil) }
+    flows[name]?.isAnotherSaid = true
+    return (false, known.isAnotherSaid ? nil : known.first)
   }
 
-  /// A span's end: it is held with its trace, which goes when the span is the trace's root here.
-  mutating func end(_ span: API.Span, _ place: LocalSpan, at now: ContinuousClock.Instant) {
-    leave(place)
+  private func lacksRule(of flow: String) -> Bool { !isClosed && !saidRules.contains(flow) }
+
+  /// A caller's id was too long: whether it is the first.
+  mutating func meetLongCaller() -> Bool {
+    defer { hasMetLongCaller = true }
+    return !hasMetLongCaller
+  }
+
+  /// Before the run that is about to begin: once, however many runs of the flow begin at a time.
+  mutating func say(_ rule: API.FlowRule) {
+    guard lacksRule(of: rule.name) else { return }
+    saidRules.insert(rule.name)
+    append(SizedRecord(.flow(rule)))
+  }
+
+  /// An operation ended. That a span did is `hasRecorded`'s.
+  mutating func end(_ operation: SizedRecord, ofASpan: Bool, of request: RequestNames?) {
+    if ofASpan { hasRecorded = true }
+    append(operation, of: request)
+  }
+
+  /// `error` is what the line is as an error, with no lines before it, nil where it is none.
+  mutating func log(
+    _ logged: LoggedLine, bytes: Int, as error: SizedRecord?, at now: ContinuousClock.Instant
+  ) {
     hasRecorded = true
     if isClosed { return }
-    var span = span
-    span.isPastBudget =
-      settings(at: now)?.isPastBudget(span.name, microseconds: span.durationMicroseconds) ?? false
-    hold(place, at: now) { $0.add(span) }
-    if place.spanID == place.root {
-      release(place.root, at: now)
-    }
-    makeRoom(at: now)
-  }
-
-  /// A line written in no span is sampled by `draw`, and is outside the sample without one. One in a span goes by its trace's
-  /// sampling, so it has none.
-  mutating func log(_ logged: LoggedLine, draw: Double?, at now: ContinuousClock.Instant) {
-    hasRecorded = true
-    if isClosed { return }
-    record(logged, draw: draw, at: now)
-    makeRoom(at: now)
-  }
-
-  private mutating func record(
-    _ logged: LoggedLine, draw: Double?, at now: ContinuousClock.Instant
-  ) {
-    let settings = settings(at: now)
-    let threshold = settings?.threshold ?? .error
-    let errorSite = logged.line.severity.isAtOrAbove(threshold) ? logged.site : nil
-    if let span = logged.span {
-      let line = API.SpanLine(spanID: span.spanID, line: logged.line, errorSite: errorSite)
-      hold(span, at: now) { $0.add(line) }
-      remember(logged, isSampled: span.sampling.isSampled)
-      return
-    }
-    let sampledAt: Double? =
-      if let draw, let rate = settings?.rate, draw < rate { rate } else { nil }
-    if let errorSite {
-      send(logged.line, errorSite: errorSite, sampledAt: sampledAt, at: now)
-    } else if sampledAt != nil {
-      queue.append(
-        .line(
-          API.LooseLine(line: logged.line, errorSite: nil, sampledAt: sampledAt, before: [])))
-    }
-    remember(logged, isSampled: sampledAt != nil)
-  }
-
-  /// A logged error written in no span, with the process's lines before it: outside the sample, one past its site's cap
-  /// is counted.
-  private mutating func send(
-    _ line: API.ServerLine, errorSite: API.ServerSite, sampledAt: Double?,
-    at now: ContinuousClock.Instant
-  ) {
-    if sampledAt == nil {
+    let request = logged.place?.request
+    if let severity = logged.severity, var error {
       beginMinute(at: now)
-      let problem = Problem(subject: .error(errorSite, line.severity), message: line.message)
-      guard problems.admit([problem]) == .sentWhole else { return }
-    }
-    var before: [API.ContextLine] = []
-    var bytes = 0
-    for (earlier, isSampled) in ring.reversed() where !isSampled {
-      bytes += earlier.wireBytes
-      if bytes > maxContextBytes { break }
-      before.append(earlier)
-    }
-    queue.append(
-      .line(
-        API.LooseLine(
-          line: line, errorSite: errorSite, sampledAt: sampledAt, before: before.reversed())))
-  }
-
-  private mutating func remember(_ logged: LoggedLine, isSampled: Bool) {
-    if ring.count == contextLines {
-      ring.removeFirst()
-    }
-    let place = logged.span.map { API.SpanPlace(traceID: $0.traceID, spanID: $0.spanID) }
-    ring.append((API.ContextLine(line: logged.line, span: place), isSampled))
-  }
-
-  // MARK: The held traces
-
-  private mutating func hold(
-    _ place: LocalSpan, at now: ContinuousClock.Instant, _ add: (inout HeldTrace) -> Void
-  ) {
-    if held.add(to: place, at: now, add) {
-      release(place.root, at: now)
-    }
-  }
-
-  /// Keeps the held traces and the queue within their one limit. Past it, while the held traces are the larger part, those
-  /// held longest are released, one after another, as one past its time is, until the two are under the limit or the held
-  /// ones are no larger than the queue; and while the queue is, its oldest record goes. A trace of the sample that is
-  /// released only moves to the queue and makes no room, so one record past the limit may release up to half of the limit
-  /// in traces, and then drop the queue's oldest. So traces are held whole while a queue that vigil does not take is full,
-  /// and what waits to be sent stays while many requests are open.
-  private mutating func makeRoom(at now: ContinuousClock.Instant) {
-    while bytes > queue.limit {
-      if held.bytes <= queue.bytes, queue.dropOldest() { continue }
-      guard let oldest = held.oldest else { return }
-      release(oldest.root, at: now)
-    }
-  }
-
-  /// Sends what is held of the local root's trace: whole when it is sampled, or when it holds a problem of a site or an
-  /// operation the minute has sent few of; and else counts its problems. What comes of it later is held anew.
-  private mutating func release(_ root: String, at now: ContinuousClock.Instant) {
-    guard let trace = held.remove(root) else { return }
-    if !trace.sampling.isSampled {
-      let found = found(in: trace)
-      guard !found.isEmpty else { return }
-      beginMinute(at: now)
-      guard problems.admit(found) == .sentWhole else { return }
-    }
-    queue.append(.trace(trace.part), bytes: trace.bytes)
-  }
-
-  private func found(in trace: HeldTrace) -> [Problem] {
-    trace.spans.filter(\.isProblem).map {
-      Problem(subject: .operation($0.name, origin: trace.sampling.origin), message: "")
-    }
-      + trace.lines.compactMap { line in
-        line.errorSite.map {
-          Problem(subject: .error($0, line.line.severity), message: line.line.message)
-        }
+      if errors.admit(logged.line, severity, at: logged.site) {
+        error.put(before: request.map { held.lines(of: $0.number) } ?? last)
+        append(error, of: request?.names)
       }
+    }
+    last.add(logged.line, bytes: bytes)
+    if let request { held.add(logged.line, bytes: bytes, to: request.number) }
   }
 
-  // MARK: The cap on problems sent whole
-
-  /// Ends the minute that is over: its counts are sent.
-  private mutating func beginMinute(at now: ContinuousClock.Instant) {
-    guard now - minuteBegan >= .seconds(60) else { return }
-    minuteBegan = now
-    sendCounts()
+  /// Puts the record behind those that wait, of which the oldest go where they are too many.
+  private mutating func append(_ record: SizedRecord, of request: RequestNames? = nil) {
+    if isClosed { return }
+    queue.append(record, of: request)
+    while queue.bytes > queue.limit, let dropped = queue.dropOldest() {
+      forgetRules(in: [dropped])
+    }
   }
 
-  private mutating func sendCounts() {
-    for problems in problems.end() {
-      queue.append(.counted(problems))
+  /// What was thrown away was not stored: the flow's next run says its rule again.
+  private mutating func forgetRules(in records: [API.ServerSent]) {
+    for case .flow(let rule) in records {
+      saidRules.remove(rule.name)
     }
   }
 
   // MARK: The sender's calls
 
-  /// What no call of the server's brings: the end of a minute, and of a trace's time to be held.
-  mutating func tick(at now: ContinuousClock.Instant) {
-    beginMinute(at: now)
-    while let oldest = held.oldest, now - oldest.since >= maxHeldTrace {
-      release(oldest.root, at: now)
-    }
-    makeRoom(at: now)
-  }
-
-  /// At a stop: every held trace and count goes into the queue.
-  mutating func finish(at now: ContinuousClock.Instant) {
-    while let oldest = held.oldest {
-      release(oldest.root, at: now)
-    }
+  /// Ends the minute that is over: its counts are sent.
+  mutating func beginMinute(at now: ContinuousClock.Instant) {
+    guard now - minuteBegan >= .seconds(60) else { return }
+    minuteBegan = now
     sendCounts()
   }
 
-  /// Lets go of all it holds, and answers what of it would have been sent.
-  mutating func close(at now: ContinuousClock.Instant) -> Dropped {
-    finish(at: now)
-    let unsent = queue.unsent
-    queue = Queue(limit: queue.limit)
-    ring = []
-    isClosed = true
-    return unsent
+  /// The minute's counts go into the queue, whether it is over or not, as a stop has them.
+  mutating func sendCounts() {
+    for further in errors.end() {
+      append(SizedRecord(.moreErrors(further)))
+    }
   }
 
-  /// Whether the settings are to be asked for: none were answered, or the last answer is a day old.
-  func areSettingsDue(at now: ContinuousClock.Instant) -> Bool {
-    settings.map { now - $0.answeredAt > settingsMaxAge } ?? true
+  /// What a batch is made for.
+  enum Occasion: Equatable {
+    /// What waits; where nothing does, a sign of life where one `isDue`.
+    case round(signOfLifeIsDue: Bool)
+    /// What waits as the process stops, with that it does behind the last record where it was asked to.
+    case stop(isAskedFor: Bool)
   }
 
-  mutating func takeBatch(at now: Date) -> [API.ServerRecord] {
-    queue.takeBatch(bytesAtMost: batchLimitBytes - batchFieldsBytes, at: now)
+  /// The next batch's records, nil where there is nothing to say, and whether they are all that waited. What was thrown
+  /// away since the last batch stands first, and is no reason for a batch: a vigil that refuses every one would else be
+  /// sent the next at once, to be told of it.
+  mutating func takeBatch(_ occasion: Occasion, at now: Date) -> (
+    records: [API.ServerSent], tookAll: Bool
+  )? {
+    let waited = queue.takeBatch(bytesAtMost: batchLimitBytes - batchFieldsBytes)
+    let tookAll = queue.count == 0
+    var end: [API.ServerSent] = []
+    switch occasion {
+    case .round(let signOfLifeIsDue):
+      if waited.isEmpty, !signOfLifeIsDue { return nil }
+    case .stop(let isAskedFor):
+      if isAskedFor, tookAll {
+        end = [.stopped(API.Stopped(at: now))]
+      } else if waited.isEmpty, queue.dropped == ThrownAway() {
+        return nil
+      }
+    }
+    return (queue.takeDropped(at: now) + waited + end, tookAll)
   }
 
   mutating func finishBatch() {
     queue.finishBatch()
   }
 
-  /// A line of the SDK's own, of some hundred bytes: the next record or `tick` makes room for it.
-  mutating func say(_ message: String) {
-    queue.append(.own(ownLine(message, at: Date())))
+  mutating func throwAwayBatch(_ records: [API.ServerSent]) {
+    queue.throwAwayBatch(records)
+    forgetRules(in: records)
+  }
+
+  /// Lets go of all it holds, and answers what of it would have been sent, and what was thrown away that no batch says.
+  mutating func close() -> (unsent: [API.ServerSent], dropped: ThrownAway) {
+    sendCounts()
+    let left = (queue.unsent, queue.dropped)
+    queue = Queue(limit: queue.limit)
+    held = HeldLines(limit: held.limit)
+    last = LastLines()
+    isClosed = true
+    return left
   }
 }
 
@@ -274,33 +216,39 @@ struct Recording: Sendable {
 final class Recorder: Sendable {
   private let recording: Mutex<Recording>
   let now: @Sendable () -> ContinuousClock.Instant
-  /// A number in [0, 1), drawn for each local root that begins here and for each line written in no span.
-  private let draw: @Sendable () -> Double
+  /// The machine's clock, which a record says its time by.
+  let date: @Sendable () -> Date
+  /// Writes a line where the server's operator reads it, of a mistake in the server's own code that vigil cannot see.
+  let say: @Sendable (String) -> Void
 
   init(
-    service: String, limit: Int = maxRecorderBytes,
+    queueLimit: Int = maxQueueBytes, heldLineLimit: Int = maxHeldLineBytes,
     now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
-    draw: @escaping @Sendable () -> Double = { Double.random(in: 0..<1) }
+    date: @escaping @Sendable () -> Date = { Date() },
+    say: @escaping @Sendable (String) -> Void
   ) {
+    self.say = say
     self.now = now
-    self.draw = draw
-    recording = Mutex(Recording(service: service, limit: limit, now: now()))
+    self.date = date
+    recording = Mutex(Recording(queueLimit: queueLimit, heldLineLimit: heldLineLimit, now: now()))
   }
 
-  /// A local root of the trace begins, whose sampling this answers. Its number is drawn before the lock is taken, for which
-  /// every logger call waits, so one is drawn too where an entry or a running request decides.
-  func begin(traceID: String, carried: VigilEntry?, isFlagged: Bool) -> Sampling {
-    let draw = draw()
-    return with {
-      $0.begin(traceID: traceID, carried: carried, isFlagged: isFlagged, draw: draw, at: $1)
-    }
-  }
-
-  /// The number of a line written in no span is drawn before the lock is taken too. One in a span, whose trace is sampled
-  /// already, has none drawn, as the system's generator may ask the kernel for each, and most lines of a request are in one.
   func log(_ logged: LoggedLine) {
-    let draw = logged.span == nil ? draw() : nil
-    with { $0.log(logged, draw: draw, at: $1) }
+    let bytes = logged.line.wireBytes
+    let error = logged.severity.map {
+      SizedRecord(
+        .loggedError(
+          API.ServerError(
+            at: logged.line.at, severity: $0, message: logged.line.message,
+            attributes: logged.line.attributes, site: logged.site, traceID: logged.place?.traceID,
+            spanID: logged.place?.spanID, before: [])))
+    }
+    with { $0.log(logged, bytes: bytes, as: error, at: $1) }
+  }
+
+  func end(_ operation: API.ServerOperation, of request: RequestNames?) {
+    let sized = SizedRecord(.operation(operation))
+    with { recording, _ in recording.end(sized, ofASpan: operation.kind != .flow, of: request) }
   }
 
   func with<Answer: Sendable>(
@@ -308,5 +256,23 @@ final class Recorder: Sendable {
   ) -> Answer {
     // read inside the lock, so each work's time is at or after the one's before it
     recording.withLock { work(&$0, now()) }
+  }
+}
+
+/// A request that the server answers: what its records and its lines are held by, for as long as any work of it has it in
+/// its context.
+final class ServedRequest: Sendable {
+  let names = RequestNames()
+  let number: Int
+  private let recorder: Recorder
+
+  init(recorder: Recorder) {
+    self.recorder = recorder
+    number = recorder.with { recording, _ in recording.beginRequest() }
+  }
+
+  /// Never while the recorder's lock is held, which `LinePlace` sees to: a line takes no `ServedRequest` with it there.
+  deinit {
+    recorder.with { recording, _ in recording.forget(request: number) }
   }
 }

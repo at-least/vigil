@@ -21,6 +21,8 @@ public struct Swept: Equatable, Sendable {
   public var releases = 0
   /// Those that no event was counted of for the kept days, with no count by the hour left, and that no finding names.
   public var groups = 0
+  /// Of `run_ends`: those that no run and no count by the hour is left of.
+  public var runEnds = 0
 
   public init() {}
 
@@ -36,6 +38,7 @@ public struct Swept: Equatable, Sendable {
     sum.countedDays += page.countedDays
     sum.releases += page.releases
     sum.groups += page.groups
+    sum.runEnds += page.runEnds
   }
 }
 

@@ -1451,7 +1451,7 @@ func operationBrief(sampling sample: Sample) -> Brief {
 /// What `report` would answer is known here: a report past those the keep rule keeps the body of has none to read.
 @Test func nextNamesTheNewestSamplesBodyOnlyWhereItIsKept() {
   for (isBodyKept, has) in [
-    (true, ", and its body, which has the rest"), (false, "; its body is no longer kept"),
+    (true, ", and its body, which has the rest"), (false, "; no body of it is kept"),
   ] {
     var newest = sample(57, 55)
     newest.of = .report(read(57, loggedAt: nil, isBodyKept: isBodyKept, crash("cart 57 is gone")))
@@ -1852,7 +1852,7 @@ func operationBrief(sampling sample: Sample) -> Brief {
       "- `vigil report --id 57`: "
       + (shape.of.map { "of the newest sample's frames \($0)" } ?? "the newest sample's frames")
       + holds
-      + (isBodyKept ? ", and its body, which has the rest\n" : "; its body is no longer kept\n")
+      + (isBodyKept ? ", and its body, which has the rest\n" : "; no body of it is kept\n")
     #expect(markdown.contains(inCuts), "\(inCuts): \(markdown)")
     #expect(markdown.contains(inNext), "\(inNext): \(markdown)")
   }
@@ -1931,7 +1931,7 @@ func operationBrief(sampling sample: Sample) -> Brief {
   var thrown = Thrown(type: "E", message: nil, frames: [frame, frame])
   thrown.framesLeftOut = 50
   for (isBodyKept, end) in [
-    (true, "in its body alone where they were sent"), (false, "its body is no longer kept"),
+    (true, "in its body alone where they were sent"), (false, "no body of it is kept"),
   ] {
     var one = sample(57, 55)
     one.of = .report(

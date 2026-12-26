@@ -16,11 +16,12 @@ func known<Word: RawRepresentable<String> & CaseIterable>(_ sent: String) -> Wor
   isOne(sent, of: Word.allCases.lazy.map(\.rawValue)) ? Word(rawValue: sent) : nil
 }
 
-/// The same of a word that its batch or its record is refused without.
+/// The same of a word that its batch or its record is refused without, and that is one of the `words` which its field may have:
+/// vigil's own type may have more of them than the field.
 func word<Known: RawRepresentable<String> & CaseIterable>(
   _ sent: String, of words: [String], parameter: String
 ) throws(IngestRefusal) -> Known {
-  guard let word: Known = known(sent) else {
+  guard isOne(sent, of: words), let word: Known = known(sent) else {
     throw unknownWord(sent, of: words, parameter: parameter)
   }
   return word
@@ -34,9 +35,4 @@ func unknownWord(_ sent: String, of words: [String], parameter: String) -> Inges
 /// What a batch says of the build that sent it: a debug build's counts nothing, and neither does one of a word that is not known.
 func isProduction(_ sent: String) -> Bool {
   isOne(sent, of: CollectionOfOne("production"))
-}
-
-/// What a sender says that it threw away.
-enum DroppedKind: String, CaseIterable {
-  case batches, records, lines
 }

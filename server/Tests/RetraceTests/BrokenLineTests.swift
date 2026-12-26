@@ -93,6 +93,31 @@ private func mappings() throws -> [String] {
   #expect(line.bytesLeftOut == 10_001 - 199)
 }
 
+/// What is no UTF-8 is written as U+FFFD, three bytes for one of the file or for the up to three that begin a character,
+/// and what is left out is counted in the file's bytes.
+@Test func whatIsLeftOutOfABrokenLineIsCountedInTheFilesBytes() throws {
+  let repaired = { String(repeating: "\u{FFFD}", count: $0) }
+  for (bytes, start, leftOut) in [
+    ([UInt8](repeating: 0xFF, count: 60), repaired(60), 0),
+    ([UInt8](repeating: 0xFF, count: 100), repaired(66), 34),
+    // the bytes that go on a character, with none that begins one
+    ([UInt8](repeating: 0x80, count: 300), repaired(66), 234),
+    // a character of four bytes cut after three
+    ([UInt8]([[0xF0, 0x9F, 0x98], [0x78]].joined()), repaired(1) + "x", 0),
+    // marks past the most that are kept in a row
+    (
+      Array("x".utf8) + Array(String(repeating: "\u{301}", count: 40).utf8),
+      "x" + String(repeating: "\u{301}", count: 30), 20
+    ),
+    // a character that ends past the bound
+    (Array((String(repeating: "x", count: 197) + "😀").utf8), String(repeating: "x", count: 197), 4),
+  ] as [([UInt8], String, Int)] {
+    let line = try #require(try brokenLine(bytes))
+    #expect(line.start == start)
+    #expect(line.bytesLeftOut == leftOut, "\(start)")
+  }
+}
+
 /// The look keeps nothing of the lines, so it draws no bytes.
 @Test func theLookAtAMappingHoldsNothingOfIt() throws {
   let bytes = Crafted.largeMapping(classes: 50, members: 400, mapID: "ab")

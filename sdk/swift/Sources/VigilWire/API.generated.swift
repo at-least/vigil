@@ -660,7 +660,7 @@ public enum API: Sendable {
   public struct KeptLines: Codable, Hashable, Sendable {
     public var at: Foundation.Date
     public var lines: [LineBefore]
-    /// How many more the phone had, which one batch had no room for.
+    /// How many more the phone held that did not read, as one that a kill cut.
     public var leftOut: Int
 
     public init(

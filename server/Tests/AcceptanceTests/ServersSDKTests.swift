@@ -7,97 +7,23 @@ import VigilServerWire
 
 @testable import AcceptanceFixtures
 
-/// A trace of the project `shop` as an agent reads it, by the `trace` tool.
-struct ReadTrace {
-  struct Operation: Equatable {
-    /// The place in `operations`, from 1, of the one it began in: nil where it names none, `?` where that one is not
-    /// stored.
-    var parent: String?
-    var service: String?
-    var name: String?
-    var outcome: String?
-    var reason: String?
-  }
-
-  struct Line: Equatable {
-    var service: String?
-    /// The place of the operation it was logged in.
-    var operation: String?
-    var message: String?
-  }
-
-  var operations: [Operation]
-  var lines: [Line]
-}
-
-func readTrace(_ server: Server, token: String, _ traceID: String) async throws -> ReadTrace {
-  let answer = try await lines(
-    server, token: token, ["trace", "--project", "shop", "--id", traceID])
-  let services = try answer.records("instances").values("service")
-  func service(_ row: Lines.Record) throws -> String? {
-    try row.value("i").flatMap { Int($0) }.flatMap { services[$0 - 1] }
-  }
-  return ReadTrace(
-    operations: try answer.records("operations").map { row in
-      ReadTrace.Operation(
-        parent: try row.value("parent"), service: try service(row),
-        name: try row.value("name"), outcome: try row.value("outcome"),
-        reason: try row.value("reason"))
-    },
-    lines: try answer.records("lines").map { row in
-      ReadTrace.Line(
-        service: try service(row), operation: try row.value("n"),
-        message: try row.value("message"))
-    })
-}
-
-/// How a trace was sampled, which no agent's answer says: RUNBOOK.md's query of one.
-struct TraceSampling {
-  struct Operation: Decodable {
-    var name: String
-    var sampled: Int
-    var weight: Double
-    var origin: String
-  }
-
-  struct Line: Decodable {
-    var weight: Double
-  }
-
-  /// By name.
-  var operations: [Operation]
-  var lines: [Line]
-}
-
-func traceSampling(_ server: Server, _ traceID: String) throws -> TraceSampling {
-  let rows = try runbookRows(server, "o.trace_id = ", [("?", "1"), ("<trace id>", traceID)])
-  return TraceSampling(
-    operations: try JSONDecoder().decode([TraceSampling.Operation].self, from: rows[0])
-      .sorted { $0.name < $1.name },
-    lines: try JSONDecoder().decode([TraceSampling.Line].self, from: rows[1]))
-}
-
-/// Runs `body` as a process of `service` with the servers' SDK, once it holds its settings: until then it samples nothing,
-/// and its requests name no rate.
+/// Runs `body` as a process of `service` with the servers' SDK.
 private func withSDK(
-  _ server: Server, key: String, service: String,
+  _ server: Server, key: String, service: String = "shop-api",
   _ body: @escaping @Sendable (Vigil) async throws -> Void
 ) async throws {
   try await Vigil.run(
     Vigil.Configuration(
       url: server.url, key: key, service: service, version: c1, environment: .production,
-      host: "web-1")
-  ) { vigil in
-    let holdsSettings = try await becomesTrue {
-      headers(of: vigil.tracer.startSpan("ready", context: .topLevel), by: vigil)["tracestate"]
-        != nil
-    }
-    guard holdsSettings else {
-      throw HarnessError(description: "\(service) has no settings after \(waitedBeforeGivingUp)")
-    }
-    try await body(vigil)
-  }
+      host: "web-1"), body)
 }
+
+/// What each run that vigil stored was and how it ended, by name.
+private let runsAsStored = """
+  SELECT run_names.kind, run_names.name, run_ends.outcome, run_ends.word, runs.detail FROM runs
+  JOIN run_ends ON run_ends.id = runs.end_id JOIN run_names ON run_names.id = run_ends.name_id
+  ORDER BY run_names.name
+  """
 
 private struct Headers: Extractor, Injector {
   func extract(key: String, from carrier: [String: String]) -> String? { carrier[key] }
@@ -128,17 +54,6 @@ private func beginning(_ id: String) -> [String: String] {
 /// A trace a caller names, which says nothing of whether it is sampled.
 private func callersTrace(_ last: Int) -> String { "4bf92f3577b34da6a3ce929d0e0e47a\(last)" }
 
-/// Makes the project's service, as its first process's call for the settings does, and sets its rate.
-private func makeService(_ server: Server, key: String, _ service: String, rate: String)
-  async throws
-{
-  try await withSDK(server, key: key, service: service) { _ in }
-  let set = try await server.run(["service", "set", "shop", service, "--rate", rate])
-  guard set.end == .exited(0) else {
-    throw HarnessError(description: "service set \(service): \(set.stdout) \(set.stderr)")
-  }
-}
-
 /// The SDK's own reading of a name is vigil's: one it let through and vigil refuses would lose every batch of the server's,
 /// and one it refuses alone would keep a server from starting.
 @Test func aServersNameIsRefusedAtItsStartWhereVigilRefusesIt() async throws {
@@ -151,14 +66,14 @@ private func makeService(_ server: Server, key: String, _ service: String, rate:
       ("", false), ("Shop", false), ("shop_api", false), ("shop api", false), ("-shop", false),
       ("3shop", false), ("shopé", false), ("shop\n", false), ("ios", false), ("android", false),
     ] {
-      let process = API.ServerProcess(
-        service: name, version: c1, environment: .debug, instance: UUID().uuidString.lowercased(),
-        host: "web-1")
       let answer = try await server.send(
-        .post, "/" + API.GetServerSettings.path,
+        .post, "/" + API.SendServerBatch.path,
         headers: [(name: "Authorization", value: "Bearer \(key)")],
         body: try OneRPCWire.json(
-          of: API.GetServerSettings.Input(process: process), nameOfTheWhole: "the call"))
+          of: API.SendServerBatch.Input(
+            batchID: UUID().uuidString.lowercased(), sentAt: Date(),
+            process: serverRun(service: name, environment: .debug), records: []),
+          nameOfTheWhole: "the batch"))
       #expect(answer.status == (isTaken ? 200 : 400), "vigil of \"\(name)\"")
       var starts = true
       do {
@@ -175,77 +90,72 @@ private func makeService(_ server: Server, key: String, _ service: String, rate:
   }
 }
 
-/// The least rate a service can have. The SDK draws for each trace, so one in a million of these tests' is sampled there.
-private let oneInAMillion = "0.000001"
-
-/// What a failure says that such a draw gives too.
-private let orADraw: Comment =
-  "a draw under the rate, one in a million for each trace, gives the same failure"
-
-/// A request's trace is sent whole when anything in it fails, at a rate that samples none; and one with no problem is not.
-@Test func aProblemsTraceIsSentWholeWhateverTheRate() async throws {
+/// Two servers of one project, the second asked by the first: each request is a run of its own service, and the two are one
+/// trace, the second's run in the first's.
+@Test func aTraceGoesOnFromOneServerToTheNext() async throws {
   try await withServerOnTheMachinesClock { server in
     _ = try await createProject(server, "shop")
     let key = try await createServerKey(server, "shop")
-    try await makeService(server, key: key, "shop-api", rate: oneInAMillion)
-    try await withSDK(server, key: key, service: "shop-api") { vigil in
-      for (trace, fails) in [(callersTrace(1), false), (callersTrace(2), true)] {
-        let request = answered("GET /cart", beginning(trace), by: vigil)
-        let query = vigil.tracer.startSpan("SELECT cart", context: request.context)
-        if fails {
-          query.setStatus(SpanStatus(code: .error, message: "no such table"))
-        }
-        query.end()
-        request.end()
+    try await withSDK(server, key: key) { shop in
+      try await withSDK(server, key: key, service: "billing") { billing in
+        let begun = answered("GET /cart", beginning(callersTrace(1)), by: shop)
+        let work = shop.tracer.startSpan("cart.price", context: begun.context)
+        answered("GET /price", headers(of: work, by: shop), by: billing).end()
+        work.end()
+        begun.end()
       }
     }
-    let agent = try await createToken(server, "daily-agent")
-    #expect(try await readTrace(server, token: agent, callersTrace(1)).operations.isEmpty, orADraw)
-    let whole = try await readTrace(server, token: agent, callersTrace(2)).operations
-    #expect(whole.map(\.name) == ["GET /cart", "SELECT cart"])
-    #expect(whole.map(\.outcome) == ["ok", "failed"])
-    #expect(whole.map(\.reason) == [nil, "no such table"])
-    // the caller is no service of the project's, and the query began in the request
-    #expect(whole.map(\.parent) == ["?", "1"])
-    // the failure counts for itself, and the request it was in for nothing
-    let sampling = try traceSampling(server, callersTrace(2)).operations
-    #expect(sampling.map(\.weight) == [0, 1], orADraw)
-    #expect(sampling.map(\.sampled) == [0, 0], orADraw)
+    try requireRows(
+      server,
+      """
+      SELECT services.name, run_names.kind, run_names.name, lower(hex(run.trace_id)),
+      ifnull((SELECT above.name FROM runs JOIN run_ends ON run_ends.id = end_id JOIN run_names AS above ON above.id = name_id
+        WHERE runs.span_id = run.parent_span_id), lower(hex(run.parent_span_id)))
+      FROM runs AS run JOIN run_ends ON run_ends.id = run.end_id JOIN run_names ON run_names.id = run_ends.name_id
+      JOIN services ON services.id = run_names.service_id ORDER BY run_names.name
+      """,
+      is: [
+        "shop-api|request|GET /cart|\(callersTrace(1))|00f067aa0ba902b7",
+        "billing|request|GET /price|\(callersTrace(1))|cart.price",
+        "shop-api|work|cart.price|\(callersTrace(1))|GET /cart",
+      ])
   }
 }
 
-/// The service a trace begins at decides, and those it reaches follow, at its rate and with it as the origin, sampled or
-/// not: each by its own rate would leave a trace with a part missing.
-@Test func aTraceSampledOnOneServerIsSampledOnEvery() async throws {
+/// However many run at once, and however they are parted into batches: the hour's counts and the rows have each once.
+@Test func everyRequestOfTenThousandIsCountedOnce() async throws {
   try await withServerOnTheMachinesClock { server in
     _ = try await createProject(server, "shop")
     let key = try await createServerKey(server, "shop")
-    try await makeService(server, key: key, "shop-api", rate: "1")
-    try await makeService(server, key: key, "billing", rate: oneInAMillion)
-    try await withSDK(server, key: key, service: "shop-api") { shop in
-      try await withSDK(server, key: key, service: "billing") { billing in
-        for (trace, first, second) in [
-          (callersTrace(1), shop, billing), (callersTrace(2), billing, shop),
-        ] {
-          let begun = answered("begun", beginning(trace), by: first)
-          answered("reached", headers(of: begun, by: first), by: second).end()
-          begun.end()
+    try await withSDK(server, key: key) { vigil in
+      await withTaskGroup(of: Void.self) { group in
+        for part in 0..<10 {
+          group.addTask {
+            for number in 0..<1_000 {
+              let request = answered("/orders", [:], by: vigil)
+              request.attributes["http.request.method"] = "GET"
+              request.attributes["http.response.status_code"] = number % 10 == part ? 404 : 200
+              request.end()
+            }
+          }
         }
       }
+      // a stop has a bounded time, in which a slow machine may not send them all
+      let areStored = try await becomesTrue {
+        try stored(server, "SELECT count(*) >= 10000 FROM runs") == ["1"]
+      }
+      try #require(areStored)
     }
-    // the first's own parent is the caller's, which is none of the project's
-    let agent = try await createToken(server, "daily-agent")
-    let sampled = try await readTrace(server, token: agent, callersTrace(1)).operations
-    #expect(sampled.map(\.name) == ["begun", "reached"])
-    #expect(sampled.map(\.service) == ["shop-api", "billing"])
-    #expect(sampled.map(\.parent) == ["?", "1"])
-    let sampling = try traceSampling(server, callersTrace(1)).operations
-    #expect(sampling.map(\.origin) == ["shop-api", "shop-api"])
-    #expect(sampling.map(\.sampled) == [1, 1])
-    #expect(sampling.map(\.weight) == [1, 1])
-    let other = try await readTrace(server, token: agent, callersTrace(2))
-    #expect(
-      other.operations.isEmpty, "outside billing's sample, and so outside shop-api's; \(orADraw)")
+    try requireRows(
+      server,
+      """
+      SELECT name, outcome, word, SUM(runs) FROM run_hours JOIN run_ends ON run_ends.id = end_id
+      JOIN run_names ON run_names.id = name_id GROUP BY 1, 2, 3 ORDER BY 2
+      """, is: ["GET /orders|ok||9000", "GET /orders|refused|http_404|1000"])
+    try requireRows(
+      server, "SELECT count(*), count(DISTINCT span_id) FROM runs", is: ["10000|10000"])
+    try requireRows(server, "SELECT stopped_at IS NOT NULL FROM instances", is: ["1"])
+    #expect(try filledByToday(server) == [])
   }
 }
 
@@ -254,7 +164,8 @@ private let orADraw: Comment =
     _ = try await createProject(server, "shop")
     let key = try await createServerKey(server, "shop")
     for (path, input) in [
-      (API.SendServerRecords.path, "a batch"), (API.GetServerSettings.path, "a settings call"),
+      (API.SendServerBatch.path, "a batch"), (API.SendServerRecords.path, "a batch"),
+      (API.GetServerSettings.path, "a settings call"),
     ] {
       let answer = try await server.send(
         .post, "/" + path, headers: [(name: "Authorization", value: "Bearer \(key)")],
@@ -266,7 +177,8 @@ private let orADraw: Comment =
   }
 }
 
-/// What stops many a server cancels the task it runs in, in which no send would leave: what is queued goes all the same.
+/// What stops many a server cancels the task it runs in, in which no send would leave: what is queued goes all the same,
+/// and where that ended the body by an error, nothing says that the process stopped as it was told to.
 @Test func aServerStoppedByACancelledTaskSendsWhatItHolds() async throws {
   try await withServerOnTheMachinesClock { server in
     _ = try await createProject(server, "shop")
@@ -275,10 +187,8 @@ private let orADraw: Comment =
     let running = Task {
       // where it fails before it serves, too
       defer { serves.finish() }
-      try await withSDK(server, key: key, service: "shop-api") { vigil in
-        let request = answered("GET /cart", beginning(callersTrace(1)), by: vigil)
-        request.setStatus(SpanStatus(code: .error, message: "no stock"))
-        request.end()
+      try await withSDK(server, key: key) { vigil in
+        answered("GET /cart", beginning(callersTrace(1)), by: vigil).end()
         serves.finish()
         // until the cancel
         try await Task.sleep(for: .seconds(3_600))
@@ -287,9 +197,8 @@ private let orADraw: Comment =
     for await _ in served {}
     running.cancel()
     await #expect(throws: CancellationError.self) { try await running.value }
-    let agent = try await createToken(server, "daily-agent")
-    let read = try await readTrace(server, token: agent, callersTrace(1))
-    #expect(read.operations.map(\.name) == ["GET /cart"])
+    try requireRows(server, runsAsStored, is: ["request|GET /cart|ok||"])
+    try requireRows(server, "SELECT stopped_at IS NULL FROM instances", is: ["1"])
   }
 }
 
@@ -301,30 +210,34 @@ private let orADraw: Comment =
     _ = try await createProject(server, "shop")
     let key = try await createServerKey(server, "shop")
     try await server.withTracedServer(service: "shop-api", key: key) { address in
-      // the request the harness read its settings by is sent, and then this one: two sends after the first
-      try await waitForJournal(server, #""msg":"ingest: stored""#)
+      #expect(try await request(.get, "/cart", of: address).status == 200)
+      try await waitForJournal(server, #""msg":"ingest: batch stored""#)
       #expect(try await request(.get, "/cart", of: address).status == 200)
     }
     struct Stored: Decodable {
       var msg: String
-      var operations: Int?
+      var runs: Int?
     }
     let stored = try server.journal().map {
       try JSONDecoder().decode(Stored.self, from: Data($0.utf8))
-    }.filter { $0.msg == "ingest: stored" }
+    }.filter { $0.msg == "ingest: batch stored" }
     #expect(stored.count >= 2)
-    let operations = stored.reduce(0) { $0 + ($1.operations ?? 0) }
-    #expect(operations == 2)
-    let token = try await createToken(server, "daily-agent")
-    let logs = try await server.run(
-      ["logs", "--project", "shop", "--service", "shop-api"], environment: ["VIGIL_TOKEN=\(token)"])
-    #expect(logs.stdout.contains("cart.read items=3"), "\(logs.stdout) \(logs.stderr)")
-    #expect(!logs.stdout.contains("SendServerRecords"), "\(logs.stdout)")
+    let runs = stored.reduce(0) { $0 + ($1.runs ?? 0) }
+    #expect(runs == 2)
+    try requireRows(
+      server, runsAsStored, is: Array(repeating: "request|GET /cart|ok||", count: 2))
+    // the one statement of each, which took a part of its time
+    try requireRows(
+      server,
+      """
+      SELECT calls ->> '$.rows[0].to', calls ->> '$.rows[0].name', calls ->> '$.rows[0].count', calls ->> 'count',
+      outside_us, database_us <= duration_us FROM runs
+      """, is: Array(repeating: "database|cart.items|1|1|0|1", count: 2))
   }
 }
 
-/// Read by the values themselves, in all that is stored of the spans and the lines, so that an attribute or a line's key
-/// that Hummingbird gives another name is met here, and so is a value it writes into a name, a reason or a message: the SDK
+/// Read by the values themselves, in all that is stored of the runs, the errors and the lines before them, so that a line's
+/// key that Hummingbird gives another name is met here, and so is a value it writes into a name or a message: the SDK
 /// leaves out by name what it knows.
 @Test func nothingStoredHoldsARequestsQueryOrItsCallersAddress() async throws {
   try await withServerOnTheMachinesClock { server in
@@ -339,28 +252,19 @@ private let orADraw: Comment =
     #expect(caller.first == "127.0.0.1", "the server's framework knew its caller: \(caller)")
     let port = try #require(caller.last)
     #expect(port != "0", "\(caller)")
-    let stored = try storedSpansAndLines(server)
-    let asked = try stored.ofTheCallersSpan
-    for (key, value) in [
-      ("http.request.method", "GET"), ("url.path", "/caller"),
-      ("user_agent.original", "shop-app/3"),
-      ("http.response.status_code", "200"),
-    ] {
-      // JSON may write "/" as "\/"
-      let isKept = asked.replacingOccurrences(of: "\\/", with: "/").contains(
-        #"{"key":"\#(key)","value":"\#(value)"}"#)
-      #expect(isKept, "\(key) \(value) in \(asked)")
-    }
-    let line = try stored.ofTheCallersLine
-    #expect(line.contains("/caller"), "\(line)")
-    for left in ["coupon", "k3yword", "127.0.0.1", port] {
-      #expect(!stored.text.contains(left), "\(left) in \(stored.text)")
+    let stored = try storedOfTheCallersRequest(server)
+    #expect(stored.contains("GET /caller"), "\(stored)")
+    #expect(stored.contains("caller.asked"), "\(stored)")
+    // the line of Hummingbird's before it, whose path is what is left of the URI
+    #expect(stored.contains(#"{"key":"hb.request.path","value":"/caller"}"#), "\(stored)")
+    for left in ["coupon", "k3yword", "127.0.0.1", port, "shop-app/3"] {
+      #expect(!stored.contains(left), "\(left) in \(stored)")
     }
   }
 }
 
 /// Read by the values, as above: TracedServer has both of Hummingbird's middlewares record the three and `cache-control`,
-/// which arrives, of the request on its span and in its line, and of the answer on the span.
+/// which arrives, of the request in its line.
 @Test func nothingStoredHoldsAHeaderThatSignsAUserIn() async throws {
   try await withServerOnTheMachinesClock { server in
     _ = try await createProject(server, "shop")
@@ -378,46 +282,24 @@ private let orADraw: Comment =
       let cookies = answer.headers.filter { $0.name.lowercased() == "set-cookie" }.map(\.value)
       #expect(cookies == ["session=s3cret-answered", "theme=s3cret-answered-too"])
     }
-    let stored = try storedSpansAndLines(server)
-    #expect(!stored.text.contains("s3cret"), "\(stored.text)")
-    let asked = try stored.ofTheCallersSpan
-    #expect(asked.contains("max-age=7"), "\(asked)")
-    #expect(asked.contains("no-store"), "\(asked)")
-    let line = try stored.ofTheCallersLine
-    #expect(line.contains("max-age=7"), "\(line)")
+    let stored = try storedOfTheCallersRequest(server)
+    #expect(stored.contains("max-age=7"), "\(stored)")
+    #expect(!stored.contains("s3cret"), "\(stored)")
   }
 }
 
-/// All that vigil stored of the spans and the lines but their times and ids, each on a line of its own.
-private struct StoredSpansAndLines {
-  var text: String
-
-  /// Of a request of TracedServer's `/caller`.
-  var ofTheCallersSpan: String {
-    get throws { try first("span GET /caller ") }
-  }
-  /// Hummingbird's of that request.
-  var ofTheCallersLine: String {
-    get throws { try first("line Request ") }
-  }
-
-  private func first(_ start: String) throws -> String {
-    let found = text.split(separator: "\n").first { $0.hasPrefix(start) }
-    return String(try #require(found, "\(start)in \(text)"))
-  }
-}
-
-private func storedSpansAndLines(_ server: Server) throws -> StoredSpansAndLines {
-  StoredSpansAndLines(
-    text: try command([
-      "sqlite3", "-bail", server.folder.appending(path: "vigil.db").path,
-      """
-      SELECT 'span ' || name || ' ' || ifnull(reason, '') || ' ' || attributes FROM operations
-      UNION ALL SELECT 'line ' || message || ' ' || attributes FROM lines
-      -- Hummingbird's word at its start of the address it listens on, which is the server's own
-      WHERE message NOT LIKE 'Server started and listening on %'
-      """,
-    ]))
+/// All that vigil stored of the runs and the errors of one request to TracedServer's `/caller`, but their times and ids.
+/// The lines before the error are the request's own, so none is Hummingbird's of the address it listens on.
+private func storedOfTheCallersRequest(_ server: Server) throws -> String {
+  try stored(
+    server,
+    """
+    SELECT run_names.kind || ' ' || name || ' ' || outcome || ' ' || word || ' ' || ifnull(detail, '') || ' ' || ifnull(calls, '')
+    FROM runs JOIN run_ends ON run_ends.id = end_id JOIN run_names ON run_names.id = name_id
+    UNION ALL SELECT symbolication || ' ' || attributes || ' ' || before FROM reports
+    """
+    // JSON may write "/" as "\/"
+  ).joined(separator: "\n").replacingOccurrences(of: "\\/", with: "/")
 }
 
 /// Each name is counted apart, so the paths a caller makes up are of one.
@@ -434,14 +316,57 @@ private func storedSpansAndLines(_ server: Server) throws -> StoredSpansAndLines
         #expect(answer.status == status, "\(path)")
       }
     }
-    let stored = try command([
-      "sqlite3", "-bail", server.folder.appending(path: "vigil.db").path,
-      "SELECT name, count(*) FROM operations WHERE name != 'GET /tracestate' GROUP BY 1 ORDER BY 1",
-    ])
-    #expect(
-      stored.split(separator: "\n") == [
-        "GET /orders|1", "GET NotFound|2", "POST /orders|1", "POST NotFound|1", "stock.reserve|1",
+    // Hummingbird throws what a route answers with a status, and records it
+    try requireRows(
+      server,
+      """
+      SELECT run_names.kind, name, outcome, word, detail, count(*) FROM runs JOIN run_ends ON run_ends.id = end_id
+      JOIN run_names ON run_names.id = name_id GROUP BY 1, 2, 3, 4, 5 ORDER BY 2
+      """,
+      is: [
+        "request|GET /orders|ok|||1", "request|GET NotFound|refused|http_404||2",
+        "request|POST /orders|failed|http_500|HTTPError|1",
+        "request|POST NotFound|refused|http_404||1",
+        "work|stock.reserve|failed|unnamed|HTTPError|1",
       ])
+  }
+}
+
+/// Each way that a run of a flow ends, with the request it is part of, and what its code says of the flow.
+@Test func aFlowIsStoredWithItsEndItsCallerItsRequestAndItsRule() async throws {
+  try await withServerOnTheMachinesClock { server in
+    _ = try await createProject(server, "shop")
+    let key = try await createServerKey(server, "shop")
+    try await server.withTracedServer(service: "shop-api", key: key) { address in
+      for (code, status) in [("right", 200), ("used", 200), ("wrong", 400), ("lost", 500)] {
+        let answer = try await request(
+          .post, "/phone/\(code)", of: address, headers: [(name: "X-Device", value: "d-\(code)")])
+        #expect(answer.status == status, "\(code)")
+      }
+    }
+    try requireRows(
+      server,
+      """
+      SELECT run_names.name, part, outcome, word, detail, subject, caller, calls ->> '$.rows[0].name',
+      (SELECT above.name || ' ' || (request.caller = runs.caller) || (request.request_id = runs.request_id) FROM runs AS request
+        JOIN run_ends ON run_ends.id = request.end_id JOIN run_names AS above ON above.id = name_id
+        WHERE request.span_id = runs.parent_span_id)
+      FROM runs JOIN run_ends ON run_ends.id = end_id JOIN run_names ON run_names.id = name_id
+      WHERE run_names.kind = 'flow' ORDER BY caller
+      """,
+      is: [
+        "link_phone|sms|failed|unnamed|NoCodes|account 7|device:d-lost|codes.take|POST /phone/{code} 11",
+        "link_phone|sms|ok|||account 7|device:d-right|codes.take|POST /phone/{code} 11",
+        "link_phone|sms|refused|code_used|of today|account 7|device:d-used|codes.take|POST /phone/{code} 11",
+        "link_phone|sms|refused|code_wrong||account 7|device:d-wrong|codes.take|POST /phone/{code} 11",
+      ])
+    try requireRows(
+      server, "SELECT rule FROM run_names WHERE rule IS NOT NULL",
+      is: [
+        #"{"faults":["code_used"],"followedBy":[{"flow":"greet_phone","withinSeconds":600}],"longestSilenceSeconds":86400,"repeatedAfter":5}"#
+      ])
+    // the failed run is counted by its row alone
+    try requireRows(server, "SELECT count(*) FROM reports", is: ["0"])
   }
 }
 
@@ -464,15 +389,13 @@ private func storedSpansAndLines(_ server: Server) throws -> StoredSpansAndLines
   private let androidHome = ProcessInfo.processInfo.environment["ANDROID_HOME"]
 
   /// An operation of the Kotlin SDK's, on the JVM, makes a request of a Hummingbird server with the servers' SDK: the
-  /// operation, the server's spans and the lines it logged are one trace, though the header names no rate: the server then
-  /// samples by its own, of all here. One request is answered, and one fails in a span of the server's.
+  /// operation, the server's runs and the error it logged, with the lines before it, are one trace. One request is answered, and one fails in a span of the
+  /// server's.
   @Test(.enabled(if: androidHome != nil, "ANDROID_HOME names no Android SDK"))
-  func anAppsFailedRequestAndTheServersLinesAreOneTrace() async throws {
+  func anAppsFailedRequestAndTheServersErrorAreOneTrace() async throws {
     try await withServerOnTheMachinesClock { server in
       let appKey = try await createProject(server, "shop")
       let key = try await createServerKey(server, "shop")
-      let agent = try await createToken(server, "daily-agent")
-      try await makeService(server, key: key, "shop-api", rate: "1")
 
       // both in the test's own folder, so another run of it in this checkout reads neither
       let ids = server.folder.appending(path: "traces")
@@ -503,41 +426,34 @@ private func storedSpansAndLines(_ server: Server) throws -> StoredSpansAndLines
       #expect(traces.count == 2)
 
       let (answered, unanswered) = (try #require(traces.first), try #require(traces.last))
-      let read = try await readTrace(server, token: agent, answered)
-      #expect(read.operations.map(\.name) == ["GET /cart"])
-      #expect(read.operations.map(\.outcome) == ["ok"])
-      #expect(read.lines.map(\.message) == ["cart.read items=3"])
-
-      let failed = try await readTrace(server, token: agent, unanswered)
-      #expect(failed.operations.map(\.name) == ["POST /orders", "stock.reserve"])
-      #expect(failed.operations.map(\.outcome) == ["failed", "failed"])
-      // `?` is the app's operation, which this answer does not read
-      #expect(failed.operations.map(\.parent) == ["?", "1"])
-      #expect(
-        failed.lines == [
-          ReadTrace.Line(
-            service: "shop-api", operation: "2", message: "orders.place_fail reason=no_stock")
-        ])
-
-      // the app's side of each, which the server's request names as what it is part of
+      // each run beside the one it is part of: the app's side of a request is what the server's names
       try requireRows(
         server,
         """
-        SELECT run_names.name, outcome_of.outcome, outcome_of.word, lower(hex(runs.trace_id)), operations.name
-        FROM runs JOIN run_ends AS outcome_of ON outcome_of.id = runs.end_id
-        JOIN run_names ON run_names.id = outcome_of.name_id
-        LEFT JOIN operations ON operations.trace_id = lower(hex(runs.trace_id))
-        AND operations.parent_span_id = lower(hex(runs.span_id)) ORDER BY run_names.name
+        SELECT run_names.name, run_ends.outcome, run_ends.word, lower(hex(run.trace_id)),
+        (SELECT above.name FROM runs JOIN run_ends ON run_ends.id = end_id JOIN run_names AS above ON above.id = name_id
+          WHERE runs.trace_id = run.trace_id AND runs.span_id = run.parent_span_id)
+        FROM runs AS run JOIN run_ends ON run_ends.id = run.end_id JOIN run_names ON run_names.id = run_ends.name_id
+        ORDER BY run_names.name
         """,
         is: [
-          "GET /cart in the app|ok||\(answered)|GET /cart",
-          "POST /orders in the app|failed|server|\(unanswered)|POST /orders",
+          "GET /cart|ok||\(answered)|GET /cart in the app", "GET /cart in the app|ok||\(answered)|",
+          "POST /orders|failed|http_500|\(unanswered)|POST /orders in the app",
+          "POST /orders in the app|failed|server|\(unanswered)|",
+          "stock.reserve|failed|unnamed|\(unanswered)|POST /orders",
         ])
-      // the error it logged is a group's, by its site
-      let groups = try await server.run(
-        ["groups", "--project", "shop", "--service", "shop-api"] + wholeRun,
-        environment: ["VIGIL_TOKEN=\(agent)"])
-      #expect(groups.stdout.contains("orders.place_fail reason=no_stock"), "\(groups.stdout)")
+      // the error it logged is of the run that logged it, with the line that its request logged before
+      try requireRows(
+        server,
+        """
+        SELECT reports.trace_id, name, groups.title, json_array_length(reports.before),
+        reports.before ->> '$[0].message'
+        FROM reports JOIN groups ON groups.id = group_id JOIN runs ON lower(hex(runs.span_id)) = reports.span_id JOIN run_ends ON run_ends.id = end_id
+        JOIN run_names ON run_names.id = name_id
+        """,
+        is: [
+          "\(unanswered)|stock.reserve|TracedServer/Main.swift main(): orders.place_fail reason=no_stock|1|orders.place shop=7"
+        ])
     }
   }
 #endif

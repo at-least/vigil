@@ -260,7 +260,7 @@ internal class Recorder(
         val kept = attributesOf(attributes)
         val what = if (site == null) DroppedKind.lines else DroppedKind.records
         // a crash's line is the last the process logs
-        give(bytesOf(message) + bytesOf(kept), what, always = throwable != null) {
+        give(bytesIn(message) + bytesOf(kept), what, always = throwable != null) {
             val text =
                 throwable?.let { withStack(message, stackOf(it), MAX_MESSAGE_BYTES) } ?: message
             // the error first, so that the lines before it are without its own
@@ -332,19 +332,29 @@ internal class Recorder(
 
     /**
      * Waits up to [timeoutMs] for what was logged so far to reach the disk, and the errors to be in
-     * a batch with their counts: a crashing process ends after it. A timeout or an interrupt ends
-     * the wait, said in one line on System.err.
+     * a batch with their counts, those of the calls that were dropped among them: a crashing
+     * process ends after it. Counts alone wait as at a tick, on the disk for the next launch. A
+     * timeout or an interrupt ends the wait, said in one line on System.err, and the thread stays
+     * interrupted.
      */
     fun drain(timeoutMs: Long) {
         runCatching {
-            executor.submit { run(queue::seal) }.get(timeoutMs, TimeUnit.MILLISECONDS)
+            executor.submit { run(::sealTheLast) }.get(timeoutMs, TimeUnit.MILLISECONDS)
         }
             .onFailure {
+                // the wait that threw has cleared it, and the thread is the app's
+                if (it is InterruptedException) Thread.currentThread().interrupt()
                 System.err.println(
                     "vigil waited up to $timeoutMs ms for the lines logged to reach the disk, " +
                         "and the last may be lost: $it",
                 )
             }
+    }
+
+    private fun sealTheLast() {
+        waiting.takeDropped().forEach(::threwAway)
+        recordThrownAway()
+        sealUnlessCountsWait()
     }
 
     /**
@@ -359,7 +369,7 @@ internal class Recorder(
         val begun =
             Begun(cutBytes(name.toString(), MAX_NAME_BYTES), ids.traceID, ids.spanID, startMs)
         val isGiven =
-            give(bytesOf(begun.name), DroppedKind.records) {
+            give(bytesIn(begun.name), DroppedKind.records) {
                 if (begun.name.isEmpty()) {
                     append(
                         Severity.WARN,
@@ -441,20 +451,31 @@ internal class Recorder(
 
     private fun threwAway(counts: List<Dropped>) = counts.forEach { threwAway(it.what, it.count) }
 
-    /** Records what was thrown away since the last, which the next tick seals. */
+    /** Records what was thrown away since the last, which [tick] seals. */
     private fun recordThrownAway() {
         val at = now()
         for ((what, count) in thrownAway) {
             val dropped = Dropped(Instant.fromEpochMilliseconds(at), what, count)
             queue.append(AppRecord.dropped(dropped), at)
+            queue.sealIfFull()
         }
         thrownAway.clear()
     }
 
     /** Seals the launch's records and sends what is queued. */
     private fun tick() {
-        queue.seal()
+        sealUnlessCountsWait()
         send()
+    }
+
+    /**
+     * Seals the launch's records. Counts of what was thrown away are no reason alone to seal a
+     * batch while the last call failed or the queue has no room for it: each would push out a
+     * batch, which is counted in turn, and an app that does nothing offline would lose them all.
+     */
+    private fun sealUnlessCountsWait() {
+        val waits = queue.holdsCountsAlone() && (failures > 0 || !queue.hasRoomForPending())
+        if (!waits) queue.seal()
     }
 
     /**
@@ -466,6 +487,9 @@ internal class Recorder(
     private fun send() {
         threwAway(queue.trim(beingSent = underWay))
         waiting.takeDropped().forEach(::threwAway)
+        // before the answer that may be awaited: a kill until then would lose the count of what is
+        // deleted already
+        recordThrownAway()
         sendNext()
     }
 
@@ -513,6 +537,7 @@ internal class Recorder(
     /** Takes vigil's [answer] to the batch of [file]. */
     private fun take(answer: Sent, file: File) {
         if (answer is Sent.Later) {
+            queue.giveWayToNewerLines(file)
             later(answer)
             return
         }
@@ -595,10 +620,8 @@ private const val MAX_WAITING_BYTES = 4L shl 20
 /** What a call that waits holds beside its texts, so that empty ones are bounded too: a guess. */
 private const val CALL_BYTES = 256
 
-private fun bytesOf(text: String): Int = text.toByteArray().size
-
 private fun bytesOf(attributes: List<Attribute>): Int = attributes.sumOf {
-    bytesOf(it.key) + bytesOf(it.value)
+    bytesIn(it.key) + bytesIn(it.value)
 }
 
 private fun crashFile(dir: File, pid: Long) = File(dir, "crash-$pid")

@@ -11,12 +11,17 @@ func isPathSeparator(_ c: UInt8) -> Bool { c == slash || c == backslash }
 /// From the root, or from a drive's.
 func isAbsolute(_ path: String) -> Bool {
   let bytes = path.utf8Span.span
-  let drive = driveLength(of: bytes)
-  return drive < bytes.count && isPathSeparator(bytes[drive])
+  return isRooted(bytes, drive: driveLength(of: bytes))
 }
 
-/// How many bytes a path's drive has: a Windows path's letter with its colon, or its host and share (`\\\\host\\share`); 0
-/// where it has none.
+/// Whether a path with a drive of `drive` bytes, or with none, is from the root: a share alone is one.
+private func isRooted(_ path: Span<UInt8>, drive: Int) -> Bool {
+  drive > 2 || drive < path.count && isPathSeparator(path[drive])
+}
+
+/// How many bytes a path's drive has: a Windows path's letter with its colon, or its host and share, neither of them empty; 0
+/// where it has none. A host and a share are written with either separator before a path (`\\\\host\\share\\a.c`,
+/// `//host/share/a.c`), and with nothing behind them after two backslashes alone, as `//src/a.c` is a file under the root.
 func driveLength(of path: Span<UInt8>) -> Int {
   if path.count >= 2, path[1] == UInt8(ascii: ":"),
     (UInt8(ascii: "a")...UInt8(ascii: "z")).contains(lowercased(path[0]))
@@ -31,7 +36,11 @@ func driveLength(of path: Span<UInt8>) -> Int {
     return 0
   }
   let shareEnd = endOfSegment(from: hostEnd + 1, in: path)
-  return shareEnd < path.count ? shareEnd : 0
+  guard shareEnd > hostEnd + 1 else {
+    return 0
+  }
+  let isBeforeAPath = shareEnd < path.count
+  return isBeforeAPath || path[0] == backslash && path[1] == backslash ? shareEnd : 0
 }
 
 /// Where the next separator stands, or the path's end.
@@ -60,7 +69,7 @@ func cleanPath(_ path: String, budget: inout WorkBudget) throws(ParseError) -> S
   try budget.draw(bytes: room)
   defer { budget.letGo(room) }
   let drive = driveLength(of: bytes)
-  let isRooted = drive < bytes.count && isPathSeparator(bytes[drive])
+  let isRooted = isRooted(bytes, drive: drive)
   var hasSlash = false
   var hasBackslash = false
   // bounded: one pass over a path whose bytes its caller drew
@@ -68,7 +77,7 @@ func cleanPath(_ path: String, budget: inout WorkBudget) throws(ParseError) -> S
     hasSlash = hasSlash || bytes[i] == slash
     hasBackslash = hasBackslash || bytes[i] == backslash
   }
-  let isWindows = drive > 0 && isRooted || hasBackslash
+  let isWindows = drive > 0 || hasBackslash
   let separator = isWindows ? backslash : slash
   var clean: [UInt8] = []
   clean.reserveCapacity(bytes.count)
@@ -76,7 +85,7 @@ func cleanPath(_ path: String, budget: inout WorkBudget) throws(ParseError) -> S
   for i in 0..<drive {
     clean.append(isWindows && bytes[i] == slash ? backslash : bytes[i])
   }
-  if isRooted {
+  if isRooted, drive < bytes.count {
     clean.append(separator)
   }
   let root = clean.count

@@ -137,6 +137,9 @@ private func wrongSums<Line: CallersLine>(_ line: Line, _ earlier: Line, newest:
     leftOut.droppedBatches = 16 * one
     leftOut.droppedRecords = 17 * one
     leftOut.droppedLines = 18 * one
+    leftOut.releasesUnread = 19 * one
+    leftOut.appBinaries = 20 * one
+    leftOut.deviceTextsCut = 21 * one
     let batch = TimedBatch(
       batchID: "b", service: "ios", release: ReleaseName(version: "1", build: "1"), counts: true,
       instance: "i",

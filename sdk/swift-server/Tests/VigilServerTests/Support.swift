@@ -14,82 +14,66 @@ let shop = "shop-api"
 /// A key as vigil-admin prints one.
 let aKey = String(repeating: "0f1e2d3c", count: 8)
 
-func settings(
-  rate: Double = 0.5, threshold: API.ServerSeverity = .error, budgets: [API.ServerBudget] = [],
-  origins: [API.OriginRates]? = nil
-) -> API.ServerSettings {
-  API.ServerSettings(
-    rate: rate, threshold: threshold, budgets: budgets,
-    origins: origins ?? [API.OriginRates(service: shop, rates: [rate])])
-}
-
-/// A clock a test moves.
+/// The process's clock and the machine's, both of which a test moves.
 final class Clock: Sendable {
-  private let time = Mutex(ContinuousClock.now)
+  private let time = Mutex(
+    (now: ContinuousClock.now, date: Date(timeIntervalSince1970: 1_765_400_000)))
 
-  var now: ContinuousClock.Instant { time.withLock { $0 } }
+  var now: ContinuousClock.Instant { time.withLock { $0.now } }
+  var date: Date { time.withLock { $0.date } }
 
   func advance(by duration: Duration) {
-    time.withLock { $0 += duration }
-  }
-}
-
-/// The numbers a recorder draws, in their order and then from the first again.
-final class Draws: Sendable {
-  private let numbers: [Double]
-  private let drawn = Mutex(0)
-
-  init(_ numbers: [Double]) {
-    self.numbers = numbers
-  }
-
-  /// How many were drawn.
-  var count: Int { drawn.withLock { $0 } }
-
-  func next() -> Double {
-    drawn.withLock {
-      defer { $0 += 1 }
-      return numbers[$0 % numbers.count]
+    time.withLock {
+      $0.now += duration
+      $0.date += Double(duration.wholeMicroseconds) / 1_000_000
     }
   }
 }
 
-/// A recorder on `clock` that holds `answer`, each root and each line written in no span drawn `draw`.
 func makeRecorder(
-  _ answer: API.ServerSettings? = settings(), clock: Clock = Clock(), draw: Double = 0.999,
-  limit: Int = maxRecorderBytes
+  clock: Clock = Clock(), queueLimit: Int = maxQueueBytes, heldLineLimit: Int = maxHeldLineBytes,
+  _ said: Said = Said()
 ) -> Recorder {
-  makeRecorder(answer, clock: clock, draws: Draws([draw]), limit: limit)
+  Recorder(
+    queueLimit: queueLimit, heldLineLimit: heldLineLimit, now: { clock.now }, date: { clock.date },
+    say: { said.say($0) })
 }
 
-func makeRecorder(
-  _ answer: API.ServerSettings?, clock: Clock = Clock(), draws: Draws, limit: Int = maxRecorderBytes
-) -> Recorder {
-  let recorder = Recorder(
-    service: shop, limit: limit, now: { clock.now }, draw: { draws.next() })
-  if let answer {
-    recorder.with { $0.take(answer, at: $1) }
-  }
-  return recorder
+/// What the SDK says to the server's operator.
+final class Said: Sendable {
+  private let lines = Mutex<[String]>([])
+  var all: [String] { lines.withLock { $0 } }
+  func say(_ line: String) { lines.withLock { $0.append(line) } }
 }
 
 extension Recorder {
-  /// What a batch would hold now, taken from the queue as sent.
-  func sent() -> [API.ServerRecord] {
-    with { recording, _ in
-      let records = recording.takeBatch(at: Date(timeIntervalSince1970: 1_765_400_000))
-      recording.finishBatch()
+  /// All that waits, as a vigil that stores each batch has it.
+  func sent() -> [API.ServerSent] {
+    let date = date()
+    return with { recording, _ in
+      var records: [API.ServerSent] = []
+      while let batch = recording.takeBatch(.round(signOfLifeIsDue: false), at: date) {
+        records += batch.records
+        recording.finishBatch()
+      }
       return records
-    }.map(\.asSent)
+    }
   }
 
-  /// A request's trace, from the headers that brought it to its end: a root span of `name`, `inside` run in it.
+  /// Ends the minute that runs, and answers what waits then.
+  func sentAtTheMinutesEnd() -> [API.ServerSent] {
+    with { recording, _ in recording.sendCounts() }
+    return sent()
+  }
+
+  /// A request, from the headers that brought it to its end: `inside` runs in it.
   func request(
     _ name: String = "GET /cart", traceparent: String? = nil, tracestate: String? = nil,
     failed: Bool = false, _ inside: (ServiceContext) -> Void = { _ in }
   ) {
     let tracer = VigilTracer(recorder: self)
-    let span = tracer.startSpan(name, context: context(traceparent, tracestate))
+    let span = tracer.startSpan(
+      name, context: context(traceparent, tracestate), ofKind: .server)
     inside(span.context)
     if failed {
       span.setStatus(SpanStatus(code: .error, message: "no stock"))
@@ -131,39 +115,43 @@ private struct HeaderInjector: Injector {
 
 /// A logger call as the handler reads it.
 func logged(
-  _ message: String, _ severity: API.ServerSeverity = .info, line: Int = 1,
+  _ message: String, _ severity: API.ErrorSeverity? = nil, line: Int = 1,
   in context: ServiceContext? = nil
 ) -> LoggedLine {
   LoggedLine(
-    line: API.ServerLine(
-      at: Date(timeIntervalSince1970: 1_765_400_000), severity: severity, message: message,
-      attributes: []),
+    line: API.LineBefore(
+      at: Date(timeIntervalSince1970: 1_765_400_000),
+      severity: severity.map { API.ServerSeverity(rawValue: $0.rawValue) } ?? .info,
+      message: message, attributes: []),
+    severity: severity,
     site: API.ServerSite(fileID: "Shop/Cart.swift", function: "pay()", line: line),
-    span: context?.localSpan)
+    place: context?.localSpan.map(LinePlace.init))
 }
 
 extension Recorder {
   func log(
-    _ message: String, _ severity: API.ServerSeverity = .info, line: Int = 1,
+    _ message: String, _ severity: API.ErrorSeverity? = nil, line: Int = 1,
     in context: ServiceContext? = nil
   ) {
     log(logged(message, severity, line: line, in: context))
   }
 }
 
-extension [API.ServerRecord] {
-  var parts: [API.TracePart] {
-    compactMap { if case .trace(let part) = $0 { part } else { nil } }
+extension [API.ServerSent] {
+  var operations: [API.ServerOperation] {
+    compactMap { if case .operation(let operation) = $0 { operation } else { nil } }
   }
-  var loose: [API.LooseLine] {
-    compactMap { if case .line(let line) = $0 { line } else { nil } }
+  var errors: [API.ServerError] {
+    compactMap { if case .loggedError(let error) = $0 { error } else { nil } }
   }
-  var counted: [API.CountedProblems] {
-    compactMap { if case .counted(let problems) = $0 { problems } else { nil } }
+  var furtherErrors: [API.MoreErrors] {
+    compactMap { if case .moreErrors(let more) = $0 { more } else { nil } }
   }
-  /// The messages of the SDK's own lines.
-  var own: [String] {
-    compactMap { if case .own(let line) = $0 { line.message } else { nil } }
+  var dropped: [API.Dropped] {
+    compactMap { if case .dropped(let dropped) = $0 { dropped } else { nil } }
+  }
+  var stops: [API.Stopped] {
+    compactMap { if case .stopped(let stopped) = $0 { stopped } else { nil } }
   }
 }
 

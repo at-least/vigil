@@ -60,6 +60,15 @@ func baselineCrashes(_ folder: URL, methods: [String]) async throws -> String {
     let held = days.appending(path: "02/10").path
     try files.setAttributes([.posixPermissions: 0o555], ofItemAtPath: held)
     defer { try? files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: held) }
+    // an end of a run that nothing is left of
+    try command([
+      "sqlite3", "-bail", folder.appending(path: "vigil.db").path,
+      """
+      INSERT INTO run_names (id, service_id, name, kind, counts)
+      SELECT 1, id, 'checkout', 'app', 1 FROM services LIMIT 1;
+      INSERT INTO run_ends (name_id, part, outcome, word, counts) VALUES (1, '', 'failed', '', 1);
+      """,
+    ])
     func lines(_ server: Server) throws -> [String] {
       try server.journal().compactMap { line in
         ["untracked", "sweep", "daily: stopped"].first { line.contains(#""msg":"\#($0)""#) }
@@ -69,7 +78,9 @@ func baselineCrashes(_ folder: URL, methods: [String]) async throws -> String {
       try await waitForTheStartPasses(server)
       #expect(try lines(server) == ["untracked", "sweep", "daily: stopped"])
       let sweep = try server.journal().first { $0.contains(#""msg":"sweep""#) }
-      #expect(sweep?.contains(#""days":1,"#) == true, "\(sweep ?? "-")")
+      for said in [#""days":1,"#, #""pages":1,"#, #""run_ends":1,"#] {
+        #expect(sweep?.contains(said) == true, "\(said) in \(sweep ?? "-")")
+      }
       #expect(try await listedFindings(server, token: agent).map(\.rule) == ["untracked"])
     }
     try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: held)

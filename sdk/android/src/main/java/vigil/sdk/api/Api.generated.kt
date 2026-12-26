@@ -1141,7 +1141,7 @@ internal data class AppDiagnostic(
 internal data class KeptLines(
     @SerialName("at") @Serializable(with = OneRPCTimeSerializer::class) public val at: kotlin.time.Instant,
     @SerialName("lines") public val lines: List<LineBefore>,
-    /** How many more the phone had, which one batch had no room for. */
+    /** How many more the phone held that did not read, as one that a kill cut. */
     @SerialName("leftOut") @Serializable(with = OneRPCLongSerializer::class) public val leftOut: Long,
 )
 

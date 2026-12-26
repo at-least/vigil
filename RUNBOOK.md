@@ -303,7 +303,7 @@ words, and `init` refuses any path that holds a file. Nothing is changed, and th
 a vigil still runs, "A log without its database" comes first. The journal of a first start, each line one JSON object:
 
 ```
-{"batches":0,"counted_days":0,"days":0,"duration_ms":0,"groups":0,"hours_folded":0,"installs":0,"level":"info","lines":0,"longest_step_ms":0,"minutes":0,"msg":"sweep","operations":0,"pages":0,"releases":0,"reports":0,"runs":0,"time":"2026-12-11T10:18:29.172Z"}
+{"batches":0,"counted_days":0,"days":0,"duration_ms":0,"groups":0,"hours_folded":0,"installs":0,"level":"info","lines":0,"longest_step_ms":0,"minutes":0,"msg":"sweep","operations":0,"pages":0,"releases":0,"reports":0,"run_ends":0,"runs":0,"time":"2026-12-11T10:18:29.172Z"}
 {"level":"info","msg":"serve: caught up","time":"2026-12-11T10:18:29.173Z"}
 {"host":"127.0.0.1","level":"info","msg":"serve: listening","port":9003,"time":"2026-12-11T10:18:29.220Z","version":"03fc2c40"}
 ```
@@ -1017,10 +1017,10 @@ made, and all else is the newest call's. The lines of the server's own work (`ve
   `rate_not_held` those sampled at a rate, or by a service, vigil does not hold, taken as outside it. That is above 0 for a
   process cut off from vigil for longer than `rateHeldFor` while `service set` changed a rate, until its next batch is answered.
   `unreadable` counts the lines that were left out: those of a severity this vigil does not know, and logged errors past
-  `maxErrorsPerServerBatch` with the lines before them, of which the servers' SDK sends none. `attributes_left_out` is as an app's.
+  `maxErrorsPerServerBatch` with the lines before them. No SDK of this version sends such a batch. `attributes_left_out` is as an app's.
 - `ingest: batch stored` (`project`, `service`, `batch`, `runs`, `reports`, `launches`, `duplicate_reports`, `past_day`, `past_day_unread`,
   `past_day_unread_why`?, `in_no_group`, `past_counts`, `unreadable`, `too_old`, `kept_lines_left_out`, `lines_before_left_out`, `attributes_left_out`, `rules_left_out`,
-  `debug_ids_left_out`, `dropped_batches`, `dropped_records`, `dropped_lines`, `calls`?): a batch of `SendBatch` or `SendServerBatch`,
+  `debug_ids_left_out`, `releases_unread`, `app_binaries_left_out`, `device_texts_cut`, `dropped_batches`, `dropped_records`, `dropped_lines`, `calls`?): a batch of `SendBatch` or `SendServerBatch`,
   which say their sender's clock. `runs` and `reports` are the rows it brought, and `launches` whether it was a launch's first;
   `past_day` the runs and reports that the sender's day had no room for (`ingest: sender's day full`), which are all counted, but for
   what a debug build sends and a phone's kept lines, and
@@ -1028,10 +1028,11 @@ made, and all else is the newest call's. The lines of the server's own work (`ve
   had made its `maxNewGroupsPerDay` or `maxNewCountsPerDay` or as they came past the day and lack a symbol file, and `past_counts` the
   runs that are counted as `(other)` as the day had made its rows of counts (`ingest: sender's counts full`). Left out and counted nowhere are:
   `unreadable`, records with an id, a word or a number that is none, and reports past a batch's most or of a new release on a day whose
-  most are spent; `too_old`, records of more than 7 days before the batch came, by the sender's corrected clock, of which a phone
-  that was long without a network has some; and `kept_lines_left_out`, a phone's lines for support that came within ten minutes of its
+  most are spent; `too_old`, records of longer than `oldestRecordTaken` before the batch came, by the sender's corrected clock, of which a phone
+  that was long without a network has some; and `kept_lines_left_out`, a phone's lines for support that came within `keptLinesEvery` of its
   last or past a day's `maxKeptLinesPerDay`. `lines_before_left_out`, `attributes_left_out` and `rules_left_out` are past the most
-  that a record is kept with. `dropped_batches`, `dropped_records` and `dropped_lines` are what the SDK itself threw away
+  that a record is kept with. `releases_unread`, `app_binaries_left_out` and `device_texts_cut` are an app's alone, and as
+  `ingest: stored` has them. `dropped_batches`, `dropped_records` and `dropped_lines` are what the SDK itself threw away
   before it sent, as it said.
 - `ingest: already stored` (`project`, `batch`, `calls`?): a batch sent again.
 - `settings: answered` (`project`, `service`, `version`, `build`, `counts`, `deploy`?, `calls`?): an install's
@@ -1107,11 +1108,11 @@ made, and all else is the newest call's. The lines of the server's own work (`ve
 - `verify: pass` (`looked`): the looks a tick made, `looksPerPass` at the most: the next tick makes the rest of those due.
 - `untracked` (`project`, `finding`, `group`?, `operation`?): one for each finding the daily pass opened, of a group or
   of an operation's name.
-- `sweep` (`reports`, `operations`, `lines`, `batches`, `minutes`, `installs`, `runs`, `hours_folded`, `counted_days`, `releases`, `groups`, `pages`, `days`, `duration_ms`,
+- `sweep` (`reports`, `operations`, `lines`, `batches`, `minutes`, `installs`, `runs`, `hours_folded`, `counted_days`, `releases`, `groups`, `run_ends`, `pages`, `days`, `duration_ms`,
   `longest_step_ms`): what the daily pass deleted, once a day: rows (`releases` are apps' that nobody
   registered and no call named for the kept days, which go with their counts by the hour, `groups` those that no event was counted of for as
   long, of which no count by the hour is left and that no finding names, and those that were met in none but such releases; `hours_folded` rows of an hour's counts, which were
-  added to their day's and are lost to nobody, and `counted_days` those of a day past `countedDays`), in how many transactions (`pages`), and `days`, how
+  added to their day's and are lost to nobody, `counted_days` those of a day past `countedDays`, and `run_ends` the ends of runs, each a name with a part, an outcome and a word, that no run and no count by the hour is left of), in how many transactions (`pages`), and `days`, how
   many days' folders of bodies; and how long it took. The watchdog is fed after each page and folder, so it is
   `longest_step_ms`, the longest of them with its wait for the writer, that must stay far under `WatchdogSec`
   (deploy/vigil.service). One that a stop or a failure ended after its first page says what it came to, one that ended before that writes no line,

@@ -3,6 +3,7 @@
 package vigil.sdk
 
 import java.io.File
+import java.lang.reflect.Proxy
 import java.util.concurrent.CountDownLatch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.int
@@ -303,5 +304,17 @@ class OperationsTest {
             val limit = case.getValue("limit").jsonPrimitive.int
             assertEquals(case.getValue("cut").jsonPrimitive.content, bounded(text, limit))
         }
+    }
+
+    /** A word of a class of the app's in Java may be null: the operation ends with that text. */
+    @Test
+    fun anOperationEndsWithAWordOfJavaThatIsNull() {
+        val type = Vigil.Word::class.java
+        // made at run time, as Kotlin compiles no word that answers null
+        val word = Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { _, _, _ -> null }
+        val r = started()
+        r.begin("checkout").end(Vigil.Outcome.Refused(word as Vigil.Word))
+        r.tickNow()
+        assertEquals(listOf(Outcome.refused to "null"), sent().map { it.outcome to it.word })
     }
 }

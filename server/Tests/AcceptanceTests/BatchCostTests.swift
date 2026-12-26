@@ -13,7 +13,7 @@ import VigilWire
 private let maxReportsKept = 100
 
 /// As many of an app's binaries as a launch is kept with (`maxAppBinaries` in Ingest).
-private let maxAppBinariesKept = 500
+let maxAppBinariesKept = 500
 
 /// As many of an app's binaries as are kept, their names each as long as a file's may be.
 private let longestBinaries = (0..<maxAppBinariesKept).map {

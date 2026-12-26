@@ -102,6 +102,9 @@ internal class BatchQueue(
     private var pendingRecords = 0
     private var pendingBytes = 0L
 
+    /** How many of them count what was thrown away ([holdsCountsAlone]). */
+    private var pendingCounts = 0
+
     /**
      * How often the site of each logged error in `current.records` came until now, by its frames:
      * [seal] writes them, as each stands there with the count 1.
@@ -121,7 +124,10 @@ internal class BatchQueue(
      * Opens the queue for this launch of the process [pid], whose batches say [launch], and seals
      * its first batch, the launch's start, at [nowMs]. What the launch before left is sealed first,
      * under that launch, the operations that it never ended among it with [previousLines], the last
-     * that it logged. Returns how many records could not be read.
+     * that it logged; but counts that it left alone become this launch's and wait as its own do
+     * ([holdsCountsAlone]), as sealed they would push out a batch at each launch of a full queue.
+     * Returns how many records are lost: those that could not be read, and the operations never
+     * ended that are too old for vigil.
      */
     fun open(
         launch: AppLaunch,
@@ -147,10 +153,18 @@ internal class BatchQueue(
         previousPid = if (currentPid.exists()) currentPid.readText().toLongOrNull() else null
         val cutRecords = if (cutAtLastNewline(current)) 1 else 0
         // a kill as the file was begun leaves its head at the most
-        if (current.exists() && current.useLines { it.count() } < 2) deleteOrThrow(current)
+        val linesLeft = if (current.exists()) current.useLines { it.count() } else 0
+        if (linesLeft < 2) deleteOrThrow(current)
+        pendingRecords = maxOf(0, linesLeft - 1)
         pendingBytes = current.length()
-        val unreadable = recordNotEnded()
-        seal()
+        pendingCounts =
+            if (pendingBytes == 0L) {
+                0
+            } else {
+                countsIn(readWhole(current, isSaid = false)).size
+            }
+        val unrecorded = recordNotEnded(nowMs)
+        if (!holdsCountsAlone() || !writeCounts(emptyList(), nowMs, under = launch)) seal()
         // before the launch is kept as current: a kill between the two leaves its start counted
         writeBatch(headOf(launch, nowMs, launchStart = true), emptyList())
         writeAtomically(
@@ -158,7 +172,7 @@ internal class BatchQueue(
             OneRPCJson.encodeToString(serializer<AppLaunch>(), launch).toByteArray(),
         )
         writeAtomically(currentPid, pid.toString().toByteArray())
-        return cutRecords + unreadable
+        return cutRecords + unrecorded
     }
 
     /**
@@ -176,10 +190,14 @@ internal class BatchQueue(
      * Records each operation the launch before began and never ended as `failed`, [NOT_ENDED], its
      * duration running to the last line that launch logged if that came after its start, else 0.
      * Each leaves `operations.running` as its record is written, and one whose record is there
-     * already, as a kill came between the two, is recorded no second time. Returns how many could
-     * not be read, which are recorded as nothing.
+     * already, as a kill came between the two, is recorded no second time: it leaves the file
+     * before anything is sealed, as a record is looked for in `current.records` alone. What is
+     * pending is sealed before a record that it has no room for. Returns how many are recorded as
+     * nothing: those that could not be read, and those begun more than [OLDEST_TAKEN_MS] before
+     * [nowMs], which vigil does not take and whose batch would be deleted for them with the others
+     * in it.
      */
-    private fun recordNotEnded(): Int {
+    private fun recordNotEnded(nowMs: Long): Int {
         if (!running.exists()) return 0
         val texts = running.readText().split("\n").filter { it.isNotEmpty() }
         val left = texts.mapNotNull {
@@ -196,9 +214,13 @@ internal class BatchQueue(
             } else {
                 emptySet()
             }
-        val notEnded = ArrayDeque(left.filter { it.spanID !in recorded })
+        val unrecorded = left.filter { it.spanID !in recorded }
+        val notEnded = ArrayDeque(unrecorded.filter { nowMs - it.startMs <= OLDEST_TAKEN_MS })
+        val tooOld = unrecorded.size - notEnded.size
         val lastAt = previousLines.lastOrNull()?.at?.toEpochMilliseconds()
+        ended(notEnded)
         while (notEnded.isNotEmpty()) {
+            sealIfFull()
             val begun = notEnded.removeFirst()
             val durationMs = lastAt?.let { it - begun.startMs } ?: 0
             append(
@@ -207,10 +229,8 @@ internal class BatchQueue(
                 under = launchBefore(),
             )
             ended(notEnded)
-            sealIfFull()
         }
-        deleteOrThrow(running)
-        return texts.size - left.size
+        return texts.size - left.size + tooOld
     }
 
     /**
@@ -244,16 +264,55 @@ internal class BatchQueue(
     /**
      * Appends [record], which was at [atMs], to what is sealed next. What the launch that runs
      * records is under it; what is recorded [under] the one before is so at [open] alone, which
-     * seals it.
+     * seals it. Counts that waited alone are of the time of the first record that joins them: vigil
+     * takes a batch by when it began, and one that they began days ago would take the record along.
+     * A count that joins them is added to the one of its kind, so that they are never as many as
+     * [sealIfFull] seals.
      */
     fun append(record: AppRecord, atMs: Long, under: AppLaunch = opened()) {
+        val count = (record as? AppRecord.dropped)?.value
+        if (holdsCountsAlone()) {
+            val isWritten = writeCounts(listOfNotNull(count), atMs, under)
+            if (count != null && isWritten) return
+        }
         val head = if (pendingBytes == 0L) lineOf(headOf(under, atMs)) else ""
         val bytes = (head + lineOf(record)).toByteArray()
         current.appendBytes(bytes)
         pendingRecords++
+        if (count != null) pendingCounts++
         pendingBytes += bytes.size
         siteOf(record)?.let { times[it] = 1 }
     }
+
+    /** Whether nothing is pending but counts of what was thrown away. */
+    fun holdsCountsAlone(): Boolean = pendingCounts > 0 && pendingCounts == pendingRecords
+
+    /** Whether what is pending has room beside the batches: sealed without, it pushes one out. */
+    fun hasRoomForPending(): Boolean = batches().sumOf { it.length() } + pendingBytes <= limit
+
+    /**
+     * Writes what is pending, which is counts alone, anew: one for each kind, with [more] added, as
+     * of [atMs] and [under] that launch. The file is replaced whole by one rename, so a kill leaves
+     * each count in it once, the ones before or the ones after. Returns whether it did, and not
+     * where the file does not read, which is said.
+     */
+    private fun writeCounts(more: List<Dropped>, atMs: Long, under: AppLaunch): Boolean {
+        val waited = readWhole(current) ?: return false
+        val at = Instant.fromEpochMilliseconds(atMs)
+        val counts =
+            (countsIn(waited) + more)
+                .groupBy { it.what }
+                .map { (what, of) -> AppRecord.dropped(Dropped(at, what, of.sumOf { it.count })) }
+        val head = waited.head.copy(launch = under, beganAtMs = atMs)
+        writeAtomically(current, textOf(head, counts))
+        pendingRecords = counts.size
+        pendingCounts = counts.size
+        pendingBytes = current.length()
+        return true
+    }
+
+    private fun countsIn(batch: SealedBatch?): List<Dropped> =
+        batch?.records.orEmpty().filterIsInstance<AppRecord.dropped>().map { it.value }
 
     /**
      * Counts one more time that the site of [frames] came, where its error is not sealed yet, and
@@ -281,6 +340,7 @@ internal class BatchQueue(
         renameOrThrow(current, nextFile())
         times.clear()
         pendingRecords = 0
+        pendingCounts = 0
         pendingBytes = 0
     }
 
@@ -303,6 +363,15 @@ internal class BatchQueue(
         writeBatch(headOf(opened(), atMs), listOf(AppRecord.lines(lines)), LINES)
         earlier.forEach(::deleteOrThrow)
         listed.removeAll(earlier)
+    }
+
+    /**
+     * Deletes [file], whose send failed, where it holds lines for support and newer ones wait:
+     * these say the most, and vigil would take the ones that come first.
+     */
+    fun giveWayToNewerLines(file: File) {
+        if (!file.name.endsWith(LINES)) return
+        if (batches().any { it.name.endsWith(LINES) && it.name > file.name }) deleteOrThrow(file)
     }
 
     private fun headOf(launch: AppLaunch, atMs: Long, launchStart: Boolean = false) =
@@ -332,8 +401,8 @@ internal class BatchQueue(
      * that it logged; any other, whose launch and lines are not known, under this one with none.
      *
      * The records are written after the batches: a process that dies between the two queues them
-     * again at its next launch, and vigil stores a record once. A file that cannot be read (an
-     * empty one, as was met for `install_id`) queues the whole history again for the same reason.
+     * again at its next launch, and vigil stores a record once. So may a file with no line that
+     * reads (an empty one, as was met for `install_id`): the whole history is queued again.
      */
     fun appendExits(
         records: List<ExitRecord>,
@@ -370,7 +439,11 @@ internal class BatchQueue(
     /** The launch before, or this one where the file that names it does not read. */
     private fun launchBefore(): AppLaunch = previousLaunch ?: opened()
 
-    /** The records of Android's history already queued: none when the file cannot be read. */
+    /**
+     * The records of Android's history already queued. A line that names none is passed over, and
+     * its record is queued again. A file that the disk does not give fails as any other read does,
+     * which stops the recorder.
+     */
     fun queuedExits(): Set<ExitKey> {
         if (!exitsQueued.exists()) return emptySet()
         return exitsQueued
@@ -378,7 +451,10 @@ internal class BatchQueue(
             .lines()
             .mapNotNull { line ->
                 val (pid, at) = line.split(" ").takeIf { it.size == 2 } ?: return@mapNotNull null
-                ExitKey(pid.toLongOrNull() ?: return@mapNotNull null, at.toLongOrNull() ?: 0L)
+                ExitKey(
+                    pid.toLongOrNull() ?: return@mapNotNull null,
+                    at.toLongOrNull() ?: return@mapNotNull null,
+                )
             }
             .toSet()
     }
@@ -449,15 +525,17 @@ internal class BatchQueue(
 
     /**
      * Deletes the batch [file] unsent, and returns what went with it: itself, and what the counts
-     * in it say went before, which vigil would else never be told. What of it does not read is not
-     * said here: [read] said it of one that was to be sent.
+     * in it say went before, which vigil would else never be told. One that held counts alone is no
+     * batch lost, as they go on. What of it does not read is not said here: [read] said it of one
+     * that was to be sent.
      */
     fun throwAway(file: File): List<Dropped> {
-        val counts =
-            readWhole(file, isSaid = false)?.records.orEmpty().filterIsInstance<AppRecord.dropped>()
+        val batch = readWhole(file, isSaid = false)
+        val counts = countsIn(batch)
         val at = Instant.fromEpochMilliseconds(file.lastModified())
         deleteOrThrow(file)
-        return counts.map { it.value } + Dropped(at, DroppedKind.batches, 1)
+        if (counts.isNotEmpty() && counts.size == batch?.records?.size) return counts
+        return counts + Dropped(at, DroppedKind.batches, 1)
     }
 
     /** The number that the name of [file] is, or null for one of no batch. */

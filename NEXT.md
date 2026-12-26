@@ -17,14 +17,12 @@ error; and what a fix brought.
    alone. Each run of an operation is kept as a row for some days, and counted by the hour.
 2. **A thing to do is a problem, one for each cause.** It takes the place of a deploy's verdict, of the daily pass, of
    findings and of briefs, which told one fault in several places.
-3. **A flow ends as `ok`, `refused` or `failed`, with a word that the compiler knows and with who asked.** A person refused
-   again and again is a fault with no error, and no count of errors shows it.
+3. **An operation of an app ends as `ok`, `refused` or `failed`, with a word, as a server's flow does** (server/SPEC.md 5.4).
 4. **One test of chance decides on more, on slower and on a fix**: whether an unchanged rate would divide the events so
    between the runs before and since. What it cannot decide is said to be too little to judge, and never to be good.
 5. **"Before" is all earlier releases of the service in the last 7 days together**, without those in which this problem was
    open. Several releases in one day are then not compared with one hour of traffic, and a bad release is never the measure.
-6. **A server's ordinary lines are not sent:** its own log holds them. An error brings up to 20 lines before it of its own
-   request. An app's lines are sent before a problem, and where the person writes to support.
+6. **An app's lines are sent before a problem, and where the person writes to support**, and no others.
 7. **One command, `vigil`, is the agents' way in; MCP goes.** One way in is less to hold than two, and a command costs an
    agent nothing until it is run.
 8. **A lost database is an error:** vigil ends, and the last copy goes back. What copied and doubted a lost one goes.
@@ -35,136 +33,9 @@ error; and what a fix brought.
 
 ## The records on the wire
 
-The apps' method, `SendBatch`, stands in `sdk/swift/Schema/v1`, and the apps' SDKs send by it. The servers' is to stand as below in
-`sdk/swift/Schema/server-v1`. The two stand beside today's until the servers' SDK sends its own; then `SendRecords`, `GetSettings`, `SendServerRecords` and `GetServerSettings` go with all types that they alone hold.
-Types that are named and not written here stay as they are, or are of the same form in the apps' schema. An app's key takes the first method alone and a server's the
-second, so a key taken out of an app can never write a server's record.
-
-```swift
-// Schema/server-v1, the servers'. Outcome, LineBefore (with this folder's ServerSeverity and ServerAttribute), Dropped and
-// DroppedKind are written there again, as each folder stands alone, and ErrorSeverity as `warn, error, fatal`: an app's has no `warn`.
-enum SendServerBatch: SignedIn {
-  struct Input {
-    var batchID: String
-    var sentAt: Date
-    var process: ServerProcessRun
-    /// Empty is a sign of life, sent where nothing else was for 5 minutes.
-    var records: [ServerSent]
-  }
-  struct Output { var batchID: String }
-}
-
-struct ServerProcessRun {
-  var service: String
-  /// The commit its release was built from.
-  var version: String
-  var environment: ServerEnvironment
-  /// A lowercase UUID the SDK makes at each start.
-  var instance: String
-  var host: String
-  var startedAt: Date
-}
-
-enum ServerSent {
-  case operation(ServerOperation)
-  case loggedError(ServerError)
-  /// The same error more often than a minute sends whole: how many more came.
-  case moreErrors(MoreErrors)
-  /// What the code says of a flow: before the first run of that flow in this process, and again with a later run until a
-  /// batch that holds it is stored.
-  case flow(FlowRule)
-  /// The process ends as it was told to: its last record.
-  case stopped(Stopped)
-  case dropped(Dropped)
-}
-
-struct ServerOperation {
-  var kind: OperationKind
-  var name: String
-  /// Which kind of the flow this run was (a way to sign in), of an enum of its code: it is counted.
-  var part: String?
-  var traceID: String
-  var spanID: String
-  var parentSpanID: String?
-  var start: Date
-  var durationMicroseconds: Int64
-  var outcome: Outcome
-  var word: String?
-  /// A short word of no enum (a country, another service's code): on the row alone, counted by nothing.
-  var detail: String?
-  var caller: Caller?
-  /// What the run was about (an order's number), by which one flow is joined to another.
-  var subject: String?
-  /// The request's id in the server's own log.
-  var requestID: String?
-  /// The time in which at least one database call ran, and that in which a call to another service ran and no database call:
-  /// the two and the rest make the duration.
-  var databaseMicroseconds: Int64
-  var outsideMicroseconds: Int64
-  /// The three that took most, longest first.
-  var calls: [CallsMade]
-  var callsLeftOut: Int
-}
-/// `request`: one answered by the server's framework. `flow`: a piece of a user's business, or a job. `work`: any other span
-/// that the process began.
-enum OperationKind: String { case request, flow, work }
-
-/// Never a person's data: a device's id, a browser's mark, or a keyed hash of what is neither.
-struct Caller {
-  var kind: CallerKind
-  var id: String
-}
-enum CallerKind: String { case device, browser, hash }
-
-struct CallsMade {
-  var to: CallTarget
-  var name: String
-  var count: Int
-  var microseconds: Int64
-}
-enum CallTarget: String { case database, outside }
-
-struct ServerError {
-  var at: Date
-  var severity: ErrorSeverity
-  var message: String
-  var attributes: [ServerAttribute]
-  var site: ServerSite
-  var traceID: String?
-  var spanID: String?
-  var requestID: String?
-  /// Of the same request; of the process, where the error is of none.
-  var before: [LineBefore]
-}
-struct MoreErrors {
-  /// Of the last of them: the hour they are counted in.
-  var at: Date
-  var site: ServerSite
-  var severity: ErrorSeverity
-  var message: String
-  var count: Int
-}
-struct Stopped {
-  var at: Date
-}
-
-struct FlowRule {
-  var name: String
-  /// Words of a refusal that are a fault at their first time.
-  var faults: [String]
-  /// How often one caller is refused within 10 minutes until it is a problem.
-  var repeatedAfter: Int
-  /// How long the flow may have no `ok`; nil where its code gives none, and then silence is no problem.
-  var longestSilenceSeconds: Int64?
-  var followedBy: [FollowRule]
-}
-/// After an `ok` of the flow with this word, `flow` has an `ok` of the same subject within the time.
-struct FollowRule {
-  var word: String?
-  var flow: String
-  var withinSeconds: Int64
-}
-```
+`SendBatch`, the apps', stands in `sdk/swift/Schema/v1`, and `SendServerBatch`, the servers', in `sdk/swift/Schema/server-v1`; every SDK
+sends by its own (server/SPEC.md 5.1 and 5.4). `SendRecords`, `GetSettings`, `SendServerRecords` and `GetServerSettings`, which no
+SDK of today calls, go with all types that they alone hold.
 
 What the server does with them, and why, is server/SPEC.md 6.7.
 
@@ -172,7 +43,7 @@ What the server does with them, and why, is server/SPEC.md 6.7.
 
 The server has the tables that the two methods fill (server/Sources/Store/Schema.swift; server/SPEC.md 6.7 says why). No
 database of this schema holds anybody's data yet, so no migration is written: the schema is changed where it stands, and a new
-table has a name that none of today's has, as both are written until the last SDK has moved.
+table has a name that none of today's has, as both stand until today's methods go.
 
 | Today's | What becomes of it |
 |---|---|
@@ -217,7 +88,7 @@ As a batch arrives: a new group of a crash or an error. Once a minute: the ends 
 | `slower` | the share of runs longer than the p95 of before rose, and the p95 is past 1.5 times that one |
 | `repeated` | one caller is refused `repeatedAfter` times in one flow with one word within 10 minutes. By the word, so that it is one problem with what else is found of that word; one whose words change is found a few refusals later |
 | `restarted` | a process started on a host, and the one before it there neither said `stopped` nor sent anything within 5 minutes of that start |
-| `silent` | a process sent nothing for 15 minutes and never said `stopped`; a flow passed its `longestSilence`; a run was not followed as its rule says |
+| `silent` | a process sent nothing for 15 minutes and never said `stopped`; a flow passed its `longestSilenceSeconds`; a run was not followed as its rule says |
 
 A fix is marked with a commit. Counted from then on are the runs of releases that hold it, and no others, as old versions
 of an app go on for months. It is `gone` when the test shows a fall and the share is under a fifth; it is `back` when it is met
@@ -226,12 +97,10 @@ the rate at which it was dismissed.
 
 ## The order
 
-By the numbers of the plan; 0 and 1 are mends of parts that stay, and 2, the apps' SDKs, is built. Each stage takes out what it makes
+By the numbers of the plan; 0 and 1 are mends of parts that stay, and 2, the apps' SDKs, and the servers' SDK of 3 are built. Each stage takes out what it makes
 needless.
 
-
-- **3.** The servers' SDK: the flow's call, the request's id, the split of time, the sign of life. Then today's methods,
-  settings, sampling and the tables of both go.
+- **3.** Today's methods, settings, sampling and the tables of both go.
 - **4.** What opens a problem, and a fix; and when a release of an app is live, decided of what comes by the new method, as these
   rules are the first to ask it. Verification, the daily pass and findings go.
 - **5.** The five words `problems`, `problem`, `operations`, `show`, `mark`. Briefs, today's tools and MCP go.

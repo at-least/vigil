@@ -296,12 +296,13 @@ extension WriteTx {
       """)
   }
 
-  /// Forgets the report's body, its file deleted once the transaction commits, and deletes the lines sent as its
-  /// context, which stay counted on its day: a problem past the keep rule is counted, and neither its body nor its context is kept.
+  /// Forgets the report's body, its file deleted once the transaction commits, or its texts in its row, and deletes the lines
+  /// sent as its context, which stay counted on its day: a problem past the keep rule is counted, and neither its body nor its context is kept.
   public func dropBodyAndContext(of report: ReportID) throws {
     try db.execute(
-      "UPDATE reports SET blob_key = NULL, logged = NULL, before = NULL WHERE id = \(report.rawValue)"
-    )
+      """
+      UPDATE reports SET blob_key = NULL, logged = NULL, attributes = NULL, before = NULL WHERE id = \(report.rawValue)
+      """)
     try db.execute("DELETE FROM lines WHERE context_of_report = \(report.rawValue)")
   }
 

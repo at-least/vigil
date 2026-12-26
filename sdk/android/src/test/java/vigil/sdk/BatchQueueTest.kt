@@ -4,6 +4,7 @@ package vigil.sdk
 
 import java.io.File
 import java.io.IOException
+import kotlin.time.Instant
 import kotlinx.serialization.serializer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -12,6 +13,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import vigil.sdk.api.AppRecord
+import vigil.sdk.api.Dropped
+import vigil.sdk.api.DroppedKind
 import vigil.sdk.api.KeptLines
 import vigil.sdk.api.OneRPCJson
 import vigil.sdk.api.Outcome
@@ -406,5 +409,154 @@ class BatchQueueTest {
             val bytes = body.toByteArray().size + beside
             assertTrue("$what: $bytes bytes", bytes <= BATCH_LIMIT_BYTES)
         }
+    }
+
+    /**
+     * An operation of a process that lived for days is one vigil takes no more: it is counted, and
+     * takes none of the others of its batch with it.
+     */
+    @Test
+    fun anOperationTooOldForVigilIsCountedAndLeavesTheOthersTheirBatch() {
+        val eightDays = 8 * 24 * 60 * 60 * 1000L
+        val killed = opened()
+        killed.begin(begun("old", '2', startMs = 0))
+        killed.begin(begun("new", '3', startMs = eightDays))
+        val next = queue()
+        assertEquals(1, next.open(launchOf("220"), nowMs = eightDays + 60_000, pid = 1))
+        val names = next.sealed().flatMap { it.sentAt(0).operations }.map { it.name }
+        assertEquals(listOf("new"), names)
+    }
+
+    /** What a killed launch left counts toward the most records of a batch. */
+    @Test
+    fun aKilledLaunchsBatchHoldsNoMoreThanABatchsRecords() {
+        val killed = opened()
+        for (n in 1 until BatchQueue.MAX_RECORDS_PER_BATCH) killed.append("$n")
+        killed.begin(begun("sync", '2'))
+        killed.begin(begun("checkout", '3'))
+        assertEquals(listOf(0, 100, 1, 0), opened("220").sealed().map { it.records.size })
+    }
+
+    /** What the next launch does until it could not write [cutWrite], as a kill there leaves it. */
+    private fun killedAtItsWriteOf(cutWrite: String) {
+        val inTheWay = File(dir, "$cutWrite.tmp")
+        File(inTheWay, "file").mkdirs()
+        assertThrows(IOException::class.java) { opened("220", nowMs = 20) }
+        deleteOrThrow(inTheWay)
+    }
+
+    /** The records of a killed launch, the last of a full batch one whose operation still runs. */
+    private fun killedAtTheRecordThatFillsItsBatch() {
+        val killed = opened()
+        for (n in 1 until BatchQueue.MAX_RECORDS_PER_BATCH) killed.append("$n")
+        val ended = begun("pay", '2')
+        killed.begin(ended)
+        killed.begin(begun("sync", '3'))
+        val record = ended.ended(End(Outcome.ok, null), 1, emptyList())
+        killed.append(AppRecord.operation(record), atMs = 5)
+    }
+
+    /** A kill between the record that fills a batch and its seal adds no other to the batch. */
+    @Test
+    fun aKillBeforeAFullBatchIsSealedAddsNoRecordToIt() {
+        killedAtTheRecordThatFillsItsBatch()
+        assertEquals(listOf(0, 100, 1, 0), opened("220").sealed().map { it.records.size })
+    }
+
+    /**
+     * An operation that is recorded leaves `operations.running` before its record is sealed: a kill
+     * between the two has the launch after it record none a second time.
+     */
+    @Test
+    fun aKillAsAFullBatchIsSealedRecordsNoOperationTwice() {
+        killedAtTheRecordThatFillsItsBatch()
+        killedAtItsWriteOf("operations.running")
+        val operations = opened("221", nowMs = 30).sealed().flatMap { it.sentAt(0).operations }
+        assertEquals(
+            listOf("pay" to null, "sync" to "not_ended"),
+            operations.map { it.name to it.word },
+        )
+    }
+
+    private fun BatchQueue.count(what: DroppedKind, count: Long, atMs: Long = 5) =
+        append(
+            AppRecord.dropped(Dropped(Instant.fromEpochMilliseconds(atMs), what, count)),
+            atMs,
+        )
+
+    private fun counts(batch: SealedBatch) =
+        batch.sentAt(0).dropped.map { it.what.rawValue to it.count }
+
+    /**
+     * Counts that launch after launch leaves alone make no batch: they join each other, and go with
+     * the first record of a later launch, under that launch and as of then.
+     */
+    @Test
+    fun countsLeftAloneWaitOverLaunchesForARecord() {
+        opened().count(DroppedKind.lines, 3)
+        for (n in 1..5) opened("22$n", nowMs = 20).count(DroppedKind.batches, 1)
+        val last = opened("226", nowMs = 20)
+        assertEquals("the starts alone", 7, last.batches().size)
+        assertEquals("with no record", 0, last.sealed().sumOf { it.records.size })
+        last.append(errorOf("a", atMs = 30), atMs = 30)
+        last.seal()
+        val batch = last.sealed().last()
+        assertEquals("226" to 30L, batch.head.launch.version to batch.head.beganAtMs)
+        assertEquals(listOf("lines" to 3L, "batches" to 5L), counts(batch))
+        assertEquals(3, batch.records.size)
+    }
+
+    /** A kill before or after the counts become the next launch's leaves each of them once. */
+    @Test
+    fun aKillAsCountsAreTakenOverLeavesEachOnce() {
+        for (cutWrite in listOf("current.records", "current.launch")) {
+            dir.listFiles().orEmpty().forEach(::deleteOrThrow)
+            opened().count(DroppedKind.lines, 3)
+            killedAtItsWriteOf(cutWrite)
+            val next = opened("221", nowMs = 30)
+            next.seal()
+            assertEquals(cutWrite, listOf("lines" to 3L), next.sealed().flatMap(::counts))
+        }
+    }
+
+    /** Counts alone are one of each kind, however many came, so that they never fill a batch. */
+    @Test
+    fun countsAloneAreOneOfEachKind() {
+        val q = opened()
+        repeat(BatchQueue.MAX_RECORDS_PER_BATCH) {
+            q.count(DroppedKind.lines, 2)
+            q.count(DroppedKind.records, 1)
+            q.sealIfFull()
+        }
+        assertEquals("the start alone", 1, q.batches().size)
+        q.seal()
+        assertEquals(listOf("lines" to 200L, "records" to 100L), counts(q.sealed().last()))
+    }
+
+    /**
+     * Counts that a killed launch left days ago take no operation of its with them that began
+     * since: they are as of then.
+     */
+    @Test
+    fun oldCountsLeaveAnOperationNotEndedItsBatch() {
+        val eightDays = 8 * 24 * 60 * 60 * 1000L
+        val killed = opened()
+        val at = Instant.fromEpochMilliseconds(5)
+        killed.append(AppRecord.dropped(Dropped(at, DroppedKind.lines, 3)), atMs = 5)
+        killed.begin(begun("sync", '2', startMs = eightDays))
+        killed.begin(begun("checkout", '3', startMs = eightDays))
+        val next = queue().apply { open(launchOf("220"), nowMs = eightDays + 60_000, pid = 1) }
+        val left = checkNotNull(next.read(next.batches()[1], nowMs = eightDays + 60_000))
+        assertEquals(eightDays, left.head.beganAtMs)
+        assertEquals(3L, left.sentAt(0).dropped.single().count)
+        assertEquals(listOf("sync", "checkout"), left.sentAt(0).operations.map { it.name })
+    }
+
+    /** A line of the exits queued whose time does not read names no exit, and none of time 0. */
+    @Test
+    fun aQueuedExitWhoseTimeDoesNotReadIsPassedOver() {
+        val lines = listOf("7 17654x", "8 1765400000000", "", "9")
+        File(dir, "exits_queued").writeText(lines.joinToString("\n"))
+        assertEquals(setOf(ExitKey(8, 1_765_400_000_000)), queue().queuedExits())
     }
 }

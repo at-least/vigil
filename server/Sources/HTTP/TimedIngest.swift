@@ -95,6 +95,10 @@ struct TimedBatchStored: JournalEvent, CallersLine {
   var attributesLeftOut: Int
   var rulesLeftOut: Int
   var debugIDsLeftOut: Int
+  /// As `IngestStored` has the three.
+  var releasesUnread: Int
+  var appBinariesLeftOut: Int
+  var deviceTextsCut: Int
   /// What the SDK had thrown away before.
   var droppedBatches: Int
   var droppedRecords: Int
@@ -123,6 +127,9 @@ struct TimedBatchStored: JournalEvent, CallersLine {
     attributesLeftOut = batch.leftOut.attributes
     rulesLeftOut = batch.leftOut.rules
     debugIDsLeftOut = stored.debugIDsLeftOut
+    releasesUnread = batch.leftOut.releasesUnread
+    appBinariesLeftOut = batch.leftOut.appBinaries
+    deviceTextsCut = batch.leftOut.deviceTextsCut
     droppedBatches = batch.leftOut.droppedBatches
     droppedRecords = batch.leftOut.droppedRecords
     droppedLines = batch.leftOut.droppedLines
@@ -147,6 +154,9 @@ struct TimedBatchStored: JournalEvent, CallersLine {
     attributesLeftOut += earlier.attributesLeftOut
     rulesLeftOut += earlier.rulesLeftOut
     debugIDsLeftOut += earlier.debugIDsLeftOut
+    releasesUnread += earlier.releasesUnread
+    appBinariesLeftOut += earlier.appBinariesLeftOut
+    deviceTextsCut += earlier.deviceTextsCut
     droppedBatches += earlier.droppedBatches
     droppedRecords += earlier.droppedRecords
     droppedLines += earlier.droppedLines
@@ -166,6 +176,9 @@ struct TimedBatchStored: JournalEvent, CallersLine {
     case attributesLeftOut = "attributes_left_out"
     case rulesLeftOut = "rules_left_out"
     case debugIDsLeftOut = "debug_ids_left_out"
+    case releasesUnread = "releases_unread"
+    case appBinariesLeftOut = "app_binaries_left_out"
+    case deviceTextsCut = "device_texts_cut"
     case droppedBatches = "dropped_batches"
     case droppedRecords = "dropped_records"
     case droppedLines = "dropped_lines"

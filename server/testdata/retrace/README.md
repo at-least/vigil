@@ -8,6 +8,6 @@ R8's, the test names the case and why, and the case's `differs.txt` holds what R
 
 The cases named `rp-…` are the mappings and traces of getsentry/rust-proguard 5.10.4's tests (`tests/*.rs`,
 `tests/res/`), whose `tests/r8-*.rs` are in turn taken from R8's retrace test suite; both are BSD-3-Clause
-(THIRD_PARTY_NOTICES.md at the repository's root). `choices`, `choices-of-chains`, `lines-from-zero` and
-`synthesized` are written here, and so is
+(THIRD_PARTY_NOTICES.md at the repository's root). `choices`, `choices-of-chains`, `fields-with-lines`,
+`lines-from-zero`, `no-line-of-several`, `outline-line-of-zero` and `synthesized` are written here, and so is
 `two-mappings/`, two mappings that name one obfuscated class each its own way.
