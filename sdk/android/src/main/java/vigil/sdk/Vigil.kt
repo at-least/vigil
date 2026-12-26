@@ -294,7 +294,7 @@ public object Vigil {
      * as its user opens the mail to support, and puts [installId] into that mail, by which its
      * reader finds them. It returns at once and throws nothing. With no network they wait on the
      * device as everything else does, and a later call's take their place; vigil keeps one sending
-     * of an install in ten minutes.
+     * of an install in some minutes.
      */
     public fun sendLines() {
         slot.recording("a call of sendLines")?.sendLines()
