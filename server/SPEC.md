@@ -1164,11 +1164,13 @@ of an error a minute had, that the process stopped as it was told to, and how mu
   task's `CancellationError` is `failed`, `cancelled`, as it is a stop, or a caller who left. The call writes the server's own log line of the same values, `error` where the run failed
   and `info` else, so the two never tell different things; vigil's log handler takes it for no error, as the row counts it already, and holds it as a line that an error may bring.
   A flow has a trace's place as any work has, and its own split of time. Its caller is on its own row alone, and the request's by `Vigil.request(by:)` on the request's.
+  A caller's id of "" is no caller, as everybody whose header came empty would be one person, refused again and again; nor is one longer than `maxNameBytes`, which is not cut, as two ids
+  with one beginning would be one person's too: the first such in a process is said on its standard error, without the id.
   `Vigil.sendingNothing` writes the log lines and records nothing, for a server's tests.
 - **What the code says of a flow** (`FlowRule`: which refusals are faults, how often one caller is refused, how long there may be no `ok`, what follows one) is one member that each flow has to have, made by one call whose labels have the defaults: as members with
   defaults of their own, a misspelt one or one of another type would be a new member to Swift and the default would count without a word (the gate's `flow-rule-that-is-wrong`). It goes before the flow's
   first run in the process, and again with a later run where the batch that held it was thrown away, so vigil knows a rule from the first run on, and no rule is set
-  anywhere but in the code.
+  anywhere but in the code. Of two flows of one name vigil makes one: the rule of the first that ran is sent alone, and a line on the process's standard error names both types, once for the name.
 - **A request's id** in the server's own log (`Vigil.request(id:)`) goes on every record of the request as its batch is made, so what was recorded before the id was known has it too, but for what a batch
   took before. A lookup in that log is how an agent gets the lines that are not sent.
 - **An operation's time** is told in three: that in which at least one database call ran, that in which a call to another service ran and no database call,

@@ -44,6 +44,10 @@ struct Recording: Sendable {
   /// The flows whose rule waits, is on its way or was stored.
   // lookup: each is asked for by its name
   private var saidRules: Set<String> = []
+  /// The flow that ran first under each name, and whether another that ran under it was said: as many as the server's code has.
+  // lookup: each is asked for by its name
+  private var flows: [String: (first: any Flow.Type, isAnotherSaid: Bool)] = [:]
+  private var hasMetLongCaller = false
   private var nextRequest = 0
   /// Nothing is recorded any more: the last send is over, as `Vigil.run` is about to return, or none ever comes, as of
   /// `Vigil.sendingNothing`. A record would else wait for a send that never comes.
@@ -71,8 +75,27 @@ struct Recording: Sendable {
     held.forget(request)
   }
 
-  /// Whether a run of the flow is to say its rule first.
-  func lacksRule(of flow: String) -> Bool { !isClosed && !saidRules.contains(flow) }
+  /// A flow is about to run: whether it is to say its rule first, and, where another flow ran under the name before it and
+  /// that is not said yet, that one. The rule of the first alone is sent, or the two would take turns at it.
+  mutating func meet(_ flow: any Flow.Type, named name: String) -> (
+    lacksRule: Bool, firstOfTheName: (any Flow.Type)?
+  ) {
+    guard let known = flows[name] else {
+      flows[name] = (flow, false)
+      return (lacksRule(of: name), nil)
+    }
+    if known.first == flow { return (lacksRule(of: name), nil) }
+    flows[name]?.isAnotherSaid = true
+    return (false, known.isAnotherSaid ? nil : known.first)
+  }
+
+  private func lacksRule(of flow: String) -> Bool { !isClosed && !saidRules.contains(flow) }
+
+  /// A caller's id was too long: whether it is the first.
+  mutating func meetLongCaller() -> Bool {
+    defer { hasMetLongCaller = true }
+    return !hasMetLongCaller
+  }
 
   /// Before the run that is about to begin: once, however many runs of the flow begin at a time.
   mutating func say(_ rule: API.FlowRule) {
@@ -199,12 +222,16 @@ final class Recorder: Sendable {
   let now: @Sendable () -> ContinuousClock.Instant
   /// The machine's clock, which a record says its time by.
   let date: @Sendable () -> Date
+  /// Writes a line where the server's operator reads it, of a mistake in the server's own code that vigil cannot see.
+  let say: @Sendable (String) -> Void
 
   init(
     queueLimit: Int = maxQueueBytes, heldLineLimit: Int = maxHeldLineBytes,
     now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
-    date: @escaping @Sendable () -> Date = { Date() }
+    date: @escaping @Sendable () -> Date = { Date() },
+    say: @escaping @Sendable (String) -> Void
   ) {
+    self.say = say
     self.now = now
     self.date = date
     recording = Mutex(Recording(queueLimit: queueLimit, heldLineLimit: heldLineLimit, now: now()))

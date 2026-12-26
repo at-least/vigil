@@ -88,12 +88,13 @@ private struct Listening: LogHandler {
 private struct Server {
   let clock = Clock()
   let lines = Lines()
+  let said = Said()
   let recorder: Recorder
   let vigil: Vigil
   let logger: Logger
 
   init(queueLimit: Int = maxQueueBytes, sendsNothing: Bool = false) {
-    let recorder = makeRecorder(clock: clock, queueLimit: queueLimit)
+    let recorder = makeRecorder(clock: clock, queueLimit: queueLimit, said)
     let lines = lines
     self.recorder = recorder
     vigil = sendsNothing ? .sendingNothing : Vigil(recorder: recorder)
@@ -230,7 +231,7 @@ extension [API.ServerSent] {
   }
   let server = Server()
   let long = Given(word: String(repeating: "w", count: maxNameBytes * 2))
-  await server.vigil.flow(Loose.self, part: long, by: .hash(long.word), logger: server.logger) {
+  await server.vigil.flow(Loose.self, part: long, by: nil, logger: server.logger) {
     .refused(long, ())
   }
   await server.vigil.flow(Loose.self, by: nil, logger: server.logger) {
@@ -238,8 +239,8 @@ extension [API.ServerSent] {
   }
   let sent = server.recorder.sent()
   let (first, last) = try (#require(sent.operations.first), #require(sent.operations.last))
-  let sizes = [first.name, first.part, first.word, first.caller?.id].map { $0?.utf8.count }
-  #expect(sizes == [maxNameBytes, maxNameBytes, maxNameBytes, maxNameBytes])
+  let sizes = [first.name, first.part, first.word].map { $0?.utf8.count }
+  #expect(sizes == [maxNameBytes, maxNameBytes, maxNameBytes])
   #expect(last.word == "unnamed")
   let rule = try #require(sent.rules.first)
   #expect(rule.name == first.name)
@@ -450,16 +451,91 @@ private func withRequest(on server: Server, _ body: () async throws -> Void) asy
       == ["before the id req-7", "after the id req-7", "of another request -"])
 }
 
+/// Work inside it is no second time that its caller asked, nor is a flow whose own caller nobody gave.
 @Test func aRequestsCallerIsOnItsOwnRow() async throws {
   let server = Server()
+  let tracer = VigilTracer(recorder: server.recorder)
   try await withRequest(on: server) {
-    _ = await server.vigil.flow(LinkPhone.self, by: nil, logger: server.logger) {
-      server.vigil.request(by: .browser("b-1"))
-      return .ok(.linked, 1)
-    }
+    server.vigil.request(by: .browser("b-1"))
+    _ = await server.vigil.flow(LinkPhone.self, by: nil, logger: server.logger) { .ok(.linked, 1) }
+    tracer.withSpan("mail.send", ofKind: .internal) { _ in }
   }
   #expect(
-    server.recorder.sent().operations.map(\.caller) == [nil, API.Caller(kind: .browser, id: "b-1")])
+    server.recorder.sent().operations.map { "\($0.name) \($0.caller?.id ?? "-")" }
+      == ["link_phone -", "mail.send -", "POST /phone b-1"])
+}
+
+/// Everybody whose header came empty would else be one person, who is refused again and again.
+@Test(arguments: [Caller.device, Caller.browser, Caller.hash] as [@Sendable (String) -> Caller])
+func anEmptyIDIsNoCaller(_ kind: @Sendable (String) -> Caller) async throws {
+  let server = Server()
+  try await withRequest(on: server) {
+    server.vigil.request(by: kind(""))
+    _ = await server.vigil.flow(LinkPhone.self, by: kind(""), logger: server.logger) {
+      .refused(.codeWrong, 1)
+    }
+  }
+  #expect(server.recorder.sent().operations.map(\.caller) == [nil, nil])
+  #expect(!server.lines.all.contains { $0.said.contains("caller") })
+  #expect(server.said.all.isEmpty)
+}
+
+/// Cut, two ids with one beginning would be one person's.
+@Test func anIDThatIsTooLongIsNoCallerAndIsSaidOnce() async throws {
+  let server = Server()
+  let most = String(repeating: "i", count: maxNameBytes)
+  func run(_ id: String) async throws {
+    try await withRequest(on: server) {
+      server.vigil.request(by: .browser(id))
+      _ = await server.vigil.flow(LinkPhone.self, by: .device(id), logger: server.logger) {
+        .refused(.codeWrong, 1)
+      }
+    }
+  }
+  try await run(most)
+  #expect(server.recorder.sent().operations.map { $0.caller?.id } == [most, most])
+  #expect(server.said.all.isEmpty)
+  for end in ["1", "2"] {
+    try await run(most + end)
+  }
+  #expect(server.recorder.sent().operations.map(\.caller) == [nil, nil, nil, nil])
+  #expect(
+    server.said.all == [
+      "a caller's id has 129 bytes, of 128 at most, so its run or its request is sent with no caller: give Caller.browser "
+        + "the id alone, as it was made. This is said of the first such id alone"
+    ])
+}
+
+private enum SweepOfOrders: Flow {
+  static let name = Sweep.name
+  static let rule = FlowRule<Self>(repeatedAfter: 9)
+}
+
+/// Their runs are counted as one flow's, by the rule of the first: whoever reads the server's standard error has it once.
+@Test func twoFlowsOfOneNameAreSaidOnce() async throws {
+  let server = Server()
+  func rules() async -> [Int] {
+    for _ in 0..<2 {
+      await server.vigil.flow(Sweep.self, by: nil, logger: server.logger) { .ok(()) }
+      await server.vigil.flow(SweepOfOrders.self, by: nil, logger: server.logger) { .ok(()) }
+    }
+    await server.vigil.flow(Welcome.self, by: nil, logger: server.logger) { .ok(()) }
+    return server.recorder.sent().rules.filter { $0.name == "sweep" }.map(\.repeatedAfter)
+  }
+  #expect(await rules() == [5])
+  #expect(
+    server.said.all == [
+      "two flows have the name \"sweep\", VigilServerTests.Sweep and VigilServerTests.SweepOfOrders, so vigil counts their "
+        + "runs as one flow's, by the rule of VigilServerTests.Sweep, which ran first: give one of them a name of its own"
+    ])
+  // the first's rule again where it was thrown away, and never the second's
+  server.recorder.with { recording, _ in
+    recording.throwAwayBatch([.flow(sentRule(of: Sweep.self))])
+  }
+  await server.vigil.flow(SweepOfOrders.self, by: nil, logger: server.logger) { .ok(()) }
+  #expect(server.recorder.sent().rules.isEmpty)
+  #expect(await rules() == [5])
+  #expect(server.said.all.count == 1)
 }
 
 /// Where no request runs, there is nothing to put them on.

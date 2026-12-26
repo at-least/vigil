@@ -93,11 +93,11 @@ public struct Vigil: Sendable {
     #endif
     let client = HTTPClient(
       eventLoopGroup: HTTPClient.defaultEventLoopGroup, configuration: clientConfiguration())
-    let recorder = Recorder()
+    let recorder = Recorder(say: sayOnStandardError)
     let sender = Sender(
       recorder: recorder, process: process, address: configuration.url.absoluteString,
       transport: HTTPTransport(client: client, base: configuration.url, key: configuration.key),
-      say: { sayOnStandardError($0) })
+      say: sayOnStandardError)
     let outcome = await withTaskGroup(of: Void.self) { group in
       group.addTask { await sender.run() }
       let outcome: Swift.Result<Result, any Error>
@@ -180,7 +180,7 @@ extension Vigil.Configuration: CustomStringConvertible, CustomDebugStringConvert
 /// server: on Linux `Vigil.run` has the process ignore the signal, and on macOS it is turned off for what standard error is
 /// at this line, as the server may have put another file in its place, and not for the process. Each is what swift-nio does
 /// for its sockets there.
-private func sayOnStandardError(_ line: String) {
+@Sendable func sayOnStandardError(_ line: String) {
   #if canImport(Darwin)
     // refused where standard error is closed, or a socket whose reader has gone: the line is dropped. By its number, as
     // FileHandle's `fileDescriptor` ends the process where the server closed that handle: it raises an Objective-C

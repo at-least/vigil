@@ -31,10 +31,19 @@ final class Clock: Sendable {
 }
 
 func makeRecorder(
-  clock: Clock = Clock(), queueLimit: Int = maxQueueBytes, heldLineLimit: Int = maxHeldLineBytes
+  clock: Clock = Clock(), queueLimit: Int = maxQueueBytes, heldLineLimit: Int = maxHeldLineBytes,
+  _ said: Said = Said()
 ) -> Recorder {
   Recorder(
-    queueLimit: queueLimit, heldLineLimit: heldLineLimit, now: { clock.now }, date: { clock.date })
+    queueLimit: queueLimit, heldLineLimit: heldLineLimit, now: { clock.now }, date: { clock.date },
+    say: { said.say($0) })
+}
+
+/// What the SDK says to the server's operator.
+final class Said: Sendable {
+  private let lines = Mutex<[String]>([])
+  var all: [String] { lines.withLock { $0 } }
+  func say(_ line: String) { lines.withLock { $0.append(line) } }
 }
 
 extension Recorder {

@@ -143,7 +143,8 @@ server/Sources/TracedServer/Main.swift is a whole one, with Hummingbird, which v
     count needs: a country, another service's code. **`subject`** is what the run is about, an order's or a job's number, the same text
     in each flow of it: by it `followedBy` joins an order that was paid to one that was sent.
   - **`by`** is who asked: `.device` with the id an app keeps for its install, `.browser` with a site's mark, `.hash` with a keyed hash of an account's
-    number. It is never a phone number, a mail address or a name, nor a hash of one that has no key, which is found by trying each. A job has `by: nil`.
+    number. It is never a phone number, a mail address or a name, nor a hash of one that has no key, which is found by trying each. An empty id, as of a header
+    that was left empty, is no caller, and so is one longer than any real one. A job has `by: nil`.
   - **`rule`** says what of the flow's runs is a problem, by the labels of `FlowRule`; a flow with nothing to say of that writes `FlowRule<Self>()`.
     Its `longestSilence` is for a flow that never rests that long while all is well, a nightly job's a little over a day: `.seconds(90_000)`.
   - A flow's log line is not logged again beside it: a failed run's error that is to have its lines before it is an `error` of the logger where it is caught.

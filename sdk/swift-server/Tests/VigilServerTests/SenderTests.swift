@@ -69,12 +69,6 @@ extension API.SendServerBatch.Input {
   fileprivate var names: [String] { records.operations.map(\.name) }
 }
 
-private final class Said: Sendable {
-  private let lines = Mutex<[String]>([])
-  var all: [String] { lines.withLock { $0 } }
-  func say(_ line: String) { lines.withLock { $0.append(line) } }
-}
-
 private let process = API.ServerProcessRun(
   service: shop, version: "0c9e01", environment: .production,
   instance: "2e3f4a5b-6c7d-4e8f-9a0b-1c2d3e4f5a6b", host: "web-1",

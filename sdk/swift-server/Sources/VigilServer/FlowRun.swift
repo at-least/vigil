@@ -24,7 +24,8 @@ extension Vigil {
   ) async rethrows -> Value {
     say(ruleOf: flow)
     let run = FlowRun(
-      name: flowName(flow), part: part.flatMap(sentWord), caller: caller?.sent, detail: detail,
+      name: flowName(flow), part: part.flatMap(sentWord), caller: caller?.sent(by: recorder),
+      detail: detail,
       subject: subject, logger: logger, recorder: recorder)
     let ended: Ended<F, Value>
     do {
@@ -47,15 +48,19 @@ extension Vigil {
     ServiceContext.current?.localSpan?.request?.names.set(id: cutBytes(id, to: maxNameBytes))
   }
 
-  /// Puts who asked on the row of the request that runs here. Where no request runs it does nothing.
+  /// Puts who asked on the row of the request that runs here. Where no request runs, or the caller's id names nobody (`Caller`),
+  /// it does nothing.
   public func request(by caller: Caller) {
-    ServiceContext.current?.localSpan?.request?.names.set(caller: caller.sent)
+    guard let request = ServiceContext.current?.localSpan?.request,
+      let sent = caller.sent(by: recorder)
+    else { return }
+    request.names.set(caller: sent)
   }
 
   /// A vigil that sends nothing, for a server's own tests and for a server that has none: a flow runs its body and writes its
   /// log line as with any other.
   public static let sendingNothing: Vigil = {
-    let recorder = Recorder()
+    let recorder = Recorder(say: sayOnStandardError)
     _ = recorder.with { recording, _ in recording.close() }
     return Vigil(recorder: recorder)
   }()
@@ -63,11 +68,23 @@ extension Vigil {
   /// Before the flow's first run, and again where the batch that held it was thrown away.
   private func say<F: Flow>(ruleOf flow: F.Type) {
     let name = flowName(flow)
+    let met = recorder.with { recording, _ in recording.meet(flow, named: name) }
+    if let first = met.firstOfTheName {
+      let (first, second) = (codesName(of: first), codesName(of: flow))
+      recorder.say(
+        "two flows have the name \"\(name)\", \(first) and \(second), so vigil counts their runs as one flow's, by the rule of "
+          + "\(first), which ran first: give one of them a name of its own")
+    }
     // the server's own code, which makes the rule, never runs under the recorder's lock
-    guard recorder.with({ recording, _ in recording.lacksRule(of: name) }) else { return }
+    guard met.lacksRule else { return }
     let rule = sentRule(of: flow)
     recorder.with { recording, _ in recording.say(rule) }
   }
+}
+
+/// As the server's code finds it, `Shop.LinkPhone`: of a type private to a file Swift's own words hold an address of the build.
+private func codesName(of flow: any Flow.Type) -> String {
+  String(reflecting: flow).replacing(/\(unknown context at \$[0-9a-f]+\)\./, with: "")
 }
 
 /// One run of a flow, from its start to its end.

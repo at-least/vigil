@@ -124,6 +124,9 @@ public struct Followed<F: Flow>: Sendable {
 /// Who asked: a person refused again and again is found by it, and how many people a fault touched is counted by it. Never
 /// a phone number, a mail address or a name, and no hash of one that whoever holds the hash can guess it from: an id that the
 /// server or the app made up, or a keyed hash of what is neither.
+///
+/// An id of "" is nobody's, as of a header that a stranger left empty, or all of them would be one person. Nor is one longer than
+/// any real one: it is not cut, as two ids with one beginning would be one person's too, and the first such is said on standard error.
 public enum Caller: Sendable {
   /// The id that an app keeps for its install.
   case device(String)
@@ -132,13 +135,26 @@ public enum Caller: Sendable {
   /// A keyed hash, of an account's number say.
   case hash(String)
 
-  /// As it is sent.
-  var sent: API.Caller {
-    switch self {
-    case .device(let id): API.Caller(kind: .device, id: cutBytes(id, to: maxNameBytes))
-    case .browser(let id): API.Caller(kind: .browser, id: cutBytes(id, to: maxNameBytes))
-    case .hash(let id): API.Caller(kind: .hash, id: cutBytes(id, to: maxNameBytes))
+  /// As it is sent: nil where its id names nobody, which `recorder` says of the first that is too long.
+  func sent(by recorder: Recorder) -> API.Caller? {
+    let (kind, id): (API.CallerKind, String) =
+      switch self {
+      case .device(let id): (.device, id)
+      case .browser(let id): (.browser, id)
+      case .hash(let id): (.hash, id)
+      }
+    if id.isEmpty { return nil }
+    let bytes = id.utf8.count
+    guard bytes <= maxNameBytes else {
+      if recorder.with({ recording, _ in recording.meetLongCaller() }) {
+        recorder.say(
+          "a caller's id has \(bytes) bytes, of \(maxNameBytes) at most, so its run or its request is sent with no caller: give "
+            + "Caller.\(kind.rawValue) the id alone, as it was made. This is said of the first such id alone"
+        )
+      }
+      return nil
     }
+    return API.Caller(kind: kind, id: id)
   }
 }
 

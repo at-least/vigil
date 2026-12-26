@@ -226,7 +226,7 @@ private func split(_ operation: API.ServerOperation) -> String {
 @Test func aCallOfAsyncHTTPClientIsCountedByItsHost() async throws {
   let listener = try Listener([.whole("200 OK")])
   defer { listener.stop() }
-  let recorder = Recorder()
+  let recorder = Recorder(say: { _ in })
   let tracer = VigilTracer(recorder: recorder)
   var configuration = HTTPClient.Configuration()
   configuration.tracing.tracer = tracer
