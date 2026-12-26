@@ -120,15 +120,11 @@ server/Sources/TracedServer/Main.swift is a whole one, with Hummingbird, which v
   ```swift
   enum LinkPhone: Flow {
     static let name = "link_phone"
-    static let faults: [Refusal] = [.codeUsed]
+    // `thrown` is the end of an error that a helper throws
+    static let rule = FlowRule<Self>(faults: [.codeUsed], thrown: { $0 is Throttled ? .refused(.throttled) : nil })
     enum Result: String, Word { case linked, mergeOffered = "merge_offered" }
     enum Refusal: String, Word { case codeWrong = "code_wrong", codeUsed = "code_used", throttled }
     enum Failure: String, Word { case database }
-
-    // the end of an error that a helper throws
-    static func word(of error: any Error) -> Thrown<Self>? {
-      error is Throttled ? .refused(.throttled) : nil
-    }
   }
 
   return try await vigil.flow(LinkPhone.self, by: .device(deviceID), logger: logger) {
@@ -140,16 +136,16 @@ server/Sources/TracedServer/Main.swift is a whole one, with Hummingbird, which v
 
   - **How it ended.** `ok`: who asked got what they asked for. `refused`: a rule said no, as a wrong code or a sold-out shelf is; it is no
     error, and one caller refused again and again is a problem all the same. `failed`: the server, or a service it needs, could not.
-    A mistake of the server's own that a rule answers (a code used before it was sent) is `refused` with a word among the flow's `faults`.
+    A mistake of the server's own that a rule answers (a code used before it was sent) is `refused` with a word among the `faults` of the flow's rule.
   - **A word** is a case of an enum and says which rule or which part: one for each thing that would be mended by itself, a few and not tens. It
-    never holds a value. An error with no word is a failure told by its type, so `word(of:)` names the refusals that helpers throw, and a failure where which one it was decides what is done.
+    never holds a value. An error with no word is a failure told by its type, so the rule's `thrown` names the refusals that helpers throw, and a failure where which one it was decides what is done.
   - **`part`** is the kind of the flow that is worth its own count, an enum too: a way to sign in, a way to pay. **`detail`** is a short text that no
     count needs: a country, another service's code. **`subject`** is what the run is about, an order's or a job's number, the same text
     in each flow of it: by it `followedBy` joins an order that was paid to one that was sent.
   - **`by`** is who asked: `.device` with the id an app keeps for its install, `.browser` with a site's mark, `.hash` with a keyed hash of an account's
     number. It is never a phone number, a mail address or a name, nor a hash of one that has no key, which is found by trying each. A job has `by: nil`.
-  - **`longestSilence`** is for a flow that never rests that long while all is well, a nightly job's a little over a day. Its type is written,
-    `static let longestSilence: Duration? = .seconds(90_000)`: without it Swift takes it for a member of the flow's own, says nothing and leaves the default.
+  - **`rule`** says what of the flow's runs is a problem, by the labels of `FlowRule`; a flow with nothing to say of that writes `FlowRule<Self>()`.
+    Its `longestSilence` is for a flow that never rests that long while all is well, a nightly job's a little over a day: `.seconds(90_000)`.
   - A flow's log line is not logged again beside it: a failed run's error that is to have its lines before it is an `error` of the logger where it is caught.
 - `vigil.request(id: …)` puts the id that the server's own log has of a request on all that vigil has of it, so an agent finds the rest of its lines there: a
   middleware behind `TracingMiddleware` calls it, with Hummingbird's `context.id`. `vigil.request(by: …)` puts who asked on the request's row, where it is known, by the same rules as a flow's `by`.

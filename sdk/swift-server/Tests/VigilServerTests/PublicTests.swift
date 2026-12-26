@@ -12,23 +12,21 @@ import VigilServer
 
 private enum PlaceOrder: Flow {
   static let name = "place_order"
-  static let faults: [Refusal] = [.priceUnknown]
-  static let longestSilence: Duration? = .seconds(3_600)
-  static let followedBy = [Followed<Self>(by: ShipOrder.self, within: .seconds(86_400))]
+  static let rule = FlowRule<Self>(
+    faults: [.priceUnknown], longestSilence: .seconds(3_600),
+    followedBy: [Followed(by: ShipOrder.self, within: .seconds(86_400))],
+    thrown: { $0 is SoldOut ? .refused(.soldOut, detail: "last one") : nil })
   enum Part: String, Word { case web, app }
   enum Refusal: String, Word {
     case soldOut = "sold_out"
     case priceUnknown = "price_unknown"
   }
   enum Failure: String, Word { case payment }
-
-  static func word(of error: any Error) -> Thrown<Self>? {
-    error is SoldOut ? .refused(.soldOut, detail: "last one") : nil
-  }
 }
 
 private enum ShipOrder: Flow {
   static let name = "ship_order"
+  static let rule = FlowRule<Self>()
 }
 
 private struct SoldOut: Error {}

@@ -5,6 +5,7 @@ import VigilServer
 
 enum LinkPhone: Flow {
   static let name = "link_phone"
+  static let rule = FlowRule<Self>()
   enum Refusal: String, Word { case codeWrong = "code_wrong" }
 }
 

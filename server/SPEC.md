@@ -1160,12 +1160,13 @@ of an error a minute had, that the process stopped as it was told to, and how mu
   refused again and again is a fault with no error, which no count of errors shows. The words are cases of the flow's own enums, so the compiler knows each, and the body returns
   its end with what its caller gets, so a path that names none does not build (the gate's `flow-path-without-an-end`); a flow
   that nothing refuses has no word to say it by (`Never`). The value goes with the end and not beside it, as a transaction's
-  closure hands both on. A thrown error ends the run by the word that the flow has for it, and is thrown on as it came; with none it is `failed`, `unnamed`, with the error's type as `detail`, and a cancelled
+  closure hands both on. A thrown error ends the run by the word that the flow's rule has for it (`thrown`), and is thrown on as it came; with none it is `failed`, `unnamed`, with the error's type as `detail`, and a cancelled
   task's `CancellationError` is `failed`, `cancelled`, as it is a stop, or a caller who left. The call writes the server's own log line of the same values, `error` where the run failed
   and `info` else, so the two never tell different things; vigil's log handler takes it for no error, as the row counts it already, and holds it as a line that an error may bring.
   A flow has a trace's place as any work has, and its own split of time. Its caller is on its own row alone, and the request's by `Vigil.request(by:)` on the request's.
   `Vigil.sendingNothing` writes the log lines and records nothing, for a server's tests.
-- **What the code says of a flow** (`FlowRule`: which refusals are faults, how often one caller is refused, how long there may be no `ok`, what follows one) goes before the flow's
+- **What the code says of a flow** (`FlowRule`: which refusals are faults, how often one caller is refused, how long there may be no `ok`, what follows one) is one member that each flow has to have, made by one call whose labels have the defaults: as members with
+  defaults of their own, a misspelt one or one of another type would be a new member to Swift and the default would count without a word (the gate's `flow-rule-that-is-wrong`). It goes before the flow's
   first run in the process, and again with a later run where the batch that held it was thrown away, so vigil knows a rule from the first run on, and no rule is set
   anywhere but in the code.
 - **A request's id** in the server's own log (`Vigil.request(id:)`) goes on every record of the request as its batch is made, so what was recorded before the id was known has it too, but for what a batch

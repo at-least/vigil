@@ -10,13 +10,19 @@ import VigilServerWire
 /// A flow with a word for each end, and all that its rule can say.
 private enum LinkPhone: Flow {
   static let name = "link_phone"
-  static let faults: [Refusal] = [.codeUsed]
-  static let repeatedAfter = 3
-  static let longestSilence: Duration? = .milliseconds(1_500)
-  static let followedBy = [
-    Followed<Self>(by: Welcome.self, after: .linked, within: .seconds(600)),
-    Followed<Self>(by: Sweep.self, within: .seconds(5)),
-  ]
+  static let rule = FlowRule<Self>(
+    faults: [.codeUsed], repeatedAfter: 3, longestSilence: .milliseconds(1_500),
+    followedBy: [
+      Followed(by: Welcome.self, after: .linked, within: .seconds(600)),
+      Followed(by: Sweep.self, within: .seconds(5)),
+    ],
+    thrown: { error in
+      switch error {
+      case let error as Throttled: .refused(.throttled, detail: "after \(error.tries)")
+      case is NoDatabase: .failed(.database, subject: "row 9")
+      default: nil
+      }
+    })
   enum Part: String, Word { case sms, call }
   enum Result: String, Word {
     case linked
@@ -28,23 +34,17 @@ private enum LinkPhone: Flow {
     case throttled
   }
   enum Failure: String, Word { case database }
-
-  static func word(of error: any Error) -> Thrown<Self>? {
-    switch error {
-    case let error as Throttled: .refused(.throttled, detail: "after \(error.tries)")
-    case is NoDatabase: .failed(.database, subject: "row 9")
-    default: nil
-    }
-  }
 }
 
 /// A flow whose `ok` has no kinds and that nothing refuses.
 private enum Sweep: Flow {
   static let name = "sweep"
+  static let rule = FlowRule<Self>()
 }
 
 private enum Welcome: Flow {
   static let name = "welcome"
+  static let rule = FlowRule<Self>()
 }
 
 private struct Throttled: Error { var tries: Int }
@@ -214,7 +214,7 @@ extension [API.ServerSent] {
   #expect(
     sent.rules == [
       API.FlowRule(
-        name: "sweep", faults: [], repeatedAfter: Sweep.repeatedAfter, longestSilenceSeconds: nil,
+        name: "sweep", faults: [], repeatedAfter: 5, longestSilenceSeconds: nil,
         followedBy: [])
     ])
 }
@@ -224,8 +224,7 @@ extension [API.ServerSent] {
   struct Given: Word { var word: String }
   enum Loose: Flow {
     static let name = String(repeating: "n", count: maxNameBytes * 2)
-    static let repeatedAfter = 0
-    static let longestSilence: Duration? = .zero
+    static let rule = FlowRule<Self>(repeatedAfter: 0, longestSilence: .zero)
     typealias Refusal = Given
     typealias Part = Given
   }
@@ -402,7 +401,8 @@ private func withRequest(on server: Server, _ body: () async throws -> Void) asy
   }
   #expect(await rulesAfterARun() == ["link_phone"])
   // vigil refused it
-  server.recorder.with { recording, _ in recording.throwAwayBatch([.flow(rule(of: LinkPhone.self))])
+  server.recorder.with { recording, _ in
+    recording.throwAwayBatch([.flow(sentRule(of: LinkPhone.self))])
   }
   #expect(await rulesAfterARun() == ["link_phone"])
   // vigil stored it

@@ -12,7 +12,7 @@ extension Vigil {
   /// and a line on `logger`, at `error` where it failed and at `info` else.
   ///
   /// `body` ends by returning `Ended` on every path, which the compiler holds it to, or by throwing: an error that
-  /// `Flow.word(of:)` knows ends the run by its word, a cancelled task's `CancellationError` by `cancelled`, and any other is a
+  /// the flow's rule knows (`thrown`) ends the run by its word, a cancelled task's `CancellationError` by `cancelled`, and any other is a
   /// failure with no word, told by its type. It is thrown on as it came. What `body` returned goes to the caller.
   ///
   /// `by` is who asked, nil where nobody did, as of a job, or nobody is known. A `detail` and a `subject` given here stand
@@ -65,7 +65,7 @@ extension Vigil {
     let name = flowName(flow)
     // the server's own code, which makes the rule, never runs under the recorder's lock
     guard recorder.with({ recording, _ in recording.lacksRule(of: name) }) else { return }
-    let rule = rule(of: flow)
+    let rule = sentRule(of: flow)
     recorder.with { recording, _ in recording.say(rule) }
   }
 }

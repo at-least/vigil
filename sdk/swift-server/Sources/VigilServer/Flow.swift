@@ -6,16 +6,12 @@ import VigilServerWire
 /// ```swift
 /// enum LinkPhone: Flow {
 ///   static let name = "link_phone"
-///   static let faults: [Refusal] = [.codeUsed]
+///   static let rule = FlowRule<Self>(faults: [.codeUsed])
 ///   enum Result: String, Word { case linked, mergeOffered = "merge_offered" }
 ///   enum Refusal: String, Word { case codeWrong = "code_wrong", codeUsed = "code_used", throttled }
 ///   enum Failure: String, Word { case database }
 /// }
 /// ```
-///
-/// Each member has a default but `name`: write the type of one that is not its default as it stands here
-/// (`static let longestSilence: Duration? = …`), as Swift takes a member of another type for one of the flow's own, says
-/// nothing and leaves the default.
 public protocol Flow: Sendable {
   /// The kinds of a run that ended well. A flow whose `ok` has none leaves this out and ends by `.ok(value)`.
   associatedtype Result: Word = NoWord
@@ -28,26 +24,40 @@ public protocol Flow: Sendable {
 
   /// What the flow is counted under: a fixed word, the same as long as it is the same business.
   static var name: String { get }
-  /// The refusals that are a fault of the server's at their first time, as a code that was used before it was sent. None
-  /// unless given.
-  static var faults: [Refusal] { get }
-  /// How often one caller is refused with one word, in a few minutes, until that is a problem.
-  static var repeatedAfter: Int { get }
-  /// How long the flow may go without an `ok` until that is a problem: nil, which is so unless given, where silence is none.
-  static var longestSilence: Duration? { get }
-  /// The flows that an `ok` of this one is followed by, of the same subject. None unless given.
-  static var followedBy: [Followed<Self>] { get }
-  /// The end that an error thrown out of a run stands for, as a refusal that a helper throws: nil, which is so of each
-  /// unless given, where it is a failure with no word, told by the error's type.
-  static func word(of error: any Error) -> Thrown<Self>?
+  /// What of the flow's runs is a problem, and what an error thrown out of one means: `FlowRule<Self>()` where every default
+  /// of it holds.
+  static var rule: FlowRule<Self> { get }
 }
 
-extension Flow {
-  public static var faults: [Refusal] { [] }
-  public static var repeatedAfter: Int { 5 }
-  public static var longestSilence: Duration? { nil }
-  public static var followedBy: [Followed<Self>] { [] }
-  public static func word(of error: any Error) -> Thrown<Self>? { nil }
+/// What a server's code says of a flow of its own, each by a label of one call, so that a wrong label or type does not build:
+/// as members of the flow that have defaults, Swift would take a misspelt one for another member and leave the default.
+public struct FlowRule<F: Flow>: Sendable {
+  let faults: [F.Refusal]
+  let repeatedAfter: Int
+  let longestSilence: Duration?
+  let followedBy: [Followed<F>]
+  let thrown: @Sendable (any Error) -> Thrown<F>?
+
+  /// - Parameters:
+  ///   - faults: The refusals that are a fault of the server's at their first time, as a code that was used before it was
+  ///     sent. None unless given.
+  ///   - repeatedAfter: How often one caller is refused with one word, in a few minutes, until that is a problem.
+  ///   - longestSilence: How long the flow may go without an `ok` until that is a problem: nil, which is so unless given,
+  ///     where silence is none.
+  ///   - followedBy: The flows that an `ok` of this one is followed by, of the same subject. None unless given.
+  ///   - thrown: The end that an error thrown out of a run stands for, as a refusal that a helper throws: nil, which is so of
+  ///     each unless given, where it is a failure with no word, told by the error's type.
+  public init(
+    faults: [F.Refusal] = [], repeatedAfter: Int = 5, longestSilence: Duration? = nil,
+    followedBy: [Followed<F>] = [],
+    thrown: @escaping @Sendable (any Error) -> Thrown<F>? = { _ in nil }
+  ) {
+    self.faults = faults
+    self.repeatedAfter = repeatedAfter
+    self.longestSilence = longestSilence
+    self.followedBy = followedBy
+    self.thrown = thrown
+  }
 }
 
 /// A word that vigil counts by, of an enum of the server's code: `enum Refusal: String, Word { case throttled }`. As it is a
@@ -145,12 +155,13 @@ func flowName<F: Flow>(_ flow: F.Type) -> String {
 }
 
 /// What the code says of a flow, by which vigil tells what of it is a problem.
-func rule<F: Flow>(of flow: F.Type) -> API.FlowRule {
-  API.FlowRule(
-    name: flowName(flow), faults: F.faults.compactMap(sentWord),
-    repeatedAfter: max(1, F.repeatedAfter),
-    longestSilenceSeconds: F.longestSilence.map(wholeSeconds),
-    followedBy: F.followedBy.map {
+func sentRule<F: Flow>(of flow: F.Type) -> API.FlowRule {
+  let rule = F.rule
+  return API.FlowRule(
+    name: flowName(flow), faults: rule.faults.compactMap(sentWord),
+    repeatedAfter: max(1, rule.repeatedAfter),
+    longestSilenceSeconds: rule.longestSilence.map(wholeSeconds),
+    followedBy: rule.followedBy.map {
       API.FollowRule(word: $0.word, flow: $0.flow, withinSeconds: wholeSeconds($0.time))
     })
 }
@@ -180,7 +191,7 @@ struct FlowEnd: Equatable, Sendable {
 
   /// `isCancelled` says whether the run's task was: a server's stop, or a caller who left.
   init<F: Flow>(of error: any Error, in flow: F.Type, isCancelled: Bool) {
-    switch F.word(of: error) {
+    switch F.rule.thrown(error) {
     case .refused(let word, let detail, let subject):
       self.init(.refused, sentWord(word) ?? unnamedWord, detail, subject)
     case .failed(let word, let detail, let subject):

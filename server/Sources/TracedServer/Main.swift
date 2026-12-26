@@ -97,22 +97,20 @@ struct TracedServer {
 /// The user's business that a run of `POST /phone/{code}` is.
 private enum LinkPhone: Flow {
   static let name = "link_phone"
-  static let faults: [Refusal] = [.codeUsed]
-  static let longestSilence: Duration? = .seconds(86_400)
-  static let followedBy = [Followed<Self>(by: GreetPhone.self, within: .seconds(600))]
+  static let rule = FlowRule<Self>(
+    faults: [.codeUsed], longestSilence: .seconds(86_400),
+    followedBy: [Followed(by: GreetPhone.self, within: .seconds(600))],
+    thrown: { $0 is WrongCode ? .refused(.codeWrong) : nil })
   enum Part: String, Word { case sms, call }
   enum Refusal: String, Word {
     case codeWrong = "code_wrong"
     case codeUsed = "code_used"
   }
-
-  static func word(of error: any Error) -> Thrown<Self>? {
-    error is WrongCode ? .refused(.codeWrong) : nil
-  }
 }
 
 private enum GreetPhone: Flow {
   static let name = "greet_phone"
+  static let rule = FlowRule<Self>()
 }
 
 private struct WrongCode: Error, HTTPResponseError {
