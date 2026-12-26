@@ -18,7 +18,7 @@ private func refusal(_ room: BodyRoom, _ bytes: Int, _ owner: BodyOwner) async -
 }
 
 private func aConnection() -> CallersConnection {
-  CallersConnection(channel: NIOAsyncTestingChannel())
+  CallersConnection(channel: NIOAsyncTestingChannel(), from: anyAddress)
 }
 
 private let shop = BodyOwner.app(of: ProjectID(rawValue: 1))

@@ -520,6 +520,36 @@ let briefs: [(name: String, markdown: String)] = {
   }
 }
 
+/// A report with a frame that may be either of two methods, one that may be any of many, and one at one of several lines.
+@Test func aBriefWithFramesThatAreOneOfSeveralIsItsGoldenFile() throws {
+  func choice(_ names: [String], lines: [Int], leftOut: Int = 0, linesLeftOut: Int = 0) -> Frame {
+    .javaChoice(
+      JavaChoice(
+        methods: names.map {
+          JavaChoice.Method(
+            className: "app.shop.Cart", method: $0, file: "Cart.kt", lines: lines,
+            linesLeftOut: linesLeftOut)
+        }, methodsLeftOut: leftOut, mayBeNone: false,
+        naming: .named(by: DebugID(kind: .r8Mapping, id: "5cb70769"))))
+  }
+  var resolved = crash("cart is gone")
+  resolved.exceptions[0].frames.insert(
+    contentsOf: [
+      choice(["add", "save"], lines: [7]),
+      choice(["add", "clear", "load", "pay"], lines: [], leftOut: 596),
+      choice(["add"], lines: [1, 2, 3, 4], linesLeftOut: 596),
+    ], at: 0)
+  var brief = groupBrief(
+    .newError,
+    opening: .look(Look(deploy: deploy, evidence: evidence(), found: newError(12))))
+  var one = sample(41, 30)
+  one.of = .report(read(41, loggedAt: nil, isBodyKept: true, resolved))
+  brief.samples = [one]
+  brief.group?.title = "one of 2 methods: app.shop.Cart.add or app.shop.Cart.save: cart is gone"
+  let markdown = render(brief)
+  #expect(try markdown == golden("framesOfSeveralMethods", recording: markdown))
+}
+
 /// The golden file of the name, which `RECORD_BRIEFS=1` first writes `markdown` to.
 private func golden(_ name: String, recording markdown: String) throws -> String {
   let file = goldens.appending(path: "\(name).md")
@@ -872,6 +902,11 @@ func whole<Row>(_ rows: [Row]) -> Listed<Row> {
   #expect(
     least.contains(
       "- files a release's unread errors lacked: 10 shown of at least 11\n"), "\(least)")
+  // the list of that one is shown whole, and says so beside itself, so the count of the others is exact
+  brief.group?.unreadBefore.rows[10].lacked = LackedFiles([lacked[0]], of: 1, isAtLeast: true)
+  let exact = render(brief)
+  #expect(
+    exact.contains("- files a release's unread errors lacked: 10 shown of up to 11\n"), "\(exact)")
 }
 
 /// The deploy's commits stay its suspects where earlier errors may be of the group, as most often one of them brought it.
@@ -1934,6 +1969,11 @@ func operationBrief(sampling sample: Sample) -> Brief {
   for (frame, isKnown) in [
     (.source(SourceFrame(fileID: "Shop/Cart.swift", function: "save()", line: 1)), true),
     (java(.named(by: mapping)), true), (java(.noSymbolFile(mapping)), true),
+    (
+      .javaChoice(
+        JavaChoice(methods: [], methodsLeftOut: 2, mayBeNone: false, naming: .named(by: mapping))),
+      true
+    ),
     // it may be the app's or the platform's, as no mapping tells
     (java(.asSent), false),
     (native("Shop", .named(by: file)), true), (native("Vendor", .unnamed(file)), true),

@@ -234,8 +234,15 @@ internal class Recorder(
         val text = kept.readText()
         val crashedAt = text.substringBefore("\n").toLongOrNull() ?: return exit
         return if (atMsOf(exit) >= crashedAt - CLOCK_SLACK_MS) {
-            // cut again: a stack an older SDK kept was cut at no bound
-            exit.copy(javaStackTrace = boundedStack(text.substringAfter("\n"), MAX_STACK_BYTES))
+            val stack = text.substringAfter("\n")
+            // one past the bound is an older SDK's, kept uncut. One within it was cut as it was
+            // kept: a second cut may take the line on the causes left out for a frame, and take
+            // frames for it. boundedStack itself does not return such a text early, as the frames
+            // it keeps would then turn on the messages' length
+            val isWithin = stack.toByteArray().size <= MAX_STACK_BYTES
+            exit.copy(
+                javaStackTrace = if (isWithin) stack else boundedStack(stack, MAX_STACK_BYTES),
+            )
         } else {
             exit
         }
@@ -378,7 +385,7 @@ internal class Recorder(
             tracestate = budgets?.let { tracestate(launch.rate) },
         ) { outcome ->
             // the end of one that waits or runs is dropped by no bound: it would stay running, and
-            // there are no more of them than of those
+            // there are no more of them than of those, as each ends once
             if (isGiven) {
                 val record = begun.record(outcome, elapsedMs() - startElapsedMs, count = 1)
                 executor.execute { run { ended(begun, record) } }
@@ -392,7 +399,7 @@ internal class Recorder(
      * tick with the times its name was a problem meanwhile, as a logged error is.
      */
     private fun ended(begun: Begun, record: OperationRecord) {
-        // one refused never ran, and a second end finds none
+        // one refused never ran
         if (running.remove(begun.spanID) == null) return
         if (launch.sampled) {
             // the record first: a kill between the two leaves it ended and still running, and
@@ -534,7 +541,11 @@ internal class Recorder(
                 underWay = null
                 run {
                     answer.onSuccess { take(it, call) }.onFailure(::halt)
-                    if (!stopped) makeNextCall()
+                    // after a failure the next call is the next [send]'s, which lists the queue
+                    // anew: read again here, the clock of a device that slept may be past the
+                    // wait, and the batch that failed is no longer among those listed
+                    val isFailed = answer.getOrNull() is Sent.Later
+                    if (!stopped && !isFailed) makeNextCall()
                 }
             }
         }

@@ -15,52 +15,19 @@ enum Demangled: Equatable {
   case refused(why: String)
 }
 
-/// Reads the name within `budget`, its own; `.unknown` takes the language from the name's form.
+/// Reads the name within `budget`, its own.
 func demangleFunction(_ name: String, language: Language, budget: inout WorkBudget) -> Demangled {
-  if isMaybeMD5(name) {
-    return .name(name)
+  switch language {
+  case .unmangled: .notMangled
+  case .cpp: demangleCpp(name, budget: &budget)
+  case .swift: demangleSwift(name, budget: &budget)
+  case .unknown:
+    isMaybeCpp(name) ? demangleCpp(name, budget: &budget) : demangleSwift(name, budget: &budget)
   }
-  switch language == .unknown ? detectLanguage(name) : language {
-  case .objC:
-    return .name(name)
-  case .objCpp:
-    return isMaybeObjC(name) ? .name(name) : demangleCpp(name, budget: &budget)
-  case .cpp, .rust:
-    // Rust's names are not demangled: one in its older mangling is a C++ name by its form and prints as one
-    return demangleCpp(name, budget: &budget)
-  case .swift:
-    return demangleSwift(name, budget: &budget)
-  case .unknown, .c, .d, .go:
-    return .notMangled
-  }
-}
-
-private func detectLanguage(_ name: String) -> Language {
-  if isMaybeObjC(name) {
-    return .objC
-  }
-  if isMaybeCpp(name) {
-    return .cpp
-  }
-  if isSwiftSymbol(name) {
-    return .swift
-  }
-  return .unknown
-}
-
-private func isMaybeObjC(_ s: String) -> Bool {
-  (s.utf8.starts(with: "-[".utf8) || s.utf8.starts(with: "+[".utf8))
-    && s.utf8.last == UInt8(ascii: "]")
 }
 
 private func isMaybeCpp(_ s: String) -> Bool {
   ["_Z", "__Z", "___Z", "____Z"].contains { s.utf8.starts(with: $0.utf8) }
-}
-
-private func isMaybeMD5(_ s: String) -> Bool {
-  let b = Array(s.utf8)
-  return b.count == 36 && b.starts(with: "??@".utf8) && b.last == UInt8(ascii: "@")
-    && b[3..<35].allSatisfy(isHexDigit)
 }
 
 private func isHexDigit(_ c: UInt8) -> Bool {
@@ -98,8 +65,14 @@ private func demangleCpp(_ name: String, budget: inout WorkBudget) -> Demangled 
 }
 
 private func demangleSwift(_ name: String, budget: inout WorkBudget) -> Demangled {
+  guard isSwiftSymbol(name) else {
+    return .notMangled
+  }
   do throws(SwiftDemangle.DemangleError) {
-    return .name(try SwiftDemangle.demangle(name, options: .simplifiedUI, budget: &budget))
+    // it prints an identifier right after another, and again for each substitution
+    return .name(
+      withoutLongMarkRuns(
+        try SwiftDemangle.demangle(name, options: .simplifiedUI, budget: &budget)))
   } catch {
     switch error {
     case .malformed: return .notMangled

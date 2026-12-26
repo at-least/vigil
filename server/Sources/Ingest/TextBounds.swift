@@ -77,12 +77,23 @@ private func bounded(_ frame: Frame) -> (Frame, bytes: Int) {
   func name(_ text: String) -> String { bounded(text, to: maxSourceNameBytes) }
   let kept: Frame
   let names: [String?]
+  // each method of a choice has keys and numbers of its own
+  var entries = 1
   switch frame {
   case .java(var java):
     java.className = name(java.className)
     java.method = name(java.method)
     java.file = java.file.map(name)
     (kept, names) = (.java(java), [java.className, java.method, java.file])
+  case .javaChoice(var choice):
+    choice.methods = choice.methods.map { method in
+      JavaChoice.Method(
+        className: name(method.className), method: name(method.method), file: name(method.file),
+        lines: method.lines, linesLeftOut: method.linesLeftOut)
+    }
+    kept = .javaChoice(choice)
+    names = choice.methods.flatMap { [$0.className, $0.method, $0.file] }
+    entries = choice.methods.count
   case .native(var native):
     native.binary = name(native.binary)
     native.function = native.function.map(name)
@@ -92,7 +103,7 @@ private func bounded(_ frame: Frame) -> (Frame, bytes: Int) {
     let source = bounded(source)
     (kept, names) = (.source(source), [source.fileID, source.function])
   }
-  return (kept, bytesPerFrame + names.reduce(0) { $0 + ($1?.utf8.count ?? 0) })
+  return (kept, entries * bytesPerFrame + names.reduce(0) { $0 + ($1?.utf8.count ?? 0) })
 }
 
 func bounded(_ source: SourceFrame) -> SourceFrame {

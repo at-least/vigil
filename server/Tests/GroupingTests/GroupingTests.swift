@@ -289,3 +289,66 @@ func swiftSite(_ fileID: String, _ function: String, line: Int) -> Frame {
   #expect(key?.title == "shop.Checkout.pay: x")
   #expect(key == groupKey(of: sent, appBinaries: []))
 }
+
+private func oneOf(
+  _ methods: [(String, String)], lines: [Int] = [], leftOut: Int = 0, mayBeNone: Bool = false
+) -> Frame {
+  .javaChoice(
+    JavaChoice(
+      methods: methods.map {
+        JavaChoice.Method(
+          className: $0, method: $1, file: "F.kt", lines: lines, linesLeftOut: 0)
+      }, methodsLeftOut: leftOut, mayBeNone: mayBeNone, naming: .asSent))
+}
+
+/// A frame that may be any of several methods is one of the five that decide, told by all of them.
+@Test func aFrameThatIsOneOfSeveralIsOneDecidingFrame() throws {
+  func fingerprint(_ frames: [Frame]) -> String? {
+    groupKey(of: crash("java.lang.Error", nil, frames), appBinaries: [])?.fingerprint
+  }
+  let (add, save) = (("shop.Cart", "add"), ("shop.Cart", "save"))
+  let callers = (0..<4).map { java("shop.Main", "step\($0)") }
+  let either = try #require(fingerprint([oneOf([add, save], lines: [7])] + callers))
+  // the fifth decides beside it, and a sixth does not
+  #expect(fingerprint([oneOf([add, save])] + callers.dropLast()) != either)
+  #expect(fingerprint([oneOf([add, save])] + callers + [java("shop.Main", "main")]) == either)
+  // the mapping gives them in the order of the lines where one is inlined into another
+  #expect(fingerprint([oneOf([save, add], lines: [9])] + callers) == either)
+  #expect(fingerprint([oneOf([add, save], leftOut: 1)] + callers) != either)
+  #expect(
+    fingerprint([oneOf([add, save], leftOut: 2)] + callers)
+      != fingerprint([oneOf([add, save], leftOut: 1)] + callers))
+  for other in [[java("shop.Cart", "add")], [java("shop.Cart", "add"), java("shop.Cart", "save")]] {
+    #expect(fingerprint(other + callers) != either)
+  }
+  // at one of several lines of the one method, it is that method's
+  #expect(
+    fingerprint([oneOf([add], lines: [1, 2, 3])] + callers)
+      == fingerprint([java("shop.Cart", "add")] + callers))
+}
+
+@Test func aLoggedErrorsTitleSaysThatItsSiteIsOneOfSeveral() {
+  let key = groupKey(
+    of: crash(
+      "error", "x", [oneOf([("shop.Cart", "add"), ("shop.Cart", "save")], lines: [7])],
+      outcome: .loggedError), appBinaries: [])
+  #expect(key?.title == "one of 2 methods: shop.Cart.add or shop.Cart.save: x")
+}
+
+/// A frame that may be the SDK's `log` or a method of the app's may be the site.
+@Test func aFrameIsTheKotlinSDKsWhereEachThatItMayBeIs() {
+  let (log, send, pay) = (
+    ("vigil.sdk.Vigil", "log"), ("vigil.sdk.Vigil", "send"), ("shop.Cart", "pay")
+  )
+  func title(_ first: Frame) -> String? {
+    groupKey(
+      of: crash("error", "x", [first, java("shop.Main", "run")], outcome: .loggedError),
+      appBinaries: [])?.title
+  }
+  #expect(title(oneOf([log, send])) == "shop.Main.run: x")
+  #expect(
+    title(oneOf([log, pay])) == "one of 2 methods: vigil.sdk.Vigil.log or shop.Cart.pay: x")
+  #expect(
+    title(oneOf([log, send], leftOut: 1))
+      == "one of 3 methods: vigil.sdk.Vigil.log, vigil.sdk.Vigil.send or 1 other: x")
+}

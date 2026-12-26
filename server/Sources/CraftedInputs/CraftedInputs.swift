@@ -64,17 +64,18 @@ public enum Crafted {
   /// The GNU build id of every ELF file made here.
   public static let elfBuildID = String(repeating: "eb", count: 20)
 
-  /// An ELF library of a function of 4 bytes for each of `names`, the first at 0x10 and each 0x10 after the one before,
-  /// its debug info one unit that says nothing of them.
-  public static func elfFunctions(named names: [String]) -> [UInt8] {
+  /// An ELF library of a function of 4 bytes for each of `names`, each where `address` puts its number,
+  /// its debug info one unit that says nothing of them. A name given more than once is one string of the file.
+  public static func elfFunctions(
+    named names: [String], at address: (Int) -> Int = { 0x10 * ($0 + 1) }
+  ) -> [UInt8] {
     // DW_TAG_compile_unit, no children, no attributes
     let abbrev: [UInt8] = [1, 0x11, 0, 0, 0, 0]
     let unit = le32(8) + le16(4) + le32(0) + [8, 1]
-    var strings: [UInt8] = [0]
+    var strings = StringSection()
     var symbols = [UInt8](repeating: 0, count: 24)
     for (i, name) in names.enumerated() {
-      symbols += le32(strings.count) + [0x12, 0] + le16(1) + le64(0x10 * (i + 1)) + le64(4)
-      strings += Array(name.utf8) + [0]
+      symbols += le32(strings.offset(of: name)) + [0x12, 0] + le16(1) + le64(address(i)) + le64(4)
     }
     let afterUnit = unit.count + abbrev.count
     return elf(
@@ -85,8 +86,26 @@ public enum Crafted {
         ElfSection(
           name: ".symtab", type: 2, offset: afterUnit, size: symbols.count, link: 5, info: 1),
         ElfSection(
-          name: ".strtab", type: 3, offset: afterUnit + symbols.count, size: strings.count),
-      ], data: unit + abbrev + symbols + strings)
+          name: ".strtab", type: 3, offset: afterUnit + symbols.count, size: strings.bytes.count),
+      ], data: unit + abbrev + symbols + strings.bytes)
+  }
+
+  /// A string section, which holds each string once.
+  private struct StringSection {
+    private(set) var bytes: [UInt8] = [0]
+    // lookup: where a string begins that the section holds already, found by its bytes
+    private var offsets: [[UInt8]: Int] = [:]
+
+    mutating func offset(of string: String) -> Int {
+      let string = Array(string.utf8)
+      if let known = offsets[string] {
+        return known
+      }
+      let offset = bytes.count
+      bytes += string + [0]
+      offsets[string] = offset
+      return offset
+    }
   }
 
   /// A tombstone whose crashing thread stands at each of `offsets` in turn, the first where it crashed, in a library of
@@ -246,6 +265,15 @@ public enum Crafted {
       children: { _ in [] }, line: lineProgram(directory: directory, rows: 0))
   }
 
+  /// An ELF library whose line program has one file, in a directory of `count` segments of one letter.
+  public static func elfFileOfManySegments(count: Int) -> [UInt8] {
+    elfOfOneUnit(
+      rootAttributes: (specs: [0x10, 0x17], values: le32(0)), abbreviations: [],
+      children: { _ in [] },
+      line: lineProgram(directory: Array(String(repeating: "/a", count: count).utf8) + [0], rows: 0)
+    )
+  }
+
   /// An ELF object of `symbols` symbols whose `.debug_info` has `count` relocation sections, all over the bytes of the
   /// symbol table. The same 24 bytes are a symbol (its name, type and section, then its value and its size) and a
   /// relocation (its offset, then its symbol's number with its type, and its addend), so each symbol but the first two is
@@ -299,6 +327,14 @@ public enum Crafted {
           name: String(repeating: "A", count: length), type: 2, flags: 0x800, offset: 0,
           size: table.count)
       ], data: table)
+  }
+
+  /// An ELF library whose first `count` sections are notes over one region of `size` zeros, a whole number of times the 12
+  /// bytes of an empty note, none of them a build id.
+  public static func elfNotesOverOneRegion(count: Int, size: Int) -> [UInt8] {
+    elf(
+      (0..<count).map { ElfSection(name: ".note.\($0)", type: 7, offset: 0, size: size) },
+      data: [UInt8](repeating: 0, count: size))
   }
 
   /// An ELF library whose `count` sections are all `.debug_<name>` over one region of `size` bytes.
@@ -470,12 +506,14 @@ public enum Crafted {
 
   /// An ELF library of `count` functions of 4 bytes each, from 0x1000 on, which have a symbol and line rows and which its
   /// debug info does not describe, as it does none of an assembly file's.
-  public static func elfFunctionsOfSymbolsAlone(count: Int) -> [UInt8] {
+  public static func elfFunctionsOfSymbolsAlone(
+    count: Int, named name: (Int) -> String = { "f\($0)" }
+  ) -> [UInt8] {
     elfOfOneUnit(
       rootAttributes: (specs: [0x10, 0x17], values: le32(0)), abbreviations: [],
       children: { _ in [] },
       line: lineProgram(directory: Array("/src".utf8) + [0], rows: 4 * count),
-      symbols: (0..<count).map { (name: "f\($0)", address: 0x1000 + 4 * $0) })
+      symbols: (0..<count).map { (name: name($0), address: 0x1000 + 4 * $0) })
   }
 
   /// A DWARF 4 line program of one file "a.c" in `directory`, which ends with a NUL, with a row for each of `rows` bytes
@@ -522,18 +560,20 @@ public enum Crafted {
       data += bytes
     }
     if !symbols.isEmpty {
-      var (table, names): ([UInt8], [UInt8]) = ([UInt8](repeating: 0, count: 24), [0])
+      var table = [UInt8](repeating: 0, count: 24)
+      var names = StringSection()
       for symbol in symbols {
-        table += le32(names.count) + [0x12, 0] + le16(1) + le64(symbol.address) + le64(4)
-        names += Array(symbol.name.utf8) + [0]
+        table +=
+          le32(names.offset(of: symbol.name)) + [0x12, 0] + le16(1) + le64(symbol.address) + le64(4)
       }
       sections += [
         ElfSection(
           name: ".symtab", type: 2, offset: data.count, size: table.count,
           link: UInt32(sections.count + 2), info: 1),
-        ElfSection(name: ".strtab", type: 3, offset: data.count + table.count, size: names.count),
+        ElfSection(
+          name: ".strtab", type: 3, offset: data.count + table.count, size: names.bytes.count),
       ]
-      data += table + names
+      data += table + names.bytes
     }
     return elf(sections, data: data + [UInt8](repeating: 0, count: padding))
   }
@@ -547,11 +587,13 @@ public enum Crafted {
     return Array(text.utf8)
   }
 
-  /// An R8 mapping (`# pg_map_id: mapID`) of one class `a` with a name of `length` bytes, whose method `a` stands for
-  /// 1,024 original lines: a frame of it becomes as many frames, each with the class's name and a file's made of it.
+  /// An R8 mapping (`# pg_map_id: mapID`) of one class `a` with a name of `length` bytes, whose method `a` stands at line 1
+  /// for 1,024 calls inlined into one another: a frame of it becomes as many, each with the class's name and a file's made
+  /// of it.
   public static func mappingOfLongName(length: Int, mapID: String) -> [UInt8] {
     Array("# pg_map_id: \(mapID)\n".utf8) + [UInt8](repeating: UInt8(ascii: "A"), count: length)
-      + Array(" -> a:\n    void m():1:1024 -> a\n".utf8)
+      + Array(" -> a:\n".utf8)
+      + Array(String(repeating: "    1:1:void m():1:1 -> a\n", count: 1_024).utf8)
   }
 
   /// An R8 mapping (`# pg_map_id: mapID`) of one class `a` with a name of `length` bytes and `methods` methods, each of
@@ -566,15 +608,14 @@ public enum Crafted {
     return Array(text.utf8)
   }
 
-  /// An R8 mapping (`# pg_map_id: mapID`) of one class with one method and `lines` lines of white space after it, each of
-  /// which is looked past to its end for a record.
+  /// An R8 mapping (`# pg_map_id: mapID`) of one class with one method and `lines` lines of white space after it.
   public static func mappingOfBlankLines(lines: Int, mapID: String) -> [UInt8] {
     Array("# pg_map_id: \(mapID)\nA -> a:\n    void m() -> a\n".utf8)
       + Array(String(repeating: " \n", count: lines).utf8)
   }
 
   /// An R8 mapping (`# pg_map_id: mapID`) of one class and `count` headers after it, of the 3 bytes and a newline that a
-  /// decoder of JSON is made for.
+  /// decoder of JSON is made for: from some 250,000 on it takes more steps than a mapping of its size may.
   public static func mappingOfEmptyHeaders(count: Int, mapID: String) -> [UInt8] {
     Array("# pg_map_id: \(mapID)\nA -> a:\n".utf8)
       + Array(String(repeating: "#{}\n", count: count).utf8)

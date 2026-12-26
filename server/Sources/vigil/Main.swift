@@ -98,6 +98,9 @@ struct Settings: Sendable {
   var databasePath: String?
   var blobDirectory: String?
   var listenAddress: String
+  /// The name of the header in which the proxy in front of serve writes a call's address, as it was given: serve refuses one that is no
+  /// header's.
+  var callerAddressHeader: String?
   var publicURL: String?
   var vigilURL: String?
   var vigilToken: String?
@@ -133,6 +136,7 @@ struct Settings: Sendable {
     databasePath = value("DATABASE_PATH")
     blobDirectory = value("BLOB_DIR")
     listenAddress = value("LISTEN_ADDR") ?? defaultListenAddress
+    callerAddressHeader = value("CALLER_ADDRESS_HEADER")
     publicURL = value("PUBLIC_URL")
     vigilURL = value("VIGIL_URL")
     vigilToken = value("VIGIL_TOKEN")
@@ -168,7 +172,7 @@ struct Vigil: AsyncParsableCommand {
       \(readingAnswers)
 
       The admin commands, run on the server's machine as vigil-admin, read DATABASE_PATH, BLOB_DIR (default: blobs beside the database), LISTEN_ADDR (serve; \
-      default \(defaultListenAddress)), PUBLIC_URL (what apps and CI reach vigil at) and LOG_LEVEL (the libraries' records).
+      default \(defaultListenAddress)), CALLER_ADDRESS_HEADER (serve; the header in which the proxy in front writes a caller's address), PUBLIC_URL (what apps and CI reach vigil at) and LOG_LEVEL (the libraries' records).
       """,
     subcommands: [Serve.self, VersionCommand.self] + VigilAdmin.configuration.subcommands)
 }

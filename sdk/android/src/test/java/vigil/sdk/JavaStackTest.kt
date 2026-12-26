@@ -55,14 +55,20 @@ class JavaStackTest {
             val whole = chain.first().stackTraceToString()
             val cut = boundedStack(whole, MAX_STACK_BYTES)
             val what = "a chain of ${chain.size} in ${whole.bytes()} bytes"
-            assertTrue("$what is past the bound", whole.bytes() > MAX_STACK_BYTES)
-            assertTrue("$what cut to ${cut.bytes()}", cut.bytes() <= MAX_STACK_BYTES)
+            assertTrue("$what, want over $MAX_STACK_BYTES", whole.bytes() > MAX_STACK_BYTES)
+            assertTrue(
+                "$what cut to ${cut.bytes()} bytes, want at most $MAX_STACK_BYTES",
+                cut.bytes() <= MAX_STACK_BYTES,
+            )
             assertEquals(what, minOf(chain.size, 65), cut.heads().size)
             val last = chain.size - 1
-            assertTrue("$what: ${cut.heads().last()}", "cause $last" in cut.heads().last())
-            for (place in (0 until minOf(chain.size, 64)) + last) {
-                assertTrue("$what lost $place", "\tat app.shop.Step$place.at0(S.kt:0)\n" in cut)
-            }
+            val lastHead = cut.heads().lastOrNull().orEmpty()
+            assertTrue("$what ends in \"$lastHead\", want cause $last", "cause $last" in lastHead)
+            val lost =
+                ((0 until minOf(chain.size, 64)) + last).filter { place ->
+                    "\tat app.shop.Step$place.at0(S.kt:0)\n" !in cut
+                }
+            assertEquals("$what: the places whose first frame is lost", emptyList<Int>(), lost)
             assertEquals("$what, cut again", cut, boundedStack(cut, MAX_STACK_BYTES))
         }
     }
@@ -73,16 +79,59 @@ class JavaStackTest {
      */
     @Test
     fun theFramesThatACutStackKeepsDoNotTurnOnItsMessages() {
-        val frames =
-            listOf(1, 300, 60_000).map { length ->
-                val chain = chain(5, 1_000) { "x".repeat(length) }
-                boundedStack(chain.first().stackTraceToString(), MAX_STACK_BYTES).lines().filter {
+        fun framesKept(length: Int): List<String> {
+            val chain = chain(5, 1_000) { "x".repeat(length) }
+            return boundedStack(chain.first().stackTraceToString(), MAX_STACK_BYTES)
+                .lines()
+                .filter {
                     it.startsWith("\t")
                 }
+        }
+        val short = framesKept(1)
+        assertEquals(
+            "the exceptions of 5 that lost frames",
+            5,
+            short.count { it.endsWith("other lines left out") },
+        )
+        for (length in listOf(300, 60_000)) {
+            assertEquals("messages of $length characters", short, framesKept(length))
+        }
+    }
+
+    /**
+     * A chain whose stack cannot be printed is written by its classes to its root, however long it
+     * is: the cut keeps the root and says how many causes went.
+     */
+    @Test
+    fun aChainThatCannotBePrintedKeepsItsRoot() {
+        val causes =
+            (1..68).fold<Int, Throwable>(IOException("the disk is full")) { cause, place ->
+                IllegalStateException("cause $place", cause)
             }
-        assertTrue("some frames went", frames[0].any { it.endsWith("other lines left out") })
-        assertEquals(frames[0], frames[1])
-        assertEquals(frames[0], frames[2])
+        val crash = SilentError().apply { initCause(causes) }
+        lateinit var stack: String
+        saidOnSystemErr { stack = stackOf(crash) }
+        assertEquals("the exceptions written", 70, stack.heads().size)
+        val cut = boundedStack(stack, MAX_STACK_BYTES)
+        assertEquals("Caused by: java.io.IOException", cut.heads().lastOrNull())
+        assertEquals(
+            listOf("\t... 5 causes left out"),
+            cut.lines().filter { it.endsWith("causes left out") },
+        )
+    }
+
+    /** A chain that is a circle is written once around. */
+    @Test
+    fun aCircleThatCannotBePrintedIsWrittenOnce() {
+        val other = IOException("closed")
+        val crash = SilentError().apply { initCause(other) }
+        other.initCause(crash)
+        lateinit var stack: String
+        saidOnSystemErr { stack = stackOf(crash) }
+        assertEquals(
+            listOf("vigil.sdk.SilentError", "Caused by: java.io.IOException"),
+            stack.heads(),
+        )
     }
 
     /**

@@ -497,3 +497,25 @@ private func deleteSymbolFiles(_ blobs: Blobs, unless isNamed: (BlobKey) throws 
     .reports, project: ProjectID(rawValue: 7), at: Timestamp(rawValue: -1), name: "b1")
   #expect(key.rawValue == "reports/7/1969/12/31/23/b1")
 }
+
+/// The journal has the error as its description says it: the path, the system's words and what is looked at.
+@Test func aSymbolFileThatCannotBeMadeIsSaidByWords() async throws {
+  try await withFolder { root in
+    let project = ProjectID(rawValue: 1)
+    let blobs = Blobs(root: root)
+    let folder = blobs.url(of: BlobKey.folder(BlobKey.symbols, of: project)).path
+    try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+    func setMode(_ mode: Int) throws {
+      try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: folder)
+    }
+    try setMode(0o555)
+    let made = Result { try blobs.newSymbolFile(of: project) }
+    try setMode(0o755)
+    let error = try #require(throws: NotMade.self) { try made.get() }
+    let words = String(describing: error)
+    #expect(words.hasPrefix("the file \(folder)/"), "\(words)")
+    #expect(words.contains("could not be made (open): Permission denied (errno 13)"), "\(words)")
+    #expect(words.contains("df -h and df -i"), "\(words)")
+    #expect(error.localizedDescription == words)
+  }
+}

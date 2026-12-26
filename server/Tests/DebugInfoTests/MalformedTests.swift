@@ -52,7 +52,7 @@ func functions(abbrev: [UInt8], entries: [UInt8], addressSize: UInt8 = 8) throws
     littleEndian(UInt32(2 + 4 + 1 + entries.count)) + [4, 0, 0, 0, 0, 0, addressSize] + entries
   var budget = WorkBudget(reading: abbrev.count + entries.count)
   var functions: [FunctionTree] = []
-  _ = try dwarfFunctions(
+  try dwarfFunctions(
     DWARF(sections, budget: &budget), symbols: [], loadAddress: 0, isRelocatable: true,
     budget: &budget
   ) { function, _ in functions.append(function) }
@@ -136,7 +136,8 @@ func locationMap(of functions: [FunctionBuilder], budget: inout WorkBudget) thro
 /// A line table of `version` whose header, after its length, is `header`, then `program`; `headerLength` where the file
 /// says another length than the header's own.
 private func lineTable(
-  version: UInt16, header: [UInt8], program: [UInt8] = [], headerLength: UInt32? = nil
+  version: UInt16, compDir: String = "/src/app", header: [UInt8], program: [UInt8] = [],
+  headerLength: UInt32? = nil
 ) throws -> LineTable? {
   // version 5 has the address and segment selector sizes before the header's length
   let body =
@@ -150,7 +151,7 @@ private func lineTable(
   var budget = WorkBudget(reading: body.count)
   return try LineTable(
     DWARF(sections, budget: &budget),
-    key: LineTable.Key(offset: 0, compDir: TextByItsBytes("/src/app"), addressSize: 8),
+    key: LineTable.Key(offset: 0, compDir: TextByItsBytes(compDir), addressSize: 8),
     isRelocatable: true,
     budget: &budget)
 }
@@ -190,15 +191,88 @@ private let lineHeader: [UInt8] =
   #expect(table.file(1) == "/src/app/main.c")
 }
 
+/// One file of a DWARF 5 line table in a directory of its own, and what a frame shows of its path.
+@Test(arguments: [
+  ("/src", "/foo/../../b.c", "/b.c"), ("/foo", "../../b.c", "/b.c"),
+  ("/src/", "./a//b.c", "/src/a/b.c"),
+  ("src", "../../b.c", "../b.c"), ("src", "../a/./b.c", "a/b.c"),
+  ("/", "<compiler-generated>", "<compiler-generated>"),
+  // a build at the root of a container, or one whose compiler was told to write its folder as "/"
+  ("/", "src/app/main.c", "/src/app/main.c"),
+  ("//src", "b.c", "/src/b.c"), (#"C:\src"#, #"..\..\b.c"#, #"C:\b.c"#),
+  (#"C:/src/"#, "a/b.c", #"C:\src\a\b.c"#),
+  (#"C:\src"#, #"D:\b.c"#, #"D:\b.c"#), (#"\\host\share\src"#, #"..\..\b.c"#, #"\\host\share\b.c"#),
+  (#"src\a"#, #"..\b.c"#, #"src\b.c"#),
+])
+func aPathIsOneTextHoweverItsLineTableHoldsIt(directory: String, name: String, path: String) throws
+{
+  let text: [UInt8] = [1, 0x08]
+  let directoryIndex: [UInt8] = [2, 0x0b]
+  let header =
+    lineHeader + [1] + text + [1] + Array(directory.utf8) + [0]
+    + [2] + text + directoryIndex + [1] + Array(name.utf8) + [0, 0]
+  #expect(try #require(try lineTable(version: 5, header: header)).file(0) == path)
+}
+
+/// A directory of a line table is put under the compilation's, and a file under that: neither join puts a second separator
+/// after a directory that ends with one, which would make the first two names of the path a host and its share.
+@Test func aFileUnderAnIncludeDirectoryOfTheRootIsFromTheRoot() throws {
+  let four: [UInt8] =
+    lineHeader + Array("src/app".utf8) + [0, 0] + Array("main.c".utf8) + [0, 1, 0, 0] + [0]
+  #expect(
+    try #require(try lineTable(version: 4, compDir: "/", header: four)).file(1)
+      == "/src/app/main.c")
+  let text: [UInt8] = [1, 0x08]
+  let directoryIndex: [UInt8] = [2, 0x0b]
+  let five =
+    lineHeader + [1] + text + [2] + Array("/".utf8) + [0] + Array("src/app".utf8) + [0]
+    + [2] + text + directoryIndex + [1] + Array("main.c".utf8) + [0, 1]
+  #expect(try #require(try lineTable(version: 5, header: five)).file(0) == "/src/app/main.c")
+}
+
+/// A line that 32 bits do not hold is no line a tool writes, and none is shown: cut to them it would be another line.
+@Test func aLinePast32BitsIsNoLine() throws {
+  var budget = WorkBudget(reading: 1_000)
+  var function = FunctionBuilder(name: "f", language: .unmangled, address: 0, size: 8)
+  let lines: [UInt64] = [UInt64(UInt32.max), 1 << 32 + 7]
+  for (i, line) in lines.enumerated() {
+    try function.addLine(
+      LineInfo(address: UInt64(4 * i), size: 4, file: "a.c", line: line), budget: &budget)
+  }
+  let map = try locationMap(of: [function], budget: &budget)
+  #expect(try map.locations(at: 0, budget: &budget).map(\.line) == [UInt32.max])
+  #expect(try map.locations(at: 4, budget: &budget).map(\.line) == [nil])
+}
+
+/// Of calls inlined at one address and one depth, the one that the debug info lists first is shown, however many there are
+/// and though another call comes before them.
+@Test func ofInlinedCallsAtOnePlaceTheFirstIsShown() throws {
+  for count in 2...9 {
+    var budget = WorkBudget(reading: 1_000)
+    var function = FunctionBuilder(name: "f", language: .unmangled, address: 0, size: 8)
+    try function.addLine(
+      LineInfo(address: 0, size: 8, file: "a.c", line: 1), budget: &budget)
+    try function.addInlinee(
+      Inlinee(depth: 0, name: "before", language: .unmangled, address: 0, size: 4), budget: &budget)
+    for i in 0..<count {
+      try function.addInlinee(
+        Inlinee(depth: 0, name: "g\(i)", language: .unmangled, address: 4, size: 4), budget: &budget
+      )
+    }
+    let map = try locationMap(of: [function], budget: &budget)
+    #expect(try map.locations(at: 4, budget: &budget).map(\.function.name) == ["g0", "f"])
+  }
+}
+
 /// Addresses past 4 GiB are not looked up, and a function that ends there has no end in the map: cut to 32 bits its end
 /// would fall inside a function at the file's start and cut that one short.
 @Test func aFunctionThatEndsPast4GiBCutsNoOther() throws {
   var budget = WorkBudget(reading: 1_000)
-  var first = FunctionBuilder(name: "first", language: .c, address: 0, size: 0x100)
+  var first = FunctionBuilder(name: "first", language: .unmangled, address: 0, size: 0x100)
   try first.addLine(
     LineInfo(address: 0, size: 0x100, file: "a.c", line: 1), budget: &budget)
   // ends at 0x1_0000_0010
-  let long = FunctionBuilder(name: "long", language: .c, address: 0x1000, size: 0xffff_f010)
+  let long = FunctionBuilder(name: "long", language: .unmangled, address: 0x1000, size: 0xffff_f010)
   let map = try locationMap(of: [first, long], budget: &budget)
   #expect(try map.locations(at: 0x20, budget: &budget).map(\.function.name) == ["first"])
   #expect(try map.locations(at: 0x2000, budget: &budget).map(\.function.name) == ["long"])
@@ -234,12 +308,12 @@ private let lineHeader: [UInt8] =
   let depth = 100_000
   var budget = WorkBudget(bytes: maxBytes, steps: WorkBudget(reading: depth).stepsLimit)
   var builder = FunctionBuilder(
-    name: "f", language: .c, address: 0x1000, size: UInt64(2 * depth + 2))
+    name: "f", language: .unmangled, address: 0x1000, size: UInt64(2 * depth + 2))
   // each call starts a byte after its caller and ends a byte before it
   for d in 0..<depth {
     try builder.addInlinee(
       Inlinee(
-        depth: d, name: "g\(d)", language: .c, address: 0x1001 + UInt64(d),
+        depth: d, name: "g\(d)", language: .unmangled, address: 0x1001 + UInt64(d),
         size: UInt64(2 * (depth - d)), callFile: "a.c", callLine: UInt64(d)), budget: &budget)
   }
   try builder.addLine(
