@@ -1409,7 +1409,9 @@ none).
   registered, before its first call or after a refusal: the release step alone keeps a real one free of what a stranger
   named. A server's release is not counted, as an app's key names none.
 - 429 (`BUSY`) past `callsPerProjectPerSecond` requests a second per project and kind of key (a flood with the key any
-  app binary holds shuts out no server), from an actor `serve` owns; the first refusal of a second is logged.
+  app binary holds shuts out no server), from an actor `serve` owns; the first refusal of a second past each bound is logged: the project's,
+  an address's part, and the part of the callers whose address is not known (below). A call's second is read before its key is looked
+  up, so one of the second before that comes after one of the next counts in the next's window; any other second begins anew.
   - Of an app's key's calls one address takes `callsPerAddressPerSecond` of these at the most, so one machine with a key taken out
     of an app does not use up the calls of the project's phones. A call past the part is answered 429 as one past the bound is, in
     words that say which it was, and takes nothing of the bound. A server's key has no such part.
@@ -1418,7 +1420,7 @@ none).
     any other the address is the connection's own, as that caller could write the header. That one is read as the connection is
     accepted and kept with it, so a caller that closes it meanwhile is counted by it too; a connection that was reset before it was accepted has
     none, and is closed with no call answered. Calls whose header is missing, there more
-    than once or not one address and nothing else share one part, and the journal says so without the value (`ingest: caller's address not
+    than once or not one address and nothing else share one part, are told so in words of their own, and the journal says what was wrong without the value (`ingest: caller's address not
     named`). `X-Forwarded-For` is not read, and is refused as the setting: behind a content network its last address is that network's,
     which many callers share, and the ones before it may be the caller's own words.
   - An IPv6 address counts by its /64, which is what one line is given, and an IPv4 one written as IPv6 is that IPv4 address.
@@ -1464,10 +1466,10 @@ none).
     leaves a body one stretch more, a symbol file too, so it ends within the unit's `TimeoutStopSec`; what still comes of a
     body whose request is answered has as long.
   - What a stranger can still do: hold room by bodies that are whole, gzipped ones that inflate to much among them, for as long as their
-    answers take to make, so that a body which asks for more in that moment is answered 429; use up the calls a second of a project whose app's key they have, from many addresses; send, on many connections, bodies
+    answers take to make, so that a body which asks for more in that moment is answered 429; use up `callsPerProjectPerSecond` of a project whose app's key they have: from many addresses, or from one where `CALLER_ADDRESS_HEADER` is not set; send, on many connections, bodies
     that come faster than others' and so outlast them; and with no key, by `mostWaitingForHealth` calls of `/health` while a write runs,
     have the box's own check answered 429 (RUNBOOK.md, of `/health`, says how that is told from a writer that is stuck). What the bounds
-    save is the server's memory, its other callers and what is stored; an address that sends too much is the proxy's to refuse.
+    save is the server's memory, its other callers and what is stored. What one address sends past its part of the calls with an app's key vigil refuses (above); one that sends too much of anything else is the proxy's to refuse.
   - An SDK drops a batch on 400 alone, so it keeps one answered 429 or 408 and sends it again by its backoff, but at a
     server's own stop: its SDK then sends what is left once more, within `Vigil.stopTimeout`, gives up what does not go, and says on
     standard error how much that was. A CI step's

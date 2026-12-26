@@ -8,9 +8,12 @@ public let liveInstalls = 3
 public let callsPerProjectPerSecond = 200
 
 /// The part of `callsPerProjectPerSecond` that calls with an app's key from one address take at the most, a tenth: so a machine
-/// with a key taken out of an app does not use up the calls of the project's phones. An app's SDK makes few calls, so 20 a second
-/// carry some hundreds of phones behind one address (a carrier's, an office's), which share the part. A server's key has no such
-/// part: it is a secret, and a server calls from one address. A guess, measured on no app.
+/// with a key taken out of an app does not use up the calls of the project's phones. A phone that is online makes few calls, so 20 a
+/// second carry some hundreds of phones behind one address (a carrier's, an office's), which share the part. One that was offline makes
+/// many: its SDK sealed a batch every 30 seconds and sends them one after the other without a pause once the network is back, so
+/// where a call takes less than some 50 ms the 21st of a second is answered 429. That loses nothing: the batch stays in the
+/// SDK's queue and is sent again by its backoff. A server's key has no such part: it is a secret, and a server calls from one
+/// address. A guess, measured on no app.
 public let callsPerAddressPerSecond = callsPerProjectPerSecond / 10
 
 /// The commits that a release step registers, the newest first: far more than come between two releases, as a range starts

@@ -863,7 +863,8 @@ made, and all else is the newest call's. The lines of the server's own work (`ve
   `tooManyNewReleases` of it. The later batches of an install that is answered so wait behind the refused one, and nothing is
   lost where the real releases are registered.
 - `ingest: refused` (`project`, `key`, `limit`, `detail`): a 429, past the requests a second with the project's keys of
-  that kind (`key`, `app` or `server`), or past the part of them that one address has: `detail` says which of the two, and
+  that kind (`key`, `app` or `server`), or past the part of them that one address has, or past that same part of all callers
+  together whose address the proxy did not name (`ingest: caller's address not named` says why): `detail` says which, and
   `limit` is that one's number. An address's line does not say whose, as vigil writes no caller's address. A second's
   first of each is written, the rest of that second are not.
 - `ingest: old format refused` (`path`, `status`, `answered`): installed builds of an SDK from before `SendRecords`

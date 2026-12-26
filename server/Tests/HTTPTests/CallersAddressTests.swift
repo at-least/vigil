@@ -129,6 +129,61 @@ private let shop = IngestLimiter.Caller(project: ProjectID(rawValue: 1), kind: .
   #expect(await limiter.admit(shop, from: one, at: 11) == .admitted)
 }
 
+/// Calls of two seconds that come in turns count together, for both bounds: were each change of the second a new window, none of the last
+/// calls would be refused.
+@Test func callsOfTwoSecondsThatComeInTurnsAreCountedInOneWindow() async throws {
+  let one = try address("203.0.113.1")
+  for isOfAnAddress in [true, false] {
+    let limiter = IngestLimiter()
+    let (from, most, bound): (CallersAddress?, Int, CallsBound) =
+      isOfAnAddress
+      ? (one, callsPerAddressPerSecond, .address) : (nil, callsPerProjectPerSecond, .project)
+    // the next second's first
+    for number in 0..<most {
+      #expect(
+        await limiter.admit(shop, from: from, at: number.isMultiple(of: 2) ? 11 : 10) == .admitted)
+    }
+    #expect(await limiter.admit(shop, from: from, at: 10) == .refused(past: bound, isFirst: true))
+    #expect(await limiter.admit(shop, from: from, at: 11) == .refused(past: bound, isFirst: false))
+    // the second after them begins anew, and so does one of a clock that was set back, by two seconds or by many
+    for second: Int64 in [12, 10, 3, 1_000, 999] {
+      let isLate = second == 999
+      for _ in 0..<(isLate ? 0 : most) {
+        #expect(await limiter.admit(shop, from: from, at: second) == .admitted)
+      }
+      #expect(
+        await limiter.admit(shop, from: from, at: second)
+          == .refused(past: bound, isFirst: !isLate), "\(second)")
+    }
+  }
+}
+
+/// The look each second takes the windows of the second before: a call of that one that comes after it counts in the second that began.
+@Test func aCallThatComesAfterItsSecondWasForgottenCountsInTheNext() async throws {
+  let limiter = IngestLimiter()
+  let one = try address("203.0.113.1")
+  await limiter.forget(allBut: 11)
+  for _ in 0..<callsPerAddressPerSecond {
+    #expect(await limiter.admit(shop, from: one, at: 10) == .admitted)
+  }
+  #expect(await limiter.admit(shop, from: one, at: 11) == .refused(past: .address, isFirst: true))
+}
+
+/// The callers whose address is not known are many: they are told so, and their first refusal is said apart from an address's.
+@Test func thePartOfCallersNotNamedIsABoundOfItsOwn() async throws {
+  let limiter = IngestLimiter()
+  let one = try address("203.0.113.1")
+  for (from, bound) in [(one, CallsBound.address), (.notNamed, .notNamed)] {
+    for _ in 0..<callsPerAddressPerSecond {
+      #expect(await limiter.admit(shop, from: from, at: 10) == .admitted)
+    }
+    for isFirst in [true, false] {
+      #expect(
+        await limiter.admit(shop, from: from, at: 10) == .refused(past: bound, isFirst: isFirst))
+    }
+  }
+}
+
 /// Each address a call of its own, far more of them than the project's calls a second.
 @Test func noMoreAddressesAreHeldThanAProjectsCallsASecondAndNoneOnceTheSecondHasPassed()
   async throws

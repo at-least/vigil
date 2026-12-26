@@ -127,7 +127,21 @@ private func send(_ server: Server, key: String, from callers: String..., batch:
         }
         #expect(answer.status == 200)
       }
-      #expect(try await send(server, key: key, from: "more rubbish").status == 429)
+      let refused = try await send(server, key: key, from: "more rubbish")
+      #expect(refused.status == 429)
+      let told = try errors(refused.body)
+      #expect(
+        told.map(\.detail) == [
+          "past 20 calls a second from all callers together whose address the proxy in front of vigil did not name, who share the "
+            + "part that one address has of what this project's app keys may make; send again after meta.retry_after_seconds"
+        ])
+      let past = try server.journal().filter { $0.contains(#""limit":20"#) }
+      #expect(past.count == 1, "\(past)")
+      #expect(
+        past.first?.contains(
+          "which all callers share whose address the proxy in front did not name: the lines `ingest: caller's address not named` say"
+        )
+          == true, "\(past)")
       #expect(try await send(server, key: key, from: "203.0.113.7").status == 200)
       let msg = #""msg":"ingest: caller's address not named""#
       let atOnce = try server.journal().filter { $0.contains(msg) }

@@ -422,9 +422,9 @@ struct RateLimited: JournalEvent {
   var project: String
   /// The kind of the key they came with.
   var key: String
-  /// The calls a second of the bound that it was past, the project's or one address's.
+  /// The calls a second of the bound that it was past (`CallsBound`).
   var limit: Int
-  /// Which of the two it was. An address's is said without the address.
+  /// Which it was. An address's is said without the address.
   var detail: String
 }
 
