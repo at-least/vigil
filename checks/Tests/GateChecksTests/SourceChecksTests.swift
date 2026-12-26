@@ -572,6 +572,10 @@ func aJSONDecoderOfNoFunctionIsToBeMovedIntoOne(_ member: String) throws {
     timer.schedule(deadline: .now() + 5)
     let read = try c.time(forKey: .at)
     let given = at.timeIntervalSinceReferenceDate + clock.now
+    let sinceByObjectiveC = NSDate.timeIntervalSinceReferenceDate
+    let secondsByDarwin = Darwin.time(nil)
+    switch turn { case .now: send() case .later: wait() }
+    if case .now = turn { send() }
     """
   let kotlin = """
     open(System::currentTimeMillis)
@@ -586,10 +590,10 @@ func aJSONDecoderOfNoFunctionIsToBeMovedIntoOne(_ member: String) throws {
   let kotlinSDK = "sdk/android/src/main/java/vigil/sdk/"
   #expect(
     await lines(swiftSDK + "Vigil.swift", swift)
-      == [2, 4, 5, 6, 7, 8, 9, 10].map { "\(swiftSDK)Vigil.swift:\($0)" })
+      == [2, 4, 5, 6, 7, 8, 9, 10, 14, 15].map { "\(swiftSDK)Vigil.swift:\($0)" })
   #expect(
     await lines(swiftSDK + "LogQueue.swift", swift)
-      == [1, 2, 4, 5, 6, 7, 8, 9, 10].map { "\(swiftSDK)LogQueue.swift:\($0)" })
+      == [1, 2, 4, 5, 6, 7, 8, 9, 10, 14, 15].map { "\(swiftSDK)LogQueue.swift:\($0)" })
   #expect(
     await lines(kotlinSDK + "Vigil.kt", kotlin)
       == [3, 4, 5, 6].map { "\(kotlinSDK)Vigil.kt:\($0)" })

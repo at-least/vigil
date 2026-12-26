@@ -237,18 +237,24 @@ private final class WallClockReads: SyntaxVisitor {
       case "Date", "Date.init", "NSDate", "NSDate.init":
         first == nil || first?.label?.text == "timeIntervalSinceNow"
       case "CFAbsoluteTimeGetCurrent": true
-      case "time": first != nil && first?.label == nil
+      case "time", "Darwin.time": first != nil && first?.label == nil
       default: false
       }
     if isRead { refuse(node) }
     return .visitChildren
   }
 
-  /// `.now` with no type before it is a `Date`'s where it is no call: DispatchTime's is one, `.now()`.
+  /// `.now` with no type before it is a `Date`'s where it is no call, as DispatchTime's is (`.now()`), and no case that a
+  /// pattern matches (`case .now:`).
   override func visit(_ node: MemberAccessExprSyntax) -> SyntaxVisitorContinueKind {
     let isCalled = node.parent?.as(FunctionCallExprSyntax.self)?.calledExpression.id == node.id
-    let reads = ["Date.now", "Date.timeIntervalSinceReferenceDate"]
-    if reads.contains(withoutModule(node)) || (node.trimmedDescription == ".now" && !isCalled) {
+    let isMatched = node.parent?.is(ExpressionPatternSyntax.self) == true
+    let reads = [
+      "Date.now", "Date.timeIntervalSinceReferenceDate", "NSDate.timeIntervalSinceReferenceDate",
+    ]
+    if reads.contains(withoutModule(node))
+      || (node.trimmedDescription == ".now" && !isCalled && !isMatched)
+    {
       refuse(node)
     }
     return .visitChildren
