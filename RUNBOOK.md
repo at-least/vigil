@@ -136,6 +136,32 @@ ExecStart=<binary> serve
 `vigil-admin` takes the user and group, the settings file, the binary and the state directory with its mode from the
 unit as systemd has it, so they are written in the drop-in alone. `systemctl cat vigil` prints the unit with its drop-ins.
 
+How long vigil's lines are kept is the machine's to say, for every program on it: vigil writes them to its journal, and sets and
+checks nothing of it. A server's log is kept 60 days and no more than a size, whichever comes first, by
+/etc/systemd/journald.conf.d/retention.conf, where the size is chosen by the box's disk:
+
+```
+[Journal]
+MaxRetentionSec=60day
+MaxFileSec=1day
+SystemMaxUse=<size, as 20G>
+SystemMaxFiles=1000
+```
+
+journald deletes whole files, each once its oldest line is past `MaxRetentionSec=`, and the newer lines in it go with it. A file
+takes lines for `MaxFileSec=`, a month by default, with which some lines would go after 30 days: with a day each is kept 59 days at
+the least. `SystemMaxFiles=` is 100 by default, which a file a day, and one more for each user who has a journal, may pass before
+60 days. Past the size the oldest files go sooner, and so they do where the disk has less free than `SystemKeepFree=`, by
+default 15 % of it and 4 GB at the most. As root, the first line applies the file, and the others show what holds: the settings, each
+file's own under its name, then the size that journald keeps to and what it uses:
+
+```
+systemctl restart systemd-journald
+systemd-analyze cat-config systemd/journald.conf
+journalctl -u systemd-journald -o cat | grep 'System Journal' | tail -1
+journalctl --disk-usage
+```
+
 ### 4. Settings: /etc/vigil/vigil.env (root, 0600)
 
 ```
@@ -645,7 +671,9 @@ another machine.
 ## Diagnosis: the journal
 
 `journalctl -u vigil -o cat` prints each line as the JSON alone: `time` (UTC, milliseconds), `level`, `msg`,
-then the line's own fields. Start with what went wrong:
+then the line's own fields. They go back as far as the machine's journal does, for every program on it: 60 days, or less where its
+size is reached first, once the box is set so (Install, step 3). `journalctl -u vigil -o cat | head -1` has the oldest line's `time`. Start
+with what went wrong:
 
 ```
 journalctl -u vigil -o cat | grep -E '"level":"(error|warning)"'
