@@ -99,9 +99,9 @@ internal fun boundedStack(text: String, limit: Int): String {
  */
 internal fun withStack(message: String, stack: String, limit: Int): String {
     val whole = "$message\n$stack"
-    if (whole.toByteArray().size <= limit) return whole
+    if (bytesIn(whole) <= limit) return whole
     val head = bounded(message, limit / 4) + "\n"
-    return head + boundedStack(stack, limit - head.toByteArray().size)
+    return head + boundedStack(stack, limit - bytesIn(head))
 }
 
 private fun printed(text: String): List<Printed> {
@@ -137,6 +137,6 @@ private fun framesOf(line: String): Long =
     }
 
 /** The bytes of [line] with its end. */
-private fun bytes(line: String): Int = line.toByteArray().size + 1
+private fun bytes(line: String): Int = bytesIn(line) + 1
 
 private fun bytes(lines: List<String>): Int = lines.sumOf(::bytes)

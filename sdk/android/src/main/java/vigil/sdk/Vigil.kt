@@ -105,8 +105,8 @@ public object Vigil {
                 version = release.version,
                 build = release.build,
                 environment = if (debuggable) Environment.debug else Environment.production,
-                osVersion = cut(Build.VERSION.RELEASE.orEmpty(), MAX_FIELD_CHARS),
-                deviceModel = cut(Build.MODEL.orEmpty(), MAX_FIELD_CHARS),
+                osVersion = deviceText(Build.VERSION.RELEASE),
+                deviceModel = deviceText(Build.MODEL),
                 platform = Platform.android(AndroidBuild(r8MapID = r8MapId())),
                 startedAt = Instant.fromEpochMilliseconds(startedAt),
             )
@@ -595,8 +595,11 @@ public object Vigil {
     /** The most bytes of a release's version that vigil takes. */
     internal const val MAX_RELEASE_TEXT_BYTES = 1_024
 
-    /** The most characters of the device's model and of its system's version. */
-    private const val MAX_FIELD_CHARS = 256
+    /** The most bytes of the device's model, and of its system's version, that vigil keeps. */
+    internal const val MAX_DEVICE_TEXT_BYTES = 256
+
+    /** What Android says of the device, cut to what vigil keeps of it: "" where it says nothing. */
+    internal fun deviceText(said: String?): String = cutBytes(said.orEmpty(), MAX_DEVICE_TEXT_BYTES)
 
     private const val UUID_CHARS = 36
 

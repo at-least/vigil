@@ -176,10 +176,3 @@ internal fun readAtMost(stream: InputStream, limit: Int): ByteArray {
     }
     return bytes.copyOf(read)
 }
-
-/** [text] cut to at most [limit] characters, never between the two halves of a surrogate pair. */
-internal fun cut(text: String, limit: Int): String {
-    if (text.length <= limit) return text
-    val end = if (text[limit - 1].isHighSurrogate()) limit - 1 else limit
-    return text.substring(0, end)
-}

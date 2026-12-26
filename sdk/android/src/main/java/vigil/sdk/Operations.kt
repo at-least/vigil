@@ -116,27 +116,51 @@ internal const val MAX_ATTRIBUTES = 32
  * (`sdk/testdata/cuts.json`). A name is cut by [cutBytes], with nothing after it.
  */
 internal fun bounded(text: String, limit: Int): String {
-    val bytes = text.toByteArray().size
+    val bytes = bytesIn(text)
     if (bytes <= limit) return text
     // no note is longer than the one of all its bytes
     val kept = cutBytes(text, limit - "+${bytes}_bytes".length)
-    return "$kept+${bytes - kept.toByteArray().size}_bytes"
+    return "$kept+${bytes - bytesIn(kept)}_bytes"
 }
 
 /** [text] cut to at most [limit] bytes of UTF-8, at a code point's start. */
 internal fun cutBytes(text: String, limit: Int): String {
-    if (text.toByteArray().size <= limit) return text
     var bytes = 0
     var end = 0
     while (end < text.length) {
         val point = text.codePointAt(end)
-        val size = String(Character.toChars(point)).toByteArray().size
-        if (bytes + size > limit) break
-        bytes += size
+        bytes += bytesOf(point)
+        if (bytes > limit) return text.substring(0, end)
         end += Character.charCount(point)
     }
-    return text.substring(0, end)
+    return text
 }
+
+/**
+ * The bytes of [text] in UTF-8, counted without making them: a crash's stack is cut by the thread
+ * that crashes, for which there may be hardly any memory.
+ */
+internal fun bytesIn(text: String): Int {
+    var bytes = 0
+    var at = 0
+    while (at < text.length) {
+        val point = text.codePointAt(at)
+        bytes += bytesOf(point)
+        at += Character.charCount(point)
+    }
+    return bytes
+}
+
+/** What the code point [point] takes in UTF-8. */
+private fun bytesOf(point: Int): Int =
+    when {
+        point < 0x80 -> 1
+        point < 0x800 -> 2
+        // half a surrogate pair alone, which is written as "?"
+        point in 0xD800..0xDFFF -> 1
+        point < 0x10000 -> 3
+        else -> 4
+    }
 
 /**
  * The most bytes of an operation's name, of its word, or of an attribute's key: a guess, measured

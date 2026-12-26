@@ -227,6 +227,13 @@ let sharedValues: [SharedValue] =
         constant(serverSDK, "maxSetUpBytes"), constant(bounds, "maxReleaseTextBytes"),
       ]),
     SharedValue(
+      what: "the bytes of a device's model and of its system's version",
+      why: "vigil cuts what the SDK sends past its own number, and counts each launch's as cut",
+      places: [
+        constant(kotlin + "Vigil.kt", "MAX_DEVICE_TEXT_BYTES"),
+        constant("server/Sources/Ingest/Plan.swift", "maxDeviceTextBytes"),
+      ]),
+    SharedValue(
       what: "the records of an app's batch",
       why: "ingest leaves the errors past its own number out, and they are lost",
       places: [

@@ -260,7 +260,7 @@ internal class Recorder(
         val kept = attributesOf(attributes)
         val what = if (site == null) DroppedKind.lines else DroppedKind.records
         // a crash's line is the last the process logs
-        give(bytesOf(message) + bytesOf(kept), what, always = throwable != null) {
+        give(bytesIn(message) + bytesOf(kept), what, always = throwable != null) {
             val text =
                 throwable?.let { withStack(message, stackOf(it), MAX_MESSAGE_BYTES) } ?: message
             // the error first, so that the lines before it are without its own
@@ -368,7 +368,7 @@ internal class Recorder(
         val begun =
             Begun(cutBytes(name.toString(), MAX_NAME_BYTES), ids.traceID, ids.spanID, startMs)
         val isGiven =
-            give(bytesOf(begun.name), DroppedKind.records) {
+            give(bytesIn(begun.name), DroppedKind.records) {
                 if (begun.name.isEmpty()) {
                     append(
                         Severity.WARN,
@@ -614,10 +614,8 @@ private const val MAX_WAITING_BYTES = 4L shl 20
 /** What a call that waits holds beside its texts, so that empty ones are bounded too: a guess. */
 private const val CALL_BYTES = 256
 
-private fun bytesOf(text: String): Int = text.toByteArray().size
-
 private fun bytesOf(attributes: List<Attribute>): Int = attributes.sumOf {
-    bytesOf(it.key) + bytesOf(it.value)
+    bytesIn(it.key) + bytesIn(it.value)
 }
 
 private fun crashFile(dir: File, pid: Long) = File(dir, "crash-$pid")
