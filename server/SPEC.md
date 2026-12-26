@@ -499,8 +499,8 @@ at once, with no record in it.
 A batch is a file: its head, then one record a line, and a rename seals it, so a kill leaves a record in one batch and in no two. Each try of it has the same `batchID` and its own `sentAt`,
 the device's clock as the call is made, which the file never holds, as vigil sets the times in it right by that. A batch that began longer ago than vigil takes a record of (`oldestTakenMs`, `OLDEST_TAKEN_MS`) is
 deleted unsent. What the SDK throws away is counted in a record `dropped`, by what it was: such a batch, one trimmed as the queue was full or that does not read
-(`batches`, with what the counts in it had said), a record or an operation that a kill cut, a call of an error or an operation dropped as too much waited and a
-MetricKit payload past a batch's limit (`records`; in the Swift SDK also an operation never ended that began longer ago than vigil takes, whose batch would go with it), and a line that a kill cut or that was dropped so (`lines`).
+(`batches`, with what the counts in it had said), a record or an operation that a kill cut, a call of an error or an operation dropped as too much waited, a
+MetricKit payload past a batch's limit and an operation never ended that began longer ago than vigil takes, whose batch would go with it (`records`), and a line that a kill cut or that was dropped so (`lines`).
 
 **What `SendRecords` and `GetSettings` say.** An install is sampled or not, at its service's rate. A sampled one's launch is a session, and it sends its lines, its operations and its
 problems. Any other sends its problems alone: a platform's report, a logged error, a failed operation and one

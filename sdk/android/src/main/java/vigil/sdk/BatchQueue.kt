@@ -121,7 +121,8 @@ internal class BatchQueue(
      * Opens the queue for this launch of the process [pid], whose batches say [launch], and seals
      * its first batch, the launch's start, at [nowMs]. What the launch before left is sealed first,
      * under that launch, the operations that it never ended among it with [previousLines], the last
-     * that it logged. Returns how many records could not be read.
+     * that it logged. Returns how many records are lost: those that could not be read, and the
+     * operations never ended that are too old for vigil.
      */
     fun open(
         launch: AppLaunch,
@@ -147,9 +148,11 @@ internal class BatchQueue(
         previousPid = if (currentPid.exists()) currentPid.readText().toLongOrNull() else null
         val cutRecords = if (cutAtLastNewline(current)) 1 else 0
         // a kill as the file was begun leaves its head at the most
-        if (current.exists() && current.useLines { it.count() } < 2) deleteOrThrow(current)
+        val linesLeft = if (current.exists()) current.useLines { it.count() } else 0
+        if (linesLeft < 2) deleteOrThrow(current)
+        pendingRecords = maxOf(0, linesLeft - 1)
         pendingBytes = current.length()
-        val unreadable = recordNotEnded()
+        val unrecorded = recordNotEnded(nowMs)
         seal()
         // before the launch is kept as current: a kill between the two leaves its start counted
         writeBatch(headOf(launch, nowMs, launchStart = true), emptyList())
@@ -158,7 +161,7 @@ internal class BatchQueue(
             OneRPCJson.encodeToString(serializer<AppLaunch>(), launch).toByteArray(),
         )
         writeAtomically(currentPid, pid.toString().toByteArray())
-        return cutRecords + unreadable
+        return cutRecords + unrecorded
     }
 
     /**
@@ -176,10 +179,12 @@ internal class BatchQueue(
      * Records each operation the launch before began and never ended as `failed`, [NOT_ENDED], its
      * duration running to the last line that launch logged if that came after its start, else 0.
      * Each leaves `operations.running` as its record is written, and one whose record is there
-     * already, as a kill came between the two, is recorded no second time. Returns how many could
-     * not be read, which are recorded as nothing.
+     * already, as a kill came between the two, is recorded no second time. Returns how many are
+     * recorded as nothing: those that could not be read, and those begun more than
+     * [OLDEST_TAKEN_MS] before [nowMs], which vigil does not take and whose batch would be deleted
+     * for them with the others in it.
      */
-    private fun recordNotEnded(): Int {
+    private fun recordNotEnded(nowMs: Long): Int {
         if (!running.exists()) return 0
         val texts = running.readText().split("\n").filter { it.isNotEmpty() }
         val left = texts.mapNotNull {
@@ -196,7 +201,9 @@ internal class BatchQueue(
             } else {
                 emptySet()
             }
-        val notEnded = ArrayDeque(left.filter { it.spanID !in recorded })
+        val unrecorded = left.filter { it.spanID !in recorded }
+        val notEnded = ArrayDeque(unrecorded.filter { nowMs - it.startMs <= OLDEST_TAKEN_MS })
+        val tooOld = unrecorded.size - notEnded.size
         val lastAt = previousLines.lastOrNull()?.at?.toEpochMilliseconds()
         while (notEnded.isNotEmpty()) {
             val begun = notEnded.removeFirst()
@@ -210,7 +217,7 @@ internal class BatchQueue(
             sealIfFull()
         }
         deleteOrThrow(running)
-        return texts.size - left.size
+        return texts.size - left.size + tooOld
     }
 
     /**

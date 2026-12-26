@@ -407,4 +407,30 @@ class BatchQueueTest {
             assertTrue("$what: $bytes bytes", bytes <= BATCH_LIMIT_BYTES)
         }
     }
+
+    /**
+     * An operation of a process that lived for days is one vigil takes no more: it is counted, and
+     * takes none of the others of its batch with it.
+     */
+    @Test
+    fun anOperationTooOldForVigilIsCountedAndLeavesTheOthersTheirBatch() {
+        val eightDays = 8 * 24 * 60 * 60 * 1000L
+        val killed = opened()
+        killed.begin(begun("old", '2', startMs = 0))
+        killed.begin(begun("new", '3', startMs = eightDays))
+        val next = queue()
+        assertEquals(1, next.open(launchOf("220"), nowMs = eightDays + 60_000, pid = 1))
+        val names = next.sealed().flatMap { it.sentAt(0).operations }.map { it.name }
+        assertEquals(listOf("new"), names)
+    }
+
+    /** What a killed launch left counts toward the most records of a batch. */
+    @Test
+    fun aKilledLaunchsBatchHoldsNoMoreThanABatchsRecords() {
+        val killed = opened()
+        for (n in 1 until BatchQueue.MAX_RECORDS_PER_BATCH) killed.append("$n")
+        killed.begin(begun("sync", '2'))
+        killed.begin(begun("checkout", '3'))
+        assertEquals(listOf(0, 100, 1, 0), opened("220").sealed().map { it.records.size })
+    }
 }
