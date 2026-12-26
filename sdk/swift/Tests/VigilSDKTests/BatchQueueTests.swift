@@ -360,3 +360,137 @@ private func begun(_ name: String, span: Character, startMs: Int64 = 5) -> Begun
   _ = try opened(dir, "2.2")
   #expect(try sealed(in: dir).map(\.records.count) == [0, 100, 1, 0])
 }
+
+extension BatchQueue {
+  fileprivate func count(_ what: API.DroppedKind, _ count: Int, at time: Date = atOnce) throws {
+    try append(.dropped(API.Dropped(at: time, what: what, count: count)), at: time)
+  }
+}
+
+extension SealedBatch {
+  /// What it counts as thrown away, each as `what count`.
+  fileprivate var counts: [String] {
+    records.compactMap(\.dropped).map { "\($0.what.rawValue) \($0.count)" }
+  }
+}
+
+/// What the next launch does until it could not write `cutWrite`, as a kill there leaves it: a folder stands where the
+/// write's temporary file goes, which the listing leaves out so that the launch does not delete it first.
+private func killed(atItsWriteOf cutWrite: String, in dir: URL) throws {
+  let inTheWay = dir.appending(path: "\(cutWrite).tmp")
+  try FileManager.default.createDirectory(
+    at: inTheWay.appending(path: "file"), withIntermediateDirectories: true)
+  let queue = BatchQueue(
+    dir: dir, say: { _ in },
+    list: {
+      try FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil)
+        .filter { $0.lastPathComponent != inTheWay.lastPathComponent }
+    })
+  _ = try #require(throws: (any Error).self) {
+    try queue.open(launch: launch("2.2"), at: atOnce)
+  }
+  try FileManager.default.removeItem(at: inTheWay)
+}
+
+/// The records of a killed launch, the last of a full batch one whose operation is still in `operations.running`.
+private func killedAtTheRecordThatFillsItsBatch(_ dir: URL) throws {
+  let killed = try opened(dir)
+  for n in 1..<BatchQueue.maxRecordsPerBatch { try killed.append("\(n)") }
+  let ended = begun("pay", span: "2")
+  try killed.begin(ended)
+  try killed.begin(begun("sync", span: "3"))
+  try killed.append(
+    .operation(ended.record(End(outcome: .ok, word: nil), durationMs: 1, before: [])), at: atOnce)
+}
+
+/// A kill between the record that fills a batch and its seal adds no other to the batch.
+@Test(.ownFolder) func aKillBeforeAFullBatchIsSealedAddsNoRecordToIt() throws {
+  let dir = try temporaryDirectory()
+  try killedAtTheRecordThatFillsItsBatch(dir)
+  _ = try opened(dir, "2.2")
+  #expect(try sealed(in: dir).map(\.records.count) == [0, 100, 1, 0])
+}
+
+/// An operation that is recorded leaves `operations.running` before its record is sealed: a kill between the two has the
+/// launch after it record none a second time.
+@Test(.ownFolder) func aKillAsAFullBatchIsSealedRecordsNoOperationTwice() throws {
+  let dir = try temporaryDirectory()
+  try killedAtTheRecordThatFillsItsBatch(dir)
+  try killed(atItsWriteOf: "operations.running", in: dir)
+  _ = try opened(dir, "2.3")
+  let operations = try sealed(in: dir).flatMap(\.records).operations
+  #expect(operations.map(\.name) == ["pay", "sync"])
+  #expect(operations.map(\.word) == [nil, "not_ended"])
+}
+
+/// Counts that launch after launch leaves alone make no batch: they join each other, and go with the first record of a
+/// later launch, under that launch and as of then.
+@Test(.ownFolder) func countsLeftAloneWaitOverLaunchesForARecord() throws {
+  let dir = try temporaryDirectory()
+  try opened(dir).count(.lines, 3)
+  let later = Date(timeIntervalSince1970: 0.02)
+  for n in 1...5 { try opened(dir, "2.2.\(n)", at: later).count(.batches, 1, at: later) }
+  let last = try opened(dir, "2.3", at: later)
+  #expect(try last.batches().count == 7, "the starts alone")
+  #expect(try sealed(in: dir).flatMap(\.records).isEmpty, "with no record")
+  let at = Date(timeIntervalSince1970: 0.03)
+  try last.append(error("a", at: at), at: at)
+  try last.seal()
+  let batch = try #require(try sealed(in: dir).last)
+  #expect(batch.head.launch.version == "2.3")
+  #expect(batch.head.beganAtMs == 30)
+  #expect(batch.counts == ["lines 3", "batches 5"])
+  #expect(batch.records.count == 3)
+}
+
+/// A kill before or after the counts become the next launch's leaves each of them once.
+@Test(.ownFolder, arguments: ["current.records", "current.launch"])
+func aKillAsCountsAreTakenOverLeavesEachOnce(cutWrite: String) throws {
+  let dir = try temporaryDirectory()
+  try opened(dir).count(.lines, 3)
+  try killed(atItsWriteOf: cutWrite, in: dir)
+  try opened(dir, "2.3").seal()
+  #expect(try sealed(in: dir).flatMap(\.counts) == ["lines 3"])
+}
+
+/// Counts alone are one of each kind, however many came, so that they never fill a batch.
+@Test(.ownFolder) func countsAloneAreOneOfEachKind() throws {
+  let dir = try temporaryDirectory()
+  let queue = try opened(dir)
+  for _ in 0..<BatchQueue.maxRecordsPerBatch {
+    try queue.count(.lines, 2)
+    try queue.count(.records, 1)
+    try queue.sealIfFull()
+  }
+  #expect(try queue.batches().count == 1, "the start alone")
+  try queue.seal()
+  #expect(try sealed(in: dir).last?.counts == ["lines 200", "records 100"])
+}
+
+/// Counts that a killed launch left days ago take no operation of its with them that began since: they are as of then.
+@Test(.ownFolder) func oldCountsLeaveAnOperationNotEndedItsBatch() throws {
+  let dir = try temporaryDirectory()
+  let eightDays: Int64 = 8 * 24 * 60 * 60 * 1_000
+  let killed = try opened(dir)
+  try killed.count(.lines, 3)
+  try killed.begin(begun("sync", span: "2", startMs: eightDays))
+  try killed.begin(begun("checkout", span: "3", startMs: eightDays))
+  let now = date(ofMilliseconds: eightDays + 60_000)
+  let next = queue(dir)
+  _ = try next.open(launch: launch("2.2"), at: now)
+  let left = try #require(try next.read(try next.batches()[1], at: now))
+  #expect(left.head.beganAtMs == eightDays)
+  #expect(left.counts == ["lines 3"])
+  #expect(left.records.operations.map(\.name) == ["sync", "checkout"])
+}
+
+/// A batch that held counts alone is none that was lost: its counts go on as they were.
+@Test(.ownFolder) func aBatchOfCountsAloneIsNoBatchLost() throws {
+  let dir = try temporaryDirectory()
+  let queue = try opened(dir)
+  try queue.count(.lines, 3)
+  try queue.seal()
+  let files = try queue.batches()
+  #expect(try queue.throwAway(files[1]) == [.lines: 3])
+  #expect(try queue.throwAway(files[0]) == [.batches: 1])
+}

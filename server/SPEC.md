@@ -504,8 +504,9 @@ the device's clock as the call is made, which the file never holds, as vigil set
 deleted unsent. What the SDK throws away is counted in a record `dropped`, by what it was: such a batch, one trimmed as the queue was full or that does not read
 (`batches`, with what the counts in it had said), a record or an operation that a kill cut, a call of an error or an operation dropped as too much waited, a
 MetricKit payload past a batch's limit and an operation never ended that began longer ago than vigil takes, whose batch would go with it (`records`), and a line that a kill cut or that was dropped so (`lines`).
-In the Android SDK such records alone seal no batch while the last call failed or the queue has no room for one, at a tick or in a crash's drain, as it would push out a batch that is counted in turn; they go with the
-next record, or once vigil answers. Those that a launch left alone are the next one's, under its release: they wait there as its own do, one of each kind (`writeCounts`).
+In both apps' SDKs such records alone seal no batch at a launch, nor at a tick or in the Android SDK's drain of a crash while the last call failed or the queue has no room for one, as it would push out a batch that is counted
+in turn: they wait on the disk, one of each kind (`writeCounts`), and go with the next record, which dates them, or once vigil answers. Those that a launch left alone are the next one's, under its release. A batch that held them
+alone and is thrown away is not itself counted, and what it said is.
 
 **What `SendRecords` and `GetSettings` say.** An install is sampled or not, at its service's rate. A sampled one's launch is a session, and it sends its lines, its operations and its
 problems. Any other sends its problems alone: a platform's report, a logged error, a failed operation and one
@@ -541,7 +542,7 @@ Android sends gzipped (`java.util.zip`); iOS sends plain, as
 Foundation has deflate and not the gzip frame. Each
 SDK has a limit of the whole queue (`queueLimitBytes`, `QUEUE_LIMIT_BYTES`), several times a batch's, so what is handed
 over together (two MetricKit payloads, a launch's exit records) is kept and sent, and one order: every tick, the
-start's among them, seals what is pending, deletes the oldest batches past that limit, and then sends. It does so
+start's among them, seals what is pending (but counts that wait, above), deletes the oldest batches past that limit, and then sends. It does so
 whether vigil answers, fails or has not answered yet, so neither an app that logs faster than its batches go nor
 launches that each end before their first answer fill a device. The batch being sent is never among them, as its answer
 alone deletes it, but its bytes count. The apps' SDKs read an answer up to `maxAnswerBytes` (`MAX_ANSWER_BYTES`), as what answers may be no vigil, and each SDK says at most

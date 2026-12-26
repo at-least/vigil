@@ -235,7 +235,7 @@ final class Recorder: Sendable {
 
   /// Seals the launch's records and sends what is queued.
   private func tick(_ recording: isolated Recording) throws {
-    try recording.batches.seal()
+    try recording.sealUnlessCountsWait()
     try send(recording)
   }
 
@@ -457,6 +457,16 @@ private actor Recording {
     try batches.sealIfFull()
   }
 
+  /// Seals the launch's records. Counts of what was thrown away are no reason alone to seal a batch while the last call
+  /// failed or the queue has no room for it: each would push out a batch, which is counted in turn, and an app that does
+  /// nothing offline would lose them all. Only a tick comes here: `BatchQueue.open` leaves counts alone waiting, and, unlike
+  /// the Android SDK's drain at a crash, nothing seals as the process ends, as this SDK sets no handler for a crash
+  /// (MetricKit reports one at a later launch) and stops for a disk failure alone, after which nothing is written.
+  func sealUnlessCountsWait() throws {
+    let waits = try batches.holdsCountsAlone && (failures > 0 || !batches.hasRoomForPending())
+    if !waits { try batches.seal() }
+  }
+
   /// Counts what was thrown away, until `recordThrownAway`.
   func threwAway(_ gone: ThrownAway) { thrownAway.merge(gone, uniquingKeysWith: +) }
 
@@ -466,6 +476,7 @@ private actor Recording {
     for what in API.DroppedKind.known {
       guard let count = thrownAway[what], count > 0 else { continue }
       try batches.append(.dropped(API.Dropped(at: at, what: what, count: count)), at: at)
+      try batches.sealIfFull()
     }
     thrownAway = [:]
   }

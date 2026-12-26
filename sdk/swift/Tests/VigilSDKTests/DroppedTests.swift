@@ -164,3 +164,141 @@ private func counts(_ dropped: [API.SendBatch.Input]) -> [API.DroppedKind: Int] 
   #expect(device.sent.diagnostics == [])
   #expect(device.sent.dropped == ["records 1"])
 }
+
+/// What the queue's folder holds, each file by its name.
+private func contents(of dir: URL) throws -> [String: Data] {
+  try FileManager.default.contentsOfDirectory(atPath: dir.path).reduce(into: [:]) {
+    $0[$1] = try Data(contentsOf: dir.appending(path: $1))
+  }
+}
+
+/// A queue that holds a few batches of one operation each.
+private let fewBatches = BatchQueue.Limits(batch: batchLimitBytes, queue: 3_000)
+
+/// A launch with no network that recorded twenty operations, far more than `fewBatches` holds.
+private func offlineWithAFullQueue(_ device: Device, _ dir: URL) async throws -> Recorder {
+  device.sender.answer = .later("offline")
+  let recorder = try device.recorder(dir: dir, limits: fewBatches)
+  recorder.start()
+  for n in 0..<20 {
+    recorder.begin("operation \(n)").end()
+    await recorder.tickNow()
+  }
+  return recorder
+}
+
+/// An app that does nothing, its queue at its limit and vigil out of reach, writes nothing and loses no batch: the count
+/// of what was trimmed waits for a batch of something else, or for vigil.
+@Test(.ownFolder) func anIdleAppWithNoNetworkLosesNoBatchAndWritesNothing() async throws {
+  let dir = try temporaryDirectory()
+  let device = Device()
+  let recorder = try await offlineWithAFullQueue(device, dir)
+  let before = try contents(of: dir)
+  for _ in 0..<1_000 {
+    device.clock.now += 30
+    await recorder.tickNow()
+  }
+  // compared outside the macro, which would print every file
+  let isUnchanged = try contents(of: dir) == before
+  #expect(isUnchanged)
+  let kept = try batchNames(in: dir).count
+  device.sender.forget()
+  device.sender.answer = .stored
+  device.clock.now += 30 * 60
+  await recorder.tickNow()
+  await recorder.tickNow()
+  #expect(device.sent.operations.map(\.name) == (20 - kept..<20).map { "operation \($0)" })
+  #expect(counts(device.sent) == [.batches: 21 - kept])
+}
+
+/// Counts that waited for vigil longer than it takes a batch take no record with them that comes after: they are sent as
+/// of then.
+@Test(.ownFolder) func countsThatWaitedForDaysLeaveANewRecordItsBatch() async throws {
+  let device = Device()
+  let recorder = try await offlineWithAFullQueue(device, try temporaryDirectory())
+  device.clock.now += 8 * 24 * 60 * 60
+  recorder.begin("after").end()
+  device.sender.forget()
+  device.sender.answer = .stored
+  for _ in 0..<3 { await recorder.tickNow() }
+  #expect(device.sent.operations.map(\.name) == ["after"])
+  #expect(counts(device.sent) == [.batches: 21], "all the others and the start")
+}
+
+/// Launches with no network at the queue's limit each push out what their own start takes the place of and no batch for
+/// their counts, at their ticks and as they stop. All that came is told once vigil answers.
+@Test(.ownFolder) func launchesWithNoNetworkSealNoCountsAlone() async throws {
+  let dir = try temporaryDirectory()
+  let device = Device()
+  let first = try await offlineWithAFullQueue(device, dir)
+  first.stop(TestEnded())
+  await first.settle()
+  for n in 1...8 {
+    let launched = try device.recorder(dir: dir, limits: fewBatches)
+    launched.start()
+    await launched.settle()
+    await launched.tickNow()
+    launched.stop(TestEnded())
+    await launched.settle()
+    let ofCountsAlone = try sealed(in: dir).filter { batch in
+      !batch.records.isEmpty && batch.records.allSatisfy { $0.dropped != nil }
+    }
+    #expect(ofCountsAlone.isEmpty, "launch \(n)")
+  }
+  device.sender.forget()
+  device.sender.answer = .stored
+  let last = try device.recorder(dir: dir, limits: fewBatches)
+  last.start()
+  await last.tickNow()
+  await last.tickNow()
+  // the operations, and the starts of the first launch, the eight and the last
+  let arrived = device.sent.operations.count + device.sent.count { $0.launchStart }
+  #expect(arrived + (counts(device.sent)[.batches] ?? 0) == 30)
+}
+
+/// Nor does the count of what went push out another batch while an answer is awaited, no call having failed: it waits
+/// until there is room for it.
+@Test(.ownFolder) func theCountOfWhatWentTakesNoBatchsPlace() async throws {
+  let dir = try temporaryDirectory()
+  let sender = HeldSender()
+  let limit = 2_000
+  let recorder = try Device().recorder(
+    dir: dir, limits: BatchQueue.Limits(batch: batchLimitBytes, queue: limit), sender: sender)
+  recorder.start()
+  _ = try await sender.next()
+  for n in 1...8 {
+    recorder.begin("operation \(n)").end()
+    await recorder.tickWrites()
+  }
+  await recorder.tickWrites()
+  let names = try batchNames(in: dir)
+  let bytes = try (names + ["current.records"]).reduce(0) {
+    $0 + (try Data(contentsOf: dir.appending(path: $1)).count)
+  }
+  for _ in 0..<10 { await recorder.tickWrites() }
+  #expect(try batchNames(in: dir) == names)
+  #expect(bytes > limit, "the counts have no room beside the batches")
+}
+
+/// Counts that come where records wait fill their batch to the most records it takes and no further.
+@Test(.ownFolder) func countsBesideRecordsFillNoBatchPastItsRecords() async throws {
+  let dir = try temporaryDirectory()
+  let device = Device()
+  device.sender.answer = .later("offline")
+  let recorder = try device.recorder(dir: dir)
+  recorder.start()
+  await recorder.settle()
+  for _ in 1..<BatchQueue.maxRecordsPerBatch { recorder.begin("checkout").end() }
+  await recorder.settle()
+  recorder.whileHeld {
+    for _ in 0..<10_000 { recorder.log(.info, String(repeating: "x", count: 1_024), site: site) }
+    for _ in 0..<100 { recorder.log(.info, "", site: site) }
+    recorder.begin("dropped").end()
+  }
+  await recorder.settle()
+  // a send's trim records what was thrown away, beside what waits for the tick
+  recorder.report(diagnostics: [])
+  await recorder.settle()
+  await recorder.tickNow()
+  #expect(try sealed(in: dir).map(\.records.count).max() == BatchQueue.maxRecordsPerBatch)
+}
