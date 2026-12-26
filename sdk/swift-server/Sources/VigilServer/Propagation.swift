@@ -179,7 +179,7 @@ private func vigilsValue(of entry: Substring) -> Substring.UTF8View? {
 }
 
 /// vigil's entry in a `tracestate`, `vigil=s:<service>;r:<rate>`: the service whose rate decided the trace's sampling, and
-/// that rate, as an app's SDK writes them.
+/// that rate.
 struct VigilEntry: Equatable, Sendable {
   var service: String
   var rate: Double
@@ -205,7 +205,7 @@ struct VigilEntry: Equatable, Sendable {
   var text: String { "\(vigilKey)=s:\(service);r:\(rateText(rate))" }
 }
 
-/// `rate` as an app's SDK writes it in its `tracestate`: the shortest decimal that reads back as it, in plain digits with
+/// `rate` as it stands in a `tracestate`: the shortest decimal that reads back as it, in plain digits with
 /// no trailing zero (`1`, `0.5`, `0.00001`), where Swift's own text writes `1.0` and `1e-05`.
 func rateText(_ rate: Double) -> String {
   // Decimal keeps every digit of a Double's shortest text, and its own text has no exponent

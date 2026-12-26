@@ -29,16 +29,16 @@ func sdkSurfaces(_ files: [RepositoryFile]) -> [Finding] {
   }
   let android = Set(kotlinFiles.flatMap { kotlinSurface($0.text) }).sorted()
   let ios = Set(swiftFiles.flatMap { swiftSurface($0.text) }).sorted()
-  if !android.contains("vigil.start") || android != ios {
-    let androidOnly = android.filter { !ios.contains($0) }
-    let iosOnly = ios.filter { !android.contains($0) }
+  let androidOnly = android.filter { !ios.contains($0) }
+  let iosOnly = ios.filter { !android.contains($0) }
+  if !android.contains("vigil.start") || !androidOnly.isEmpty || !iosOnly.isEmpty {
     findings.append(
       Finding(
         place: "sdk",
         message:
           "Android's SDK alone offers \(androidOnly) and iOS's alone \(iosOnly), of \(android.count) and "
-          + "\(ios.count) names, want the same names on both, vigil.start among them: give the other SDK "
-          + "each name, or keep it from an app (Kotlin's internal or private; no public in Swift)"))
+          + "\(ios.count) names, want the same names on both, vigil.start among them: give the other SDK each name, or "
+          + "keep it from an app (Kotlin's internal or private; no public in Swift)"))
   }
   let androidSeverities = files.first { $0.path.hasSuffix("/vigil/sdk/Vigil.kt") }.map {
     kotlinSeverities($0.text)
@@ -160,7 +160,7 @@ func serverSDKSurface(_ files: [RepositoryFile], setUp: [String]) -> [Finding] {
 
 /// An SDK seals no batch past ingest's limit, or every such batch is refused and its lines are lost: the Swift SDK holds
 /// one to VigilWire's own constant, and the Android SDK's number is compared with it (`sharedValues`). The SDK's tests give
-/// limits of their own, so none fails when an app's batch is held to another number. A value of `LogQueue.Limits` is made by
+/// limits of their own, so none fails when an app's batch is held to another number. A value of `BatchQueue.Limits` is made by
 /// its initializer alone, so it is enough that each argument `batch:` in the SDK is that constant, wherever a value goes from
 /// there. Not seen are another initializer of the type, which assigns `self.batch` itself, a `batch` that is a `var`, which
 /// may have a default or be assigned later, the initializer called by its full name, `Limits.init(batch:queue:)`, and a
@@ -453,7 +453,7 @@ func swiftSurface(_ source: String) -> [String] {
 
 /// Every declaration of `source` that who takes the package can name, by its enclosing types' names and its own, with its
 /// line: one that says `public` or `open`, or sits in a public extension or protocol, and a public enum's cases with the
-/// labels of their values, as Kotlin's enum entries and a sealed type's classes with their properties are. A module
+/// names of their values, as Kotlin's enum entries and a sealed type's classes with their properties are. A module
 /// imported by `@_exported`, whose every name is given on, is one by its own name. `conformances` are what each type, public
 /// or not, and each extension names after its colon, as it is written there. `docs` are the doc comments of `names`, each
 /// with the line it begins on.
@@ -535,8 +535,10 @@ private final class SwiftSurface: SyntaxVisitor {
     for element in node.elements {
       append(element.name.text, at: element.name)
       for value in element.parameterClause?.parameters ?? [] {
-        if let label = value.firstName, label.tokenKind != .wildcard {
-          append("\(element.name.text).\(label.text)", at: label)
+        // `_ word:` gives a value without a label, and a name to what an app reads of it, as Kotlin's property has one
+        let names = [value.firstName, value.secondName].compactMap { $0 }
+        if let name = names.first(where: { $0.tokenKind != .wildcard }) {
+          append("\(element.name.text).\(name.text)", at: name)
         }
       }
     }

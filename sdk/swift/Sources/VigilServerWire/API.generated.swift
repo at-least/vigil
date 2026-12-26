@@ -440,6 +440,382 @@ public enum API: Sendable {
     }
   }
 
+  /// The process that sends, as its SDK was configured, and when it started.
+  public struct ServerProcessRun: Codable, Hashable, Sendable {
+    /// The service's name in the project, none of an app's platforms.
+    public var service: String
+    /// The commit its release was built from.
+    public var version: String
+    public var environment: ServerEnvironment
+    /// A lowercase UUID the SDK makes at each start.
+    public var instance: String
+    /// The machine's host name.
+    public var host: String
+    public var startedAt: Foundation.Date
+
+    public init(
+      service: String,
+      version: String,
+      environment: ServerEnvironment,
+      instance: String,
+      host: String,
+      startedAt: Foundation.Date
+    ) {
+      self.service = service
+      self.version = version
+      self.environment = environment
+      self.instance = instance
+      self.host = host
+      self.startedAt = startedAt
+    }
+
+    enum CodingKeys: String, CodingKey {
+      case service = "service"
+      case version = "version"
+      case environment = "environment"
+      case instance = "instance"
+      case host = "host"
+      case startedAt = "startedAt"
+    }
+  }
+
+  /// Never a person's data: a device's id, a browser's mark, or a keyed hash of what is neither.
+  public struct Caller: Codable, Hashable, Sendable {
+    public var kind: CallerKind
+    public var id: String
+
+    public init(
+      kind: CallerKind,
+      id: String
+    ) {
+      self.kind = kind
+      self.id = id
+    }
+
+    enum CodingKeys: String, CodingKey {
+      case kind = "kind"
+      case id = "id"
+    }
+  }
+
+  /// The calls of one name that a run made.
+  public struct CallsMade: Codable, Hashable, Sendable {
+    public var to: CallTarget
+    public var name: String
+    public var count: Int
+    public var microseconds: Int64
+
+    public init(
+      to: CallTarget,
+      name: String,
+      count: Int,
+      microseconds: Int64
+    ) {
+      self.to = to
+      self.name = name
+      self.count = count
+      self.microseconds = microseconds
+    }
+
+    enum CodingKeys: String, CodingKey {
+      case to = "to"
+      case name = "name"
+      case count = "count"
+      case microseconds = "microseconds"
+    }
+  }
+
+  public struct ServerOperation: Codable, Hashable, Sendable {
+    public var kind: OperationKind
+    public var name: String
+    /// Which kind of the flow this run was (a way to sign in), of an enum of its code: it is counted.
+    public var part: String?
+    /// 32 lowercase hex digits.
+    public var traceID: String
+    /// 16 lowercase hex digits.
+    public var spanID: String
+    public var parentSpanID: String?
+    public var start: Foundation.Date
+    public var durationMicroseconds: Int64
+    public var outcome: Outcome
+    /// Nil of an `ok` that has no kinds, and of nothing else.
+    public var word: String?
+    /// A short word of no enum (a country, another service's code): on the row alone, counted by nothing.
+    public var detail: String?
+    public var caller: Caller?
+    /// What the run was about (an order's number), by which one flow is joined to another.
+    public var subject: String?
+    /// The request's id in the server's own log.
+    public var requestID: String?
+    /// The time in which at least one database call ran, and that in which a call to another service ran and no database call:
+    /// the two and the rest make the duration.
+    public var databaseMicroseconds: Int64
+    public var outsideMicroseconds: Int64
+    /// The three that took most, longest first.
+    public var calls: [CallsMade]
+    public var callsLeftOut: Int
+
+    public init(
+      kind: OperationKind,
+      name: String,
+      part: String? = nil,
+      traceID: String,
+      spanID: String,
+      parentSpanID: String? = nil,
+      start: Foundation.Date,
+      durationMicroseconds: Int64,
+      outcome: Outcome,
+      word: String? = nil,
+      detail: String? = nil,
+      caller: Caller? = nil,
+      subject: String? = nil,
+      requestID: String? = nil,
+      databaseMicroseconds: Int64,
+      outsideMicroseconds: Int64,
+      calls: [CallsMade],
+      callsLeftOut: Int
+    ) {
+      self.kind = kind
+      self.name = name
+      self.part = part
+      self.traceID = traceID
+      self.spanID = spanID
+      self.parentSpanID = parentSpanID
+      self.start = start
+      self.durationMicroseconds = durationMicroseconds
+      self.outcome = outcome
+      self.word = word
+      self.detail = detail
+      self.caller = caller
+      self.subject = subject
+      self.requestID = requestID
+      self.databaseMicroseconds = databaseMicroseconds
+      self.outsideMicroseconds = outsideMicroseconds
+      self.calls = calls
+      self.callsLeftOut = callsLeftOut
+    }
+
+    enum CodingKeys: String, CodingKey {
+      case kind = "kind"
+      case name = "name"
+      case part = "part"
+      case traceID = "traceID"
+      case spanID = "spanID"
+      case parentSpanID = "parentSpanID"
+      case start = "start"
+      case durationMicroseconds = "durationMicroseconds"
+      case outcome = "outcome"
+      case word = "word"
+      case detail = "detail"
+      case caller = "caller"
+      case subject = "subject"
+      case requestID = "requestID"
+      case databaseMicroseconds = "databaseMicroseconds"
+      case outsideMicroseconds = "outsideMicroseconds"
+      case calls = "calls"
+      case callsLeftOut = "callsLeftOut"
+    }
+  }
+
+  /// A line that counts nothing: it is there for who reads the problem. At most 20 come with one, the newest.
+  public struct LineBefore: Codable, Hashable, Sendable {
+    public var at: Foundation.Date
+    public var severity: ServerSeverity
+    public var message: String
+    public var attributes: [ServerAttribute]
+
+    public init(
+      at: Foundation.Date,
+      severity: ServerSeverity,
+      message: String,
+      attributes: [ServerAttribute]
+    ) {
+      self.at = at
+      self.severity = severity
+      self.message = message
+      self.attributes = attributes
+    }
+
+    enum CodingKeys: String, CodingKey {
+      case at = "at"
+      case severity = "severity"
+      case message = "message"
+      case attributes = "attributes"
+    }
+  }
+
+  public struct ServerError: Codable, Hashable, Sendable {
+    public var at: Foundation.Date
+    public var severity: ErrorSeverity
+    public var message: String
+    public var attributes: [ServerAttribute]
+    public var site: ServerSite
+    public var traceID: String?
+    public var spanID: String?
+    public var requestID: String?
+    /// Of the same request; of the process, where the error is of none.
+    public var before: [LineBefore]
+
+    public init(
+      at: Foundation.Date,
+      severity: ErrorSeverity,
+      message: String,
+      attributes: [ServerAttribute],
+      site: ServerSite,
+      traceID: String? = nil,
+      spanID: String? = nil,
+      requestID: String? = nil,
+      before: [LineBefore]
+    ) {
+      self.at = at
+      self.severity = severity
+      self.message = message
+      self.attributes = attributes
+      self.site = site
+      self.traceID = traceID
+      self.spanID = spanID
+      self.requestID = requestID
+      self.before = before
+    }
+
+    enum CodingKeys: String, CodingKey {
+      case at = "at"
+      case severity = "severity"
+      case message = "message"
+      case attributes = "attributes"
+      case site = "site"
+      case traceID = "traceID"
+      case spanID = "spanID"
+      case requestID = "requestID"
+      case before = "before"
+    }
+  }
+
+  public struct MoreErrors: Codable, Hashable, Sendable {
+    /// Of the last of them: the hour they are counted in.
+    public var at: Foundation.Date
+    public var site: ServerSite
+    public var severity: ErrorSeverity
+    /// The first one's, which titles a group no error sent whole has made.
+    public var message: String
+    public var count: Int
+
+    public init(
+      at: Foundation.Date,
+      site: ServerSite,
+      severity: ErrorSeverity,
+      message: String,
+      count: Int
+    ) {
+      self.at = at
+      self.site = site
+      self.severity = severity
+      self.message = message
+      self.count = count
+    }
+
+    enum CodingKeys: String, CodingKey {
+      case at = "at"
+      case site = "site"
+      case severity = "severity"
+      case message = "message"
+      case count = "count"
+    }
+  }
+
+  /// After an `ok` of the flow with this word, `flow` has an `ok` of the same subject within the time.
+  public struct FollowRule: Codable, Hashable, Sendable {
+    public var word: String?
+    public var flow: String
+    public var withinSeconds: Int64
+
+    public init(
+      word: String? = nil,
+      flow: String,
+      withinSeconds: Int64
+    ) {
+      self.word = word
+      self.flow = flow
+      self.withinSeconds = withinSeconds
+    }
+
+    enum CodingKeys: String, CodingKey {
+      case word = "word"
+      case flow = "flow"
+      case withinSeconds = "withinSeconds"
+    }
+  }
+
+  public struct FlowRule: Codable, Hashable, Sendable {
+    public var name: String
+    /// Words of a refusal that are a fault at their first time.
+    public var faults: [String]
+    /// How often one caller is refused within 10 minutes until it is a problem.
+    public var repeatedAfter: Int
+    /// How long the flow may have no `ok`; nil where its code gives none, and then silence is no problem.
+    public var longestSilenceSeconds: Int64?
+    public var followedBy: [FollowRule]
+
+    public init(
+      name: String,
+      faults: [String],
+      repeatedAfter: Int,
+      longestSilenceSeconds: Int64? = nil,
+      followedBy: [FollowRule]
+    ) {
+      self.name = name
+      self.faults = faults
+      self.repeatedAfter = repeatedAfter
+      self.longestSilenceSeconds = longestSilenceSeconds
+      self.followedBy = followedBy
+    }
+
+    enum CodingKeys: String, CodingKey {
+      case name = "name"
+      case faults = "faults"
+      case repeatedAfter = "repeatedAfter"
+      case longestSilenceSeconds = "longestSilenceSeconds"
+      case followedBy = "followedBy"
+    }
+  }
+
+  public struct Stopped: Codable, Hashable, Sendable {
+    public var at: Foundation.Date
+
+    public init(
+      at: Foundation.Date
+    ) {
+      self.at = at
+    }
+
+    enum CodingKeys: String, CodingKey {
+      case at = "at"
+    }
+  }
+
+  /// What the SDK threw away, by what it was: a queue that was full.
+  public struct Dropped: Codable, Hashable, Sendable {
+    public var at: Foundation.Date
+    public var what: DroppedKind
+    public var count: Int
+
+    public init(
+      at: Foundation.Date,
+      what: DroppedKind,
+      count: Int
+    ) {
+      self.at = at
+      self.what = what
+      self.count = count
+    }
+
+    enum CodingKeys: String, CodingKey {
+      case at = "at"
+      case what = "what"
+      case count = "count"
+    }
+  }
+
   /// The parameter the error is about.
   public struct ErrorSource: Codable, Hashable, Sendable {
     public var parameter: String
@@ -576,6 +952,122 @@ public enum API: Sendable {
     public static let known: [ServerSeverity] = [.info, .warn, .error, .fatal]
   }
 
+  /// `request`: one answered by the server's framework. `flow`: a piece of a user's business, or a job. `work`: any other span
+  /// that the process began.
+  public struct OperationKind: RawRepresentable, Codable, Hashable, Sendable {
+    public let rawValue: String
+
+    public init(rawValue: String) {
+      self.rawValue = rawValue
+    }
+
+    public init(from decoder: any Decoder) throws {
+      rawValue = try OneRPCWire.knownValue(from: decoder)
+    }
+
+    public static let request = OperationKind(rawValue: "request")
+    public static let flow = OperationKind(rawValue: "flow")
+    public static let work = OperationKind(rawValue: "work")
+
+    /// Every constant above, in the schema's order.
+    public static let known: [OperationKind] = [.request, .flow, .work]
+  }
+
+  /// `ok`: who asked got what they asked for. `refused`: a rule said no. `failed`: we, or a service we need, could not.
+  public struct Outcome: RawRepresentable, Codable, Hashable, Sendable {
+    public let rawValue: String
+
+    public init(rawValue: String) {
+      self.rawValue = rawValue
+    }
+
+    public init(from decoder: any Decoder) throws {
+      rawValue = try OneRPCWire.knownValue(from: decoder)
+    }
+
+    public static let ok = Outcome(rawValue: "ok")
+    public static let refused = Outcome(rawValue: "refused")
+    public static let failed = Outcome(rawValue: "failed")
+
+    /// Every constant above, in the schema's order.
+    public static let known: [Outcome] = [.ok, .refused, .failed]
+  }
+
+  public struct CallerKind: RawRepresentable, Codable, Hashable, Sendable {
+    public let rawValue: String
+
+    public init(rawValue: String) {
+      self.rawValue = rawValue
+    }
+
+    public init(from decoder: any Decoder) throws {
+      rawValue = try OneRPCWire.knownValue(from: decoder)
+    }
+
+    public static let device = CallerKind(rawValue: "device")
+    public static let browser = CallerKind(rawValue: "browser")
+    public static let hash = CallerKind(rawValue: "hash")
+
+    /// Every constant above, in the schema's order.
+    public static let known: [CallerKind] = [.device, .browser, .hash]
+  }
+
+  public struct CallTarget: RawRepresentable, Codable, Hashable, Sendable {
+    public let rawValue: String
+
+    public init(rawValue: String) {
+      self.rawValue = rawValue
+    }
+
+    public init(from decoder: any Decoder) throws {
+      rawValue = try OneRPCWire.knownValue(from: decoder)
+    }
+
+    public static let database = CallTarget(rawValue: "database")
+    public static let outside = CallTarget(rawValue: "outside")
+
+    /// Every constant above, in the schema's order.
+    public static let known: [CallTarget] = [.database, .outside]
+  }
+
+  public struct ErrorSeverity: RawRepresentable, Codable, Hashable, Sendable {
+    public let rawValue: String
+
+    public init(rawValue: String) {
+      self.rawValue = rawValue
+    }
+
+    public init(from decoder: any Decoder) throws {
+      rawValue = try OneRPCWire.knownValue(from: decoder)
+    }
+
+    public static let warn = ErrorSeverity(rawValue: "warn")
+    public static let error = ErrorSeverity(rawValue: "error")
+    public static let fatal = ErrorSeverity(rawValue: "fatal")
+
+    /// Every constant above, in the schema's order.
+    public static let known: [ErrorSeverity] = [.warn, .error, .fatal]
+  }
+
+  public struct DroppedKind: RawRepresentable, Codable, Hashable, Sendable {
+    public let rawValue: String
+
+    public init(rawValue: String) {
+      self.rawValue = rawValue
+    }
+
+    public init(from decoder: any Decoder) throws {
+      rawValue = try OneRPCWire.knownValue(from: decoder)
+    }
+
+    public static let batches = DroppedKind(rawValue: "batches")
+    public static let records = DroppedKind(rawValue: "records")
+    public static let lines = DroppedKind(rawValue: "lines")
+
+    /// Every constant above, in the schema's order.
+    public static let known: [DroppedKind] = [.batches, .records, .lines]
+  }
+
   public enum SpanParent: Codable, Hashable, Sendable {
     /// A span of this process.
     case local(ParentSpan)
@@ -594,6 +1086,21 @@ public enum API: Sendable {
     case counted(CountedProblems)
     /// A line of the SDK's own, what it dropped: sent whatever the sampling, and it stands for itself alone.
     case own(ServerLine)
+  }
+
+  /// One of a server's records. One that cannot be read, or that is of more than 7 days before its batch arrives, is left
+  /// out and counted, and never costs its batch.
+  public enum ServerSent: Codable, Hashable, Sendable {
+    case operation(ServerOperation)
+    case loggedError(ServerError)
+    /// The same error more often than a minute sends whole: how many more came.
+    case moreErrors(MoreErrors)
+    /// What the code says of a flow: before the first run of that flow in this process, and again with a later run until a
+    /// batch that holds it is stored.
+    case flow(FlowRule)
+    /// The process ends as it was told to: its last record.
+    case stopped(Stopped)
+    case dropped(Dropped)
   }
 
   public enum SendServerRecords: Sendable {
@@ -677,6 +1184,56 @@ public enum API: Sendable {
     }
   }
 
+  public enum SendServerBatch: Sendable {
+    /// Relative to the server's base URL, as pathPrefix is.
+    public static let path = API.pathPrefix + "SendServerBatch"
+
+    public struct Input: Codable, Hashable, Sendable {
+      /// A lowercase UUID the SDK gives the batch when it seals it: a batch sent again is stored once.
+      public var batchID: String
+      /// The sender's clock as it sends, set anew at each try: what the clock is wrong by is taken off every time in the batch.
+      public var sentAt: Foundation.Date
+      public var process: ServerProcessRun
+      /// Empty is a sign of life, sent where nothing else was for 5 minutes.
+      public var records: [ServerSent]
+
+      public init(
+        batchID: String,
+        sentAt: Foundation.Date,
+        process: ServerProcessRun,
+        records: [ServerSent]
+      ) {
+        self.batchID = batchID
+        self.sentAt = sentAt
+        self.process = process
+        self.records = records
+      }
+
+      enum CodingKeys: String, CodingKey {
+        case batchID = "batchID"
+        case sentAt = "sentAt"
+        case process = "process"
+        case records = "records"
+      }
+    }
+
+    /// What tells vigil's answer from a 200 of something in front of it.
+    public struct Output: Codable, Hashable, Sendable {
+      /// The stored batch's.
+      public var batchID: String
+
+      public init(
+        batchID: String
+      ) {
+        self.batchID = batchID
+      }
+
+      enum CodingKeys: String, CodingKey {
+        case batchID = "batchID"
+      }
+    }
+  }
+
   /// What every method's path starts with, relative to the server's base URL.
   public static let pathPrefix = "server-v1/"
 }
@@ -727,6 +1284,186 @@ extension API.ServerLine {
     try c.encode(self.severity, forKey: .severity)
     try c.encode(self.message, forKey: .message)
     try c.encode(self.attributes, forKey: .attributes)
+  }
+}
+
+extension API.ServerProcessRun {
+  public init(from decoder: any Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    self.service = try c.decode(String.self, forKey: .service)
+    self.version = try c.decode(String.self, forKey: .version)
+    self.environment = try c.decode(API.ServerEnvironment.self, forKey: .environment)
+    self.instance = try c.decode(String.self, forKey: .instance)
+    self.host = try c.decode(String.self, forKey: .host)
+    self.startedAt = try c.time(forKey: .startedAt)
+  }
+
+  public func encode(to encoder: any Encoder) throws {
+    var c = encoder.container(keyedBy: CodingKeys.self)
+    try c.encode(self.service, forKey: .service)
+    try c.encode(self.version, forKey: .version)
+    try c.encode(self.environment, forKey: .environment)
+    try c.encode(self.instance, forKey: .instance)
+    try c.encode(self.host, forKey: .host)
+    try c.encode(time: self.startedAt, forKey: .startedAt)
+  }
+}
+
+extension API.ServerOperation {
+  public init(from decoder: any Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    self.kind = try c.decode(API.OperationKind.self, forKey: .kind)
+    self.name = try c.decode(String.self, forKey: .name)
+    self.part = try c.decodeIfPresent(String.self, forKey: .part)
+    self.traceID = try c.decode(String.self, forKey: .traceID)
+    self.spanID = try c.decode(String.self, forKey: .spanID)
+    self.parentSpanID = try c.decodeIfPresent(String.self, forKey: .parentSpanID)
+    self.start = try c.time(forKey: .start)
+    self.durationMicroseconds = try c.decode(Int64.self, forKey: .durationMicroseconds)
+    self.outcome = try c.decode(API.Outcome.self, forKey: .outcome)
+    self.word = try c.decodeIfPresent(String.self, forKey: .word)
+    self.detail = try c.decodeIfPresent(String.self, forKey: .detail)
+    self.caller = try c.decodeIfPresent(API.Caller.self, forKey: .caller)
+    self.subject = try c.decodeIfPresent(String.self, forKey: .subject)
+    self.requestID = try c.decodeIfPresent(String.self, forKey: .requestID)
+    self.databaseMicroseconds = try c.decode(Int64.self, forKey: .databaseMicroseconds)
+    self.outsideMicroseconds = try c.decode(Int64.self, forKey: .outsideMicroseconds)
+    self.calls = try c.decode([API.CallsMade].self, forKey: .calls)
+    self.callsLeftOut = try c.decode(Int.self, forKey: .callsLeftOut)
+  }
+
+  public func encode(to encoder: any Encoder) throws {
+    var c = encoder.container(keyedBy: CodingKeys.self)
+    try c.encode(self.kind, forKey: .kind)
+    try c.encode(self.name, forKey: .name)
+    try c.encodeIfPresent(self.part, forKey: .part)
+    try c.encode(self.traceID, forKey: .traceID)
+    try c.encode(self.spanID, forKey: .spanID)
+    try c.encodeIfPresent(self.parentSpanID, forKey: .parentSpanID)
+    try c.encode(time: self.start, forKey: .start)
+    try c.encode(self.durationMicroseconds, forKey: .durationMicroseconds)
+    try c.encode(self.outcome, forKey: .outcome)
+    try c.encodeIfPresent(self.word, forKey: .word)
+    try c.encodeIfPresent(self.detail, forKey: .detail)
+    try c.encodeIfPresent(self.caller, forKey: .caller)
+    try c.encodeIfPresent(self.subject, forKey: .subject)
+    try c.encodeIfPresent(self.requestID, forKey: .requestID)
+    try c.encode(self.databaseMicroseconds, forKey: .databaseMicroseconds)
+    try c.encode(self.outsideMicroseconds, forKey: .outsideMicroseconds)
+    try c.encode(self.calls, forKey: .calls)
+    try c.encode(self.callsLeftOut, forKey: .callsLeftOut)
+  }
+}
+
+extension API.LineBefore {
+  public init(from decoder: any Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    self.at = try c.time(forKey: .at)
+    self.severity = try c.decode(API.ServerSeverity.self, forKey: .severity)
+    self.message = try c.decode(String.self, forKey: .message)
+    self.attributes = try c.decode([API.ServerAttribute].self, forKey: .attributes)
+  }
+
+  public func encode(to encoder: any Encoder) throws {
+    var c = encoder.container(keyedBy: CodingKeys.self)
+    try c.encode(time: self.at, forKey: .at)
+    try c.encode(self.severity, forKey: .severity)
+    try c.encode(self.message, forKey: .message)
+    try c.encode(self.attributes, forKey: .attributes)
+  }
+}
+
+extension API.ServerError {
+  public init(from decoder: any Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    self.at = try c.time(forKey: .at)
+    self.severity = try c.decode(API.ErrorSeverity.self, forKey: .severity)
+    self.message = try c.decode(String.self, forKey: .message)
+    self.attributes = try c.decode([API.ServerAttribute].self, forKey: .attributes)
+    self.site = try c.decode(API.ServerSite.self, forKey: .site)
+    self.traceID = try c.decodeIfPresent(String.self, forKey: .traceID)
+    self.spanID = try c.decodeIfPresent(String.self, forKey: .spanID)
+    self.requestID = try c.decodeIfPresent(String.self, forKey: .requestID)
+    self.before = try c.decode([API.LineBefore].self, forKey: .before)
+  }
+
+  public func encode(to encoder: any Encoder) throws {
+    var c = encoder.container(keyedBy: CodingKeys.self)
+    try c.encode(time: self.at, forKey: .at)
+    try c.encode(self.severity, forKey: .severity)
+    try c.encode(self.message, forKey: .message)
+    try c.encode(self.attributes, forKey: .attributes)
+    try c.encode(self.site, forKey: .site)
+    try c.encodeIfPresent(self.traceID, forKey: .traceID)
+    try c.encodeIfPresent(self.spanID, forKey: .spanID)
+    try c.encodeIfPresent(self.requestID, forKey: .requestID)
+    try c.encode(self.before, forKey: .before)
+  }
+}
+
+extension API.MoreErrors {
+  public init(from decoder: any Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    self.at = try c.time(forKey: .at)
+    self.site = try c.decode(API.ServerSite.self, forKey: .site)
+    self.severity = try c.decode(API.ErrorSeverity.self, forKey: .severity)
+    self.message = try c.decode(String.self, forKey: .message)
+    self.count = try c.decode(Int.self, forKey: .count)
+  }
+
+  public func encode(to encoder: any Encoder) throws {
+    var c = encoder.container(keyedBy: CodingKeys.self)
+    try c.encode(time: self.at, forKey: .at)
+    try c.encode(self.site, forKey: .site)
+    try c.encode(self.severity, forKey: .severity)
+    try c.encode(self.message, forKey: .message)
+    try c.encode(self.count, forKey: .count)
+  }
+}
+
+extension API.Stopped {
+  public init(from decoder: any Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    self.at = try c.time(forKey: .at)
+  }
+
+  public func encode(to encoder: any Encoder) throws {
+    var c = encoder.container(keyedBy: CodingKeys.self)
+    try c.encode(time: self.at, forKey: .at)
+  }
+}
+
+extension API.Dropped {
+  public init(from decoder: any Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    self.at = try c.time(forKey: .at)
+    self.what = try c.decode(API.DroppedKind.self, forKey: .what)
+    self.count = try c.decode(Int.self, forKey: .count)
+  }
+
+  public func encode(to encoder: any Encoder) throws {
+    var c = encoder.container(keyedBy: CodingKeys.self)
+    try c.encode(time: self.at, forKey: .at)
+    try c.encode(self.what, forKey: .what)
+    try c.encode(self.count, forKey: .count)
+  }
+}
+
+extension API.SendServerBatch.Input {
+  public init(from decoder: any Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    self.batchID = try c.decode(String.self, forKey: .batchID)
+    self.sentAt = try c.time(forKey: .sentAt)
+    self.process = try c.decode(API.ServerProcessRun.self, forKey: .process)
+    self.records = try c.decode([API.ServerSent].self, forKey: .records)
+  }
+
+  public func encode(to encoder: any Encoder) throws {
+    var c = encoder.container(keyedBy: CodingKeys.self)
+    try c.encode(self.batchID, forKey: .batchID)
+    try c.encode(time: self.sentAt, forKey: .sentAt)
+    try c.encode(self.process, forKey: .process)
+    try c.encode(self.records, forKey: .records)
   }
 }
 
@@ -817,6 +1554,45 @@ extension API.ServerRecord {
   }
 }
 
+/// An object of one key, its case's name; one with none of them or two is refused.
+extension API.ServerSent {
+  private enum CodingKeys: String, CodingKey {
+    case operation = "operation"
+    case loggedError = "loggedError"
+    case moreErrors = "moreErrors"
+    case flow = "flow"
+    case stopped = "stopped"
+    case dropped = "dropped"
+  }
+
+  public init(from decoder: any Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    guard let key = c.allKeys.first, c.allKeys.count == 1 else {
+      throw OneRPCWire.notOneCase(of: "operation, loggedError, moreErrors, flow, stopped, dropped", hasSeveral: !c.allKeys.isEmpty, at: c.codingPath)
+    }
+    switch key {
+    case .operation: self = .operation(try c.decode(API.ServerOperation.self, forKey: .operation))
+    case .loggedError: self = .loggedError(try c.decode(API.ServerError.self, forKey: .loggedError))
+    case .moreErrors: self = .moreErrors(try c.decode(API.MoreErrors.self, forKey: .moreErrors))
+    case .flow: self = .flow(try c.decode(API.FlowRule.self, forKey: .flow))
+    case .stopped: self = .stopped(try c.decode(API.Stopped.self, forKey: .stopped))
+    case .dropped: self = .dropped(try c.decode(API.Dropped.self, forKey: .dropped))
+    }
+  }
+
+  public func encode(to encoder: any Encoder) throws {
+    var c = encoder.container(keyedBy: CodingKeys.self)
+    switch self {
+    case .operation(let value): try c.encode(value, forKey: .operation)
+    case .loggedError(let value): try c.encode(value, forKey: .loggedError)
+    case .moreErrors(let value): try c.encode(value, forKey: .moreErrors)
+    case .flow(let value): try c.encode(value, forKey: .flow)
+    case .stopped(let value): try c.encode(value, forKey: .stopped)
+    case .dropped(let value): try c.encode(value, forKey: .dropped)
+    }
+  }
+}
+
 extension OneRPCSignedInTransport {
   /// A batch of one server process's records, sent with the project's `server` ingest key: answered once stored, or once
   /// stored before (the same `batchID`).
@@ -828,6 +1604,12 @@ extension OneRPCSignedInTransport {
   /// when none of its records came first.
   public func getServerSettings(_ input: API.GetServerSettings.Input) async throws(OneRPCCallError<Failure>) -> API.GetServerSettings.Output {
     try await OneRPCCallError.answer(posting: input, to: "GetServerSettings", send: send)
+  }
+
+  /// A batch of one server process's records, sent with the project's `server` ingest key: answered once stored, or once
+  /// stored before (the same `batchID`). It asks for no setting and answers none: a process sends all that it has.
+  public func sendServerBatch(_ input: API.SendServerBatch.Input) async throws(OneRPCCallError<Failure>) -> API.SendServerBatch.Output {
+    try await OneRPCCallError.answer(posting: input, to: "SendServerBatch", send: send)
   }
 }
 

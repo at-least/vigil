@@ -10,14 +10,15 @@ func storedJSON<T: Encodable>(_ value: T) throws -> String {
 
 extension WriteTx {
   /// Stores the id of a batch of `service`, whose newest it then is, or answers false when the project's batch is stored
-  /// already.
+  /// already. The id of a timed one is kept for `timedBatchDays`, and any other for `keptDays`.
   public func insertBatch(
-    project: ProjectID, service: ServiceID, batchID: String, at now: Timestamp
+    project: ProjectID, service: ServiceID, batchID: String, isTimed: Bool = false,
+    at now: Timestamp
   ) throws -> Bool {
     let inserted = try db.execute(
       """
-      INSERT INTO batches (project_id, batch_id, received_at)
-      VALUES (\(project.rawValue), \(batchID), \(now.rawValue))
+      INSERT INTO batches (project_id, batch_id, received_at, is_timed)
+      VALUES (\(project.rawValue), \(batchID), \(now.rawValue), \(isTimed))
       ON CONFLICT DO NOTHING
       """)
     guard inserted > 0 else { return false }
@@ -341,7 +342,7 @@ extension ReadTx {
   }
 
   /// The release's reports received in the minutes that are still to be read (waiting, or their read failed and is due
-  /// again), of production: a debug launch's report counts toward no rule, so its read holds no verdict back.
+  /// again), none of a timed batch's (`at`), of production: a debug launch's report counts toward no rule, so its read holds no verdict back.
   public func pendingReports(release: ReleaseID, minutes: ClosedRange<Int64>) throws -> Int {
     try db.value(
       """
@@ -349,7 +350,7 @@ extension ReadTx {
       AND received_at >= \(minutes.lowerBound * 60_000_000)
       AND received_at < \((minutes.upperBound + 1) * 60_000_000)
       AND (symbolication = \(sql: waitingLiteral) OR next_try_at IS NOT NULL)
-      AND counts
+      AND counts AND at IS NULL
       """) ?? 0
   }
 }

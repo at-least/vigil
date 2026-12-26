@@ -8,8 +8,6 @@ import java.util.concurrent.CopyOnWriteArrayList
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
-import vigil.sdk.api.GetSettings
-import vigil.sdk.api.SendRecords
 
 /**
  * The app's side of the end-to-end trace, which the server's acceptance test
@@ -32,67 +30,44 @@ class TraceTest {
         val traceIds = File(given("traces"))
         val http = HttpSender(given("vigil"), given("key"))
         val answers = CopyOnWriteArrayList<Sent>()
-        val sender =
-            object : Sender {
-                override fun send(batch: SendRecords.Input) =
-                    http.send(batch).also { answers += it }
-
-                override fun ask(call: GetSettings.Input) = http.ask(call).also { answers += it }
-            }
-        // an install whose fraction, 0.696 (sdk/testdata/sampling.json), is under the test's rate
-        writeAtomically(
-            File(folder.root, "install_id"),
-            "2e3f4a5b-6c7d-4e8f-9a0b-1c2d3e4f5a6b".toByteArray(),
-        )
-
-        // the first launch asks vigil for the rate that the second is sampled by
-        launch(sender) {}
-        val traces =
-            launch(sender) { app ->
-                listOf("GET" to "/cart", "POST" to "/orders").map { (method, path) ->
-                    val operation = app.begin("$method $path in the app", emptyMap())
-                    val status = request(method, server + path, operation)
-                    operation.end(
-                        if (status < 500) {
-                            Vigil.Outcome.Ok
-                        } else {
-                            Vigil.Outcome.Failed("http $status")
-                        },
-                    )
-                    operation.traceparent.split("-")[1] to status
-                }
-            }
-        assertEquals(listOf(200, 500), traces.map { it.second })
-        assertEquals(
-            "every answer is a stored one: $answers",
-            emptyList<Sent>(),
-            answers.filter { it !is Sent.Stored },
-        )
-        traceIds.writeText(traces.joinToString("\n") { it.first })
-    }
-
-    /** A launch as `Vigil.start` opens it, in which [work] runs, and whose tick then sends. */
-    private fun <T> launch(sender: Sender, work: (Recorder) -> T): T {
         val threads = folder.nextLaunch()
+        // a launch as `Vigil.start` opens it
         val app =
             Vigil.open(
                 folder.root,
-                { id, sampling ->
-                    launchOf("219", installID = id)
-                        .copy(
-                            sampled = sampling.sampled,
-                            rate = sampling.rate,
-                            threshold = sampling.threshold,
-                        )
-                },
-                sender,
+                { id -> launchOf("219", installID = id) },
+                { batch -> http.send(batch).also { answers += it } },
                 System::currentTimeMillis,
                 { System.nanoTime() / 1_000_000 },
                 threads.writing,
                 threads.sending,
                 pid = 1,
             )
-        return work(app).also { app.tickNow() }
+        val traces =
+            listOf("GET" to "/cart", "POST" to "/orders").map { (method, path) ->
+                val operation = app.begin("$method $path in the app")
+                val status = request(method, server + path, operation)
+                operation.end(
+                    if (status < 500) {
+                        Vigil.Outcome.Ok()
+                    } else {
+                        Vigil.Outcome.Failed(Failure.SERVER)
+                    },
+                )
+                operation.traceparent.split("-")[1] to status
+            }
+        app.tickNow()
+        assertEquals(listOf(200, 500), traces.map { it.second })
+        assertEquals(
+            "the start and the operations are stored",
+            listOf(Sent.Stored, Sent.Stored),
+            answers,
+        )
+        traceIds.writeText(traces.joinToString("\n") { it.first })
+    }
+
+    private enum class Failure(override val word: String) : Vigil.Word {
+        SERVER("server"),
     }
 
     /**
@@ -102,7 +77,6 @@ class TraceTest {
         val connection = URL(url).openConnection() as HttpURLConnection
         connection.requestMethod = method
         connection.setRequestProperty("traceparent", operation.traceparent)
-        connection.setRequestProperty("tracestate", operation.tracestate)
         return connection.responseCode.also { connection.disconnect() }
     }
 

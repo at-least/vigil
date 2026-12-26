@@ -306,7 +306,7 @@ public enum IngestFailure: Error {
 }
 
 /// A call's own release is new past the day's `maxNewReleasesPerDay`, which ends the call's transaction.
-private struct TooManyNewReleases: Error {}
+struct TooManyNewReleases: Error {}
 
 extension WriteTx {
   /// The release that an app's call or a report of it names, made where the service has none of the name and the day has room
@@ -410,17 +410,7 @@ private struct ReportToCount {
     release = report.release
     dedupeKey = report.dedupeKey
     guard !isOfADebugBuild else { return }
-    let (kind, body) = (report.kind, report.body)
-    @Sendable func reading() throws(Unresolved) -> Resolved {
-      var budget = WorkBudget(decodingJSON: body.count)
-      return try readWithNoSymbolFile(kind, body: body, budget: &budget)
-    }
-    do throws(Unresolved) {
-      read = .success(
-        kind == .metricKitDiagnostic ? try await payloads.alone(reading) : try reading())
-    } catch {
-      read = .failure(error)
-    }
+    read = await readWithNoSymbolFile(report.kind, report.body, decodingBy: payloads)
   }
 }
 

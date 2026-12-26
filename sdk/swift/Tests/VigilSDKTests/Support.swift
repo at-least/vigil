@@ -83,63 +83,77 @@ func endedBeforeItsFolderGoes(_ recorder: Recorder) -> Recorder {
 
 let installA = "01020304-0506-0708-090a-0b0c0d0e0f10"
 
-func launch(_ version: String, install: String = installA) -> API.Launch {
-  API.Launch(
+func launch(_ version: String, install: String = installA) -> API.AppLaunch {
+  API.AppLaunch(
     installID: install, version: version, build: "227", environment: .production,
     osVersion: "18.2",
     deviceModel: "iPad16,10",
     platform: .ios(API.IOSBuild(executableUUID: installA, appBinaries: ["Shop"])),
-    sampled: true, rate: 1, threshold: .error
-  )
+    startedAt: Date(timeIntervalSince1970: 999))
 }
 
 /// Where a test's lines are logged from.
 let site = API.SwiftSite(fileID: "Shop/Tests.swift", function: "run()", line: 1)
 
-/// A line as the SDK writes it, with no attributes and in no operation.
-func line(_ message: String, at: Date = Date(timeIntervalSince1970: 0.001)) -> API.LogLine {
-  API.LogLine(at: at, severity: .info, message: message, attributes: [])
+func site(_ line: Int) -> API.SwiftSite {
+  API.SwiftSite(fileID: "Shop/Checkout.swift", function: "pay(for:)", line: line)
 }
 
-extension API.SendRecords.Input {
-  var version: String { launch.version }
-  /// The lines the batch holds.
-  var logs: [API.LogLine] {
-    records.compactMap {
-      if case .line(let line) = $0 { line } else { nil }
-    }
+/// A line as the SDK keeps it, with no attributes.
+func line(_ message: String, at: Date = Date(timeIntervalSince1970: 0.001)) -> API.LineBefore {
+  API.LineBefore(at: at, severity: .info, message: message, attributes: [])
+}
+
+/// An error of the app's, logged at a site that no other of its `message` was.
+func error(_ message: String, at: Date = Date(timeIntervalSince1970: 0.005)) -> API.AppRecord {
+  .loggedError(
+    API.AppError(
+      at: at, severity: .error, message: message, attributes: [], count: 1,
+      site: .swift(API.SwiftSite(fileID: "Shop/Cart.swift", function: message, line: 1)),
+      before: []))
+}
+
+/// The words of the app that the tests are of.
+enum Declined: String, Vigil.Word {
+  case noStock, card
+}
+
+/// A word of a text that a test makes.
+struct AnyWord: Vigil.Word {
+  let word: String
+}
+
+extension API.AppRecord {
+  var operation: API.AppOperation? {
+    if case .operation(let operation) = self { operation } else { nil }
   }
-  /// The records of the batch that are no line: its reports.
-  var reports: [API.BatchRecord] {
-    records.filter {
-      if case .line = $0 { false } else { true }
-    }
+  var error: API.AppError? { if case .loggedError(let error) = self { error } else { nil } }
+  var diagnostic: API.AppDiagnostic? {
+    if case .metricKitDiagnostic(let diagnostic) = self { diagnostic } else { nil }
   }
-  var messages: [String] { logs.map(\.message) }
-  /// The operations the batch holds.
-  var operations: [API.Operation] {
-    records.compactMap {
-      if case .operation(let operation) = $0 { operation } else { nil }
-    }
+  var lines: API.KeptLines? { if case .lines(let lines) = self { lines } else { nil } }
+  var dropped: API.Dropped? { if case .dropped(let dropped) = self { dropped } else { nil } }
+}
+
+extension [API.AppRecord] {
+  var operations: [API.AppOperation] { compactMap(\.operation) }
+  var errors: [API.AppError] { compactMap(\.error) }
+}
+
+extension [API.SendBatch.Input] {
+  var operations: [API.AppOperation] { flatMap(\.records).operations }
+  var errors: [API.AppError] { flatMap(\.records).errors }
+  var diagnostics: [API.AppDiagnostic] { flatMap(\.records).compactMap(\.diagnostic) }
+  var lines: [API.KeptLines] { flatMap(\.records).compactMap(\.lines) }
+  /// What the batches count as thrown away, each as `what count`.
+  var dropped: [String] {
+    flatMap(\.records).compactMap(\.dropped).map { "\($0.what.rawValue) \($0.count)" }
   }
-  /// The errors the app logged that the batch holds.
-  var loggedErrors: [API.LoggedError] {
-    records.compactMap {
-      if case .loggedError(let logged) = $0 { logged } else { nil }
-    }
-  }
-  /// Its reports, each as a test names it.
-  var payloads: [String] {
-    records.compactMap {
-      switch $0 {
-      case .line: nil
-      case .metricKitDiagnostic(let diagnostic): diagnostic.payloadJSON
-      case .androidExit(let exit): "an Android exit record: \(exit)"
-      case .loggedError(let logged): "a logged error: \(logged.message)"
-      case .operation(let operation): "an operation: \(operation.name)"
-      }
-    }
-  }
+  var withRecords: [API.SendBatch.Input] { filter { !$0.records.isEmpty } }
+}
+
+extension [API.LineBefore] {
+  var messages: [String] { map(\.message) }
 }
 
 /// The names of the files in `dir` that end in `suffix`, in order.
@@ -148,69 +162,57 @@ func files(in dir: URL, endingIn suffix: String) throws -> [String] {
     .sorted()
 }
 
-func sealed(_ queue: LogQueue) throws -> [API.SendRecords.Input] {
-  try queue.batches().map { try #require(try queue.read($0)) }
+/// The names of the batches in a queue's folder, in order.
+func batchNames(in dir: URL) throws -> [String] { try files(in: dir, endingIn: ".batch") }
+
+/// The batches that wait in `dir`, oldest first.
+func sealed(in dir: URL) throws -> [SealedBatch] {
+  let queue = BatchQueue(dir: dir, say: { Issue.record("a batch did not read: \($0)") })
+  return try queue.batches().map {
+    try #require(try queue.read($0, at: Date(timeIntervalSince1970: 0)))
+  }
 }
 
-/// What a process killed mid-write leaves at the end of `current.items`.
-func cutLineAtTheEnd(of dir: URL, _ bytes: [UInt8]) throws {
-  let handle = try FileHandle(forWritingTo: dir.appendingPathComponent("current.items"))
-  try handle.seekToEnd()
-  try handle.write(contentsOf: Data(bytes))
-  try handle.close()
+/// The messages of the lines that the ring in `dir` holds.
+func kept(in dir: URL) throws -> [String] {
+  let ring = Ring(
+    file: dir.appending(path: "ring.lines"), say: { Issue.record("a line did not read: \($0)") })
+  return try ring.all().lines.messages
 }
 
-/// Settings as `vigil-admin service set` writes them, no budget unless named.
-func settings(
-  rate: Double, threshold: API.LogSeverity = .error, budgets: [API.OperationBudget] = []
-) -> API.Settings {
-  API.Settings(rate: rate, threshold: threshold, budgets: budgets)
+/// What a process killed mid-write leaves at the end of the file `name`.
+func cutLine(_ text: String, atTheEndOf name: String, in dir: URL) throws {
+  try append(Data(text.utf8), to: dir.appending(path: name))
 }
-
-/// vigil's answer of a stored batch or a settings call, at the rate 1.
-let storedAtOne = Sent.stored(settings(rate: 1))
 
 final class FakeSender: Sender {
-  /// What the sender was asked, in order: a batch sent, or a settings call.
-  enum Call: Equatable {
-    case send(API.SendRecords.Input)
-    case ask(API.GetSettings.Input)
+  private struct State {
+    var sent: [API.SendBatch.Input] = []
+    var answer = Sent.stored
   }
 
-  private let keptCalls = Mutex<[Call]>([])
-  private let keptAnswer = Mutex(storedAtOne)
-  private let keptAskAnswer = Mutex(storedAtOne)
+  private let state = Mutex(State())
+  /// How a test answers a batch by what it is or by how many came: `answer` where nil.
+  private let answering: (@Sendable (API.SendBatch.Input) -> Sent)?
 
-  var calls: [Call] { keptCalls.withLock { $0 } }
-  var sent: [API.SendRecords.Input] {
-    calls.compactMap {
-      if case .send(let batch) = $0 { batch } else { nil }
-    }
-  }
-  var asked: [API.GetSettings.Input] {
-    calls.compactMap {
-      if case .ask(let call) = $0 { call } else { nil }
-    }
-  }
+  init(_ answering: (@Sendable (API.SendBatch.Input) -> Sent)? = nil) { self.answering = answering }
+
+  /// What it was asked to send, in order.
+  var sent: [API.SendBatch.Input] { state.withLock { $0.sent } }
   /// What a batch sent is answered.
   var answer: Sent {
-    get { keptAnswer.withLock { $0 } }
-    set { keptAnswer.withLock { $0 = newValue } }
-  }
-  /// What a settings call is answered.
-  var askAnswer: Sent {
-    get { keptAskAnswer.withLock { $0 } }
-    set { keptAskAnswer.withLock { $0 = newValue } }
+    get { state.withLock { $0.answer } }
+    set { state.withLock { $0.answer = newValue } }
   }
 
-  func send(_ batch: API.SendRecords.Input) async -> Sent {
-    keptCalls.withLock { $0.append(.send(batch)) }
-    return answer
-  }
+  func forget() { state.withLock { $0.sent = [] } }
 
-  func ask(_ call: API.GetSettings.Input) async -> Sent {
-    keptCalls.withLock { $0.append(.ask(call)) }
-    return askAnswer
+  func send(_ batch: API.SendBatch.Input) async -> Sent {
+    let answer = state.withLock {
+      $0.sent.append(batch)
+      return $0.answer
+    }
+    return answering?(batch) ?? answer
   }
 }
 
@@ -218,13 +220,8 @@ final class FakeSender: Sender {
 final class HeldSender: Sender {
   /// A call the recorder made and awaits the answer of.
   struct Held: Sendable {
-    let call: FakeSender.Call
+    let batch: API.SendBatch.Input
     fileprivate let answers: AsyncStream<Sent>.Continuation
-
-    /// The batch the call sends, nil for a settings call.
-    var batch: API.SendRecords.Input? {
-      if case .send(let batch) = call { batch } else { nil }
-    }
 
     func answer(_ sent: Sent) { answers.yield(sent) }
   }
@@ -250,14 +247,10 @@ final class HeldSender: Sender {
     return try #require(await calls.next(), "the recorder made no call in \(Self.limit)")
   }
 
-  func send(_ batch: API.SendRecords.Input) async -> Sent { await held(.send(batch)) }
-
-  func ask(_ call: API.GetSettings.Input) async -> Sent { await held(.ask(call)) }
-
-  private func held(_ call: FakeSender.Call) async -> Sent {
+  func send(_ batch: API.SendBatch.Input) async -> Sent {
     let (stream, answers) = AsyncStream.makeStream(of: Sent.self)
     keptCount.withLock { $0 += 1 }
-    made.continuation.yield(Held(call: call, answers: answers))
+    made.continuation.yield(Held(batch: batch, answers: answers))
     let limit = Task {
       try await Task.sleep(for: Self.limit)
       answers.finish()
@@ -265,7 +258,7 @@ final class HeldSender: Sender {
     defer { limit.cancel() }
     for await sent in stream { return sent }
     Issue.record(
-      "the test answered no call in \(Self.limit), as what it waits for waits for one: \(call)")
+      "the test answered no call in \(Self.limit), as what it waits for waits for one: \(batch)")
     return .later("the test did not answer")
   }
 }
@@ -287,4 +280,41 @@ final class Said: Sendable {
 /// Why a recorder that a test made stops at the test's end, in words that are the same on each system.
 struct TestEnded: Error, CustomStringConvertible {
   let description = "the test ended"
+}
+
+/// The interval of a timer that ticks after each test's end.
+let neverTicks: TimeInterval = 3_600
+
+/// A device that a test's launches run on, its folder given to each.
+struct Device {
+  let sender = FakeSender()
+  let clock = Clock()
+  let said = Said()
+
+  var sent: [API.SendBatch.Input] { sender.sent }
+
+  func recorder(
+    dir: URL? = nil, version: String = "2.2", limits: BatchQueue.Limits = .app,
+    tickInterval: TimeInterval = neverTicks, sender other: (any Sender)? = nil,
+    elapsedMs: (@Sendable () -> Int64)? = nil, whenTimerIsCancelled: (@Sendable () -> Void)? = nil
+  ) throws -> Recorder {
+    let clock = clock
+    let said = said
+    return endedBeforeItsFolderGoes(
+      Recorder(
+        dir: try dir ?? temporaryDirectory(), launch: launch(version), sender: other ?? sender,
+        now: { clock.now }, elapsedMs: elapsedMs ?? { milliseconds(clock.now) },
+        say: { said.append($0) }, limits: limits, tickInterval: tickInterval,
+        whenTimerIsCancelled: whenTimerIsCancelled))
+  }
+
+  /// A launch as `Vigil.start` opens it.
+  func open(_ dir: URL, version: String) -> Recorder {
+    let said = said
+    let clock = clock
+    return endedBeforeItsFolderGoes(
+      Vigil.open(
+        dir: dir, launch: { launch(version, install: $0) }, sender: sender, now: { clock.now },
+        elapsedMs: { milliseconds(clock.now) }, say: { said.append($0) }))
+  }
 }

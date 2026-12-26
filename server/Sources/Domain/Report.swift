@@ -7,6 +7,8 @@ public enum Symbolication: Equatable, Sendable, Codable {
   case raw(Unresolved)
   /// A file the report needs could not be read: the queue skips it until `nextTryAt`.
   case failed(FailedRead)
+  /// A phone's kept lines, which name no frame: they never were in the queue.
+  case nothingToRead
 }
 
 public struct FailedRead: Equatable, Sendable, Codable {

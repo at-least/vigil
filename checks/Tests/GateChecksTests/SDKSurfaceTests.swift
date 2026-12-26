@@ -158,6 +158,7 @@ private let swift = """
     public enum Outcome: Sendable {
       case ok
       case failed(reason: String), skipped(String)
+      case refused(_ word: String, _: Int)
     }
 
     enum Kind {
@@ -199,7 +200,7 @@ private let swift = """
       "vigil", "vigil.version", "vigil.installid", "vigil.start",
       "vigil.severity",
       "vigil.outcome", "vigil.outcome.ok", "vigil.outcome.failed", "vigil.outcome.failed.reason",
-      "vigil.outcome.skipped",
+      "vigil.outcome.skipped", "vigil.outcome.refused", "vigil.outcome.refused.word",
       "options", "options.url", "options.init", "options.subscript", "options.close",
       "options.retries",
       "sink", "sink.write", "sender.send",
@@ -265,6 +266,10 @@ private func twoSDKs(
   ]
 }
 
+private let wantsTheSame =
+  "want the same names on both, vigil.start among them: give the other SDK each name, or keep it from an app (Kotlin's "
+  + "internal or private; no public in Swift)"
+
 @Test func aNameOneSDKAloneOffersIsRefused() {
   #expect(sdkSurfaces(twoSDKs()) == [])
   #expect(
@@ -272,15 +277,13 @@ private func twoSDKs(
       Finding(
         place: "sdk",
         message:
-          "Android's SDK alone offers [\"vigil.flush\"] and iOS's alone [], of 9 and 8 names, want "
-          + "the same names on both, vigil.start among them: give the other SDK each name, or keep it from "
-          + "an app (Kotlin's internal or private; no public in Swift)")
+          "Android's SDK alone offers [\"vigil.flush\"] and iOS's alone [], of 9 and 8 names, "
+          + wantsTheSame)
     ])
   #expect(
     sdkSurfaces(twoSDKs(swiftExtra: "  public static var installID = \"\"")).map(\.message) == [
-      "Android's SDK alone offers [] and iOS's alone [\"vigil.installid\"], of 8 and 9 names, want the "
-        + "same names on both, vigil.start among them: give the other SDK each name, or keep it from an app "
-        + "(Kotlin's internal or private; no public in Swift)"
+      "Android's SDK alone offers [] and iOS's alone [\"vigil.installid\"], of 8 and 9 names, "
+        + wantsTheSame
     ])
   // a case of one SDK's enum, and a property of a constructor that begins the line after its class
   #expect(
@@ -290,9 +293,8 @@ private func twoSDKs(
           "    public class Operation\n    internal constructor(public val traceparent: String) {}",
         swiftExtra: "  public final class Operation {}")
     ).map(\.message) == [
-      "Android's SDK alone offers [\"vigil.operation.traceparent\"] and iOS's alone [], of 10 and 9 names, want "
-        + "the same names on both, vigil.start among them: give the other SDK each name, or keep it from an app "
-        + "(Kotlin's internal or private; no public in Swift)"
+      "Android's SDK alone offers [\"vigil.operation.traceparent\"] and iOS's alone [], of 10 and 9 names, "
+        + wantsTheSame
     ])
 }
 
@@ -300,18 +302,16 @@ private func twoSDKs(
   #expect(sdkSurfaces(twoSDKs()) == [])
   #expect(
     sdkSurfaces(twoSDKs(apiVisibility: "public")).map(\.message) == [
-      "Android's SDK alone offers [\"launch\", \"launch.installid\"] and iOS's alone [], of 10 and 8 names, want "
-        + "the same names on both, vigil.start among them: give the other SDK each name, or keep it from an "
-        + "app (Kotlin's internal or private; no public in Swift)"
+      "Android's SDK alone offers [\"launch\", \"launch.installid\"] and iOS's alone [], of 10 and 8 names, "
+        + wantsTheSame
     ])
 }
 
 @Test func aSeverityOneSDKAloneHasIsRefused() {
   #expect(
     sdkSurfaces(twoSDKs(swiftCases: "info, warn, error")).map(\.message) == [
-      "Android's SDK alone offers [\"vigil.severity.fatal\"] and iOS's alone [], of 8 and 7 names, want the "
-        + "same names on both, vigil.start among them: give the other SDK each name, or keep it from an app "
-        + "(Kotlin's internal or private; no public in Swift)",
+      "Android's SDK alone offers [\"vigil.severity.fatal\"] and iOS's alone [], of 8 and 7 names, "
+        + wantsTheSame,
       "Android's severities are [\"info\", \"warn\", \"error\", \"fatal\"] (enum class Severity in Vigil.kt) "
         + "and iOS's [\"info\", \"warn\", \"error\"] (enum Severity in sdk/swift/Sources/VigilSDK/Vigil.swift), "
         + "want [\"info\", \"warn\", \"error\", \"fatal\"] on both: write the same cases in that order",
@@ -330,11 +330,11 @@ private func twoSDKs(
 
 /// The Swift SDK's tests give limits of their own, so none fails when an app's batch is held to another number.
 @Test func aSwiftBatchHeldToAnotherNumberThanTheWiresIsRefused() {
-  let queue = "sdk/swift/Sources/VigilSDK/LogQueue.swift"
+  let queue = "sdk/swift/Sources/VigilSDK/BatchQueue.swift"
   let recorder = "sdk/swift/Sources/VigilSDK/Recorder.swift"
   func findings(
     app: String = "static let app = Limits(batch: batchLimitBytes, queue: 9)",
-    items: String = "LogQueue(dir: dir, limits: limits)"
+    items: String = "BatchQueue(dir: dir, limits: limits)"
   ) -> [Finding] {
     swiftLimits([
       RepositoryFile(
@@ -357,7 +357,7 @@ private func twoSDKs(
     findings(app: "static let app = Limits(\n    batch: batchLimitBytes,\n    queue: 9)") == [])
   // limits that were made elsewhere are handed on under any label
   for handed in ["limits: .app", "limits: self.limits", "limits: limits"] {
-    #expect(findings(items: "LogQueue(dir: dir, \(handed))") == [], "\(handed)")
+    #expect(findings(items: "BatchQueue(dir: dir, \(handed))") == [], "\(handed)")
   }
   // a comment that says it, beside an argument that is another
   #expect(
@@ -368,7 +368,7 @@ private func twoSDKs(
   // by whatever name the limits are made, and in whichever file
   for made in ["Limits(batch: 1, queue: 4)", ".init(\n  batch: 1, queue: 4)"] {
     #expect(
-      findings(items: "LogQueue(limits: \(made))")
+      findings(items: "BatchQueue(limits: \(made))")
         == said(recorder + (made.contains("\n") ? ":3" : ":2"), "1"), "\(made)")
   }
   // none is read of a comment, nor of a file that is gone

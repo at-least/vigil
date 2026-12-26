@@ -1,0 +1,124 @@
+import Domain
+import Foundation
+import Testing
+import VigilServerWire
+
+@testable import Ingest
+
+// What a batch of `SendServerBatch` is planned as.
+
+private let arrival = Timestamp(rawValue: 1_765_400_000_000_000)
+private let trace = "0af7651916cd43dd8448eb211c80319c"
+
+private func ago(_ microseconds: Int64) -> Date {
+  Date(timeIntervalSince1970: Double(arrival.rawValue - microseconds) / 1_000_000)
+}
+
+private func planned(_ records: [API.ServerSent], service: String = "shop-api") throws
+  -> TimedBatch
+{
+  try plan(
+    API.SendServerBatch.Input(
+      batchID: UUID().uuidString, sentAt: ago(0),
+      process: API.ServerProcessRun(
+        service: service, version: "4b5887e", environment: .production,
+        instance: UUID().uuidString, host: "web-1", startedAt: ago(0)), records: records),
+    arrival: arrival)
+}
+
+private func operation(_ change: (inout API.ServerOperation) -> Void = { _ in }) -> API.ServerSent {
+  var operation = API.ServerOperation(
+    kind: .request, name: "GET /orders", traceID: trace, spanID: "b7ad6b7169203331",
+    start: ago(0), durationMicroseconds: 100, outcome: .ok, databaseMicroseconds: 0,
+    outsideMicroseconds: 0, calls: [], callsLeftOut: 0)
+  change(&operation)
+  return .operation(operation)
+}
+
+/// A server's key makes no service of an app's name, and no run of an app's.
+@Test func aServersBatchIsOfNoApp() throws {
+  for service in ["ios", "android", "", "Shop API"] {
+    #expect(throws: IngestRefusal.self) { try planned([], service: service) }
+  }
+  let batch = try planned([operation { $0.kind = API.OperationKind(rawValue: "app") }, operation()])
+  #expect(batch.runs.map(\.kind) == [.request])
+  #expect(batch.leftOut.unreadable == 1)
+}
+
+/// Each number and word that is none costs its run alone.
+@Test func aRunThatIsNoneIsLeftOutAlone() throws {
+  let bad = [
+    operation { $0.databaseMicroseconds = -1 }, operation { $0.outsideMicroseconds = -1 },
+    operation { $0.callsLeftOut = -1 }, operation { $0.durationMicroseconds = -1 },
+    operation { $0.spanID = "7" }, operation { $0.parentSpanID = "x" }, operation { $0.name = "" },
+    operation { $0.caller = API.Caller(kind: API.CallerKind(rawValue: "mail"), id: "a") },
+  ]
+  let batch = try planned(bad + [operation()])
+  #expect(batch.runs.count == 1)
+  #expect(batch.leftOut.unreadable == bad.count)
+}
+
+/// The times of a run's parts are held within it, the database's first, and a call that is none is one more left out.
+@Test func aRunsPartsAreWithinIt() throws {
+  let calls = [
+    API.CallsMade(to: API.CallTarget(rawValue: "disk"), name: "a", count: 1, microseconds: 1),
+    API.CallsMade(to: .outside, name: "b", count: 2, microseconds: 9),
+  ]
+  let batch = try planned([
+    operation {
+      $0.databaseMicroseconds = 70
+      $0.outsideMicroseconds = 70
+      $0.calls = calls
+      $0.callsLeftOut = 4
+    }, operation { $0.databaseMicroseconds = 700 },
+  ])
+  #expect(batch.runs.map(\.databaseMicroseconds) == [70, 100])
+  #expect(batch.runs.map(\.outsideMicroseconds) == [30, 0])
+  let kept = try #require(batch.runs.first?.calls)
+  #expect(kept.rows.map(\.name) == ["b"])
+  #expect(kept.count == 6)
+}
+
+/// A process that ended while it reached no vigil says so days later: it is of the process and of no hour.
+@Test func anEndIsTakenHoweverOld() throws {
+  let batch = try planned([.stopped(API.Stopped(at: ago(2 * oldestRecordTaken)))])
+  guard case .server(let process) = batch.sender else {
+    Issue.record("\(batch.sender) is no server")
+    return
+  }
+  #expect(process.stoppedAt == arrival.adding(-2 * oldestRecordTaken))
+  #expect(batch.leftOut == TimedLeftOut())
+}
+
+/// A rule names a most of words and flows, and one whose number is none is left out.
+@Test func aRuleHasItsBounds() throws {
+  func rule(_ name: String, repeatedAfter: Int = 3, faults: Int = 1) -> API.ServerSent {
+    .flow(
+      API.FlowRule(
+        name: name, faults: (0..<faults).map { "w\($0)" }, repeatedAfter: repeatedAfter,
+        followedBy: []))
+  }
+  let batch = try planned([
+    rule("a", faults: maxNamedByARule + 2), rule("b", repeatedAfter: 0), rule(""),
+  ])
+  #expect(batch.rules.map(\.flow) == ["a"])
+  #expect(batch.rules.first?.rule.faults.count == maxNamedByARule)
+  #expect(batch.leftOut.rules == 2)
+  #expect(batch.leftOut.unreadable == 2)
+  let many = try planned((0..<maxRulesPerBatch + 3).map { rule("f\($0)") })
+  #expect(many.rules.count == maxRulesPerBatch)
+  #expect(many.leftOut.rules == 3)
+}
+
+/// Further errors are at least one and no more than a row holds.
+@Test func furtherErrorsAreANumberOfThem() throws {
+  func more(_ count: Int) -> API.ServerSent {
+    .moreErrors(
+      API.MoreErrors(
+        at: ago(0), site: API.ServerSite(fileID: "a/b.swift", function: "f()", line: 1),
+        severity: .warn, message: "m", count: count))
+  }
+  let batch = try planned([more(0), more(maxStoredCount + 1), more(maxStoredCount), more(1)])
+  #expect(batch.moreErrors.map(\.count) == [maxStoredCount, 1])
+  #expect(batch.leftOut.unreadable == 2)
+}

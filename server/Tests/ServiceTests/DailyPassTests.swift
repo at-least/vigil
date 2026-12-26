@@ -189,7 +189,7 @@ private func batches(_ service: Service) async throws -> [String] {
             "/usr/bin/env",
             [
               "sqlite3", "-bail", database,
-              "INSERT INTO batches VALUES (\(app.rawValue), 'new', \(now.rawValue))",
+              "INSERT INTO batches (project_id, batch_id, received_at) VALUES (\(app.rawValue), 'new', \(now.rawValue))",
               "SELECT count(*) FROM batches",
             ], environment: ["PATH=/usr/bin:/bin"], in: service.blobs.root)
         }

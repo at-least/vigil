@@ -19,13 +19,13 @@ let maxAttributes = 32
 /// The most bytes of a span's name or an attribute's key, as an app's SDK does.
 let maxNameBytes = 128
 
-/// The most bytes of an attribute's value or a failure's reason, as an app's SDK does.
+/// The most bytes of an attribute's value, as an app's SDK does, or of a failure's reason.
 let maxValueBytes = 1_024
 
 /// The most bytes of a line's message: a guess, measured on no server.
 let maxMessageBytes = 64 << 10
 
-/// The lines of the process before a logged error written in no span that go with it, as an app's SDK sends them.
+/// The lines of the process before a logged error written in no span that go with it.
 let contextLines = 50
 
 /// The most bytes of those lines as they are sent: past it the oldest are left out. A guess, measured on no server.

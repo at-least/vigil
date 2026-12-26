@@ -1047,7 +1047,7 @@ private func tests(swift: String, kotlin: String) -> [RepositoryFile] {
   [
     RepositoryFile(path: "server/Tests/StoreTests/StoreTests.swift", text: swift),
     RepositoryFile(path: "checks/Tests/ATests/A.swift", text: swift),
-    RepositoryFile(path: "sdk/swift/Tests/VigilSDKTests/LogQueueTests.swift", text: swift),
+    RepositoryFile(path: "sdk/swift/Tests/VigilSDKTests/BatchQueueTests.swift", text: swift),
     RepositoryFile(path: "sdk/swift-server/Tests/VigilServerTests/QueueTests.swift", text: swift),
     RepositoryFile(path: "sdk/android/src/test/java/vigil/sdk/ATest.kt", text: kotlin),
     RepositoryFile(path: "e2e/trace/vigil/sdk/TraceTest.kt", text: kotlin),
@@ -1093,7 +1093,7 @@ private func tests(swift: String, kotlin: String) -> [RepositoryFile] {
         "`import TestFolder`, `try withFolder { folder in … }` in the test, and \"TestFolder\" among the dependencies "
           + "of ATests in checks/Package.swift"),
       said(
-        "sdk/swift/Tests/VigilSDKTests/LogQueueTests.swift:2", swift,
+        "sdk/swift/Tests/VigilSDKTests/BatchQueueTests.swift:2", swift,
         "`@Test(.ownFolder)` before the test's `func` and `let folder = try temporaryDirectory()` in it, both of the "
           + "target's own Support.swift"),
       said(
@@ -1155,8 +1155,8 @@ private func tests(swift: String, kotlin: String) -> [RepositoryFile] {
     await check([RepositoryFile(path: path, text: text)])
       .filter { $0.message.contains("a failure of the disk") }.map(\.place)
   }
-  let queue = folder + "LogQueue.kt"
+  let queue = folder + "BatchQueue.kt"
   #expect(await lines(in: queue) == [1, 4, 5, 10, 11].map { "\(queue):\($0)" })
   #expect(await lines(in: folder + "Files.kt") == [])
-  #expect(await lines(in: "sdk/android/src/test/java/vigil/sdk/LogQueueTest.kt") == [])
+  #expect(await lines(in: "sdk/android/src/test/java/vigil/sdk/BatchQueueTest.kt") == [])
 }

@@ -306,7 +306,7 @@ private final class CharacterCuts: SyntaxVisitor {
 
 /// The recorder's methods that the refusals of `BlockingCalls` name as what to do instead of a wait: the one that awaits an
 /// answer in a Task beside the queue, and the one that awaits what the queue has done.
-let recorderAwaitsInATask = "tick"
+let recorderAwaitsInATask = "send"
 let recorderAwaitsItsQueue = "settleWrites"
 
 private final class BlockingCalls: SyntaxVisitor {

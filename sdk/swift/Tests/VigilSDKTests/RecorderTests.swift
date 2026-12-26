@@ -5,64 +5,13 @@ import VigilWire
 
 @testable import VigilSDK
 
-/// The interval of a timer that ticks after each test's end.
-private let neverTicks: TimeInterval = 3_600
-
-private struct Recording {
-  let sender = FakeSender()
-  let clock = Clock()
-  let said = Said()
-
-  func recorder(
-    dir: URL? = nil, version: String = "2.2", limits: LogQueue.Limits = .app,
-    tickInterval: TimeInterval = neverTicks, heldBy held: HeldSender? = nil,
-    uptime: Clock? = nil, timerIsCancelled: (@Sendable () -> Void)? = nil
-  ) throws -> Recorder {
-    let clock = clock
-    let uptime = uptime ?? clock
-    let said = said
-    // a sampled launch at the rate 1 that has no settings kept: it asks for them first
-    return endedBeforeItsFolderGoes(
-      Recorder(
-        dir: try dir ?? temporaryDirectory(), launch: launch(version), sender: held ?? sender,
-        now: { clock.now }, elapsedMs: { milliseconds(uptime.now) },
-        say: { said.append($0) }, kept: nil, budgets: nil, limits: limits,
-        tickInterval: tickInterval, timerIsCancelled: timerIsCancelled))
-  }
-
-  /// A launch as `Vigil.start` opens it, sampled by the settings the launches before it kept.
-  func open(_ dir: URL, version: String) -> Recorder {
-    let said = said
-    let clock = clock
-    return endedBeforeItsFolderGoes(
-      Vigil.open(
-        dir: dir,
-        launch: { id, sampling in
-          var opened = launch(version, install: id)
-          opened.sampled = sampling.sampled
-          opened.rate = sampling.rate
-          opened.threshold = sampling.threshold
-          return opened
-        }, sender: sender, now: { clock.now }, elapsedMs: { milliseconds(clock.now) },
-        say: { said.append($0) }))
-  }
-}
-
-/// What carries a line of a test to about 2 KB as a batch.
-private let filler = String(repeating: "x", count: 1_500)
-
-extension String {
-  /// A filled line's own words.
-  fileprivate var shortened: String { replacing(" \(filler)", with: "") }
-}
-
 /// A test that ends while a recorder of its own sends, its timer running: the folder stands until the recorder has
 /// stopped, and the answer that comes after writes nothing.
 @Test(arguments: [false, true]) func aTestsFolderGoesOnceItsRecordersHaveEnded(isFailing: Bool)
   async throws
 {
   let sender = HeldSender()
-  let made = Mutex<(recorder: Recorder, folder: URL, ask: HeldSender.Held)?>(nil)
+  let made = Mutex<(recorder: Recorder, folder: URL, start: HeldSender.Held)?>(nil)
   let said = Said()
   // whether the folder stood for as long as the stop took, which its line, said on the recorder's queue, draws out: a
   // folder deleted before the stop, or without waiting for its end, is gone within it
@@ -82,19 +31,19 @@ extension String {
             stoodThroughTheStop.withLock { $0 = stands() }
             said.append(line)
           },
-          kept: nil, budgets: nil, tickInterval: 0.05))
+          tickInterval: 0.05))
       recorder.start()
-      let ask = try await sender.next()
-      made.withLock { $0 = (recorder, folder, ask) }
+      let start = try await sender.next()
+      made.withLock { $0 = (recorder, folder, start) }
       if isFailing { throw CocoaError(.featureUnsupported) }
     }
     #expect(!isFailing)
   } catch let error as CocoaError where error.code == .featureUnsupported {
     #expect(isFailing)
   }
-  let (recorder, folder, ask) = try #require(made.withLock { $0 })
+  let (recorder, folder, start) = try #require(made.withLock { $0 })
   #expect(!FileManager.default.fileExists(atPath: folder.path))
-  ask.answer(storedAtOne)
+  start.answer(.stored)
   await recorder.settle()
   #expect(!FileManager.default.fileExists(atPath: folder.path), "the answer made the folder again")
   // the stop at the test's end alone: a recorder still at work would have said that its folder is gone
@@ -104,541 +53,222 @@ extension String {
   #expect(sender.count == 1)
 }
 
-/// A send never holds what the app does back: a line, its logged error, an operation begun and one ended are on the
-/// disk while vigil has not answered yet, so an app that crashes then loses none.
-@Test(.ownFolder) func whatIsLoggedBegunAndEndedWhileASendIsUnderWayIsOnTheDisk() async throws {
-  let dir = try temporaryDirectory()
-  let sender = HeldSender()
-  let recorder = try Recording().recorder(dir: dir, heldBy: sender)
-  recorder.start()
-  let ask = try await sender.next()
-  recorder.log(.error, "card declined", site: site)
-  _ = recorder.begin("checkout", attributes: [:])
-  recorder.begin("sync", attributes: [:]).end()
-  await recorder.settleWrites()
-  let written = { (name: String) throws -> String in
-    String(decoding: try Data(contentsOf: dir.appending(path: name)), as: UTF8.self)
-  }
-  let lines = try written("current.items")
-  #expect(lines.contains("card declined"), "the line: \(lines)")
-  #expect(try files(in: dir, endingIn: ".held").count == 1, "the logged error, held")
-  let running = try written("operations.running")
-  #expect(running.contains("checkout"), "still running: \(running)")
-  #expect(!running.contains("sync"), "still running: \(running)")
-  let ended = try written("current.operations")
-  #expect(ended.contains("sync"), "ended: \(ended)")
-  ask.answer(storedAtOne)
-  try await sender.next().answer(storedAtOne)
-  await recorder.settle()
-}
-
-/// A MetricKit payload Apple hands over while a send is under way, which it hands over once, is on the disk before the
-/// answer, and is sent after it without waiting for the timer.
-@Test(.ownFolder) func aPayloadReportedWhileASendIsUnderWayIsOnTheDiskAndGoesAfterIt() async throws
+/// What a tick finds is one batch, under the launch that recorded it, and a stored batch is deleted.
+@Test(.ownFolder) func aTicksRecordsAreOneBatchWithTheLaunchAndAStoredBatchIsDeleted() async throws
 {
   let dir = try temporaryDirectory()
-  let sender = HeldSender()
-  let recorder = try Recording().recorder(dir: dir, heldBy: sender)
+  let device = Device()
+  let recorder = try device.recorder(dir: dir)
   recorder.start()
-  let ask = try await sender.next()
-  let crash = #"{"crashDiagnostics":[]}"#
-  recorder.report(diagnostics: [Data(crash.utf8)])
-  await recorder.settleWrites()
-  #expect(try sealed(LogQueue(dir: dir)).map(\.payloads) == [[], [crash]])
-  ask.answer(storedAtOne)
-  let start = try await sender.next()
-  #expect(start.batch?.launchStart == true)
-  start.answer(storedAtOne)
-  let payload = try await sender.next()
-  #expect(payload.batch?.payloads == [crash])
-  payload.answer(storedAtOne)
-  await recorder.settle()
-  #expect(try files(in: dir, endingIn: ".batch") == [])
-}
-
-/// One send at a time: a tick while one is under way makes its batch and leaves the sending to it, so no batch is sent
-/// twice.
-@Test(.ownFolder) func aTickWhileASendIsUnderWaySealsAndLeavesTheSendingToIt() async throws {
-  let dir = try temporaryDirectory()
-  let sender = HeldSender()
-  let recorder = try Recording().recorder(dir: dir, heldBy: sender)
-  recorder.start()
-  try await sender.next().answer(storedAtOne)
-  let start = try await sender.next()
-  for message in ["nav login", "nav home"] {
-    recorder.log(.info, message, site: site)
-    await recorder.tickWrites()
-  }
-  #expect(try sealed(LogQueue(dir: dir)).map(\.messages) == [[], ["nav login"], ["nav home"]])
-  start.answer(storedAtOne)
-  for message in ["nav login", "nav home"] {
-    let sent = try await sender.next()
-    #expect(sent.batch?.messages == [message])
-    sent.answer(storedAtOne)
-  }
-  await recorder.settle()
-  #expect(sender.count == 4, "the settings, the start and the two lines, once each")
-  #expect(try files(in: dir, endingIn: ".batch") == [])
-}
-
-/// While a send is under way each tick still holds the queue to its limit: the oldest batches go but the one being sent,
-/// which its answer alone deletes and whose bytes count, and a line says what went.
-@Test(.ownFolder) func aQueuePastItsLimitIsTrimmedAroundTheBatchBeingSent() async throws {
-  let dir = try temporaryDirectory()
-  let recording = Recording()
-  let sender = HeldSender()
-  // four batches of a line of 1,500 characters fit, and no fifth
-  let recorder = try recording.recorder(
-    dir: dir, limits: LogQueue.Limits(batch: 4_096, queue: 9_000), heldBy: sender)
-  recorder.start()
-  for _ in ["the settings", "the start"] {
-    try await sender.next().answer(storedAtOne)
-  }
-  await recorder.settle()
-  let left = { try sealed(LogQueue(dir: dir)).map { $0.messages.map(\.shortened) } }
-  recorder.log(.info, "line 1 \(filler)", site: site)
-  await recorder.tickWrites()
-  let first = try await sender.next()
-  let file = try #require(try files(in: dir, endingIn: ".batch").first)
-  for n in 2...5 {
-    recorder.log(.info, "line \(n) \(filler)", site: site)
-    await recorder.tickWrites()
-  }
-  #expect(try left() == [["line 1"], ["line 3"], ["line 4"], ["line 5"]])
-  recorder.log(.info, "line 6 \(filler)", site: site)
-  await recorder.tickWrites()
-  let full = "vigil.queue status=full dropped_lines=1 dropped_payloads=0 dropped_starts=0"
-  #expect(try left() == [["line 1"], ["line 4"], ["line 5"], [full, "line 6"]])
-  #expect(try files(in: dir, endingIn: ".batch").first == file)
-  first.answer(storedAtOne)
-  for messages in [["line 4"], ["line 5"], [full, "line 6"]] {
-    let sent = try await sender.next()
-    #expect(sent.batch?.messages.map(\.shortened) == messages)
-    #expect(try !files(in: dir, endingIn: ".batch").contains(file), "deleted by its answer")
-    sent.answer(storedAtOne)
-  }
-  await recorder.settle()
-  #expect(recording.said.lines == [], "the recorder records on")
-}
-
-/// A send that failed trims nothing of its own, and its batch is protected no longer: the next tick, inside the backoff,
-/// takes it with the oldest.
-@Test(.ownFolder) func aFailedSendTrimsNothingAndItsBatchGoesWithTheOldest() async throws {
-  let dir = try temporaryDirectory()
-  let sender = HeldSender()
-  let recorder = try Recording().recorder(
-    dir: dir, limits: LogQueue.Limits(batch: 4_096, queue: 9_000), heldBy: sender)
-  recorder.start()
-  for _ in ["the settings", "the start"] {
-    try await sender.next().answer(storedAtOne)
-  }
-  await recorder.settle()
-  let left = { try sealed(LogQueue(dir: dir)).map { $0.messages.map(\.shortened) } }
-  recorder.log(.info, "line 1 \(filler)", site: site)
-  await recorder.tickWrites()
-  let first = try await sender.next()
-  // with no tick: each line seals the one before, as the two pass half a batch's limit
-  for n in 2...7 {
-    recorder.log(.info, "line \(n) \(filler)", site: site)
-  }
-  await recorder.settleWrites()
-  let queued = (1...6).map { ["line \($0)"] }
-  #expect(try left() == queued, "past the limit until the next tick")
-  first.answer(.later("offline"))
-  await recorder.settle()
-  #expect(try left() == queued, "the failure trimmed")
+  recorder.begin("checkout").end()
+  recorder.log(.error, "card declined", attributes: ["cart": "3"], site: site)
   await recorder.tickNow()
-  #expect(try left() == [["line 4"], ["line 5"], ["line 6"], ["line 7"]])
-  #expect(sender.count == 3, "nothing is sent inside the backoff")
-}
-
-/// A queue that launches ended before their first answer left past its limit is held to it by the start's own tick,
-/// before vigil answers anything.
-@Test(.ownFolder) func aQueueLeftPastItsLimitIsTrimmedAtTheStart() async throws {
-  let dir = try temporaryDirectory()
-  let limits = LogQueue.Limits(batch: 4_096, queue: 9_000)
-  let before = LogQueue(dir: dir, limits: limits)
-  _ = try before.open(launch: launch("2.1"))
-  for n in 1...6 {
-    _ = try before.append(line("line \(n) \(filler)"))
-    _ = try before.seal()
-  }
-  let sender = HeldSender()
-  let recorder = try Recording().recorder(dir: dir, limits: limits, heldBy: sender)
-  recorder.start()
-  let ask = try await sender.next()
-  #expect(ask.batch == nil, "the settings call, which nothing has answered")
-  #expect(
-    try sealed(LogQueue(dir: dir)).map { $0.messages.map(\.shortened) }
-      == [["line 3"], ["line 4"], ["line 5"], ["line 6"], []], "and the launch's own start")
-  let written = String(
-    decoding: try Data(contentsOf: dir.appending(path: "current.items")), as: UTF8.self)
-  #expect(
-    written.contains("vigil.queue status=full dropped_lines=2 dropped_payloads=0 dropped_starts=0"),
-    "\(written)")
-  ask.answer(.later("offline"))
-  await recorder.settle()
-}
-
-/// An answer that comes after a disk failure stopped the recorder does nothing: the batch stays for the next launch, no
-/// settings are kept and nothing more is sent.
-@Test(.ownFolder) func anAnswerAfterTheRecorderStoppedDoesNothing() async throws {
-  let dir = try temporaryDirectory()
-  let recording = Recording()
-  let sender = HeldSender()
-  let recorder = try recording.recorder(dir: dir, heldBy: sender)
-  recorder.start()
-  try await sender.next().answer(storedAtOne)
-  let start = try await sender.next()
-  recorder.report(diagnostics: [Data(#"{"crashDiagnostics":[]}"#.utf8)])
-  recorder.stop(CocoaError(.fileWriteOutOfSpace))
-  await recorder.settleWrites()
-  start.answer(.stored(settings(rate: 0.5)))
-  await recorder.settle()
-  #expect(try sealed(LogQueue(dir: dir)).map(\.launchStart) == [true, false])
-  #expect(
-    KeptSettings.read(in: dir)?.settings.rate == 1, "the settings call's answer, before the stop")
-  #expect(sender.count == 2)
-  #expect(recording.said.lines.count == 1, "\(recording.said.lines)")
-}
-
-/// A failure's backoff holds for the settings call and the batches alike, one sealed while the failing call was under way
-/// too.
-@Test(.ownFolder) func aSettingsCallThatFailsHoldsBackItselfAndTheBatches() async throws {
-  let recording = Recording()
-  let sender = HeldSender()
-  let recorder = try recording.recorder(heldBy: sender)
-  recorder.start()
-  let ask = try await sender.next()
-  let crash = #"{"crashDiagnostics":[]}"#
-  recorder.report(diagnostics: [Data(crash.utf8)])
-  await recorder.settleWrites()
-  ask.answer(.later("offline"))
-  await recorder.settle()
-  recording.clock.now += 29
-  await recorder.tickNow()
-  #expect(sender.count == 1, "nothing is sent inside the backoff")
-  recording.clock.now += 1
-  await recorder.tickWrites()
-  let again = try await sender.next()
-  #expect(again.call == ask.call)
-  again.answer(storedAtOne)
-  for payloads in [[], [crash]] {
-    let sent = try await sender.next()
-    #expect(sent.batch?.payloads == payloads)
-    sent.answer(storedAtOne)
-  }
-  await recorder.settle()
-}
-
-/// A launch is a session: its first batch is `launchStart` and holds nothing else, and later batches are not.
-@Test(.ownFolder) func theLaunchsFirstBatchIsItsStartAndItsLinesFollowWithoutOne() async throws {
-  let recording = Recording()
-  let recorder = try recording.recorder()
-  recorder.start()
-  recorder.log(.info, "player.select ok", site: site)
-  recorder.log(.warn, "indexer.pull_fail reason=offline", site: site)
-  await recorder.tickNow()
-  let sent = recording.sender.sent
+  let sent = device.sent
   #expect(sent.map(\.launchStart) == [true, false])
-  #expect(sent.map(\.logs.count) == [0, 2])
-  #expect(sent.last?.logs.map(\.severity) == [.info, .warn])
-  #expect(sent.last?.messages == ["player.select ok", "indexer.pull_fail reason=offline"])
-  #expect(sent.last?.logs.first?.at == Date(timeIntervalSince1970: 1000))
+  #expect(sent.map(\.records.count) == [0, 2])
   #expect(sent.allSatisfy { $0.launch == launch("2.2") })
+  #expect(sent.errors.map(\.attributes) == [[API.Attribute(key: "cart", value: "3")]])
+  #expect(sent.errors.map(\.at) == [device.clock.now])
+  #expect(try batchNames(in: dir) == [])
   await recorder.tickNow()
-  #expect(recording.sender.sent.count == 2, "a stored batch is deleted")
+  #expect(device.sent.count == 2)
 }
 
-/// An app that logs faster than the disk writes holds no more of its lines in memory than a bound: the calls past it are
-/// dropped, an operation's begin among them, and the tick says how many. Each line here takes 1,024 bytes and what a call
-/// holds beside its texts, 256.
-@Test(.ownFolder) func theCallsThatWaitForTheDiskAreBounded() async throws {
-  let recording = Recording()
-  let recorder = try recording.recorder()
+/// An app that crashes at start, before the first tick, still sends its launch: the start's batch goes at once.
+@Test(.ownFolder) func aLaunchsFirstBatchIsItsStartAndGoesAtOnce() async throws {
+  let device = Device()
+  let recorder = try device.recorder()
   recorder.start()
   await recorder.settle()
-  let line = String(repeating: "x", count: 1_024)
-  recorder.whileHeld {
-    for _ in 0..<100_000 { recorder.log(.info, line, site: site) }
-    // what is left of the bound is less than its attribute takes
-    recorder.begin("checkout", attributes: ["cart": line]).end()
-  }
-  // the first says what was dropped, in a line that the second sends
-  await recorder.tickNow()
-  await recorder.tickNow()
-  let written = (4 << 20) / (1_024 + 256)
-  let messages = recording.sender.sent.flatMap(\.messages)
-  #expect(messages.count { $0 == line } == written)
-  #expect(
-    messages.filter { $0 != line } == [
-      "vigil.queue status=full dropped_lines=\(100_001 - written) dropped_payloads=0 dropped_starts=0"
-    ])
-  #expect(recording.sender.sent.flatMap(\.operations).isEmpty, "no begin, no end")
-  recorder.log(.info, "the room is given back", site: site)
-  await recorder.tickNow()
-  #expect(recording.sender.sent.last?.messages == ["the room is given back"])
+  #expect(device.sent.map(\.launchStart) == [true])
+  #expect(device.sent.map(\.records) == [[]])
 }
 
-/// What the app asks of the recorder reaches its actor in the order it was asked, however much is asked at once: the lines
-/// are sent in that order, and those between an operation's begin and its end are its own.
-@Test(.ownFolder) func whatIsAskedIsWrittenInTheOrderItWasAsked() async throws {
-  let recording = Recording()
-  let recorder = try recording.recorder()
+/// An error or a fatal is sent once a launch for each site (file, function and line), at the tick after it with the times
+/// the site came until then; an info or a warn is none.
+@Test(.ownFolder) func aSiteLoggedManyTimesInOneLaunchIsOneErrorWithItsCount() async throws {
+  let device = Device()
+  let recorder = try device.recorder()
   recorder.start()
-  func log(_ numbers: Range<Int>) {
-    for number in numbers {
-      recorder.log(.info, "line \(number)", site: site)
-    }
-  }
-  log(0..<100)
-  let operation = recorder.begin("checkout", attributes: [:])
-  log(100..<200)
-  operation.end(.ok)
-  log(200..<300)
+  for n in 0..<3 { recorder.log(.error, "order \(n) failed", site: site(12)) }
+  recorder.log(.fatal, "no profile", site: site(30))
+  recorder.log(.warn, "slow", site: site(30))
   await recorder.tickNow()
-  let lines = recording.sender.sent.flatMap(\.records).compactMap { record in
-    if case .line(let line) = record { line } else { nil }
+  let errors = device.sent.errors
+  #expect(errors.map(\.message) == ["order 0 failed", "no profile"])
+  #expect(errors.map(\.severity) == [.error, .fatal])
+  #expect(errors.map(\.site) == [.swift(site(12)), .swift(site(30))])
+  #expect(errors.map(\.count) == [3, 1])
+  recorder.log(.error, "order 3 failed", site: site(12))
+  await recorder.tickNow()
+  #expect(device.sent.errors.count == 2, "sent once a launch")
+}
+
+/// An error takes the trace and the span of the operation begun last and not yet ended, and none where none runs.
+@Test(.ownFolder) func anErrorIsInTheTraceOfTheOperationThatRuns() async throws {
+  let device = Device()
+  let recorder = try device.recorder()
+  recorder.start()
+  recorder.log(.error, "before", site: site(1))
+  let outer = recorder.begin("checkout")
+  let inner = recorder.begin("coupon")
+  recorder.log(.error, "in coupon", site: site(2))
+  inner.end()
+  recorder.log(.error, "in checkout", site: site(3))
+  outer.end()
+  recorder.log(.error, "after", site: site(4))
+  await recorder.tickNow()
+  let traces = device.sent.errors.map { error in
+    error.traceID.map { "00-\($0)-\(error.spanID ?? "")-01" }
   }
-  #expect(lines.map(\.message) == (0..<300).map { "line \($0)" })
-  let inOperation = lines.filter { $0.spanID != nil }.map(\.message)
-  #expect(inOperation == (100..<200).map { "line \($0)" })
+  #expect(traces == [nil, inner.traceparent, outer.traceparent, nil])
+}
+
+/// A launch killed before its tick leaves its errors: the next launch sends them, under the launch that logged them.
+@Test(.ownFolder) func anErrorIsSentWhenTheProcessIsKilled() async throws {
+  let dir = try temporaryDirectory()
+  let device = Device()
+  let killed = try device.recorder(dir: dir, version: "2.1")
+  killed.start()
+  killed.log(.error, "no profile", site: site)
+  await killed.settle()
+  #expect(device.sent.errors == [])
+  let next = try device.recorder(dir: dir, version: "2.2")
+  next.start()
+  await next.settle()
+  #expect(device.sent.errors.map(\.message) == ["no profile"])
+  #expect(device.sent.withRecords.map(\.launch.version) == ["2.1"])
 }
 
 /// vigil cuts a message past the most, so a longer one is cut here, where it is written, and says how much went: the
-/// line's and its logged error's.
+/// line's and its error's.
 @Test(.ownFolder) func aLongMessageIsCutByItsBytes() async throws {
-  let recording = Recording()
-  let recorder = try recording.recorder()
+  let dir = try temporaryDirectory()
+  let device = Device()
+  let recorder = try device.recorder(dir: dir)
   recorder.start()
-  recorder.log(
-    .error, String(repeating: "購", count: 30_000),
-    site: API.SwiftSite(fileID: "Shop/Pay.swift", function: "pay()", line: 1))
+  recorder.log(.error, String(repeating: "購", count: 30_000), site: site)
   await recorder.tickNow()
   let cut = String(repeating: "購", count: 21_841) + "+24477_bytes"
-  let sent = recording.sender.sent
-  #expect(sent.flatMap(\.messages) == [cut])
-  let logged = sent.flatMap(\.records).compactMap { record -> String? in
-    if case .loggedError(let error) = record { error.message } else { nil }
-  }
-  #expect(logged == [cut])
+  #expect(device.sent.errors.map(\.message) == [cut])
+  #expect(try kept(in: dir) == [cut])
+}
+
+/// What the app asks of the recorder is written in the order it was asked, however much is asked at once.
+@Test(.ownFolder) func whatIsAskedIsWrittenInTheOrderItWasAsked() async throws {
+  let dir = try temporaryDirectory()
+  let recorder = try Device().recorder(dir: dir)
+  recorder.start()
+  for n in 0..<300 { recorder.log(.info, "line \(n)", site: site) }
+  await recorder.settle()
+  #expect(try kept(in: dir) == (0..<300).map { "line \($0)" })
+}
+
+/// A batch is sealed as its records are as many as vigil keeps, or a megabyte, without waiting for the tick.
+@Test(.ownFolder) func aFullBatchIsSealedWithoutWaitingForTheTick() async throws {
+  let dir = try temporaryDirectory()
+  let recorder = try Device().recorder(
+    dir: dir, sender: FakeSender { _ in .later("offline") })
+  recorder.start()
+  for _ in 0..<100 { recorder.begin("checkout").end() }
+  await recorder.settle()
+  // the first is the start of the launch, alone
+  let counts = { try sealed(in: dir).map(\.records.count) }
+  let first = try counts()
+  #expect(first == [0, 100])
+  // of the widest that JSON writes a byte, six
+  let wide = String(repeating: "\u{1}", count: maxMessageBytes)
+  recorder.log(.error, wide, site: site(1))
+  await recorder.settle()
+  let second = try counts()
+  #expect(second == [0, 100])
+  // with the line before it, which is as wide
+  recorder.log(.error, wide, site: site(2))
+  await recorder.settle()
+  let third = try counts()
+  #expect(third.count == 3, "\(third)")
+}
+
+/// Each MetricKit payload is sent as Apple wrote it, a batch of its own under the launch that received it, and at once.
+@Test(.ownFolder) func aMetricKitPayloadIsSentUnchangedInABatchOfItsOwn() async throws {
+  let device = Device()
+  let recorder = try device.recorder()
+  recorder.start()
+  let crash = #"{"crashDiagnostics":[{"version":"1.0.0"}],  "timeStampEnd":"2026-11-14 23:59:00"}"#
+  let hang = #"{"hangDiagnostics":[{}]}"#
+  recorder.report(
+    diagnostics: [crash, hang].map {
+      DiagnosticPayload(json: Data($0.utf8), end: device.clock.now)
+    })
+  await recorder.settle()
+  let sent = device.sent.withRecords
+  #expect(sent.map(\.records.count) == [1, 1])
+  #expect(sent.diagnostics.map(\.diagnostic.payloadJSON) == [crash, hang])
+  #expect(Set(sent.map(\.batchID)).count == 2, "each batch its own id")
 }
 
 /// Two MetricKit payloads handed over at once, each under a batch's limit and together past it, both arrive: the queue an
 /// app runs with holds several batches.
-@Test(.ownFolder) func payloadsPastABatchsLimitTogetherAllArriveWhereVigilAnswers() async throws {
-  let recording = Recording()
-  let recorder = try recording.recorder()
+@Test(.ownFolder) func payloadsPastABatchsLimitTogetherAllArrive() async throws {
+  let device = Device()
+  // an app's limits, each a sixteenth, as reading megabytes back takes a test long
+  let limits = BatchQueue.Limits(
+    batch: batchLimitBytes / 16, queue: BatchQueue.queueLimitBytes / 16)
+  let recorder = try device.recorder(limits: limits)
   recorder.start()
-  await recorder.settle()
   let payloads = ["crash", "hang"].map {
-    $0 + String(repeating: "x", count: batchLimitBytes * 3 / 5)
+    $0 + String(repeating: "x", count: limits.batch * 3 / 5)
   }
-  recorder.report(diagnostics: payloads.map { Data($0.utf8) })
+  recorder.report(
+    diagnostics: payloads.map { DiagnosticPayload(json: Data($0.utf8), end: device.clock.now) })
   await recorder.settle()
-  // a trim's line would go with the next tick
   await recorder.tickNow()
-  let sent = recording.sender.sent
   // compared outside the macro, which would print megabytes
-  let haveAllArrived = sent.flatMap(\.payloads) == payloads
-  #expect(haveAllArrived, "\(sent.flatMap(\.payloads).map(\.count)) characters arrived")
-  #expect(sent.flatMap(\.messages) == [], "no line says that a batch was dropped")
+  let arrived = device.sent.diagnostics.map(\.diagnostic.payloadJSON)
+  let haveAllArrived = arrived == payloads
+  #expect(haveAllArrived, "\(arrived.map(\.utf8.count)) bytes arrived")
+  #expect(device.sent.dropped == [])
 }
 
-/// While a failure's backoff waits each tick holds the queue to its limit: log batches go first, then the others oldest
-/// first, and a line says what went.
-@Test(.ownFolder) func aQueuePastItsLimitIsTrimmedWhileVigilCannotBeReached() async throws {
-  let dir = try temporaryDirectory()
-  let recording = Recording()
-  // two payloads and the start fit the queue's limit, and no line beside them
-  let recorder = try recording.recorder(
-    dir: dir, limits: LogQueue.Limits(batch: 4_096, queue: 4_096))
-  recording.sender.askAnswer = .later("offline")
-  let left = { try sealed(LogQueue(dir: dir)).map { $0.payloads + $0.messages } }
-  let said = {
-    String(decoding: try Data(contentsOf: dir.appending(path: "current.items")), as: UTF8.self)
-  }
+/// An operation ends once: called again and again while the disk is slow, `end` gives the writing thread one piece of work,
+/// as an end is outside the bound of the calls that wait. Each piece reads the monotonic clock once as it is made, and
+/// nothing else does while that thread is held, so the readings count them.
+@Test(.ownFolder) func anOperationEndedManyTimesGivesTheWritingThreadOnePieceOfWork() async throws {
+  let device = Device()
+  let readings = Mutex(0)
+  let recorder = try device.recorder(elapsedMs: {
+    readings.withLock { $0 += 1 }
+    return 0
+  })
   recorder.start()
+  let operation = recorder.begin("checkout")
   await recorder.settle()
-  let padding = String(repeating: "x", count: 1_400)
-  recorder.log(.info, "nav login", site: site)
-  recorder.log(.info, "nav home", site: site)
-  recorder.report(diagnostics: [Data("crash\(padding)".utf8), Data("hang\(padding)".utf8)])
-  await recorder.settle()
-  #expect(try left() == [[], ["crash\(padding)"], ["hang\(padding)"]], "the lines go first")
-  var line = try said()
-  #expect(
-    line.contains("vigil.queue status=full dropped_lines=2 dropped_payloads=0 dropped_starts=0"),
-    "\(line)")
-
-  // two payloads more, whose tick seals that line too
-  recorder.report(diagnostics: [Data("disk\(padding)".utf8), Data("cpu\(padding)".utf8)])
-  await recorder.settle()
-  #expect(try left() == [["disk\(padding)"], ["cpu\(padding)"]], "then the others, oldest first")
-  line = try said()
-  #expect(
-    line.contains("vigil.queue status=full dropped_lines=1 dropped_payloads=2 dropped_starts=1"),
-    "\(line)")
-  #expect(recording.sender.calls.count == 1, "nothing is sent inside the backoff")
-}
-
-/// Each MetricKit payload is sent as Apple wrote it, a batch of its own under the launch that received it.
-@Test(.ownFolder) func aMetricKitPayloadIsSentUnchangedInABatchOfItsOwn() async throws {
-  let recording = Recording()
-  let recorder = try recording.recorder()
-  recorder.start()
-  let crash = #"{"crashDiagnostics":[{"version":"1.0.0"}],  "timeStampEnd":"2026-11-14 23:59:00"}"#
-  let hang = #"{"hangDiagnostics":[{}]}"#
-  recorder.report(diagnostics: [Data(crash.utf8), Data(hang.utf8)])
-  await recorder.tickNow()
-  let sent = recording.sender.sent.dropFirst()
-  #expect(sent.map(\.payloads) == [[crash], [hang]])
-  #expect(sent.map(\.logs.count) == [0, 0])
-  #expect(Set(sent.map(\.batchID)).count == 2, "each batch its own id")
-}
-
-/// An error or a fatal is also a logged error, sent once a launch for each site (file, function and line) in a batch
-/// of its own, at the tick after it with the times the site came until then; an info or a warn is a line alone, and
-/// every call is a line too.
-@Test(.ownFolder) func aSiteLoggedManyTimesInOneLaunchIsOneEvent() async throws {
-  let recording = Recording()
-  let recorder = try recording.recorder()
-  recorder.start()
-  let pay = API.SwiftSite(fileID: "Shop/Checkout.swift", function: "pay(for:)", line: 12)
-  let load = API.SwiftSite(fileID: "Shop/Checkout.swift", function: "load()", line: 30)
-  for n in 0..<3 {
-    recorder.log(.error, "order \(n) failed", site: pay)
+  var pieces = 0
+  recorder.whileHeld {
+    let before = readings.withLock { $0 }
+    for n in 0..<1_000 { operation.end(.failed(AnyWord(word: "end \(n)"))) }
+    pieces = readings.withLock { $0 } - before
   }
-  recorder.log(.fatal, "no profile", site: load)
-  recorder.log(.warn, "slow", site: load)
+  #expect(pieces == 1, "the pieces of work that 1,000 ends gave")
   await recorder.tickNow()
-  let reports = recording.sender.sent.flatMap(\.reports).compactMap { report -> API.LoggedError? in
-    if case .loggedError(let logged) = report { logged } else { nil }
-  }
-  #expect(reports.map(\.message) == ["order 0 failed", "no profile"])
-  #expect(reports.map(\.severity) == [.error, .fatal])
-  #expect(reports.map(\.site) == [.swift(pay), .swift(load)])
-  #expect(reports.map(\.count) == [3, 1])
-  #expect(
-    recording.sender.sent.filter { !$0.loggedErrors.isEmpty }.map(\.records.count) == [1, 1],
-    "a batch of its own")
-  #expect(recording.sender.sent.flatMap(\.messages).count == 5)
-  recorder.log(.error, "order 3 failed", site: pay)
-  await recorder.tickNow()
-  #expect(recording.sender.sent.flatMap(\.loggedErrors).count == 2, "sent once a launch")
-}
-
-/// A launch killed before its tick leaves its logged errors held: the next launch sends them as they were written.
-@Test(.ownFolder) func aHeldLoggedErrorIsSentWhenTheProcessIsKilled() async throws {
-  let dir = try temporaryDirectory()
-  let recording = Recording()
-  recording.sender.answer = .later("offline")
-  let killed = try recording.recorder(dir: dir)
-  killed.start()
-  let load = API.SwiftSite(fileID: "Shop/Checkout.swift", function: "load()", line: 30)
-  killed.log(.error, "no profile", site: load)
-  killed.log(.error, "no profile again", site: load)
-  // no tick: the process is killed once its queue wrote what it was given
-  killed.stop(CocoaError(.userCancelled))
-  await killed.settle()
-  recording.sender.answer = storedAtOne
-  let next = try recording.recorder(dir: dir)
-  next.start()
-  await next.tickNow()
-  #expect(
-    recording.sender.sent.flatMap(\.loggedErrors).map { "\($0.message) \($0.count)" } == [
-      "no profile 1"
-    ])
-}
-
-/// A payload past the limit is never queued; a line says how large it was.
-@Test(.ownFolder) func aPayloadPastTheLimitIsDroppedAndSaid() async throws {
-  let recording = Recording()
-  let recorder = try recording.recorder(limits: LogQueue.Limits(batch: 4_096, queue: 16_384))
-  recorder.start()
-  recorder.report(diagnostics: [Data(String(repeating: "x", count: 5000).utf8)])
-  await recorder.tickNow()
-  #expect(recording.sender.sent.map(\.payloads) == [[], []])
-  #expect(
-    recording.sender.sent.last?.messages == [
-      "vigil.queue status=too_large dropped_payload_bytes=5000"
-    ])
-}
-
-/// 500 lines seal a batch without waiting for the tick.
-@Test(.ownFolder) func linesPastFiveHundredAreSentInBatchesOfFiveHundred() async throws {
-  let recording = Recording()
-  let recorder = try recording.recorder()
-  recorder.start()
-  for n in 0...1000 {
-    recorder.log(.info, "line \(n)", site: site)
-  }
-  await recorder.tickNow()
-  let sent = recording.sender.sent.dropFirst()
-  #expect(sent.map(\.logs.count) == [500, 500, 1])
-  #expect(sent.map(\.messages.first) == ["line 0", "line 500", "line 1000"])
-}
-
-/// A launch killed mid-write: its whole lines are sent under its launch, and this launch counts the cut one.
-@Test(.ownFolder) func aKilledLaunchsCutLineIsCountedInALineOfThisLaunch() async throws {
-  let dir = try temporaryDirectory()
-  let killed = LogQueue(dir: dir)
-  _ = try killed.open(launch: launch("2.1"))
-  _ = try killed.append(line("nav login"))
-  try cutLineAtTheEnd(of: dir, [9, 0, 0, 0, 1])
-
-  let recording = Recording()
-  let recorder = try recording.recorder(dir: dir)
-  recorder.start()
-  await recorder.tickNow()
-  let sent = recording.sender.sent
-  #expect(sent.map(\.version) == ["2.1", "2.2", "2.2"])
-  #expect(
-    sent.map(\.messages) == [
-      ["nav login"], [], ["vigil.queue status=unreadable dropped_lines=1"],
-    ])
-  #expect(sent.last?.logs.map(\.severity) == [.warn])
-}
-
-/// Lines past the queue's limit, logged while vigil cannot take them: once it can, the launch's start and the newest lines
-/// arrive, and a line says how many went.
-@Test(.ownFolder) func aDeviceKeepsItsNewestLinesAndSaysHowManyItDropped() async throws {
-  let recording = Recording()
-  // the start, four batches of a line of 1,500 characters and the line that says what went fit, and no fifth
-  let recorder = try recording.recorder(limits: LogQueue.Limits(batch: 4_096, queue: 10_000))
-  recording.sender.answer = .later("unavailable")
-  recorder.start()
-  for n in 1...5 {
-    recorder.log(.info, "line \(n) \(filler)", site: site)
-    await recorder.tickNow()
-  }
-  #expect(recording.sender.sent.count == 1, "only the first tick is outside the backoff")
-  recording.sender.answer = storedAtOne
-  recording.clock.now += 30
-  await recorder.tickNow()
-  // the first send, the start's, was answered later: it is sent again first, ahead of the lines kept
-  #expect(
-    recording.sender.sent.dropFirst().map { $0.messages.map(\.shortened) } == [
-      [], ["line 2"], ["line 3"], ["line 4"], ["line 5"],
-      ["vigil.queue status=full dropped_lines=1 dropped_payloads=0 dropped_starts=0"],
-    ])
+  #expect(device.sent.operations.map(\.word) == ["end 0"])
 }
 
 @Test(.ownFolder) func theWaitBetweenSendsDoublesFrom30SecondsUpTo30Minutes() async throws {
-  let recording = Recording()
-  let recorder = try recording.recorder()
-  recording.sender.answer = .later("unavailable")
+  let device = Device()
+  let recorder = try device.recorder()
+  device.sender.answer = .later("unavailable")
   recorder.start()
   await recorder.tickNow()
   var sends = 1
   for wait in [30.0, 60, 120, 240, 480, 960, 1800, 1800] {
-    recording.clock.now += wait - 1
+    device.clock.now += wait - 1
     await recorder.tickNow()
-    #expect(recording.sender.sent.count == sends, "sent \(wait - 1) s after failure \(sends)")
-    recording.clock.now += 1
+    #expect(device.sent.count == sends, "sent \(wait - 1) s after failure \(sends)")
+    device.clock.now += 1
     await recorder.tickNow()
     sends += 1
-    #expect(recording.sender.sent.count == sends, "not sent \(wait) s after failure \(sends - 1)")
+    #expect(device.sent.count == sends, "not sent \(wait) s after failure \(sends - 1)")
   }
 }
 
@@ -647,124 +277,244 @@ extension String {
 @Test(.ownFolder) func theWaitAfterAFailedSendIsNotMeasuredByTheDevicesDate() async throws {
   let day: TimeInterval = 24 * 60 * 60
   for step in [-day, day] {
-    let recording = Recording()
+    let device = Device()
     let uptime = Clock()
-    let recorder = try recording.recorder(uptime: uptime)
-    recording.sender.answer = .later("unavailable")
+    let recorder = try device.recorder(elapsedMs: { milliseconds(uptime.now) })
+    device.sender.answer = .later("unavailable")
     recorder.start()
     await recorder.settle()
-    recording.clock.now += step
+    device.clock.now += step
     uptime.now += 29
     await recorder.tickNow()
-    #expect(recording.sender.sent.count == 1, "29 s after the failure, the date \(step) s off")
+    #expect(device.sent.count == 1, "29 s after the failure, the date \(step) s off")
     uptime.now += 1
     await recorder.tickNow()
-    #expect(recording.sender.sent.count == 2, "30 s after the failure, the date \(step) s off")
+    #expect(device.sent.count == 2, "30 s after the failure, the date \(step) s off")
   }
+}
+
+/// `sentAt` is the device's clock as each call is made, not as the batch was sealed or tried before: vigil sets every time
+/// in the batch right by it, so a clock set right between two tries is told as it is at the second.
+@Test(.ownFolder) func eachTryTellsTheClockAsTheCallIsMade() async throws {
+  let device = Device()
+  let uptime = Clock()
+  let recorder = try device.recorder(elapsedMs: { milliseconds(uptime.now) })
+  device.sender.answer = .later("offline")
+  recorder.start()
+  await recorder.settle()
+  let first = device.clock.now
+  // set back two hours, half a minute on
+  device.clock.now -= 7_200
+  uptime.now += 30
+  device.sender.answer = .stored
+  await recorder.tickNow()
+  #expect(device.sent.map(\.sentAt) == [first, first - 7_200])
+  #expect(Set(device.sent.map(\.batchID)).count == 1)
+}
+
+/// A device that sleeps through the whole wait as a send fails sends no later batch before the one that failed: the next
+/// call is the next tick's, and is the first batch's.
+@Test(.ownFolder) func aSendThatFailedIsFollowedByNoCallUntilTheNextTick() async throws {
+  let dir = try temporaryDirectory()
+  let device = Device()
+  device.sender.answer = .later("offline")
+  let before = try device.recorder(dir: dir, version: "2.1")
+  before.start()
+  before.begin("checkout").end()
+  await before.tickNow()
+  device.sender.forget()
+  let uptimeMs = Mutex<Int64>(0)
+  // 30 s pass between two readings, the whole of the first wait
+  let recorder = try device.recorder(
+    dir: dir, version: "2.2",
+    elapsedMs: {
+      uptimeMs.withLock {
+        $0 += 30_000
+        return $0
+      }
+    })
+  recorder.start()
+  await recorder.settle()
+  #expect(device.sent.count == 1, "the calls before the next tick")
+  device.sender.answer = .stored
+  await recorder.tickNow()
+  let sent = device.sent
+  #expect(sent.map(\.launch.version) == ["2.1", "2.1", "2.1", "2.2"])
+  #expect(sent.map(\.launchStart) == [true, true, false, true])
+}
+
+/// A time to wait that vigil names is the wait, shorter or longer than the backoff, and never longer than the longest
+/// backoff.
+@Test(.ownFolder, arguments: [(40, 40), (604_800, 1_800), (Int.max, 1_800)])
+func theWaitThatVigilNamesIsTheWait(named: Int, waited: Int) async throws {
+  let device = Device()
+  device.sender.answer = .later("http 429", after: .seconds(named))
+  let recorder = try device.recorder()
+  recorder.start()
+  await recorder.settle()
+  device.clock.now += Double(waited) - 0.001
+  await recorder.tickNow()
+  #expect(device.sent.count == 1, "not before the \(waited) s")
+  device.clock.now += 0.001
+  await recorder.tickNow()
+  #expect(device.sent.count == 2, "after the \(waited) s")
+}
+
+/// Thirty small batches queued while the device was offline, and a vigil that takes twenty and has the 21st wait a second:
+/// all arrive, in order, soon after that second and with no tick, as the wait of a second is no backoff of half a minute.
+@Test(.ownFolder, .timeLimit(.minutes(1)))
+func aQueueThatIsToldToWaitASecondArrivesSoonAfterItInOrder() async throws {
+  let dir = try temporaryDirectory()
+  let device = Device()
+  device.sender.answer = .later("offline")
+  let offline = try device.recorder(dir: dir, version: "2.1")
+  offline.start()
+  for n in 1...29 {
+    offline.begin("operation \(n)").end()
+    await offline.tickNow()
+  }
+  #expect(try batchNames(in: dir).count == 30)
+
+  let (arrivals, arrived) = AsyncStream.makeStream(of: API.SendBatch.Input.self)
+  let calls = Mutex(0)
+  // the 21st call alone is told to wait
+  let sender = FakeSender { batch in
+    let call = calls.withLock {
+      $0 += 1
+      return $0
+    }
+    if call == 21 { return .later("http 429: too many", after: .seconds(1)) }
+    arrived.yield(batch)
+    return .stored
+  }
+  let began = ContinuousClock.now
+  // the real clock, as the wait is a real one
+  let recorder = try device.recorder(
+    dir: dir, version: "2.2", sender: sender,
+    elapsedMs: { Int64((ContinuousClock.now - began) / .milliseconds(1)) })
+  recorder.start()
+  // the thirty, and the start of the launch that sends them
+  var all: [API.SendBatch.Input] = []
+  for await batch in arrivals {
+    all.append(batch)
+    if all.count == 31 { break }
+  }
+  let took = ContinuousClock.now - began
+  #expect(took >= .seconds(1))
+  #expect(took < .seconds(15), "half a minute is the tick's and the backoff's")
+  #expect(all.operations.map(\.name) == (1...29).map { "operation \($0)" })
+  #expect(all.first?.launch.version == "2.1")
+  #expect(all.last?.launch.version == "2.2")
+  #expect(sender.sent.count == 32, "one call was told to wait")
+}
+
+/// A stored batch ends a streak of failures, though more wait behind it: the next failure's wait is the first again.
+@Test(.ownFolder) func theBackoffBeginsAnewAfterAStoredBatch() async throws {
+  let device = Device()
+  let calls = Mutex(0)
+  let sender = FakeSender { _ in
+    let call = calls.withLock {
+      $0 += 1
+      return $0
+    }
+    // the start's three failures, then its answer, and the operation's failure right after, as the queue was not empty
+    return [4, 6].contains(call) ? .stored : .later("offline")
+  }
+  let recorder = try device.recorder(sender: sender)
+  recorder.start()
+  recorder.begin("checkout").end()
+  await recorder.settle()
+  for wait in [30.0, 60, 120] {
+    device.clock.now += wait
+    await recorder.tickNow()
+  }
+  #expect(sender.sent.count == 5)
+  device.clock.now += 30
+  await recorder.tickNow()
+  #expect(sender.sent.count == 6, "30 s after the first failure of the streak")
+  #expect(sender.sent.last?.records.operations.count == 1)
 }
 
 @Test(.ownFolder) func aBatchVigilCannotTakeNowWaitsItsBackoffAndIsSentAgainWhole() async throws {
-  let recording = Recording()
-  let recorder = try recording.recorder()
-  recording.sender.answer = .later("unavailable")
+  let device = Device()
+  let recorder = try device.recorder()
+  device.sender.answer = .later("unavailable")
   recorder.start()
   await recorder.tickNow()
   await recorder.tickNow()
-  #expect(recording.sender.sent.count == 1, "no send inside the backoff")
-  recording.sender.answer = storedAtOne
-  recording.clock.now += 31
+  #expect(device.sent.count == 1, "no send inside the backoff")
+  device.sender.answer = .stored
+  device.clock.now += 31
   await recorder.tickNow()
-  let sent = recording.sender.sent
+  var sent = device.sent
   #expect(sent.count == 2)
-  #expect(sent.first == sent.last)
+  sent[1].sentAt = sent[0].sentAt
+  #expect(sent[0] == sent[1])
 }
 
 @Test(.ownFolder) func aFailureStreakIsSaidOnceAndTheNextStreakAgain() async throws {
-  let recording = Recording()
-  let recorder = try recording.recorder()
-  recording.sender.answer = .later("http 503: UNAVAILABLE: ingest is behind")
+  let device = Device()
+  let recorder = try device.recorder()
+  device.sender.answer = .later("http 503: UNAVAILABLE: ingest is behind")
   recorder.start()
   await recorder.tickNow()
-  recording.clock.now += 31
+  device.clock.now += 31
   await recorder.tickNow()
-  #expect(recording.sender.sent.count == 2)
+  #expect(device.sent.count == 2)
   #expect(
-    recording.said.lines == [
+    device.said.lines == [
       "vigil could not send, will retry: http 503: UNAVAILABLE: ingest is behind"
     ])
-  recording.sender.answer = storedAtOne
-  recording.clock.now += 61
+  device.sender.answer = .stored
+  device.clock.now += 61
   await recorder.tickNow()
-  #expect(recording.said.lines.count == 1)
-  recorder.log(.info, "nav home", site: site)
-  recording.sender.answer = .later("http 502")
+  #expect(device.said.lines.count == 1)
+  recorder.begin("checkout").end()
+  device.sender.answer = .later("http 502")
   await recorder.tickNow()
-  #expect(recording.said.lines.last == "vigil could not send, will retry: http 502")
-  #expect(recording.said.lines.count == 2)
+  #expect(device.said.lines.last == "vigil could not send, will retry: http 502")
+  #expect(device.said.lines.count == 2)
 }
 
-/// A 400 says the batch will never be stored: it is deleted, and a line says why.
-/// A refused batch is deleted, said in a warn line once a launch for each reason.
+/// A refused batch is deleted, said in a line on the device once a launch for each reason, and the ones after it are sent.
 @Test(.ownFolder) func aRefusedBatchIsDeletedAndSaysSo() async throws {
-  let recording = Recording()
-  let recorder = try recording.recorder()
-  recorder.start()
-  recorder.log(.info, "nav login", site: site)
-  await recorder.settle()
-  recording.sender.answer = .refused(
-    "records[0].line.at is past what a timestamp holds")
-  await recorder.tickNow()
-  recording.sender.answer = storedAtOne
-  await recorder.tickNow()
-  // a batch of lines, refused for another reason
-  recorder.log(.info, "nav home", site: site)
-  await recorder.settle()
-  recording.sender.answer = .refused("the body is not a batch")
-  await recorder.tickNow()
-  recording.sender.answer = storedAtOne
-  await recorder.tickNow()
-  let sent = recording.sender.sent
-  #expect(sent.count == 5)
-  let refusals = sent.flatMap(\.logs).filter { $0.severity == .warn }.map(\.message)
-  #expect(
-    refusals == [
-      "vigil.send status=refused reason=records[0].line.at is past what a timestamp holds",
-      "vigil.send status=refused reason=the body is not a batch",
-    ])
-}
-
-/// The lines a killed launch left that would make a batch past its limit are dropped and said, as a seal's are.
-@Test(.ownFolder) func linesAKilledLaunchLeftPastTheLimitAreSaid() async throws {
   let dir = try temporaryDirectory()
-  let killed = LogQueue(dir: dir)
-  _ = try killed.open(launch: launch("2.1"))
-  for _ in 0..<3 {
-    _ = try killed.append(line(String(repeating: "x", count: 2_000)))
-  }
-  let recording = Recording()
-  let recorder = try recording.recorder(
-    dir: dir, limits: LogQueue.Limits(batch: 4_000, queue: 16_000))
+  let device = Device()
+  device.sender.answer = .refused("release is required")
+  let recorder = try device.recorder(dir: dir)
   recorder.start()
+  await recorder.settle()
+  recorder.begin("checkout").end()
   await recorder.tickNow()
+  device.sender.answer = .refused("the body is not a batch")
+  recorder.begin("sync").end()
+  await recorder.tickNow()
+  #expect(device.sent.count == 3, "each sent once")
+  #expect(try batchNames(in: dir) == [])
   #expect(
-    recording.sender.sent.flatMap(\.messages) == ["vigil.queue status=too_large dropped_lines=3"])
+    try kept(in: dir)
+      == ["release is required", "the body is not a batch"].map {
+        "vigil.send status=refused reason=\($0)"
+      })
+  for _ in 0..<4 { await recorder.tickNow() }
+  #expect(device.sent.count == 3, "nothing is sent of a refusal")
 }
 
 /// A stopped recorder cancels its timer: left, it would wake the queue every tick for the life of the process, its
 /// handler holding the recorder.
 @Test(.ownFolder, .timeLimit(.minutes(1))) func aStoppedRecorderCancelsItsTimer() async throws {
-  let recording = Recording()
+  let device = Device()
   let sender = HeldSender()
   let (timer, end) = AsyncStream.makeStream(of: Void.self)
   weak var gone: Recorder?
   do {
-    let recorder = try recording.recorder(heldBy: sender, timerIsCancelled: { end.finish() })
+    let recorder = try device.recorder(sender: sender, whenTimerIsCancelled: { end.finish() })
     recorder.start()
     // stopped while a send is under way, which `settle` then waits for: no Task holds the recorder after it
-    let ask = try await sender.next()
+    let start = try await sender.next()
     recorder.stop(CocoaError(.fileWriteOutOfSpace))
     await recorder.settleWrites()
-    ask.answer(storedAtOne)
+    start.answer(.stored)
     await recorder.settle()
     gone = recorder
   }
@@ -772,54 +522,44 @@ extension String {
   #expect(gone == nil, "the stopped recorder's timer still holds it")
 }
 
-/// A launch vigil refuses every batch of sends its refusal's line once: said at every refusal, the line's own batch
-/// would be refused in turn, and sent again at every tick.
-@Test(.ownFolder) func aLaunchVigilRefusesStopsSending() async throws {
-  let recording = Recording()
-  let recorder = try recording.recorder()
-  recording.sender.answer = .refused("release is required")
-  recorder.start()
-  await recorder.settle()
-  for _ in 0..<4 {
-    await recorder.tickNow()
+/// A recorder that stops while a failure's wait lasts cancels that wait's timer too, which holds it for as long.
+@Test(.ownFolder, .timeLimit(.minutes(1))) func aStoppedRecorderCancelsTheWaitAfterAFailure()
+  async throws
+{
+  let device = Device()
+  device.sender.answer = .later("offline")
+  let (timers, end) = AsyncStream.makeStream(of: Void.self)
+  weak var gone: Recorder?
+  do {
+    let recorder = try device.recorder(whenTimerIsCancelled: { end.yield() })
+    recorder.start()
+    await recorder.settle()
+    recorder.stop(CocoaError(.fileWriteOutOfSpace))
+    await recorder.settleWrites()
+    gone = recorder
   }
-  #expect(recording.sender.sent.count == 2, "the start's batch, then its refusal's line")
-}
-
-/// A sealed file without a field the API requires (an older SDK's) is answered as vigil would answer it: deleted
-/// unsent, and a line says so.
-@Test(.ownFolder) func aSealedFileThatHoldsNoBatchIsDeletedUnsentAndSaysSo() async throws {
-  let dir = try temporaryDirectory()
-  try Data(#"{"batchID":"0b6f3a5e-6c1d-4e5f-9a7b-2c3d4e5f6a7b"}"#.utf8).write(
-    to: dir.appending(path: "0000000000001-1-0-0-0b6f3a5e-6c1d-4e5f-9a7b-2c3d4e5f6a7b.batch"))
-  let recording = Recording()
-  let recorder = try recording.recorder(dir: dir)
-  recorder.start()
-  // the file is met after the settings call, and its line goes with the tick after that
-  await recorder.settle()
-  await recorder.tickNow()
-  let sent = recording.sender.sent
-  #expect(sent.map(\.launchStart) == [true, false])
-  #expect(
-    sent.last?.messages == [
-      "vigil.send status=refused reason=the file holds no batch this SDK reads"
-    ])
-  #expect(try LogQueue(dir: dir).batches() == [])
+  // the tick's and the wait's
+  var cancelled = 0
+  for await _ in timers {
+    cancelled += 1
+    if cancelled == 2 { break }
+  }
+  #expect(gone == nil, "a timer still holds the stopped recorder")
 }
 
 @Test(.ownFolder) func aDiskFailureStopsTheRecorderAndNothingThrows() async throws {
   let file = try temporaryDirectory().appending(path: "not-a-directory")
   try Data().write(to: file)
-  let recording = Recording()
-  let broken = try recording.recorder(dir: file)
+  let device = Device()
+  let broken = try device.recorder(dir: file)
   broken.start()
   broken.log(.info, "nav login", site: site)
   await broken.tickNow()
-  #expect(recording.sender.sent.isEmpty)
-  #expect(recording.said.lines.count == 1)
-  #expect(recording.said.lines.first?.hasPrefix("vigil stopped recording: ") == true)
+  #expect(device.sent.isEmpty)
+  #expect(device.said.lines.count == 1)
+  #expect(device.said.lines.first?.hasPrefix("vigil stopped recording: ") == true)
   #expect(
-    recording.said.lines.first?.contains("not-a-directory") == true,
+    device.said.lines.first?.contains("not-a-directory") == true,
     "the line carries the disk's error")
 }
 
@@ -829,42 +569,39 @@ extension String {
 {
   let file = try temporaryDirectory().appending(path: "not-a-directory")
   try Data().write(to: file)
-  let recording = Recording()
-  let started = recording.open(file, version: "2.2")
+  let device = Device()
+  let started = device.open(file, version: "2.2")
   #expect(UUID(uuidString: started.installID) != nil)
   started.log(.info, "nav login", site: site)
   await started.tickNow()
-  #expect(recording.sender.sent.isEmpty)
-  #expect(recording.said.lines.count == 1)
-  #expect(recording.said.lines.first?.hasPrefix("vigil stopped recording: ") == true)
+  #expect(device.sent.isEmpty)
+  #expect(device.said.lines.count == 1)
+  #expect(device.said.lines.first?.hasPrefix("vigil stopped recording: ") == true)
 }
 
 @Test(.ownFolder) func aStartKeepsTheInstallIDForTheNextLaunchAndSendsUnderIt() async throws {
   let dir = try temporaryDirectory().appending(path: "vigil")
-  let recording = Recording()
-  let first = recording.open(dir, version: "2.1")
+  let device = Device()
+  let first = device.open(dir, version: "2.1")
   first.log(.info, "nav login", site: site)
   await first.tickNow()
-  let second = recording.open(dir, version: "2.2")
+  let second = device.open(dir, version: "2.2")
   await second.tickNow()
   #expect(UUID(uuidString: first.installID) != nil)
   #expect(first.installID == first.installID.lowercased())
   #expect(second.installID == first.installID)
   #expect(
-    Set(recording.sender.sent.map(\.launch.installID)) == [
+    Set(device.sent.map(\.launch.installID)) == [
       first.installID
     ])
-  // the first launch has no settings yet and sends no line of itself; the second samples by vigil's answer
-  #expect(recording.sender.sent.map(\.launchStart) == [true])
-  // each release asks once
-  #expect(recording.sender.asked.map(\.version) == ["2.1", "2.2"])
-  #expect(recording.said.lines == [])
+  #expect(device.sent.map(\.launch.version) == ["2.1", "2.2"])
+  #expect(device.said.lines == [])
 }
 
 /// The install id must not come back on another phone from a backup.
 @Test(.ownFolder) func aStartLeavesItsDirectoryOutOfBackups() throws {
   let dir = try temporaryDirectory().appending(path: "vigil")
-  _ = Recording().open(dir, version: "2.2")
+  _ = Device().open(dir, version: "2.2")
   #expect(
     try URL(filePath: dir.path).resourceValues(forKeys: [.isExcludedFromBackupKey])
       .isExcludedFromBackup == true)
@@ -883,20 +620,30 @@ extension String {
       try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
       try Data(written.utf8).write(to: id)
     }
-    let recording = Recording()
-    let started = recording.open(dir, version: "2.2")
+    let device = Device()
+    let started = device.open(dir, version: "2.2")
     #expect(UUID(uuidString: started.installID) != nil, "\(written)")
-    // a new install has no settings: its line goes as the context of its first problem
-    started.log(.error, "cart.load_fail", site: site)
-    await started.tickNow()
+    await started.settle()
     #expect(
-      recording.sender.sent.map(\.messages) == [
-        ["vigil.install status=unreadable_id action=new_install", "cart.load_fail"]
-      ],
-      "\(written)")
-    #expect(recording.said.lines == [], "\(written)")
-    #expect(recording.open(dir, version: "2.3").installID == started.installID, "\(written)")
+      try kept(in: dir) == ["vigil.install status=unreadable_id action=new_install"], "\(written)")
+    #expect(device.said.lines == [], "\(written)")
+    #expect(device.open(dir, version: "2.3").installID == started.installID, "\(written)")
   }
+}
+
+/// An `install_id` longer than an id holds none, which its size says: it is replaced and not read, as one of any length would
+/// be held whole in the app's memory. This one lets nobody read it, so a launch that tried would record nothing.
+@Test(.ownFolder) func anInstallIDFileLongerThanAnIDIsReplacedUnread() async throws {
+  let dir = try temporaryDirectory()
+  let file = dir.appending(path: "install_id")
+  try Data((installA + "\n").utf8).write(to: file)
+  try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
+  let device = Device()
+  let started = device.open(dir, version: "2.2")
+  await started.settle()
+  #expect(device.said.lines == [])
+  #expect(try kept(in: dir) == ["vigil.install status=unreadable_id action=new_install"])
+  #expect(try String(contentsOf: file, encoding: .utf8) == started.installID)
 }
 
 /// An `install_id` that holds a good id and does not read now (iOS keeps a file closed until the first unlock after a
@@ -905,50 +652,97 @@ extension String {
 @Test(.ownFolder) func anInstallIDThatCannotBeReadNowStaysAndTheLaunchRecordsNothing() async throws
 {
   let dir = try temporaryDirectory().appending(path: "vigil")
-  let recording = Recording()
-  let first = recording.open(dir, version: "2.1")
+  let device = Device()
+  let first = device.open(dir, version: "2.1")
   await first.tickNow()
   let kept = first.installID
   let file = dir.appending(path: "install_id").path
   try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file)
-  let closed = recording.open(dir, version: "2.2")
+  let closed = device.open(dir, version: "2.2")
   closed.log(.info, "nav login", site: site)
   await closed.tickNow()
-  #expect(recording.said.lines.count == 1)
-  #expect(recording.said.lines.first?.hasPrefix("vigil stopped recording: ") == true)
-  #expect(recording.sender.asked.map(\.version) == ["2.1"], "the closed launch asks nothing")
+  #expect(device.said.lines.count == 1)
+  #expect(device.said.lines.first?.hasPrefix("vigil stopped recording: ") == true)
+  #expect(device.sent.map(\.launch.version) == ["2.1"], "the closed launch sends nothing")
   try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file)
   #expect(try String(contentsOfFile: file, encoding: .utf8) == kept)
-  #expect(recording.open(dir, version: "2.3").installID == kept)
+  #expect(device.open(dir, version: "2.3").installID == kept)
 }
 
-/// No other work of the recorder's seals a line under a batch's share, so one that arrives was sent by the timer, and a
-/// second by its repeat.
-@Test(.ownFolder) func theTimerSendsWhatWasLoggedSinceItsLastTick() async throws {
+/// Nothing else sends an operation that ends, so one that arrives was sent by the timer, and a second by its repeat.
+@Test(.ownFolder) func theTimerSendsWhatWasRecordedSinceItsLastTick() async throws {
   let sender = HeldSender()
-  let recorder = try Recording().recorder(tickInterval: 0.05, heldBy: sender)
+  let recorder = try Device().recorder(tickInterval: 0.05, sender: sender)
   recorder.start()
-  try await sender.next().answer(storedAtOne)
-  let start = try await sender.next()
-  #expect(start.batch?.messages == [])
-  start.answer(storedAtOne)
-  for message in ["nav login", "nav home"] {
-    recorder.log(.info, message, site: site)
+  try await sender.next().answer(.stored)
+  for name in ["checkout", "sync"] {
+    recorder.begin(name).end()
     let sent = try await sender.next()
-    #expect(sent.batch?.messages == [message])
-    sent.answer(storedAtOne)
+    #expect(sent.batch.records.operations.map(\.name) == [name])
+    sent.answer(.stored)
   }
 }
 
-/// An app that crashes at start, before the first 30 s tick, still sends its launch: the start batch goes at once,
-/// and so does a MetricKit payload the moment it is queued.
-@Test(.ownFolder) func theStartAndAPayloadAreSentWithoutWaitingForTheTick() async throws {
-  let recording = Recording()
-  let recorder = try recording.recorder()
-  recorder.start()
-  await recorder.settle()
-  #expect(recording.sender.sent.map(\.launchStart) == [true])
-  recorder.report(diagnostics: [Data(#"{"crashDiagnostics":[]}"#.utf8)])
-  await recorder.settle()
-  #expect(recording.sender.sent.map(\.payloads) == [[], [#"{"crashDiagnostics":[]}"#]])
+/// What the SDK holds in memory is one batch and no more, however many wait: a queue of many megabytes, which a trim
+/// throws half of away and a vigil that answers takes the rest of, one after the other. In a process of its own, whose peak is
+/// no other test's.
+@Test(.ownFolder) func whatIsHeldOfAQueueIsOneBatch() async throws {
+  let folder = try temporaryDirectory().path
+  await #expect(processExitsWith: .success) { [folder = folder as String] in
+    let dir = URL(filePath: folder)
+    let count = 80
+    // each a quarter of a megabyte
+    let limit = 256 << 10
+    let queue = BatchQueue(
+      dir: dir, limits: BatchQueue.Limits(batch: limit, queue: .max), say: { _ in })
+    _ = try queue.open(launch: launch("2.1"), at: Date(timeIntervalSince1970: 1_000))
+    try autoreleasepool {
+      let diagnostic = API.AppDiagnostic(
+        at: Date(timeIntervalSince1970: 1_000),
+        diagnostic: API.MetricKitDiagnostic(
+          payloadJSON: String(repeating: "x", count: limit - 2_000)), before: [])
+      for _ in 0..<count {
+        let isSealed = try queue.seal(diagnostic)
+        #expect(isSealed)
+      }
+    }
+    let before = try peakBytes()
+    let taken = Mutex(0)
+    let recorder = Recorder(
+      dir: dir, launch: launch("2.2"),
+      sender: CountingSender(taken: { taken.withLock { $0 += 1 } }),
+      now: { Date(timeIntervalSince1970: 1_000) }, elapsedMs: { 0 }, say: { _ in },
+      limits: BatchQueue.Limits(batch: limit, queue: count / 2 * limit),
+      tickInterval: neverTicks)
+    recorder.start()
+    await recorder.settle()
+    // the forty and the start of the launch
+    #expect(taken.withLock { $0 } == count / 2 + 1)
+    let grown = try peakBytes() - before
+    // reading, decoding and writing one batch takes some times its bytes
+    #expect(grown < 20 * limit, "grew by \(grown) bytes, of a queue of \(count * limit)")
+  }
+}
+
+/// Keeps nothing of a batch, unlike a sender that a test reads.
+private struct CountingSender: Sender {
+  let taken: @Sendable () -> Void
+
+  func send(_ batch: API.SendBatch.Input) async -> Sent {
+    taken()
+    return .stored
+  }
+}
+
+/// The most memory that the process has held at once.
+private func peakBytes() throws -> Int {
+  var usage = rusage_info_current()
+  // unsafe: proc_pid_rusage fills the struct of the version it is told
+  let status = withUnsafeMutablePointer(to: &usage) {
+    unsafe $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) {
+      unsafe proc_pid_rusage(getpid(), RUSAGE_INFO_CURRENT, $0)
+    }
+  }
+  try #require(status == 0, "proc_pid_rusage: errno \(errno)")
+  return Int(usage.ri_lifetime_max_phys_footprint)
 }

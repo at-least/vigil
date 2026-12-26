@@ -27,6 +27,9 @@ public protocol OneRPCSignedInHandler: Sendable {
   /// What a process is to send by, asked at its start and daily. A production process's call makes its release a deploy,
   /// when none of its records came first.
   func getServerSettings(_ input: API.GetServerSettings.Input, as identity: Identity) async throws(Failure) -> API.GetServerSettings.Output
+  /// A batch of one server process's records, sent with the project's `server` ingest key: answered once stored, or once
+  /// stored before (the same `batchID`). It asks for no setting and answers none: a process sends all that it has.
+  func sendServerBatch(_ input: API.SendServerBatch.Input, as identity: Identity) async throws(Failure) -> API.SendServerBatch.Output
 }
 
 /// The answer to one HTTP request, whatever comes of it. verb is the request's method as it was sent, and path its
@@ -56,6 +59,11 @@ public func oneRPCAnswer<SignedOut: OneRPCSignedOutHandler, SignedIn: OneRPCSign
       return try await Failed.answer("GetServerSettings", sent: verb, body, signedInCall) {
         (input: API.GetServerSettings.Input, caller: SignedIn.Identity) throws(SignedIn.Failure) -> API.GetServerSettings.Output in
         try await signedIn.getServerSettings(input, as: caller)
+      }
+    case "SendServerBatch":
+      return try await Failed.answer("SendServerBatch", sent: verb, body, signedInCall) {
+        (input: API.SendServerBatch.Input, caller: SignedIn.Identity) throws(SignedIn.Failure) -> API.SendServerBatch.Output in
+        try await signedIn.sendServerBatch(input, as: caller)
       }
     default:
       throw .unanswered(.noSuchMethod(path: path))

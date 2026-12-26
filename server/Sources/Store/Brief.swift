@@ -350,10 +350,12 @@ private func mayHaveHidden(groupNamedBy named: [DebugID]) throws -> SQL {
 /// each with its JSON, those answered are read and no other.
 func sampleReportsQueries(of group: GroupID, newest: Int) -> (first: SQL, newest: SQL) {
   let read: SQL = """
-    SELECT reports.id, reports.received_at, reports.logged_at, releases.version, releases.build,
+    SELECT reports.id, reports.received_at,
+    COALESCE(reports.logged_at, iif(reports.kind = \(ReportKind.loggedError.rawValue), reports.at, NULL)) AS logged_at,
+    releases.version, releases.build,
     reports.instance, reports.trace_id, reports.symbolication, \(sql: reportLaunchColumns),
     reports.launch_id IS NOT NULL AS is_an_apps,
-    reports.blob_key IS NOT NULL AS body_kept FROM reports JOIN releases ON releases.id = reports.release_id
+    \(sql: isBodyKept) AS body_kept FROM reports JOIN releases ON releases.id = reports.release_id
     WHERE reports.group_id = \(group.rawValue) AND json_extract(reports.symbolication, '$.done') IS NOT NULL
     """
   return (

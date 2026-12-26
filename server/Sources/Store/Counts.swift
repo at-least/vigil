@@ -130,18 +130,31 @@ extension WriteTx {
     service: ServiceID, fingerprint: String, title: String, outcome: Outcome, release: ReleaseID,
     at now: Timestamp
   ) throws -> GroupID? {
+    try group(
+      service: service, fingerprint: fingerprint, title: title, outcome: outcome, release: release,
+      at: now
+    ) {
+      try db.execute(
+        """
+        INSERT INTO project_days (project_id, day, rows, bytes, new_groups)
+        SELECT project_id, \(now.day), 0, 0, 1 FROM services WHERE id = \(service.rawValue)
+        ON CONFLICT DO UPDATE SET new_groups = new_groups + 1 WHERE new_groups < \(maxNewGroupsPerDay)
+        """) == 1
+    }
+  }
+
+  /// The group of the fingerprint, nil where the service holds none and `takingAPlace`, which counts one more in its day,
+  /// found none left.
+  func group(
+    service: ServiceID, fingerprint: String, title: String, outcome: Outcome, release: ReleaseID,
+    at now: Timestamp, takingAPlace: () throws -> Bool
+  ) throws -> GroupID? {
     let held: GroupID? = try db.row(
       """
       SELECT id FROM groups WHERE service_id = \(service.rawValue) AND fingerprint = \(fingerprint)
       """)?.raw("id")
     if let held { return held }
-    let isCounted = try db.execute(
-      """
-      INSERT INTO project_days (project_id, day, rows, bytes, new_groups)
-      SELECT project_id, \(now.day), 0, 0, 1 FROM services WHERE id = \(service.rawValue)
-      ON CONFLICT DO UPDATE SET new_groups = new_groups + 1 WHERE new_groups < \(maxNewGroupsPerDay)
-      """)
-    guard isCounted == 1 else { return nil }
+    guard try takingAPlace() else { return nil }
     return try db.row(
       """
       INSERT INTO groups (service_id, fingerprint, title, outcome, first_release_id, made_at, seen_day)
@@ -269,7 +282,9 @@ extension WriteTx {
   /// Forgets the report's body, its file deleted once the transaction commits, and deletes the lines sent as its
   /// context, which stay counted on its day: a problem past the keep rule is counted, and neither its body nor its context is kept.
   public func dropBodyAndContext(of report: ReportID) throws {
-    try db.execute("UPDATE reports SET blob_key = NULL WHERE id = \(report.rawValue)")
+    try db.execute(
+      "UPDATE reports SET blob_key = NULL, logged = NULL, before = NULL WHERE id = \(report.rawValue)"
+    )
     try db.execute("DELETE FROM lines WHERE context_of_report = \(report.rawValue)")
   }
 

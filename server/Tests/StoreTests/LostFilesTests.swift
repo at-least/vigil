@@ -52,6 +52,23 @@ private func whileAnotherWrites<T>(at path: String, _ body: () async throws -> T
   }
 }
 
+/// The writer would go on in a `-shm` that no later connection sees, so the open is refused, and never as one that may do the next
+/// time: vigil's command says then that a file may have gone, and has no start made.
+@Test func anOpenDuringWhichTheSharedMemoryGoesIsNoneThatEndsByItself() async throws {
+  try await withFolder { folder in
+    let path = folder.appending(path: "vigil.db").path
+    try await Store.make(at: path)
+    try await losing(.sharedMemory, duringTheOpenOf: path) {
+      let error = await #expect(throws: StoreError.self) { _ = try await Store(path: path) }
+      guard case .cannotOpen(path, let why, endsByItself: false)? = error else {
+        Issue.record("\(String(describing: error))")
+        return
+      }
+      #expect(why.contains("-shm"), "\(why)")
+    }
+  }
+}
+
 /// A write that waits for the writer as the loss is found has its turn once the copy may have been made, which would lack it: it
 /// is refused before its body runs.
 @Test func aWriteThatWaitedAsTheDatabaseWasFoundLostIsRefusedUnbegun() async throws {

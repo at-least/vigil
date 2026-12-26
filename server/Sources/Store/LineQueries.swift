@@ -167,7 +167,7 @@ func traceQueries(service: ServiceID, _ traceID: String) -> (
     rows(lineColumns, "lines"),
     rows(
       """
-      reports.id, COALESCE(reports.logged_at, reports.received_at) AS at, reports.group_id, groups.title,
+      reports.id, COALESCE(reports.at, reports.logged_at, reports.received_at) AS at, reports.group_id, groups.title,
       \(sql: instanceColumns(of: "reports"))
       """, "reports", "LEFT JOIN groups ON groups.id = reports.group_id")
   )

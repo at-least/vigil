@@ -78,22 +78,6 @@ private func processesHeld(in dump: String) -> [Substring]? {
         """)
   }
 
-  /// Waits until the app's SDK says in logcat that it kept the settings it asked for: the server's `settings: answered`
-  /// comes before the app has them, and the next launch's `am start -S` would end it without.
-  private func waitForTheKeptSettings(adb: [String]) async throws {
-    var said = ""
-    let isThere = try await androidComesTo {
-      said = try command(adb + ["logcat", "-d", "-s", "System.err:W"])
-      return said.contains("vigil kept the settings it asked for")
-    }
-    if isThere { return }
-    throw HarnessError(
-      description:
-        "\(hangLimit) after the first launch \(package) has not said it kept its settings; its "
-        + "System.err:\n\(said)"
-    )
-  }
-
   /// Has Android make the app's activity anew in its running process, as a configuration change does, by turning the
   /// night mode on, and waits until the app's onCreate has returned once more in that process. A freshly booted Android
   /// changes its configuration by itself for some seconds, so without this an app that cannot be made anew would fail
@@ -137,17 +121,14 @@ private func processesHeld(in dump: String) -> [Substring]? {
         """)
   }
 
-  /// Waits until the project has `count` groups, every report read: the SDK sends on its 30 s tick.
-  private func waitForGroups(_ server: Server, token: String, _ count: Int) async throws {
-    guard
-      try await becomesTrue({
-        try await groups(server, token: token, "android").count >= count
-      })
-    else {
-      throw HarnessError(
-        description: "the project has fewer than \(count) groups: \(try server.journal())")
-    }
-    try await waitForTheWorker(server)
+  /// What the app's launches ended with and how often, as the server counted it.
+  private func ended(_ server: Server) throws -> [String] {
+    try stored(
+      server,
+      """
+      SELECT name, outcome, word, sum(runs) FROM run_hours JOIN run_ends ON run_ends.id = end_id
+      JOIN run_names ON run_names.id = name_id GROUP BY end_id ORDER BY name
+      """)
   }
 
   /// What tells a run's launches apart, for a count that is not the expected one: the journal's line of each batch
@@ -172,13 +153,13 @@ private func processesHeld(in dump: String) -> [Substring]? {
   }
 
   /// A release build of the e2e app, as an app ships one (the SDK, R8, an NDK library), run on the emulator: its
-  /// release step uploads the mapping and the library and registers the release; it crashes in Java and in native code
-  /// and is launched again, which logs an error and sends Android's records of the two deaths. With a baseline deploy
-  /// before it and two other installs, its release deploys, and the look an hour later opens a new_error of each crash
-  /// and of the logged error, whose briefs name the frames the mapping retraced and the library's DWARF named; the
-  /// project has no setup gap.
+  /// release step uploads the mapping and the library and registers the release; it is launched, crashes in Java and in
+  /// native code, and is launched again. Every operation that ended is counted once, and each launch and each crash; the
+  /// two crashes and the logged error are a group each, with the frames that the mapping retraced and the library's DWARF
+  /// named, and with the last lines of the launch that they were of; and the lines on the device come as the app sends
+  /// them.
   @Test(.enabled(if: androidHome != nil, "ANDROID_HOME names no Android SDK"))
-  func anAndroidAppsCrashesAreBriefedWithTheirFrames() async throws {
+  func anAndroidAppsRunsAndCrashesAreStoredWithTheirFramesAndLines() async throws {
     guard let androidHome else { return }
     // the pair of ports an emulator takes first is held, so this run's has to find another
     let taken = holdPorts([5554, 5555])
@@ -187,7 +168,7 @@ private func processesHeld(in dump: String) -> [Substring]? {
       FileHandle.standardError.write(
         Data(
           """
-          anAndroidAppsCrashesAreBriefedWithTheirFrames: this test could not hold both 5554 and 5555, as another \
+          anAndroidAppsRunsAndCrashesAreStoredWithTheirFramesAndLines: this test could not hold both 5554 and 5555, as another \
           process holds one or a connection of one ended less than a minute ago (`ss -tanp`), so it does not check that its \
           emulator takes another pair: where it does, that is because of that process
 
@@ -214,17 +195,10 @@ private func processesHeld(in dump: String) -> [Substring]? {
       try command(["./gradlew", "-q", "-Pabi=\(abi)", "assembleRelease"], in: app)
       let apk = app.appending(path: "app/build/outputs/apk/release/app-release.apk")
       try await withFolder { folder in
-        let agent = try await withServer(in: folder) { server in
+        try await withServer(in: folder) { server in
           let key = try await createProject(server, "android")
           let ci = try await createToken(server, "release-step", scope: "ci")
           let agent = try await createToken(server, "daily-agent")
-          // the baseline: 0.9, registered with the commits before this one, deployed by four installs
-          let earlier = try command(["git", "rev-list", "--max-count=1000", "HEAD~1"])
-          let registered = try await server.send(
-            .post, "/api/v1/releases?project=android&service=android&version=0.9&build=0.9",
-            headers: [(name: "Authorization", value: "Bearer \(ci)")], body: Data(earlier.utf8))
-          #expect(registered.status == 200)
-          try await launches(server, key: key, version: "0.9", count: 4)
           try command(
             [
               "e2e/android/release.sh", apk.path,
@@ -232,11 +206,6 @@ private func processesHeld(in dump: String) -> [Substring]? {
               "e2e/android/app/build/intermediates/merged_native_libs/release", "android",
             ],
             environment: ["VIGIL_URL": server.url.absoluteString, "VIGIL_TOKEN": ci])
-          // two installs of 1.0 (1) besides the emulator's, which deploys it
-          for _ in 0..<2 {
-            let start = try makeBatch(start: true, version: "1.0", build: "1")
-            #expect(try await sendRecords(server, key: key, start).status == 200)
-          }
 
           try command(adb + ["install", apk.path])
           guard let serverPort = server.url.port else {
@@ -255,65 +224,69 @@ private func processesHeld(in dump: String) -> [Substring]? {
                 "--es", "vigil", "http://127.0.0.1:\(serverPort)", "--es", "key", key,
               ] + extra)
           }
-          // the install's first launch has no settings: it asks for them, counts no session, and its logged error
-          // goes alone; the launches after it are sampled at the rate 1 vigil answers
+          // ended by the next launch long before its first tick: what it recorded is on the disk, and a later one sends it
           try launch()
-          try await waitForTheKeptSettings(adb: adb)
           try await recreateTheActivity(adb: adb)
           for (crashes, crash) in zip(1..., ["jvm", "native"]) {
             try launch(["--es", "crash", crash])
             try await waitForTheCrash(adb: adb, crashes)
           }
-          // this launch logs an error inside an operation, and reads the two deaths from Android and sends them at
-          // once; its tick sends the logged error, and its lines with the operation, as the launch is sampled (the
-          // first launch's operation, ok and outside the sample, is sent by none)
-          // an operation stored before this launch is none of its own: the first launch's, never ended, would be
-          let before = try server.journal().count
-          try launch()
-          do {
-            try await waitForGroups(server, token: agent, 3)
-            let isStored = try await becomesTrue {
-              try server.journal().dropFirst(before).contains { $0.contains(#""operations":1"#) }
-            }
-            #expect(isStored, "the last launch's operation was stored")
-          } catch let error as HarnessError {
-            throw HarnessError(
-              description:
-                "\(error.description)\n\(try launchesSeen(server, adb: adb))")
+          // this one reads the two deaths from Android and sends them at once, and what it recorded itself with its tick
+          try launch(["--es", "lines", "yes"])
+          let runs = ["e2e.open|ok||2", "e2e.save|failed|offline|2"]
+          let areThere = try await becomesTrue {
+            try ended(server) == runs
+              && stored(server, "SELECT count(*) FROM reports WHERE kind = 'lines'") == ["1"]
           }
-          // the three launches after the first, sampled, sent their starts: with the baseline's four sessions and
-          // 1.0's two, nine; each crash went under the launch it ended, sampled, so two of them crashed
-          let counted = try sessions(server, "android")
-          let seen = counted == (9, 2) ? "" : try launchesSeen(server, adb: adb)
-          #expect(counted == (9, 2), "\(seen)")
-          return agent
-        }
-        // an hour after the deploy: its look opens a new_error of each crash
-        try await withServer(in: folder, clockOffsetSeconds: hourSeconds + 60) { server in
-          try await waitForTheStartPasses(server)
-          let rows = try await work(server, token: agent)
-          let gaps = rows.filter { $0.kind == .setup }
-          let findings = rows.filter { $0.kind == .finding }
-          let rules = findings.map { $0.rule ?? "" }
-          #expect(gaps.isEmpty, "a setup gap is left: \(rows)")
-          var briefs = ""
-          for finding in findings {
-            briefs += try await brief(server, token: agent, finding.id)
+          let launched = try areThere ? "" : launchesSeen(server, adb: adb)
+          let ends = try ended(server)
+          #expect(areThere, "\(ends)\n\(launched)")
+          try await waitForTheWorker(server)
+
+          // four launches, two of which crashed; the ones that the test ended are no crash
+          let counted = try stored(server, "SELECT sum(launches), sum(crashed) FROM launch_hours")
+          let seen = counted == ["4|2"] ? "" : try launchesSeen(server, adb: adb)
+          #expect(counted == ["4|2"], "\(seen)")
+          let groups = try stored(
+            server,
+            """
+            SELECT outcome, sum(events) FROM group_hours JOIN groups ON groups.id = group_id
+            WHERE outcome IN ('crash', 'loggedError') GROUP BY group_id ORDER BY 1, 2
+            """)
+          #expect(groups == ["crash|1", "crash|1", "loggedError|2"])
+
+          /// The frames of a report whose lines before it hold `line`, and those lines.
+          func read(_ kind: String, _ line: String) async throws -> (frames: String, before: String)
+          {
+            let rows = try stored(
+              server,
+              """
+              SELECT reports.id, replace(before, char(10), ' ') FROM reports JOIN groups ON groups.id = group_id
+              WHERE outcome = '\(kind)' AND before ->> '$[#-1].message' LIKE '\(line)%' ORDER BY reports.id
+              """)
+            let all = try stored(server, "SELECT kind, before FROM reports")
+            let row = try #require(rows.first, "\(all)")
+            let parts = row.split(separator: "|", maxSplits: 1)
+            let id = try #require(Int64(parts[0]))
+            let report = try await answeredReport(server, token: agent, id)
+            return (report.frames.joined(separator: "\n"), String(parts[1]))
           }
-          // the briefs name what a finding beside the three is of, which its row does not
-          #expect(rules == ["newError", "newError", "newError"], "\(rows)\n\(briefs)")
-          // CartLoader.load, which R8 renamed and inlined, retraced by the uploaded mapping
+          // CartLoader.load, which R8 renamed and inlined, retraced by the uploaded mapping; its crash's own line is the last
+          // that its launch wrote
+          let java = try await read("crash", "vigil.crash thread=main")
           #expect(
-            briefs.contains("app.vigil.e2e.CartLoader.load (CartLoader.java:8)"), "\(briefs)")
+            java.frames.contains("app.vigil.e2e.CartLoader.load (CartLoader.java:8)"),
+            "\(java.frames)")
+          #expect(java.before.contains("e2e launched crash=jvm"), "\(java.before)")
           // the native frame named by the library's DWARF
-          #expect(briefs.contains("write_through_null"), "\(briefs)")
-          #expect(briefs.contains("crasher.c:"), "\(briefs)")
+          let native = try await read("crash", "e2e launched crash=native")
+          #expect(native.frames.contains("write_through_null"), "\(native.frames)")
+          #expect(native.frames.contains("crasher.c:"), "\(native.frames)")
           // the logged error's site, which R8 renamed, retraced by the same mapping: past the SDK's own frames
+          let logged = try await read("loggedError", "e2e launched crash=null")
           #expect(
-            briefs.contains(
-              "app.vigil.e2e.CartSaver.save: e2e cart.save_fail reason=offline"), "\(briefs)")
-          #expect(
-            briefs.contains("app.vigil.e2e.CartSaver.save (CartSaver.java:10)"), "\(briefs)")
+            logged.frames.contains("app.vigil.e2e.CartSaver.save (CartSaver.java:10)"),
+            "\(logged.frames)")
         }
       }
     }

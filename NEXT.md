@@ -35,95 +35,10 @@ error; and what a fix brought.
 
 ## The records on the wire
 
-OneRPC's schema as it is to stand in `sdk/swift/Schema`. The two new methods stand beside today's until all three SDKs send
-them; then `SendRecords`, `GetSettings`, `SendServerRecords` and `GetServerSettings` go with all types that they alone hold.
-Types that are named and not written here stay as they are. An app's key takes the first method alone and a server's the
+The apps' method, `SendBatch`, stands in `sdk/swift/Schema/v1`, and the apps' SDKs send by it. The servers' is to stand as below in
+`sdk/swift/Schema/server-v1`. The two stand beside today's until the servers' SDK sends its own; then `SendRecords`, `GetSettings`, `SendServerRecords` and `GetServerSettings` go with all types that they alone hold.
+Types that are named and not written here stay as they are, or are of the same form in the apps' schema. An app's key takes the first method alone and a server's the
 second, so a key taken out of an app can never write a server's record.
-
-```swift
-// Schema/v1, the apps'
-enum SendBatch: SignedIn {
-  struct Input {
-    /// A lowercase UUID the SDK gives the batch when it seals it: a batch sent again is stored once.
-    var batchID: String
-    /// The sender's clock as it sends, set anew at each try: what the clock is wrong by is taken off every time in the batch.
-    var sentAt: Date
-    var launch: AppLaunch
-    /// The launch's first batch: the server counts a launch by it. Sent at once at the start.
-    var launchStart: Bool
-    var records: [AppRecord]
-  }
-  /// Tells vigil's answer from a 200 of something in front of it.
-  struct Output { var batchID: String }
-}
-
-struct AppLaunch {
-  /// A lowercase UUID the SDK keeps for the install: the caller of every operation of the app.
-  var installID: String
-  var version: String
-  var build: String
-  var environment: Environment
-  var osVersion: String
-  var deviceModel: String
-  var platform: Platform
-}
-
-enum AppRecord {
-  case operation(AppOperation)
-  case loggedError(AppError)
-  case androidExit(AppExit)
-  case metricKitDiagnostic(AppDiagnostic)
-  /// The lines kept on the phone, sent as the person opens the mail to support. Alone in its batch.
-  case lines(KeptLines)
-  case dropped(Dropped)
-}
-
-struct AppOperation {
-  var name: String
-  var traceID: String
-  var spanID: String
-  var parentSpanID: String?
-  var start: Date
-  var durationMicroseconds: Int64
-  var outcome: Outcome
-  /// Nil of an `ok` that has no kinds, and of nothing else.
-  var word: String?
-  /// Of a failed one alone.
-  var before: [LineBefore]
-}
-
-/// `ok`: who asked got what they asked for. `refused`: a rule said no. `failed`: we, or a service we need, could not.
-enum Outcome: String { case ok, refused, failed }
-
-/// Sent once a launch for each site.
-struct AppError {
-  var at: Date
-  var severity: ErrorSeverity   // an app sends no `warn`
-  var message: String
-  var count: Int
-  var site: LogSite
-  var traceID: String?
-  var spanID: String?
-  var before: [LineBefore]
-}
-struct AppExit { var exit: AndroidExit; var before: [LineBefore] }
-struct AppDiagnostic { var diagnostic: MetricKitDiagnostic; var before: [LineBefore] }
-
-enum ErrorSeverity: String { case warn, error, fatal }
-
-/// A line that counts nothing: it is there for who reads the problem. At most 50 of an app's, 20 of a server's.
-struct LineBefore {
-  var at: Date
-  var severity: LogSeverity
-  var message: String
-  var attributes: [Attribute]
-}
-struct KeptLines { var at: Date; var lines: [LineBefore]; var leftOut: Int }
-
-/// What the SDK threw away, by what it was: a file too old, a queue that was full.
-struct Dropped { var at: Date; var what: DroppedKind; var count: Int }
-enum DroppedKind: String { case batches, records, lines }
-```
 
 ```swift
 // Schema/server-v1, the servers'. Outcome, ErrorSeverity, LineBefore (with this folder's ServerSeverity and ServerAttribute),
@@ -195,10 +110,18 @@ struct ServerOperation {
 enum OperationKind: String { case request, flow, work }
 
 /// Never a person's data: a device's id, a browser's mark, or a keyed hash of what is neither.
-struct Caller { var kind: CallerKind; var id: String }
+struct Caller {
+  var kind: CallerKind
+  var id: String
+}
 enum CallerKind: String { case device, browser, hash }
 
-struct CallsMade { var to: CallTarget; var name: String; var count: Int; var microseconds: Int64 }
+struct CallsMade {
+  var to: CallTarget
+  var name: String
+  var count: Int
+  var microseconds: Int64
+}
 enum CallTarget: String { case database, outside }
 
 struct ServerError {
@@ -213,8 +136,17 @@ struct ServerError {
   /// Of the same request; of the process, where the error is of none.
   var before: [LineBefore]
 }
-struct MoreErrors { var site: ServerSite; var severity: ErrorSeverity; var message: String; var count: Int }
-struct Stopped { var at: Date }
+struct MoreErrors {
+  /// Of the last of them: the hour they are counted in.
+  var at: Date
+  var site: ServerSite
+  var severity: ErrorSeverity
+  var message: String
+  var count: Int
+}
+struct Stopped {
+  var at: Date
+}
 
 struct FlowRule {
   var name: String
@@ -227,27 +159,28 @@ struct FlowRule {
   var followedBy: [FollowRule]
 }
 /// After an `ok` of the flow with this word, `flow` has an `ok` of the same subject within the time.
-struct FollowRule { var word: String?; var flow: String; var withinSeconds: Int64 }
+struct FollowRule {
+  var word: String?
+  var flow: String
+  var withinSeconds: Int64
+}
 ```
 
-A server refuses a record as today: what cannot be read is left out and counted, and never costs its batch. A record of
-more than 7 days ago is left out so too; a batch's id is kept for 8 days, so one sent twice is never counted twice. A time
-in the future is the time of arrival.
+What the server does with them, and why, is server/SPEC.md 6.7.
 
 ## The tables
 
-No database of this schema holds anybody's data yet, so no migration is written: the schema is changed where it stands, and
-a new table has a name that none of today's has, as both are written until the last SDK has moved.
+The server has the tables that the two methods fill (server/Sources/Store/Schema.swift; server/SPEC.md 6.7 says why). No
+database of this schema holds anybody's data yet, so no migration is written: the schema is changed where it stands, and a new
+table has a name that none of today's has, as both are written until the last SDK has moved.
 
 | Today's | What becomes of it |
 |---|---|
-| `projects`, `ingest_keys`, `api_tokens`, `release_debug_ids`, `batch_launches`, `symbol_files`, `symbolless_binaries`, `tool_days` | stay |
+| `projects`, `ingest_keys`, `api_tokens`, `release_debug_ids`, `batch_launches`, `symbol_files`, `symbolless_binaries`, `tool_days`, `instances`, `groups`, `reports` | stay |
 | `services` | loses `settings` |
-| `releases` | each commit gets its subject line |
-| `release_installs` | no more rows for a release than decide that it is live |
-| `instances` | gets `release_id`, `started_at`, `last_at`, `stopped_at` |
-| `batches` | kept for 8 days |
-| `groups`, `reports` | stay, for servers' errors too; `reports` gets `request_id`, `at` and the small texts |
+| `releases` | each commit gets its subject line; one that a problem or a symbol file names stays as long as that does |
+| `release_installs` | no more rows for a release than decide that it is live, which the two methods do not say yet |
+| `batches` | loses `is_timed`, as every id is kept as long as those of the two methods |
 | `operations`, `operation_names`, `operation_minutes` | go: `runs`, `run_names` with `run_ends`, `run_hours` |
 | `error_minutes`, `group_releases` | go: `group_hours` |
 | `exposure_minutes` | goes: `launch_hours`, and a server's exposure is its runs |
@@ -257,28 +190,16 @@ a new table has a name that none of today's has, as both are written until the l
 | `deploys` | goes: a release has the time since when it is live |
 | `findings`, `finding_log` | go: `problems`, `problem_log` |
 
-The new ones:
+The new ones that are not built:
 
 | Table | Key | Holds |
 |---|---|---|
-| `run_names` | `id`; unique `service_id`, `name` | `kind` (a server's, or `app`), `rule` and `rule_from` (the flow's, and when the process that said it started: one that started earlier does not replace it, so two releases side by side do not turn it back and forth), `last_ok_at`. Bounded for each service, as today |
-| `run_ends` | `id`; unique `name_id`, `part`, `outcome`, `word` | one row for each way that a name ended. Bounded for each name; past it the word is `other`, and the answer says so. `part` and `word` are empty and never NULL where there is none, as a unique key takes each NULL for another |
-| `runs` | `id` | `end_id`, `release_id`, `instance`, `at`, `duration_us`, `database_us`, `outside_us`, `calls`, `detail`, `caller`, `subject`, `request_id`, `trace_id`, `span_id`, `parent_span_id`, `before` (an app's failed one's lines), `counts` (whether its sender was in production). Ids of a trace and a span as BLOB. Indexes: `at`; `end_id`, `at`; `caller`, `at`; `subject`, `at`; `request_id`; `trace_id`; those on a column that may be NULL are partial |
-| `run_hours` | `end_id`, `release_id`, `hour`, WITHOUT ROWID | `runs`, and `durations`: for each bucket of duration that has any, its runs, its time in the database and outside |
-| `group_hours` | `group_id`, `release_id`, `hour`, WITHOUT ROWID | `events` |
-| `launch_hours` | `release_id`, `hour`, WITHOUT ROWID | `launches`, `crashed` |
 | `problems` | `id`; unique `project_id`, `cause` | `rule` (which opened it first), `state`, `opened_at`, `release_id`, `facts`. **One row for a cause for good**: one that comes back is opened again, with its history |
 | `problem_log` | `id`, by `problem_id` | who, when, what: opened, marked, gone, back, noted |
-| `sender_days` | `project_id`, `day`, `sender` (`app`, `server`) | rows, bytes, since when only problems and since when only counts are stored, new groups. Each sender has a bound of its own, so an app's key cannot fill a server's day |
 
-- **The hour** is that in which a thing happened, by the corrected clock, and not that of its arrival. After 30 days a sweep
-  adds a day's hours into its first one, which stays for a year: one table, one way to read it.
-- **Counted is production alone**; a debug build's rows are kept and shown, and counted in nothing.
-- **Kept:** an `ok` run of a `request`, of `work` or of an `app` 7 days; every other run, report and kept line 30 days;
-  problems, names and releases that a problem or a symbol file names for as long as these stand.
+- **Kept:** a problem, a name that one is of, and a release that a problem or a symbol file names, for as long as these stand.
+- **An answer says where `(other)` stands in it**, and that a day stored counts alone.
 - **How many people** a problem touched is counted of the rows (`caller`, `instance`), so of the last 30 days.
-- Every error is a row of `reports`, a server's too, with its `request_id`. Small texts (its message, attributes and lines before it) lie there as JSON; what a platform wrote, and kept lines, as a
-  file, as today.
 
 **A cause** is a text that vigil makes, one for each thing that can go wrong: `group:<id>`; `end:<name id>:<outcome>:<word>`,
 over all parts, for `failed`, `more` and `repeated`; `slow:<name id>`; `restarted:<service id>:<host>`; `silent:<service id>:<host>`; `silent-flow:<name id>`;
@@ -305,14 +226,14 @@ the rate at which it was dismissed.
 
 ## The order
 
-By the numbers of the plan; 0 and 1, mends of parts that stay, are not of this file. Each stage takes out what it makes
+By the numbers of the plan; 0 and 1 are mends of parts that stay, and 2, the apps' SDKs, is built. Each stage takes out what it makes
 needless.
 
-- **2.** First the two methods, the new tables, and the server that takes, counts and keeps what comes by them, today's beside
-  them. Then the two apps' SDKs send by the new one, each by itself, with the lines for support.
+
 - **3.** The servers' SDK: the flow's call, the request's id, the split of time, the sign of life. Then today's methods,
   settings, sampling and the tables of both go.
-- **4.** What opens a problem, and a fix. Verification, the daily pass and findings go.
+- **4.** What opens a problem, and a fix; and when a release of an app is live, decided of what comes by the new method, as these
+  rules are the first to ask it. Verification, the daily pass and findings go.
 - **5.** The five words `problems`, `problem`, `operations`, `show`, `mark`. Briefs, today's tools and MCP go.
-- **6.** The sweep, a project's deletion, the copy and the restore for the new tables. What served a lost database goes.
+- **6.** The sweep and a project's deletion for `problems`, the copy and the restore. What served a lost database goes.
 - **7.** server/SPEC.md and RUNBOOK.md say what stands, and this file is gone.

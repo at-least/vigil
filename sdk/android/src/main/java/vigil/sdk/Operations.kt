@@ -5,14 +5,15 @@ package vigil.sdk
 import java.security.SecureRandom
 import kotlin.time.Instant
 import kotlinx.serialization.Serializable
+import vigil.sdk.api.AppOperation
 import vigil.sdk.api.Attribute
-import vigil.sdk.api.Operation as OperationRecord
-import vigil.sdk.api.OperationOutcome
+import vigil.sdk.api.LineBefore
+import vigil.sdk.api.Outcome as SentOutcome
 
 /** An operation's trace and span: 32 and 16 lowercase hex digits, never all zero (W3C). */
 internal data class SpanIds(val traceID: String, val spanID: String) {
-    /** The W3C header: version 00, the ids, and the flags, `01` for a sampled launch. */
-    fun traceparent(sampled: Boolean): String = "00-$traceID-$spanID-${if (sampled) "01" else "00"}"
+    /** The W3C header: version 00, the ids, and the flags, `01`, as every operation is sent. */
+    fun traceparent(): String = "00-$traceID-$spanID-01"
 
     companion object {
         private val random = SecureRandom()
@@ -31,14 +32,8 @@ internal data class SpanIds(val traceID: String, val spanID: String) {
 }
 
 /**
- * vigil's `tracestate` entry for a launch sampled at [rate] by the settings vigil answered: the
- * app's service, which is its platform, and the rate as [Sampling.rateText] writes it.
- */
-internal fun tracestate(rate: Double): String = "vigil=s:android;r:${Sampling.rateText(rate)}"
-
-/**
  * An operation begun and not yet ended, as `operations.running` keeps it: a launch that dies before
- * its end leaves it there, and the next launch records it as `failed("not ended")`.
+ * its end leaves it there, and the next launch records it as `failed`, `not_ended`.
  */
 @Serializable
 internal data class Begun(
@@ -46,42 +41,46 @@ internal data class Begun(
     val traceID: String,
     val spanID: String,
     val startMs: Long,
-    val attributes: List<Attribute>,
 ) {
+    fun failed(word: String, durationMs: Long, before: List<LineBefore>): AppOperation =
+        ended(End(SentOutcome.failed, word), durationMs, before)
+
     /** The record vigil takes: an app's operation is a root, as no request reaches an app. */
-    fun record(outcome: Vigil.Outcome, durationMs: Long, count: Long): OperationRecord =
-        OperationRecord(
+    fun ended(end: End, durationMs: Long, before: List<LineBefore>): AppOperation =
+        AppOperation(
             name = name,
             traceID = traceID,
             spanID = spanID,
             start = Instant.fromEpochMilliseconds(startMs),
             // vigil refuses a negative duration
-            durationMs = durationMs.coerceAtLeast(0),
-            outcome =
-                when (outcome) {
-                    Vigil.Outcome.Ok -> OperationOutcome.ok
-                    is Vigil.Outcome.Failed -> OperationOutcome.failed
-                },
-            reason =
-                (outcome as? Vigil.Outcome.Failed)?.let {
-                    bounded(it.reason.toString(), MAX_VALUE_BYTES)
-                },
-            attributes = attributes,
-            count = count,
+            durationMicroseconds = durationMs.coerceAtLeast(0) * MICROSECONDS_PER_MS,
+            outcome = end.outcome,
+            word = end.word,
+            before = before,
         )
 }
 
-/**
- * Whether [operation] is a problem, which a launch outside the sample sends: a failure, or a run
- * past its name's budget in [budgets] (vigil's test, `>`); with no settings, a failure alone.
- */
-internal fun isProblem(operation: OperationRecord, budgets: Map<String, Long>?): Boolean =
-    operation.outcome == OperationOutcome.failed ||
-        budgets?.get(operation.name)?.let { operation.durationMs > it } == true
+// no companion's: a private one of a serializable class takes the name its serializer is found by
+private const val MICROSECONDS_PER_MS = 1_000
+
+/** An outcome as it is sent: [word] is null of an `ok` that has no kinds, and of nothing else. */
+internal class End(val outcome: SentOutcome, val word: String?) {
+    companion object {
+        fun of(outcome: Vigil.Outcome): End =
+            when (outcome) {
+                is Vigil.Outcome.Ok -> End(SentOutcome.ok, outcome.word?.let { textOf(it.word) })
+                is Vigil.Outcome.Refused -> End(SentOutcome.refused, textOf(outcome.word.word))
+                is Vigil.Outcome.Failed -> End(SentOutcome.failed, textOf(outcome.word.word))
+            }
+
+        /** Cut as a name is. A class of the app's in Java may answer a null, written as "null". */
+        private fun textOf(word: String?): String = cutBytes(word.toString(), MAX_NAME_BYTES)
+    }
+}
 
 /**
  * The app's attributes, the first [MAX_ATTRIBUTES] ordered by key, each key and value cut to the
- * bytes vigil takes: a line or an operation stays far under a batch's limit. The order is the key's
+ * bytes vigil takes: a line or an error stays far under a batch's limit. The order is the key's
  * code points as sent, unnormalized, which the Swift SDK compares its keys' scalars by (a Swift
  * dictionary keeps no order of its own): a Kotlin String compares by UTF-16 units, and a Swift
  * String with < compares canonically equivalent keys alike.
@@ -108,7 +107,7 @@ private fun compareCodePoints(a: String, b: String): Int {
     return x.size.compareTo(y.size)
 }
 
-/** The most attributes a line or an operation keeps: a guess, measured on no app. */
+/** The most attributes a line keeps, and the error it is: a guess, measured on no app. */
 internal const val MAX_ATTRIBUTES = 32
 
 /**
@@ -139,11 +138,14 @@ internal fun cutBytes(text: String, limit: Int): String {
     return text.substring(0, end)
 }
 
-/** The most bytes of an operation's name or an attribute's key: a guess, measured on no app. */
+/**
+ * The most bytes of an operation's name, of its word, or of an attribute's key: a guess, measured
+ * on no app.
+ */
 internal const val MAX_NAME_BYTES = 128
 
 /**
- * The most bytes of an attribute's value, a failure's reason, or an exit record's description and
- * process name: a guess, measured on no app.
+ * The most bytes of an attribute's value, or of an exit record's description and process name: a
+ * guess, measured on no app.
  */
 internal const val MAX_VALUE_BYTES = 1_024

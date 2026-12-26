@@ -385,6 +385,6 @@ private func planned(_ problems: API.CountedProblems, parameter: String) throws(
   return PlannedCount(subject: subject, count: problems.count)
 }
 
-private func frame(_ site: API.ServerSite) -> SourceFrame {
+func frame(_ site: API.ServerSite) -> SourceFrame {
   bounded(SourceFrame(fileID: site.fileID, function: site.function, line: site.line))
 }

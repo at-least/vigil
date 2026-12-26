@@ -147,7 +147,8 @@ private func rows(_ answer: String) -> [String] {
       reports: (0..<reports).map {
         GroupReport(
           id: ReportID(rawValue: Int64(90 - $0)), receivedAt: noon.adding(120_000),
-          release: ReleaseID(rawValue: 2), instance: "i-1", isBodyKept: $0 == 0,
+          at: $0 == 0 ? noon.adding(-6 * 86_400_000_000) : nil, release: ReleaseID(rawValue: 2),
+          instance: "i-1", isBodyKept: $0 == 0,
           traceID: $0 == 0 ? "0a" : nil)
       }, skipped: skipped, isCut: isCut,
       hours: skipped > 0 ? [] : [GroupHour(hour: noon.hour, events: 12)]
@@ -161,9 +162,9 @@ private func rows(_ answer: String) -> [String] {
       2 "2.0 (2)"
       group: id outcome events installs events/installs@r title(untrusted)
       7 crash 12 10+ 3/2@2 "cart is gone"
-      reports: report arrived r body instance trace
-      90 2026-12-22T12:00:00.120Z 2 kept i-1 0a
-      89 2026-12-22T12:00:00.120Z 2 gone i-1 -
+      reports: report happened arrived r body instance trace
+      90 2026-12-16T12:00:00Z 2026-12-22T12:00:00.120Z 2 kept i-1 0a
+      89 - 2026-12-22T12:00:00.120Z 2 gone i-1 -
       hours: hour events
       2026-12-22T12:00:00Z 12
       """)

@@ -375,7 +375,7 @@ private func waitForState(_ notify: FakeNotifySocket, _ state: String, count: In
         "sqlite3", "-bail", server.folder.appending(path: "vigil.db").path,
         """
         WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 60000)
-        INSERT INTO batches SELECT 1, i, i FROM n
+        INSERT INTO batches (project_id, batch_id, received_at, is_timed) SELECT 1, i, i, 0 FROM n
         """,
       ])
     }

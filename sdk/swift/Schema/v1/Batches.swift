@@ -226,6 +226,133 @@ struct MetricKitDiagnostic {
   var payloadJSON: String
 }
 
+/// A batch of one launch's records, sent with the project's `app` ingest key: answered once stored, or once stored before
+/// (the same `batchID`). It asks for no setting and answers none: an app sends all that it has.
+enum SendBatch: SignedIn {
+  struct Input {
+    /// A lowercase UUID the SDK gives the batch when it seals it: a batch sent again is stored once.
+    var batchID: String
+    /// The sender's clock as it sends, set anew at each try: what the clock is wrong by is taken off every time in the batch.
+    var sentAt: Date
+    var launch: AppLaunch
+    /// The launch's first batch: the server counts a launch by it. Sent at once at the start.
+    var launchStart: Bool
+    var records: [AppRecord]
+  }
+
+  /// What tells vigil's answer from a 200 of something in front of it, which an SDK must not take for a stored batch.
+  struct Output {
+    /// The stored batch's.
+    var batchID: String
+  }
+}
+
+/// What the launch that sealed the batch ran.
+struct AppLaunch {
+  /// A lowercase UUID the SDK keeps for the install: the caller of every operation of the app.
+  var installID: String
+  var version: String
+  var build: String
+  var environment: Environment
+  var osVersion: String
+  var deviceModel: String
+  var platform: Platform
+  /// When the process started: the hour that the launch is counted in, however late its first batch comes.
+  var startedAt: Date
+}
+
+/// One of an app's records. One that cannot be read, or that is of more than 7 days before its batch arrives, is left out
+/// and counted, and never costs its batch.
+enum AppRecord {
+  case operation(AppOperation)
+  case loggedError(AppError)
+  case androidExit(AppExit)
+  case metricKitDiagnostic(AppDiagnostic)
+  /// The lines kept on the phone, sent as the person opens the mail to support. Alone in its batch.
+  case lines(KeptLines)
+  case dropped(Dropped)
+}
+
+/// A named piece of the app's work, `Vigil.operation` to its `end`: every one is sent.
+struct AppOperation {
+  var name: String
+  /// 32 lowercase hex digits.
+  var traceID: String
+  /// 16 lowercase hex digits.
+  var spanID: String
+  var parentSpanID: String?
+  var start: Date
+  var durationMicroseconds: Int64
+  var outcome: Outcome
+  /// Nil of an `ok` that has no kinds, and of nothing else.
+  var word: String?
+  /// Of a failed one alone.
+  var before: [LineBefore]
+}
+
+/// `ok`: who asked got what they asked for. `refused`: a rule said no. `failed`: we, or a service we need, could not.
+enum Outcome: String {
+  case ok, refused, failed
+}
+
+/// An error the app logged, sent once a launch for each site.
+struct AppError {
+  var at: Date
+  /// An app sends no `warn`.
+  var severity: ErrorSeverity
+  var message: String
+  /// What the app gave with the call, by key: its line, which has them too, stays on the phone.
+  var attributes: [Attribute]
+  /// How many times the site logged one in the launch: shown, and counted in nothing.
+  var count: Int
+  var site: LogSite
+  var traceID: String?
+  var spanID: String?
+  var before: [LineBefore]
+}
+
+struct AppExit {
+  var exit: AndroidExit
+  var before: [LineBefore]
+}
+
+struct AppDiagnostic {
+  /// When the platform gave it to the app. The payload's own times are a day's bounds at the best.
+  var at: Date
+  var diagnostic: MetricKitDiagnostic
+  var before: [LineBefore]
+}
+
+enum ErrorSeverity: String {
+  case warn, error, fatal
+}
+
+/// A line that counts nothing: it is there for who reads the problem. At most 50 come with one, the newest.
+struct LineBefore {
+  var at: Date
+  var severity: LogSeverity
+  var message: String
+  var attributes: [Attribute]
+}
+
+struct KeptLines {
+  var at: Date
+  var lines: [LineBefore]
+  /// How many more the phone had, which one batch had no room for.
+  var leftOut: Int
+}
+
+/// What the SDK threw away, by what it was: a file too old, a queue that was full.
+struct Dropped {
+  var at: Date
+  var what: DroppedKind
+  var count: Int
+}
+
+enum DroppedKind: String {
+  case batches, records, lines
+}
+
 /// Every answer but a 200, on every route of the server: App Store Connect's error shape.
 struct ErrorBody: Error {
   var errors: [ErrorEntry]

@@ -53,7 +53,7 @@ public struct IngestPlan: Equatable, Sendable {
 }
 
 /// The most reports of an app's batch that are kept, the first it lists: each has a body, a file flushed to the disk by
-/// itself. An app's SDK puts one into a batch, on Android as on iOS. A guess, measured on no app.
+/// itself. The apps' SDKs seal a batch at as many records. A guess, measured on no app.
 public let maxReportsPerBatch = 100
 
 /// The most binaries of its own an iOS app's launch is kept with, the first it lists: the SDK lists the executable, then
@@ -346,12 +346,9 @@ private func planned(
 ) throws(IngestRefusal) -> PlannedReport? {
   switch record {
   case .androidExit(let exit):
-    guard isBounded(exit.releaseVersion, exit.releaseBuild) else { return nil }
-    let stored = try stored(exit, parameter: "records[\(place)].androidExit")
-    // the trace's own size: a tombstone's fields are a step each, at least 2 bytes apart
-    var budget = WorkBudget(reading: stored.trace?.count ?? 0)
-    return planExit(
-      kept(stored, budget: &budget), instance: instance, launchRelease: launchRelease)
+    return try plannedExit(
+      exit, instance: instance, launchRelease: launchRelease,
+      parameter: "records[\(place)].androidExit")
   case .metricKitDiagnostic(let diagnostic):
     return planDiagnostic(diagnostic.payloadJSON, launchRelease: launchRelease)
   case .loggedError(let logged):
@@ -364,6 +361,17 @@ private func planned(
   case .line, .operation:
     fatalError("record \(place) of the batch \(batchID) is no report, and was planned as one")
   }
+}
+
+/// The report of an exit record, nil of one that names a release past `maxReleaseTextBytes`.
+func plannedExit(
+  _ exit: API.AndroidExit, instance: String, launchRelease: ReleaseName, parameter: String
+) throws(IngestRefusal) -> PlannedReport? {
+  guard isBounded(exit.releaseVersion, exit.releaseBuild) else { return nil }
+  let stored = try stored(exit, parameter: parameter)
+  // the trace's own size: a tombstone's fields are a step each, at least 2 bytes apart
+  var budget = WorkBudget(reading: stored.trace?.count ?? 0)
+  return planExit(kept(stored, budget: &budget), instance: instance, launchRelease: launchRelease)
 }
 
 /// What a settings call writes: the install it names among its release's, when production.
@@ -387,7 +395,7 @@ public func plan(_ call: API.GetSettings.Input) throws(IngestRefusal) -> Setting
 
 /// The service a platform names, the debug ids of the app's own it says, whether it said an R8 map id that is none, and the
 /// app's binaries on iOS.
-private func program(_ platform: API.Platform, parameter: String) throws(IngestRefusal) -> (
+func program(_ platform: API.Platform, parameter: String) throws(IngestRefusal) -> (
   AppPlatform, [DebugID], mapIDLeftOut: Bool, [String]
 ) {
   switch platform {
@@ -528,17 +536,24 @@ private func stored(_ logged: API.LoggedError, threshold: Severity, parameter: S
   guard logged.count >= 1 else {
     throw .under(parameter: "\(parameter).count", value: Int64(logged.count), least: 1)
   }
-  let site: LoggedError.Site
-  switch logged.site {
+  return LoggedError(
+    atMilliseconds: try milliseconds(logged.at, parameter: "\(parameter).at"),
+    severity: severity, message: bounded(logged.message, to: maxMessageBytes), count: logged.count,
+    site: try site(logged.site, parameter: "\(parameter).site"))
+}
+
+/// Where an app's error was logged, each name in its bound.
+func site(_ sent: API.LogSite, parameter: String) throws(IngestRefusal) -> LoggedError.Site {
+  switch sent {
   case .swift(let swift):
-    site = .swift(
+    return .swift(
       bounded(SourceFrame(fileID: swift.fileID, function: swift.function, line: swift.line)))
   case .jvm(let jvm):
     guard !jvm.frames.isEmpty else {
-      throw .empty(parameter: "\(parameter).site.jvm.frames")
+      throw .empty(parameter: "\(parameter).jvm.frames")
     }
     // Java writes an unknown line as a negative number
-    site = .jvm(
+    return .jvm(
       jvm.frames.prefix(maxSiteFrames).map {
         LoggedError.JVMFrame(
           className: bounded($0.className, to: maxSourceNameBytes),
@@ -547,10 +562,6 @@ private func stored(_ logged: API.LoggedError, threshold: Severity, parameter: S
           line: $0.line.flatMap { $0 >= 0 ? $0 : nil })
       })
   }
-  return LoggedError(
-    atMilliseconds: try milliseconds(logged.at, parameter: "\(parameter).at"),
-    severity: severity, message: bounded(logged.message, to: maxMessageBytes), count: logged.count,
-    site: site)
 }
 
 /// The JSON of a report's body that the server keeps. Its types are vigil's own, whose keys and whose depth no caller
@@ -585,7 +596,7 @@ private func planExit(_ exit: AndroidExit, instance: String, launchRelease: Rele
     loggedAt: nil)
 }
 
-private func planDiagnostic(_ payloadJSON: String, launchRelease: ReleaseName) -> PlannedReport? {
+func planDiagnostic(_ payloadJSON: String, launchRelease: ReleaseName) -> PlannedReport? {
   // JSON written in the batch's: a mark it wrote as an escape is none in the batch
   let body = withoutLongMarkRuns(inJSON: Data(payloadJSON.utf8))
   var budget = WorkBudget(decodingJSON: body.count)

@@ -592,14 +592,14 @@ func aJSONDecoderOfNoFunctionIsToBeMovedIntoOne(_ member: String) throws {
     await lines(swiftSDK + "Vigil.swift", swift)
       == [2, 4, 5, 6, 7, 8, 9, 10, 14, 15].map { "\(swiftSDK)Vigil.swift:\($0)" })
   #expect(
-    await lines(swiftSDK + "LogQueue.swift", swift)
-      == [1, 2, 4, 5, 6, 7, 8, 9, 10, 14, 15].map { "\(swiftSDK)LogQueue.swift:\($0)" })
+    await lines(swiftSDK + "BatchQueue.swift", swift)
+      == [1, 2, 4, 5, 6, 7, 8, 9, 10, 14, 15].map { "\(swiftSDK)BatchQueue.swift:\($0)" })
   #expect(
     await lines(kotlinSDK + "Vigil.kt", kotlin)
       == [3, 4, 5, 6].map { "\(kotlinSDK)Vigil.kt:\($0)" })
   #expect(
-    await lines(kotlinSDK + "LogQueue.kt", kotlin)
-      == [1, 3, 4, 5, 6].map { "\(kotlinSDK)LogQueue.kt:\($0)" })
+    await lines(kotlinSDK + "BatchQueue.kt", kotlin)
+      == [1, 3, 4, 5, 6].map { "\(kotlinSDK)BatchQueue.kt:\($0)" })
 }
 
 /// The check is one of those the gate runs over the repository's files.

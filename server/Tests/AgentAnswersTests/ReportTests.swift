@@ -18,8 +18,10 @@ private func answered(
   ReportAnswer(
     report: StoredReport(
       id: ReportID(rawValue: 9), project: "shop", service: "android", version: "2.0", build: "212",
-      instance: "i-1", receivedAt: noon, loggedAt: nil, traceID: nil, group: GroupID(rawValue: 3),
-      kind: .androidExit, blobKey: "r9", symbolication: symbolication),
+      instance: "i-1", receivedAt: noon, loggedAt: nil, at: nil, traceID: nil,
+      group: GroupID(rawValue: 3),
+      kind: .androidExit, blobKey: "r9", texts: nil, textsHoldTheError: false,
+      symbolication: symbolication),
     body: body.map { Data($0.utf8) }, skipped: skipped
   ).text
 }

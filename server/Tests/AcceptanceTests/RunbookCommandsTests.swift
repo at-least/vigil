@@ -1383,7 +1383,7 @@ private struct RunbookCommandsTests {
     var rest = page[...]
     for part in [
       "## A log without its database",
-      "or as the file or its log may have been moved, deleted or replaced while it opened the database. No start and no such command is given again before one of the ways below was gone to its end",
+      "or as the file, its log or its vigil.db-shm may have been moved, deleted or replaced while it opened the database. No start and no such command is given again before one of the ways below was gone to its end",
       "Where vigil runs, it is not stopped, whatever backup there is, the box is not restarted, and nothing is moved, put at the path or opened",
       "A `database: copying` with no line after it is waited for while vigil runs",
       "that `fix` is done where it can be",

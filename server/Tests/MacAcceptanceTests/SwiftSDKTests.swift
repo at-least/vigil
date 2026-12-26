@@ -30,24 +30,22 @@ private final class Device: Sendable {
     self.clock = clock
     self.server = server
     folder = server.folder.appending(path: "device-\(UUID().uuidString)")
-    let launch = API.Launch(
+    let launch = API.AppLaunch(
       installID: UUID().uuidString.lowercased(), version: version, build: build,
       environment: .production, osVersion: "18.2", deviceModel: "iPhone17,3",
-      platform: platform, sampled: true, rate: 1, threshold: .error)
+      platform: platform, startedAt: clock.read())
     let sender = HTTPSender(
       url: server.url, key: key, session: URLSession(configuration: .ephemeral))
-    // sampled at the rate 1, with no settings kept: it asks the server for them before it sends
     recorder = Recorder(
       dir: folder, launch: launch, sender: sender, now: { clock.read() },
-      elapsedMs: { Int64(clock.read().timeIntervalSince1970 * 1000) }, say: { _ in },
-      kept: nil, budgets: nil)
+      elapsedMs: { Int64(clock.read().timeIntervalSince1970 * 1000) }, say: { _ in })
   }
 
   /// Ticks until the device holds no batch, a second of the server's clock and past the longest backoff between ticks.
   func sendAll() async throws {
     for _ in 0..<20 {
       await recorder.tickNow()
-      if try LogQueue(dir: folder).batches().isEmpty { return }
+      if try BatchQueue(dir: folder, say: { _ in }).batches().isEmpty { return }
       clock.advance(31 * 60)
       try server.clock.advance(seconds: 1)
     }
@@ -70,8 +68,14 @@ private let probe = API.Platform.ios(
     let key = try await createProject(server, "shop")
     let sender = HTTPSender(
       url: server.url, key: key, session: URLSession(configuration: .ephemeral))
-    let batch = try JSONDecoder().decode(
-      API.SendRecords.Input.self, from: try makeBatch(start: true, platform: probe))
+    let now = at(try server.clock.milliseconds())
+    let batch = API.SendBatch.Input(
+      batchID: UUID().uuidString.lowercased(), sentAt: now,
+      launch: API.AppLaunch(
+        installID: UUID().uuidString.lowercased(), version: "1.4.0", build: "212",
+        environment: .production, osVersion: "18.2", deviceModel: "iPhone17,3", platform: probe,
+        startedAt: now),
+      launchStart: true, records: [])
     let stored = await sender.send(batch)
     guard case .stored = stored else {
       Issue.record("a batch the server stores is stored: \(stored)")
@@ -86,7 +90,7 @@ private let probe = API.Platform.ios(
     #expect(reason.contains("batchID"), "\(reason)")
     let wrongKey = HTTPSender(
       url: server.url, key: "no-such-key", session: URLSession(configuration: .ephemeral))
-    guard case .later(let later) = await wrongKey.send(batch) else {
+    guard case .later(let later, _) = await wrongKey.send(batch) else {
       Issue.record("an unknown key keeps the batch for later")
       return
     }
@@ -94,71 +98,80 @@ private let probe = API.Platform.ios(
   }
 }
 
-/// A launch through the SDK is a session and its lines, read back through the CLI as an agent reads them.
-@Test func theSwiftSDKsLaunchAndLinesAreStored() async throws {
+private enum Reason: String, Vigil.Word { case asNew, noStock, offline }
+
+/// A launch through the SDK is a launch, each operation that ended a run of its end, its error a group with the lines before
+/// it, and the ring one report of the lines as `sendLines` is called. A line that is no error comes with those alone.
+@Test func whatAnAppDoesThroughTheSwiftSDKIsCountedAndStored() async throws {
   try await withServer { server in
     let key = try await createProject(server, "shop")
-    let token = try await createToken(server, "daily-agent")
     let device = try Device(server, key: key, version: "1.4.0", build: "212", platform: probe)
-    device.recorder.start()
+    let recorder = device.recorder
+    recorder.start()
     let site = API.SwiftSite(fileID: "Shop/Cart.swift", function: "load()", line: 3)
-    device.recorder.log(.warn, "cart.load_fail reason=offline", site: site)
-    device.recorder.log(.info, "a / slash and ü", site: site)
+    recorder.log(.info, "a / slash and ü", site: site)
+    let checkout = recorder.begin("checkout")
+    recorder.log(.error, "cart.load_fail reason=offline", site: site)
+    recorder.log(.error, "cart.load_fail reason=offline", site: site)
+    checkout.end(.failed(Reason.offline))
+    recorder.begin("checkout").end(.refused(Reason.noStock))
+    recorder.begin("checkout").end(.ok(Reason.asNew))
+    for _ in 0..<150 { recorder.begin("open").end() }
+    recorder.sendLines()
     try await device.sendAll()
-    let rows = try await lines(
-      server, token: token, ["logs", "--project", "shop", "--service", "ios"]
-    ).records("lines")
     #expect(
-      try rows.values("message").compactMap(\.self).sorted() == [
-        "a / slash and ü", "cart.load_fail reason=offline",
-      ])
-    #expect(try rows.values("severity").compactMap(\.self).sorted() == ["info", "warn"])
+      try stored(
+        server,
+        """
+        SELECT name, outcome, word, sum(runs) FROM run_hours JOIN run_ends ON run_ends.id = end_id
+        JOIN run_names ON run_names.id = name_id GROUP BY end_id ORDER BY name, outcome
+        """) == [
+          "checkout|failed|offline|1", "checkout|ok|asNew|1", "checkout|refused|noStock|1",
+          "open|ok||150",
+        ])
+    #expect(try stored(server, "SELECT sum(launches), sum(crashed) FROM launch_hours") == ["1|0"])
+    // the launch met the error, which is one event however often its site came
+    #expect(try stored(server, "SELECT sum(events) FROM group_hours") == ["1"])
+    #expect(
+      try stored(
+        server,
+        """
+        SELECT kind, logged ->> 'count', value ->> 'message' FROM reports, json_each(before) WHERE kind = 'loggedError'
+        """) == ["loggedError|2|a / slash and ü"])
+    #expect(try stored(server, "SELECT count(*) FROM reports WHERE kind = 'lines'") == ["1"])
   }
 }
 
-/// MetricKit's crash, passed by the SDK's subscriber path as Apple wrote it, is a new error of its release whose
-/// brief names the frames of the uploaded dSYM.
-@Test func aMetricKitCrashSentByTheSwiftSDKIsBriefedWithItsFrames() async throws {
+/// MetricKit's crash, passed by the SDK's subscriber path as Apple wrote it, is a crash of its release whose report names the
+/// frames of the uploaded dSYM and has the lines that were logged before the payload's end.
+@Test func aMetricKitCrashSentByTheSwiftSDKIsReportedWithItsFramesAndLines() async throws {
   let payload = try fixture("ios/crash-diagnostic.json")
-  try await withFolder { folder in
-    try await withServer(in: folder) { server in
-      let key = try await createProject(server, "shop")
-      let ci = try await createToken(server, "release-step", scope: "ci")
-      #expect(
-        try await uploadSymbolFile(server, ci: ci, project: "shop", fixture("ios/MXProbe.dwarf"))
-          .status == 200)
-      try await releaseStep(server, key: key, version: "0.9", build: "6", platform: probe)
-      for _ in 0..<4 {
-        let device = try Device(server, key: key, version: "0.9", build: "6", platform: probe)
-        device.recorder.start()
-        try await device.sendAll()
-      }
-      try await waitForTheWorker(server)
-    }
-    // the payload names its own release, 1.0 build 7
-    try await withServer(in: folder, clockOffsetSeconds: hourSeconds) { server in
-      let key = try #require(try await keyOf(server))
-      try await releaseStep(server, key: key, version: "1.0", build: "7", platform: probe)
-      for index in 0..<4 {
-        let device = try Device(server, key: key, version: "1.0", build: "7", platform: probe)
-        device.recorder.start()
-        if index == 0 {
-          device.recorder.report(diagnostics: [payload])
-        }
-        try await device.sendAll()
-      }
-      try await waitForTheWorker(server)
-    }
-    try await withServer(in: folder, clockOffsetSeconds: 2 * hourSeconds) { server in
-      try await waitForJournal(server, #""msg":"serve: caught up""#)
-      let token = try await createToken(server, "daily-agent")
-      let release = try #require(try deploys(server).first)
-      #expect(release.version == "1.0")
-      let finding = try #require(release.findings.first)
-      let text = try await brief(server, token: token, String(finding))
-      #expect(text.contains("MXProbe +0x464c writeThroughNull() ("), "\(text)")
-      #expect(text.contains("MXProbe +0x4068 main ("), "\(text)")
-    }
+  try await withServer { server in
+    let key = try await createProject(server, "shop")
+    let ci = try await createToken(server, "release-step", scope: "ci")
+    let agent = try await createToken(server, "daily-agent")
+    #expect(
+      try await uploadSymbolFile(server, ci: ci, project: "shop", fixture("ios/MXProbe.dwarf"))
+        .status == 200)
+    let device = try Device(server, key: key, version: "1.0", build: "7", platform: probe)
+    device.recorder.start()
+    device.recorder.log(.info, "cart opened", site: nil)
+    let end = at(try server.clock.milliseconds() + 1)
+    device.recorder.report(diagnostics: [DiagnosticPayload(json: payload, end: end)])
+    try await device.sendAll()
+    try await waitForTheWorker(server)
+    let rows = try stored(
+      server,
+      """
+      SELECT reports.id, outcome, before ->> '$[0].message' FROM reports JOIN groups ON groups.id = group_id
+      """)
+    let row = try #require(rows.first).split(separator: "|")
+    #expect(rows.count == 1, "\(rows)")
+    #expect(row.dropFirst() == ["crash", "cart opened"], "\(rows)")
+    let report = try await answeredReport(server, token: agent, try #require(Int64(row[0])))
+    let frames = report.frames.joined(separator: "\n")
+    #expect(frames.contains("writeThroughNull()"), "\(frames)")
+    #expect(frames.contains("main ("), "\(frames)")
   }
 }
 

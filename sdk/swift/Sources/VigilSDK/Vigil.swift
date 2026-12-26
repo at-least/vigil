@@ -28,12 +28,8 @@ import os
 /// production's; and keep both words out of the name of one that ships, or
 /// its launches may count nothing.
 ///
-/// vigil samples by install: an install in the sample sends its launch, its
-/// lines and its operations; any other sends its problems alone (a MetricKit
-/// payload, a logged error, an operation that failed or ran past its
-/// budget), each with the last lines the device kept before it. The rate and
-/// the threshold are the service's settings, which vigil answers and the next
-/// launch samples by; until an install has them it sends its problems alone.
+/// Every operation and every error is sent. A line stays on the device: the last ones go with a problem that they came
+/// before, and all that are kept where the app calls `sendLines`.
 ///
 /// A disk that cannot be written does not fail the app: it stops recording
 /// for the launch and says so in one line of the system log. A `log` or an
@@ -56,6 +52,15 @@ public enum Vigil: Sendable {
       switch self {
       case .info: .info
       case .warn: .warn
+      case .error: .error
+      case .fatal: .fatal
+      }
+    }
+
+    /// The API's word for the error that a line of it is too, nil for one that is none.
+    var ofAnError: API.ErrorSeverity? {
+      switch self {
+      case .info, .warn: nil
       case .error: .error
       case .fatal: .fatal
       }
@@ -84,8 +89,7 @@ public enum Vigil: Sendable {
   /// (`https://vigil.example.com`), key the project's ingest key.
   ///
   /// It works on the disk before it returns, on the caller's thread: it reads the names of the app's embedded
-  /// frameworks, the install's id and the settings vigil answered last, and at the first launch writes the id, as `log`
-  /// has to know from its first line which install this is and whether it is in the sample. A `log`, an `operation` or an
+  /// frameworks and the install's id, and at the first launch writes the id, as `installID` answers it from then on. A `log`, an `operation` or an
   /// `installID` on another thread meanwhile waits for it. The rest, the queue's files among it, is done on a queue of
   /// the SDK's own.
   public static func start(url: URL, key: String) {
@@ -100,13 +104,15 @@ public enum Vigil: Sendable {
     let executableUUID = uuid(of: executable())
     let binaries = appBinaries(
       executable: Bundle.main.executableURL, frameworks: Bundle.main.privateFrameworksURL)
-    let version = requiredRelease("CFBundleShortVersionString", in: Bundle.main.infoDictionary)
-    let build = requiredRelease("CFBundleVersion", in: Bundle.main.infoDictionary)
+    let version = requiredRelease(.version, in: Bundle.main.infoDictionary)
+    let build = requiredRelease(.build, in: Bundle.main.infoDictionary)
     begin(in: state) {
+      let now: @Sendable () -> Date = { Date() }
+      let startedAt = processStart(orElse: now, say: systemLog)
       let opened = open(
         dir: URL.applicationSupportDirectory.appendingPathComponent("vigil"),
-        launch: { installID, sampling in
-          API.Launch(
+        launch: { installID in
+          API.AppLaunch(
             installID: installID, version: version, build: build,
             environment: environment,
             osVersion:
@@ -115,10 +121,10 @@ public enum Vigil: Sendable {
             platform: .ios(
               API.IOSBuild(
                 executableUUID: executableUUID.uuidString.lowercased(), appBinaries: binaries)),
-            sampled: sampling.sampled, rate: sampling.rate, threshold: sampling.threshold)
+            startedAt: startedAt)
         },
         sender: HTTPSender(url: url, key: key, session: HTTPSender.session()),
-        now: { Date() },
+        now: now,
         // goes on while the device sleeps: an operation the user waited on through it took that long, and a failed
         // send's backoff passes in it. RAW, which time adjustments do not touch: man
         // clock_gettime_nsec_np says so of it, and not of CLOCK_MONOTONIC
@@ -141,9 +147,9 @@ public enum Vigil: Sendable {
   }
 
   /// The disk work of `start`, apart from it so that a test runs it without an app's bundle: `launch` makes the
-  /// launch for the install's id and its sampling by the kept settings, both read here.
+  /// launch for the install's id, read here.
   static func open(
-    dir: URL, launch: (String, Sampling) -> API.Launch, sender: any Sender,
+    dir: URL, launch: (String) -> API.AppLaunch, sender: any Sender,
     now: @escaping @Sendable () -> Date, elapsedMs: @escaping @Sendable () -> Int64,
     say: @escaping @Sendable (String) -> Void
   ) -> Recorder {
@@ -155,22 +161,8 @@ public enum Vigil: Sendable {
     } catch {
       diskFailure = error
     }
-    // a new id asks for its own settings: the id before it's go, a directory in their place too, so a launch after
-    // one that got no answer takes none of them either; ones that cannot go are said, and this launch still takes none
-    if replaced {
-      do {
-        try KeptSettings.forget(in: dir)
-      } catch {
-        say("vigil could not delete the settings of the install id before: \(error)")
-      }
-    }
-    // no settings kept, or none read, is an install vigil has not answered yet
-    let kept = diskFailure == nil && !replaced ? KeptSettings.read(in: dir) : nil
-    let sampling = Sampling.of(installID: installID, kept: kept, now: now())
     let recorder = Recorder(
-      dir: dir, launch: launch(installID, sampling), sender: sender, now: now, elapsedMs: elapsedMs,
-      say: say,
-      kept: kept, budgets: sampling.budgets)
+      dir: dir, launch: launch(installID), sender: sender, now: now, elapsedMs: elapsedMs, say: say)
     if let diskFailure {
       recorder.stop(diskFailure)
     } else {
@@ -182,10 +174,31 @@ public enum Vigil: Sendable {
     return recorder
   }
 
-  /// The install's id from `install_id`, written first when absent. A file that holds no lowercase UUID, or a directory
-  /// in its place, is replaced by a new id, as the Android SDK does, and `replaced` says so: stopping instead would stop every
-  /// later launch. A disk that cannot be written throws, and so does a file that cannot be read now, which stays:
-  /// replaced, a good id would be lost to an error that a later launch does not meet, and the install be another.
+  /// When this process started, by the device's clock, which is before the app's code ran: as the kernel keeps it, or
+  /// `now` where it gives none, which is said.
+  static func processStart(orElse now: () -> Date, say: (String) -> Void) -> Date {
+    var info = unsafe kinfo_proc()
+    var size = unsafe MemoryLayout<kinfo_proc>.stride
+    var name = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
+    // unsafe: sysctl writes at most size bytes, the struct's own, and reads name within its count
+    let status = unsafe sysctl(&name, u_int(name.count), &info, &size, nil, 0)
+    guard status == 0, size > 0 else {
+      say(
+        "vigil could not read when the process started, and takes the time of Vigil.start: errno \(errno)"
+      )
+      return now()
+    }
+    // unsafe: a union of C's, whose other member is the scheduler's queue
+    let started = unsafe info.kp_proc.p_un.__p_starttime
+    return Date(
+      timeIntervalSince1970: Double(started.tv_sec) + Double(started.tv_usec) / 1_000_000)
+  }
+
+  /// The install's id from `install_id`, written first when absent. A file that holds no lowercase UUID, which one
+  /// longer than an id is known by unread, or a directory in its place, is replaced by a new id, as the Android SDK does,
+  /// and `replaced` says so: stopping instead would stop every later launch. A disk that cannot be written throws, and so
+  /// does a file of an id's length that cannot be read now, which stays: replaced, a good id would be lost to an error
+  /// that a later launch does not meet, and the install be another.
   private static func storedInstallID(in dir: URL) throws -> (String, replaced: Bool) {
     var dir = dir
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -194,9 +207,10 @@ public enum Vigil: Sendable {
     try dir.setResourceValues(values)
     let idFile = dir.appendingPathComponent("install_id")
     let exists = FileManager.default.fileExists(atPath: idFile.path)
-    if exists, try idFile.resourceValues(forKeys: [.isDirectoryKey]).isDirectory != true {
+    let found = exists ? try idFile.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey]) : nil
+    if let found, found.isDirectory != true, (found.fileSize ?? 0) <= uuidBytes {
       let text = String(decoding: try Data(contentsOf: idFile), as: UTF8.self)
-      if UUID(uuidString: text)?.uuidString.lowercased() == text {
+      if isLowercaseUUID(text) {
         return (text, false)
       }
     }
@@ -218,18 +232,19 @@ public enum Vigil: Sendable {
     }
   }
 
-  /// Records a line, with `attributes` (the first ones by key, as many as vigil takes of one line, a key or a value cut
-  /// where it is longer than vigil takes: a value says how many bytes went, as a message past its length does), in the
-  /// operation begun last and not yet ended. A line at or above the service's threshold (`error` until vigil has
-  /// answered, and as `vigil-admin service set` changes it, from the first launch after vigil's next answer reaches the
-  /// install, within a day) is also an error vigil groups by where it was logged, `fileID` and `function`, and judges
-  /// as it does a crash: the first one a launch logs at a site is sent as a report of its own, with the next batch, with
-  /// the times the site logged meanwhile. A logger of the app's own that calls this forwards its caller's `#fileID`,
-  /// `#function` and `#line`, or every error is grouped as the logger's.
+  /// Keeps `message` at `severity` among the lines on the device, with `attributes` (the first ones by key, as many as
+  /// vigil takes of one line, a key or a value cut where it is longer than vigil takes: a value says how many bytes went,
+  /// as a message past its length does).
   ///
-  /// A line is dropped while the calls before it wait for the disk and fill the memory they may take, as in an app that
-  /// logs faster than the disk writes: a `warn` line, `vigil.queue status=full`, then counts it among its
-  /// `dropped_lines`.
+  /// At `error` or above it is also an error, sent with its attributes, the running operation's trace and the lines before
+  /// it: vigil groups it by where it was logged, `fileID` and `function`, and the first one a launch logs at a site is
+  /// sent, with how often the site came until then. A logger of the app's own that calls this forwards its caller's
+  /// `#fileID`, `#function` and `#line`, or every error is grouped as the logger's. Any other line is sent only as one of
+  /// those before a problem, or by `sendLines`.
+  ///
+  /// Before `start` the line is dropped, and the first such line is said once in the system log. A line is dropped too
+  /// while the calls before it wait for the disk and fill the memory they may take, as in an app that logs faster than the
+  /// disk writes: vigil is told how many.
   public static func log(
     _ severity: Severity, _ message: String, attributes: [String: String] = [:],
     fileID: String = #fileID, function: String = #function, line: Int = #line
@@ -247,56 +262,82 @@ public enum Vigil: Sendable {
     recorder.log(severity, message, attributes: attributes, site: site)
   }
 
+  /// Sends the lines kept on the device, those of the launches before among them. The app calls it as its user opens the
+  /// mail to support, and puts `installID` into that mail, by which its reader finds them. It returns at once and throws
+  /// nothing. With no network they wait on the device as everything else does, and a later call's take their place; vigil
+  /// keeps one sending of an install in some minutes.
+  public static func sendLines() {
+    recording("a call of sendLines", say: systemLog)?.sendLines()
+  }
+
   /// Begins the operation `name` (a purchase, a sign-in, a sync: the app's own words, cut where they are longer than
-  /// vigil takes; its attributes are kept as a line's are) and answers it. The app puts its `traceparent` and
-  /// `tracestate` on each request the operation makes, so the server's side is the same trace, and calls `end` once
-  /// it ends. A line logged while it runs, and no later one begun, carries its trace and span. An operation the
-  /// launch never ended is recorded at the next launch's start as `failed("not ended")`. One named "" is not recorded,
-  /// nor one begun while many others run, as in an app that never ends them: a line says so. One begun while too many
-  /// calls wait for the disk is dropped as a line is, and counted in the same `warn` line.
+  /// vigil takes) and answers it. The app puts its `traceparent` on each request the operation makes, so the server's side
+  /// is the same trace, and calls `end` once it ends. An error logged while it runs, and no later one begun, carries its
+  /// trace and span. One the launch never ends is sent by the next launch as failed, with the word `not_ended`. What else
+  /// is to be known of one is logged as a line (`log`), which goes with it where it fails.
   ///
-  /// Before `start`, and in an app extension, the operation is dropped, said once as a line is, and its headers name a
+  /// One named "" is not recorded, nor one begun while many others run, as in an app that never ends them: a `warn` line
+  /// says so. One begun while too many calls wait for the disk is dropped as a line is, and counted.
+  ///
+  /// Before `start`, and in an app extension, the operation is dropped, said once as a line is, and its header names a
   /// trace no launch records.
-  public static func operation(_ name: String, attributes: [String: String] = [:]) -> Operation {
+  public static func operation(_ name: String) -> Operation {
     guard let recorder = recording("an operation begun", say: systemLog) else {
       return Operation.unrecorded()
     }
-    return recorder.begin(name, attributes: attributes)
+    return recorder.begin(name)
   }
 
-  /// How an operation ended: `ok`, or `failed` with why, which the brief shows.
-  public enum Outcome: Sendable, Equatable {
-    case ok
-    case failed(reason: String)
+  /// Which kind of an outcome an operation had, a case of an enum of the app's:
+  ///
+  ///     enum Declined: String, Vigil.Word {
+  ///       case noStock, card
+  ///     }
+  ///
+  /// vigil counts each word apart, so it is no free text, no id and no error's description: those are logged as a line.
+  public protocol Word: Sendable {
+    var word: String { get }
   }
 
-  /// An operation `operation` began. `traceparent` is the W3C header, `00-<trace id>-<span id>-<flags>`, its flags
-  /// `01` where the launch is sampled; `tracestate` is vigil's entry, `vigil=s:ios;r:<rate>`, so a server follows the
-  /// launch's sampling, or nil where the launch samples by no settings, whose rate is no rate vigil set (a server then
-  /// samples the trace by its own).
+  /// How an operation ended.
+  public enum Outcome: Sendable {
+    /// Its user got what they asked for; of a kind, `word`, where that has kinds.
+    case ok(_ word: (any Word)?)
+
+    /// A rule said no, and its user knows it: no stock, a wrong password, a card that the bank declined. vigil shows a user
+    /// who is refused again and again.
+    case refused(_ word: any Word)
+
+    /// The app, or a service that it needs, could not: no answer, an answer that does not decode, a disk that is full. Each
+    /// one is a fault to look into.
+    case failed(_ word: any Word)
+
+    /// `ok` that has no kinds.
+    public static var ok: Outcome { .ok(nil) }
+  }
+
+  /// An operation `operation` began. `traceparent` is the W3C header, `00-<trace id>-<span id>-01`.
   public final class Operation: Sendable {
     public let traceparent: String
-    public let tracestate: String?
     private let ended: @Sendable (Outcome) -> Void
+    /// An atomic, as `end` is called on any thread and cannot wait for the recorder's actor: asked there, each further
+    /// call would give the recorder's queue a piece of work, which no bound holds.
+    private let hasEnded = Atomic(false)
 
-    init(
-      traceparent: String, tracestate: String?,
-      ended: @escaping @Sendable (Outcome) -> Void
-    ) {
+    init(traceparent: String, ended: @escaping @Sendable (Outcome) -> Void) {
       self.traceparent = traceparent
-      self.tracestate = tracestate
       self.ended = ended
     }
 
-    /// Records the operation with `outcome` and its duration; a second call records nothing, as the recorder keeps
-    /// the operation until its first.
+    /// Records the operation with `outcome` and its duration; a second call does nothing. One whose word is "" is not
+    /// recorded: a `warn` line says so.
     public func end(_ outcome: Outcome = .ok) {
-      ended(outcome)
+      if !hasEnded.exchange(true, ordering: .relaxed) { ended(outcome) }
     }
 
-    /// An operation no launch records: its trace is unsampled, as nothing will send it.
+    /// An operation no launch records.
     static func unrecorded() -> Operation {
-      Operation(traceparent: SpanIDs.random().traceparent(sampled: false), tracestate: nil) { _ in }
+      Operation(traceparent: SpanIDs.random().traceparent) { _ in }
     }
   }
 
@@ -334,23 +375,69 @@ public enum Vigil: Sendable {
     }
   }
 
-  /// `key`'s value in the Info.plist `info`, or the app's end where `release(_:in:)` takes none.
-  static func requiredRelease(_ key: String, in info: [String: Any]?) -> String {
-    guard let value = release(key, in: info) else {
-      fatalError(
-        "Info.plist has no \(key), or an empty one, or one of more than \(maxReleaseTextBytes) bytes, which vigil refuses"
-      )
+  /// What names the app's release in its Info.plist.
+  enum ReleaseKey: String {
+    case version = "CFBundleShortVersionString"
+    case build = "CFBundleVersion"
+
+    /// The setting of an app's target that Xcode writes the key by.
+    var buildSetting: String {
+      switch self {
+      case .version: "MARKETING_VERSION"
+      case .build: "CURRENT_PROJECT_VERSION"
+      }
     }
-    return value
   }
 
-  /// `key`'s value in the Info.plist `info`: nil where it has none, or an empty one or one past `maxReleaseTextBytes`,
-  /// with which vigil refuses every batch by 400. It is not cut, as a cut one names another release.
-  static func release(_ key: String, in info: [String: Any]?) -> String? {
-    guard let value = info?[key] as? String, !value.isEmpty,
-      value.utf8.count <= maxReleaseTextBytes
-    else { return nil }
-    return value
+  /// Why `release(_:in:)` takes no value: what the Info.plist holds for `key`, in the words `start` ends the app with.
+  struct ReleaseRefusal: Error, Equatable, CustomStringConvertible {
+    enum Found: Equatable {
+      case nothing
+      /// A number, a date or another value that is no string.
+      case noText
+      case empty
+      case tooLong(bytes: Int)
+    }
+
+    let key: ReleaseKey
+    let found: Found
+
+    var description: String {
+      let said =
+        switch found {
+        case .nothing: "the app's Info.plist has no \(key.rawValue)"
+        case .noText: "the \(key.rawValue) of the app's Info.plist is no text"
+        case .empty: "the \(key.rawValue) of the app's Info.plist is empty"
+        case .tooLong(let bytes): "the \(key.rawValue) of the app's Info.plist takes \(bytes) bytes"
+        }
+      return "Vigil.start: \(said), and vigil refuses every batch of such a release: "
+        + "set \(key.rawValue) to a text of 1 to \(maxReleaseTextBytes) bytes, "
+        + "by \(key.buildSetting) in the target's build settings"
+    }
+  }
+
+  /// `key`'s value in the Info.plist `info`, or the app's end where `release(_:in:)` takes none.
+  static func requiredRelease(_ key: ReleaseKey, in info: [String: Any]?) -> String {
+    do {
+      return try release(key, in: info)
+    } catch {
+      fatalError(error.description)
+    }
+  }
+
+  /// `key`'s value in the Info.plist `info`: refused where it has none that is a text, or an empty one or one past
+  /// `maxReleaseTextBytes`, with which vigil refuses every batch by 400. It is not cut, as a cut one names another release.
+  static func release(_ key: ReleaseKey, in info: [String: Any]?) throws(ReleaseRefusal) -> String {
+    guard let value = info?[key.rawValue] else {
+      throw ReleaseRefusal(key: key, found: .nothing)
+    }
+    guard let text = value as? String else { throw ReleaseRefusal(key: key, found: .noText) }
+    guard !text.isEmpty else { throw ReleaseRefusal(key: key, found: .empty) }
+    let bytes = text.utf8.count
+    guard bytes <= maxReleaseTextBytes else {
+      throw ReleaseRefusal(key: key, found: .tooLong(bytes: bytes))
+    }
+    return text
   }
 
   static var environment: API.Environment {
@@ -426,4 +513,16 @@ public enum Vigil: Sendable {
       unsafe String(decoding: $0.prefix(while: { $0 != 0 }), as: UTF8.self)
     }
   }
+}
+
+extension Vigil.Word where Self: RawRepresentable, RawValue == String {
+  public var word: String { rawValue }
+}
+
+/// The bytes of a UUID's text.
+private let uuidBytes = 36
+
+/// Whether `text` is an id as vigil takes one.
+private func isLowercaseUUID(_ text: String) -> Bool {
+  UUID(uuidString: text)?.uuidString.lowercased() == text
 }

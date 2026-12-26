@@ -28,6 +28,9 @@ public protocol OneRPCSignedInHandler: Sendable {
   /// release. It names the release the install runs: a production install's call counts it among the release's
   /// installs, which can make the release a deploy.
   func getSettings(_ input: API.GetSettings.Input, as identity: Identity) async throws(Failure) -> API.GetSettings.Output
+  /// A batch of one launch's records, sent with the project's `app` ingest key: answered once stored, or once stored before
+  /// (the same `batchID`). It asks for no setting and answers none: an app sends all that it has.
+  func sendBatch(_ input: API.SendBatch.Input, as identity: Identity) async throws(Failure) -> API.SendBatch.Output
 }
 
 /// The answer to one HTTP request, whatever comes of it. verb is the request's method as it was sent, and path its
@@ -57,6 +60,11 @@ public func oneRPCAnswer<SignedOut: OneRPCSignedOutHandler, SignedIn: OneRPCSign
       return try await Failed.answer("GetSettings", sent: verb, body, signedInCall) {
         (input: API.GetSettings.Input, caller: SignedIn.Identity) throws(SignedIn.Failure) -> API.GetSettings.Output in
         try await signedIn.getSettings(input, as: caller)
+      }
+    case "SendBatch":
+      return try await Failed.answer("SendBatch", sent: verb, body, signedInCall) {
+        (input: API.SendBatch.Input, caller: SignedIn.Identity) throws(SignedIn.Failure) -> API.SendBatch.Output in
+        try await signedIn.sendBatch(input, as: caller)
       }
     default:
       throw .unanswered(.noSuchMethod(path: path))

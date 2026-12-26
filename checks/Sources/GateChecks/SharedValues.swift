@@ -42,7 +42,6 @@ private let swift = swiftSDKFolder
 /// The servers' SDK, which keeps to the apps' bounds: its own are in this file.
 private let serverSDK = serverSDKFolder + "Limits.swift"
 private let domain = "server/Sources/Domain/"
-private let exits = "server/Sources/Reports/AndroidExit.swift"
 
 private let oneSDK =
   "the SDKs do one thing on every platform, and what is written of one (server/SPEC.md 5.1) is read as true of "
@@ -75,16 +74,6 @@ private func everySDK(
   _ serverPlace: SharedValue.Place
 ) -> SharedValue {
   SharedValue(what: what, why: oneSDK, places: [kotlinPlace, swiftPlace, serverPlace])
-}
-
-/// A reason of Android's, or a level it compares with, by its name in each language.
-private func exitNumber(_ kotlinName: String, _ swiftName: String) -> SharedValue {
-  SharedValue(
-    what: "Android's \(kotlinName)",
-    why:
-      "a launch outside the sample sends the exit records its SDK reads as problems, and ingest refuses or "
-      + "counts each by its own reading",
-    places: [constant(kotlin + "Exits.kt", kotlinName), constant(exits, swiftName)])
 }
 
 /// A constant of vigil's `isName`, which the servers' SDK has too, as it takes none of vigil's code.
@@ -138,7 +127,7 @@ let sharedValues: [SharedValue] =
       what: "the most bytes of a batch",
       why: "a batch between the two is refused and its lines are lost",
       places: [
-        constant(kotlin + "LogQueue.kt", "BATCH_LIMIT_BYTES"),
+        constant(kotlin + "BatchQueue.kt", "BATCH_LIMIT_BYTES"),
         constant("sdk/swift/Sources/VigilWire/JSON.swift", "batchLimitBytes"),
         constant(serverSDK, "batchLimitBytes"),
       ]),
@@ -146,8 +135,6 @@ let sharedValues: [SharedValue] =
       what: "how long a replaced rate is taken",
       why: "an SDK that samples by older settings sends batches ingest refuses",
       places: [
-        constant(kotlin + "Sampling.kt", "RATE_HELD_MS", unit: 1_000),
-        constant(swift + "Sampling.swift", "rateHeldFor", unit: 1_000_000),
         constant(serverSDK, "rateHeldFor", unit: 1_000_000),
         constant(domain + "Service.swift", "rateHeldFor"),
       ]),
@@ -202,20 +189,6 @@ let sharedValues: [SharedValue] =
         SharedValue.Place(
           path: serverSDKFolder + "Vigil.swift", written: .enumCases("AppPlatform")),
       ]),
-    exitNumber("REASON_SIGNALED", "signaled"),
-    exitNumber("REASON_LOW_MEMORY", "lowMemory"),
-    exitNumber("REASON_CRASH", "crash"),
-    exitNumber("REASON_CRASH_NATIVE", "crashNative"),
-    exitNumber("REASON_ANR", "anr"),
-    exitNumber("REASON_EXCESSIVE_RESOURCE_USAGE", "excessiveResourceUsage"),
-    exitNumber("REASON_MEMORY_LIMITER", "memoryLimiter"),
-    exitNumber("IMPORTANCE_VISIBLE", "importanceVisible"),
-    exitNumber("SIGKILL", "sigkill"),
-    everySDK(
-      "the age of settings past which an SDK asks again",
-      constant(kotlin + "Sampling.kt", "SETTINGS_MAX_AGE_MS"),
-      constant(swift + "Sampling.swift", "maxAge", unit: 1_000),
-      constant(serverSDK, "settingsMaxAge", unit: 1_000)),
     bound(
       "the bytes of a line's message", constant(kotlin + "Recorder.kt", "MAX_MESSAGE_BYTES"),
       "maxMessageBytes"),
@@ -253,22 +226,45 @@ let sharedValues: [SharedValue] =
         constant(kotlin + "Vigil.kt", "MAX_RELEASE_TEXT_BYTES"),
         constant(serverSDK, "maxSetUpBytes"), constant(bounds, "maxReleaseTextBytes"),
       ]),
+    SharedValue(
+      what: "the records of an app's batch",
+      why: "ingest leaves the errors past its own number out, and they are lost",
+      places: [
+        constant(kotlin + "BatchQueue.kt", "MAX_RECORDS_PER_BATCH"),
+        constant(swift + "BatchQueue.swift", "maxRecordsPerBatch"),
+        constant("server/Sources/Ingest/Plan.swift", "maxReportsPerBatch"),
+      ]),
+    SharedValue(
+      what: "the age past which nothing is taken",
+      why:
+        "an SDK would send a batch that ingest takes nothing of, or delete one that it takes",
+      places: [
+        constant(kotlin + "BatchQueue.kt", "OLDEST_TAKEN_MS", unit: 1_000),
+        constant(swift + "BatchQueue.swift", "oldestTakenMs", unit: 1_000),
+        constant(domain + "Runs.swift", "oldestRecordTaken"),
+      ]),
+    SharedValue(
+      what: "the lines before a problem of an app's",
+      why: "ingest leaves out the lines that an SDK sends past the server's number",
+      places: [
+        constant(kotlin + "Ring.kt", "LINES_BEFORE"), constant(swift + "Ring.swift", "linesBefore"),
+        constant("server/Sources/Ingest/TimedBatch.swift", "maxLinesBeforeOfApp"),
+      ]),
     bothSDKs(
-      "the lines of a batch",
-      constant(kotlin + "Recorder.kt", "MAX_LINES_PER_BATCH"),
-      constant(swift + "LogQueue.swift", "maxLinesPerBatch")),
-    everySDK(
-      "the lines a problem outside the sample is sent with",
-      constant(kotlin + "LogQueue.kt", "CONTEXT_LINES"),
-      constant(swift + "LogQueue.swift", "contextLines"),
-      constant(serverSDK, "contextLines")),
+      "the bytes of the lines that a device keeps", constant(kotlin + "Ring.kt", "RING_BYTES"),
+      constant(swift + "Ring.swift", "ringBytes")),
+    bothSDKs(
+      "the bytes past which what is pending is sealed",
+      constant(kotlin + "BatchQueue.kt", "SEAL_BYTES"),
+      constant(swift + "BatchQueue.swift", "sealBytes")),
+    bothSDKs(
+      "the word of an operation that its launch never ended",
+      constant(kotlin + "BatchQueue.kt", "NOT_ENDED"),
+      constant(swift + "BatchQueue.swift", "notEnded")),
     bothSDKs(
       "the batches at their limit that a device keeps",
-      text(kotlin + "LogQueue.kt", #"QUEUE_LIMIT_BYTES = (\d+) \* BATCH_LIMIT_BYTES"#),
-      text(swift + "LogQueue.swift", #"queueLimitBytes = (\d+) \* batchLimitBytes"#)),
-    bothSDKs(
-      "the reason of an operation a killed launch never ended",
-      constant(kotlin + "LogQueue.kt", "NOT_ENDED"), constant(swift + "LogQueue.swift", "notEnded")),
+      text(kotlin + "BatchQueue.kt", #"QUEUE_LIMIT_BYTES = (\d+) \* BATCH_LIMIT_BYTES"#),
+      text(swift + "BatchQueue.swift", #"queueLimitBytes = (\d+) \* batchLimitBytes"#)),
     bothSDKs(
       "the tick",
       constant(kotlin + "Recorder.kt", "TICK_SECONDS"),
@@ -405,16 +401,11 @@ let sharedValues: [SharedValue] =
         text("server/testdata/swiftdemangle/NOTICE", #"^([0-9a-f]{40}) \(MIT\)"#),
       ]),
     SharedValue(
-      what: "the threshold of a launch or a process whose service's settings are not known",
+      what: "the threshold of a process whose service's settings are not known",
       why:
         "such a one would send as logged errors other lines than a service vigil just made asks for",
       places: [
         text("server/Sources/Domain/Service.swift", #"replacedRates: \[\], threshold: \.(\w+)"#),
-        text("sdk/android/src/main/java/vigil/sdk/Sampling.kt", #"threshold = LogSeverity\.(\w+)"#),
-        text(
-          "sdk/swift/Sources/VigilSDK/Sampling.swift",
-          #"sampled: false, rate: 1, threshold: \.(\w+)"#
-        ),
         text(serverSDKFolder + "Recording.swift", #"settings\?\.threshold \?\? \.(\w+)"#),
       ]),
     SharedValue(
@@ -595,14 +586,19 @@ private func number(_ expression: String, in text: String, depth: Int) -> Int? {
 
 // MARK: - The SDKs' own lines
 
-/// A line of an SDK's own that the other platform's words differ in, by its beginning: Android counts the batches past
-/// a batch's limit and Swift what each held, as each seals another way (server/SPEC.md 5.1).
-private let platformsOwnLines = ["vigil.queue status=too_large"]
+/// The lines that the servers' SDK logs of itself and no app's does, sorted, `*` for what it puts into one: a server's sends
+/// lines and samples by settings, and an app's does neither.
+private let linesOfServers = [
+  "vigil.queue status=full dropped_lines=* dropped_payloads=*",
+  "vigil.settings status=refused reason=*",
+]
 
 /// Each `vigil.<what> status=…` line an SDK logs of itself is in the same words on both platforms, so one query reads
-/// both: `*` stands for what either puts into it. A line of the servers' SDK is one of theirs, or one query would read
-/// an app's trims and not a server's.
-func sdkLines(_ files: [RepositoryFile]) -> [Finding] {
+/// both: `*` stands for what either puts into it. A line of the servers' SDK is one of theirs or of `alone`, or one query
+/// would read what an app was refused and not what a server was.
+func sdkLines(_ files: [RepositoryFile]) -> [Finding] { sdkLines(files, alone: linesOfServers) }
+
+func sdkLines(_ files: [RepositoryFile], alone: [String]) -> [Finding] {
   func lines(_ folder: String, _ end: String) -> Set<String> {
     Set(
       files.filter { $0.path.hasPrefix(folder) && $0.fileExtension == end }
@@ -621,24 +617,28 @@ func sdkLines(_ files: [RepositoryFile]) -> [Finding] {
     ]
   }
   let servers = lines(serverSDKFolder, ".swift")
+  let apps = android.union(ios)
   var findings: [Finding] = []
-  if servers.isEmpty || !servers.isSubset(of: android) {
+  let serversOnly = servers.subtracting(apps).sorted()
+  if servers.isEmpty || serversOnly != alone {
     findings.append(
       Finding(
         place: "sdk/swift-server",
         message:
-          "logs \(servers.count) `vigil.<what> status=` lines of its own, of them \(servers.subtracting(android).sorted()) "
-          + "in no words of the apps' SDKs: write theirs, \(android.sorted()), as one query reads every SDK's lines, or "
-          + "correct ownLines in \(thisFile) if they are written another way"))
+          "logs \(servers.count) `vigil.<what> status=` lines of its own, of them \(serversOnly) in no words of the apps' "
+          + "SDKs, want \(alone) (linesOfServers in \(thisFile)): write the apps' words, \(apps.sorted()), as one query "
+          + "reads every SDK's lines, list there one that says what no app's SDK does, and take out one that is no "
+          + "longer the servers' alone, or correct ownLines there if they are written another way"))
   }
-  guard android != ios else { return findings }
+  let androidOnly = android.subtracting(ios).sorted()
+  let iosOnly = ios.subtracting(android).sorted()
+  guard !androidOnly.isEmpty || !iosOnly.isEmpty else { return findings }
   return findings + [
     Finding(
       place: "sdk",
       message:
-        "Android's SDK alone logs \(android.subtracting(ios).sorted()) and iOS's alone "
-        + "\(ios.subtracting(android).sorted()): write the same words on both, as one query reads both platforms' lines, "
-        + "or add the line's beginning to platformsOwnLines in \(thisFile) with why they differ")
+        "Android's SDK alone logs \(androidOnly) and iOS's alone \(iosOnly), want none: write the same words on both, as "
+        + "one query reads both platforms' lines")
   ]
 }
 
@@ -648,7 +648,7 @@ private func ownLines(_ text: String) -> [String] {
   return text.matches(of: literal).map { match in
     match.output.matches(of: #/"((?:[^"\\]|\\.)*)"/#).map { String($0.output.1) }.joined()
       .replacing(#/\\\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)|\$\{[^}]*\}|\$\w+/#, with: "*")
-  }.filter { line in !platformsOwnLines.contains { line.hasPrefix($0) } }
+  }
 }
 
 // MARK: - A constant's value in a document

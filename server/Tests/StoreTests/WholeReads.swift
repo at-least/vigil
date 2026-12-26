@@ -51,13 +51,16 @@ struct CanReadAWholeTable: Error, CustomStringConvertible {
 
 /// The lines of `plan` that `refusingWholeReads` refuses, as `excuses` has them; `sql` is so too.
 func wholeReads(in sql: String, plan: [String]) -> [String] {
-  // a plan's lines have no depth here: those after one that begins a subquery are its own, until another begins
+  // a plan's lines have no depth here: those after one that begins a subquery are its own, until another begins. How a
+  // subquery sorts its rows or puts several queries together begins none
   var isOfEachRow = false
   return plan.compactMap { line in
     // SQLite makes an index of the whole table for this one statement
     if line.contains(" AUTOMATIC ") { return line }
     guard line.hasPrefix("SCAN ") || line.hasPrefix("SEARCH ") else {
-      isOfEachRow = line.hasPrefix("CORRELATED ")
+      if line.contains(/^(CORRELATED |(SCALAR|LIST) SUBQUERY |MATERIALIZE |CO-ROUTINE )/) {
+        isOfEachRow = line.hasPrefix("CORRELATED ")
+      }
       return nil
     }
     guard let step = Step(line, in: sql) else { return nil }
@@ -81,6 +84,9 @@ private let boundedTables: [String: String] = [
   "symbolless_binaries": "a person declares each",
   "services": "a project has a few: an app's two, and a server's each by its name",
   "operation_names": "a service has `maxOperationNames` at the most",
+  "run_names": "a service has `maxRunNames` at the most, and one more",
+  "run_ends": "a name has `maxPartsPerName` parts and `maxWordsPerName` words at the most",
+  "sender_days": "a project has two rows for each kept day",
   "project_days": "a project has a row for each kept day",
   "service_days": "a service has a row for each kept day and origin",
 ]
@@ -109,6 +115,7 @@ private let boundedOwners: [String: (column: String, why: String)] = [
 /// The columns of which a value is shared by any number of rows: what holds to them alone reads each kept day of these.
 private let owners: Set<String> = [
   "project_id", "service_id", "origin_service_id", "release_id", "group_id", "name", "severity",
+  "end_id",
 ]
 
 /// Whether the seek holds to an owner that the statement wants to be none: the reports of no group are those of every project.
@@ -117,18 +124,32 @@ private func isOfNoOwner(_ columns: [String], in sql: String) -> Bool {
 }
 
 private func isOfAllThatAnOwnerHas(_ table: String, by columns: [String], in sql: String) -> Bool {
-  guard owners.isSuperset(of: columns) else { return false }
-  // of a write, a line on another table is mostly the look for the rows that refer to one that goes
+  guard owners.isSuperset(of: columns), !endsAtItsFirstRow(table, by: columns, in: sql) else {
+    return false
+  }
   let written = sql.firstMatch(of: /^(DELETE FROM|INSERT INTO|UPDATE) "?(\w+)/)
   guard let written else { return true }
-  // a project's deletion takes all that its owners have, and the sweep what is before a time
-  return written.output.2 == table && sql.contains(" < ")
+  // of a write, a line on a table that it does not name is SQLite's look for the rows that refer to one that goes
+  let words = sql.split { !$0.isLetter && !$0.isNumber && $0 != "_" }
+  guard words.contains(where: { $0 == table }) else { return false }
+  // a page of a deletion takes each row that it reads, as many as its limit; one that asks by a time reads others too
+  let isAPage =
+    written.output.1 == "DELETE FROM" && written.output.2 == table && sql.contains(" LIMIT ?")
+  return !isAPage || asksByATime(sql)
+}
+
+/// Whether the statement asks only if the owner has a row, and by nothing that the seek leaves out.
+private func endsAtItsFirstRow(_ table: String, by columns: [String], in sql: String) -> Bool {
+  sql.matches(of: /EXISTS \(SELECT 1 FROM (\w+) WHERE ([^()]*)\)/).contains {
+    $0.output.1 == table && $0.output.2.split(separator: " AND ").count == columns.count
+  }
 }
 
 /// The tables with rows of a time, which a statement can ask for.
 private let tablesOfATime: Set<String> = [
   "lines", "operations", "reports", "batches", "batch_launches", "error_minutes",
   "operation_minutes", "exposure_minutes", "unsymbolicated_minutes", "group_installs",
+  "runs", "run_hours", "group_hours", "launch_hours",
 ]
 
 /// Whether the statement asks for the rows of a time, so that a seek by their owner alone reads rows that it then leaves out.
@@ -206,7 +227,23 @@ private struct Excuse {
   var leavesATimeOut = false
 }
 
+/// The end of a page of a project's deletion that takes what refers to the first rows of a table.
+private let pageOfWhatRefers =
+  "WHERE service_id IN (SELECT id FROM services WHERE project_id = ?) LIMIT ?) LIMIT ?))"
+private let whyAPageOfWhatRefersReadsLittle =
+  "a page of a project's deletion lists the first rows of the table, as many as its limit"
+
 private let excuses: [Excuse] = [
+  Excuse(
+    statements: ["WITH named AS MATERIALIZED (SELECT group_releases.release_id FROM findings"],
+    line: "SEARCH group_hours USING PRIMARY KEY (group_id=?)",
+    why:
+      "a page of the sweep lists the releases that a finding's group was met in: of each such group a row an hour of the kept "
+      + "days, and then one a day"),
+  Excuse(
+    statements: ["(SELECT MIN(release_id) FROM group_hours WHERE group_id = going.value)"],
+    line: "SEARCH group_hours USING PRIMARY KEY (group_id=?)",
+    why: "the key is by the release next, so the first of a group's rows is of the first release"),
   Excuse(
     statements: [#"DELETE FROM "deploys" WHERE (rowid) IN"#],
     line: "SCAN deploys USING INDEX sqlite_autoindex_deploys_1",
@@ -214,6 +251,20 @@ private let excuses: [Excuse] = [
       "a page of a project's deletion goes through every project's: a release has one at the most, an app's once its release "
       + "step registered it, and a server's once a batch names it, by a key that no copy of an app holds: as many as were "
       + "deployed, which are few beside what their processes send"),
+  Excuse(
+    statements: [pageOfWhatRefers],
+    line: "SEARCH groups USING INDEX sqlite_autoindex_groups_1 (service_id=?)",
+    why: whyAPageOfWhatRefersReadsLittle),
+  Excuse(
+    statements: [pageOfWhatRefers],
+    line: "SEARCH releases USING INDEX sqlite_autoindex_releases_1 (service_id=?)",
+    why: whyAPageOfWhatRefersReadsLittle),
+  Excuse(
+    statements: [
+      #"WHERE "finding_id" IN (SELECT rowid FROM "findings" WHERE project_id = ? LIMIT ?) LIMIT ?))"#
+    ],
+    line: "SEARCH findings USING INDEX findings_by_project (project_id=?)",
+    why: whyAPageOfWhatRefersReadsLittle),
   // the findings: a look and a daily pass open a bounded count of them each, and none is swept
   Excuse(
     statements: ["FROM findings WHERE json_extract(subject, '$.operation.rule') IN"],
@@ -376,6 +427,14 @@ private let excuses: [Excuse] = [
   let ofEachRow = "CORRELATED SCALAR SUBQUERY 1"
   #expect(wholeReads(in: read, plan: [ofEachRow, "SCAN services"]) == ["SCAN services"])
   #expect(wholeReads(in: read, plan: [ofEachRow, "LIST SUBQUERY 2", "SCAN services"]) == [])
+  for line in [
+    "USE TEMP B-TREE FOR ORDER BY", "COMPOUND QUERY", "LEFT-MOST SUBQUERY", "UNION ALL",
+    "UNION USING TEMP B-TREE",
+  ] {
+    #expect(
+      wholeReads(in: read, plan: [ofEachRow, line, "SCAN services"]) == ["SCAN services"], "\(line)"
+    )
+  }
 
   // what is in no group is every project's, however short the time
   let ofNoGroup = "SEARCH reports USING INDEX reports_by_group (group_id=? AND received_at>?)"
@@ -393,6 +452,25 @@ private let excuses: [Excuse] = [
   #expect(wholeReads(in: swept, plan: [ofItsRelease]) == [ofItsRelease])
   // the look for the minutes of a release that goes
   #expect(wholeReads(in: "DELETE FROM releases WHERE id = ?", plan: [ofItsRelease]) == [])
+  // a page of a deletion takes each row that it reads
+  let page =
+    "DELETE FROM error_minutes WHERE (rowid) IN (SELECT rowid FROM error_minutes WHERE release_id = ? LIMIT ?)"
+  #expect(wholeReads(in: page, plan: [ofItsRelease]) == [])
+  for write in [
+    "UPDATE error_minutes SET count = 0 WHERE release_id = ?",
+    "DELETE FROM error_minutes WHERE release_id = ? AND minute <= ?",
+    "DELETE FROM error_minutes WHERE release_id = ?",
+    // of another table than the one that it writes
+    "INSERT INTO group_releases SELECT group_id, release_id, 1 FROM error_minutes WHERE release_id = ?",
+    "UPDATE groups SET seen_day = 1 WHERE id IN (SELECT group_id FROM error_minutes WHERE release_id = ?)",
+  ] {
+    #expect(wholeReads(in: write, plan: [ofItsRelease]) == [ofItsRelease], "\(write)")
+  }
+  // whether there is a row the first one answers, but not whether there is one of a time that the seek leaves out
+  let ifAny =
+    "UPDATE groups SET seen_day = 1 WHERE NOT EXISTS (SELECT 1 FROM error_minutes WHERE release_id = groups.id"
+  #expect(wholeReads(in: ifAny + ")", plan: [ofItsRelease]) == [])
+  #expect(wholeReads(in: ifAny + " AND minute < ?)", plan: [ofItsRelease]) == [ofItsRelease])
 }
 
 /// The reads of a service's days that the other tests of the store do not ask for, as the service's own tests hold what they

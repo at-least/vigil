@@ -301,7 +301,7 @@ words, and `init` refuses any path that holds a file. Nothing is changed, and th
 a vigil still runs, "A log without its database" comes first. The journal of a first start, each line one JSON object:
 
 ```
-{"batches":0,"days":0,"duration_ms":0,"groups":0,"installs":0,"level":"info","lines":0,"longest_step_ms":0,"minutes":0,"msg":"sweep","operations":0,"pages":0,"releases":0,"reports":0,"time":"2026-12-11T10:18:29.172Z"}
+{"batches":0,"counted_days":0,"days":0,"duration_ms":0,"groups":0,"hours_folded":0,"installs":0,"level":"info","lines":0,"longest_step_ms":0,"minutes":0,"msg":"sweep","operations":0,"pages":0,"releases":0,"reports":0,"runs":0,"time":"2026-12-11T10:18:29.172Z"}
 {"level":"info","msg":"serve: caught up","time":"2026-12-11T10:18:29.173Z"}
 {"host":"127.0.0.1","level":"info","msg":"serve: listening","port":9003,"time":"2026-12-11T10:18:29.220Z","version":"03fc2c40"}
 ```
@@ -614,8 +614,8 @@ makes it, vigil itself of a lost database where "A log without its database" say
 
 The journal says `database: lost` or `database: copy not restored`; or the look before a stop printed other than the three files
 at their paths; or no vigil runs, and a filled vigil.db-wal or -journal is left without its vigil.db; or a start or a command was
-refused as no vigil.db, or an empty one, is where a database was, or as the file or its log may have been moved, deleted or
-replaced while it opened the database. No start and no such command is given again before one of the ways below was gone to its
+refused as no vigil.db, or an empty one, is where a database was, or as the file, its log or its vigil.db-shm may have been
+moved, deleted or replaced while it opened the database. No start and no such command is given again before one of the ways below was gone to its
 end: one that goes through opens what is there as if nothing was lost.
 
 Where vigil runs, it is not stopped, whatever backup there is, the box is not restarted, and nothing is moved, put at the path or
@@ -887,6 +887,22 @@ made, and all else is the newest call's. The lines of the server's own work (`ve
   cannot be read; all else is, all the same. `status` has the
   line `dayFull`, which says which service sent the most, as `service` here is only the one that brought the last of it,
   and what lowers it.
+- `ingest: sender's day full` (`project`, `sender`, `service`, `batch`, `stores`, `detail`): the same of the batches of
+  `SendBatch` and `SendServerBatch`, whose day is each `sender`'s own: the project's apps' (`app`) or its servers' (`server`), and
+  the one full takes nothing of the other's (server/SPEC.md 6.7). `detail` says what becomes of what comes from then on, which
+  differs by the bound and the sender, and what to look at. At `problemsAlone` a run that ended `ok` is counted and gets no row, and
+  all else is stored. At `countsAlone` nothing is stored: all of a server's is counted, and all of an app's but for the group of an
+  error that a symbol file would tell, and for a phone's kept lines. The day ends at midnight UTC. One line for each bound, sender and day.
+- `ingest: sender's counts full` (`project`, `sender`, `service`, `batch`, `detail`): the first batch that found that the day of the
+  project's apps, or of its servers, has made the new rows of counts by the hour that its runs may (`maxNewRunCountsPerDay`), which it
+  may do on a day that stores everything too. Until midnight UTC a run that would want a new one is counted as `(other)`, by its
+  outcome, in its release and hour, and an error, once the errors' part is made too, in no group (`past_counts` and `in_no_group` of
+  `ingest: batch stored`). No run and no launch is lost to the counts. Look for an id or a path in a name, a part or a word, which `ingest:
+  counted as other` may name, and for versions that nobody released. One line for each sender and day.
+- `ingest: counted as other` (`project`, `service`, `names`, `parts`, `words`, `first`, `detail`, `calls`?): so many names of
+  operations, parts and words of a batch were past what a service or a name may have, `first` one of them: their runs are
+  counted together as `(other)`. A debug build's are not said, as they are counted nowhere. An id or a path in a name does it; the fix is the app's or the server's, whose code
+  names the operation. A name or a word that nothing is counted of any more gives its place back with the daily sweep.
 - `ingest: refused` (`method`, `path`, `status`, `code`, `detail`, `project`?, `token`?, `calls`?): a batch or a settings
   call refused; `project` once the key named one. A 400 is a batch the SDK then drops for good. With a `status` of 401 or 403, one with no
   key vigil knows (401) or with the project's key of the other kind (403): of those one line a second at most for each
@@ -995,6 +1011,21 @@ made, and all else is the newest call's. The lines of the server's own work (`ve
   process cut off from vigil for longer than `rateHeldFor` while `service set` changed a rate, until its next batch is answered.
   `unreadable` counts the lines that were left out: those of a severity this vigil does not know, and logged errors past
   `maxErrorsPerServerBatch` with the lines before them, of which the servers' SDK sends none. `attributes_left_out` is as an app's.
+- `ingest: batch stored` (`project`, `service`, `batch`, `runs`, `reports`, `launches`, `duplicate_reports`, `past_day`, `past_day_unread`,
+  `past_day_unread_why`?, `in_no_group`, `past_counts`, `unreadable`, `too_old`, `kept_lines_left_out`, `lines_before_left_out`, `attributes_left_out`, `rules_left_out`,
+  `debug_ids_left_out`, `dropped_batches`, `dropped_records`, `dropped_lines`, `calls`?): a batch of `SendBatch` or `SendServerBatch`,
+  which say their sender's clock. `runs` and `reports` are the rows it brought, and `launches` whether it was a launch's first;
+  `past_day` the runs and reports that the sender's day had no room for (`ingest: sender's day full`), which are all counted, but for
+  what a debug build sends and a phone's kept lines, and
+  `past_day_unread` with its reasons is as `ingest: stored` has it. `in_no_group` counts the errors that no group counts, as the day
+  had made its `maxNewGroupsPerDay` or `maxNewCountsPerDay` or as they came past the day and lack a symbol file, and `past_counts` the
+  runs that are counted as `(other)` as the day had made its rows of counts (`ingest: sender's counts full`). Left out and counted nowhere are:
+  `unreadable`, records with an id, a word or a number that is none, and reports past a batch's most or of a new release on a day whose
+  most are spent; `too_old`, records of more than 7 days before the batch came, by the sender's corrected clock, of which a phone
+  that was long without a network has some; and `kept_lines_left_out`, a phone's lines for support that came within ten minutes of its
+  last or past a day's `maxKeptLinesPerDay`. `lines_before_left_out`, `attributes_left_out` and `rules_left_out` are past the most
+  that a record is kept with. `dropped_batches`, `dropped_records` and `dropped_lines` are what the SDK itself threw away
+  before it sent, as it said.
 - `ingest: already stored` (`project`, `batch`, `calls`?): a batch sent again.
 - `settings: answered` (`project`, `service`, `version`, `build`, `counts`, `deploy`?, `calls`?): an install's
   settings, or a server's process's (its `build` empty); `counts` whether it was a production call, `deploy` when it
@@ -1067,10 +1098,11 @@ made, and all else is the newest call's. The lines of the server's own work (`ve
 - `verify: pass` (`looked`): the looks a tick made, `looksPerPass` at the most: the next tick makes the rest of those due.
 - `untracked` (`project`, `finding`, `group`?, `operation`?): one for each finding the daily pass opened, of a group or
   of an operation's name.
-- `sweep` (`reports`, `operations`, `lines`, `batches`, `minutes`, `installs`, `releases`, `groups`, `pages`, `days`, `duration_ms`,
+- `sweep` (`reports`, `operations`, `lines`, `batches`, `minutes`, `installs`, `runs`, `hours_folded`, `counted_days`, `releases`, `groups`, `pages`, `days`, `duration_ms`,
   `longest_step_ms`): what the daily pass deleted, once a day: rows (`releases` are apps' that nobody
-  registered and no call named for the kept days, `groups` those that no event was counted of for as long and that no finding
-  names), in how many transactions (`pages`), and `days`, how
+  registered and no call named for the kept days, which go with their counts by the hour, `groups` those that no event was counted of for as
+  long, of which no count by the hour is left and that no finding names, and those that were met in none but such releases; `hours_folded` rows of an hour's counts, which were
+  added to their day's and are lost to nobody, and `counted_days` those of a day past `countedDays`), in how many transactions (`pages`), and `days`, how
   many days' folders of bodies; and how long it took. The watchdog is fed after each page and folder, so it is
   `longest_step_ms`, the longest of them with its wait for the writer, that must stay far under `WatchdogSec`
   (deploy/vigil.service). One that a stop or a failure ended after its first page says what it came to, one that ended before that writes no line,

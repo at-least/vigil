@@ -43,6 +43,8 @@ struct TableOfAProject: Sendable {
     case project, services
     /// Of `deploys`, which names a release: every project's are gone through, as they are few and the releases need not be.
     case releases
+    /// Of `run_ends`, which names one of `run_names`, of which a service has `maxRunNames` and one.
+    case names
   }
 
   /// The names of the project's first `count` rows, in the order of an index.
@@ -55,6 +57,10 @@ struct TableOfAProject: Sendable {
         """
         CROSS JOIN releases ON releases.id = \(identifier: name).release_id
         WHERE releases.service_id IN (\(sql: servicesOf(project)))
+        """
+      case .names:
+        """
+        WHERE name_id IN (SELECT id FROM run_names WHERE service_id IN (\(sql: servicesOf(project))))
         """
       }
     return """
@@ -113,11 +119,20 @@ let tablesOfAProject: [TableOfAProject] = [
       .init(name: "group_installs", column: "group_id"),
       .init(name: "group_releases", column: "group_id"),
       .init(name: "group_shares", column: "group_id"),
+      .init(name: "group_hours", column: "group_id", key: "group_id, release_id, hour"),
     ]),
   .init(
     name: "operation_minutes", among: .services,
     key: "service_id, name, minute, release_id, origin_service_id"),
   .init(name: "operation_names", among: .services),
+  .init(
+    name: "run_ends", among: .names,
+    referring: [
+      .init(name: "runs", column: "end_id"),
+      .init(name: "run_hours", column: "end_id", key: "end_id, release_id, hour"),
+    ]),
+  .init(name: "run_names", among: .services),
+  .init(name: "instances", among: .services),
   .init(
     name: "releases", among: .services,
     referring: [
@@ -125,10 +140,11 @@ let tablesOfAProject: [TableOfAProject] = [
       .init(name: "release_installs", column: "release_id"),
       .init(
         name: "release_debug_ids", column: "release_id", key: "release_id, kind, debug_id"),
+      .init(name: "launch_hours", column: "release_id", key: "release_id, hour"),
     ]),
   .init(name: "service_days", among: .services),
   .init(name: "project_days", among: .project),
-  .init(name: "instances", among: .services),
+  .init(name: "sender_days", among: .project),
   .init(name: "services", among: .project),
   .init(name: "symbol_files", among: .project),
   .init(name: "symbolless_binaries", among: .project),

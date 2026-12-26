@@ -31,6 +31,10 @@ struct SentNumber: Hashable, Comparable {
 struct NumberSample {
   /// The number of the schema.
   var field: String
+  /// The method that takes it.
+  var path: String
+  /// What the batch holds before the number, where its key stands more than once: the key's one place after it is meant.
+  var after = ""
   /// A new batch that holds the number once by its key: each call's records are others.
   var batch: (_ index: Int) throws -> Data
 
@@ -40,10 +44,13 @@ struct NumberSample {
   func batch(_ index: Int, holding value: String) throws -> Data {
     let text = String(decoding: try batch(index), as: UTF8.self)
     let place = try Regex("\"\(key)\":-?[0-9][-+0-9.eE]*")
-    guard text.matches(of: place).count == 1 else {
-      throw HarnessError(description: "\(field): one place of \(key) is wanted in \(text)")
+    let head = after.isEmpty ? text.startIndex : text.firstRange(of: after)?.upperBound
+    guard let head, text[head...].matches(of: place).count == 1 else {
+      throw HarnessError(
+        description: "\(field): one place of \(key) after '\(after)' is wanted in \(text)")
     }
-    return Data(text.replacing(place, with: "\"\(key)\":\(value)").utf8)
+    let tail = text[head...].replacing(place, with: "\"\(key)\":\(value)")
+    return Data((text[..<head] + tail).utf8)
   }
 }
 
@@ -92,10 +99,10 @@ func sentNumbers(in text: String) throws -> [SentNumber] {
   return numbers.sorted()
 }
 
-/// A batch of each number an app sends.
+/// A batch of each number an app sends by today's method.
 private func appSamples() -> [NumberSample] {
   func sample(_ field: String, _ batch: @escaping (Int) throws -> Data) -> NumberSample {
-    NumberSample(field: field, batch: batch)
+    NumberSample(field: field, path: API.SendRecords.path, batch: batch)
   }
   func exit(_ field: String) -> NumberSample {
     sample(field) { try makeBatch(exits: [javaCrash(pid: Int32($0 + 1), message: "x")]) }
@@ -135,6 +142,65 @@ private func appSamples() -> [NumberSample] {
   ]
 }
 
+/// A batch of each number an app sends in one that says its own time.
+private func timedAppSamples() -> [NumberSample] {
+  func sample(_ field: String, _ batch: @escaping (Int) throws -> Data) -> NumberSample {
+    NumberSample(field: field, path: API.SendBatch.path, batch: batch)
+  }
+  func holding(_ field: String, _ record: API.AppRecord) -> NumberSample {
+    sample(field) { _ in try appBatch([record]) }
+  }
+  func exit(_ field: String) -> NumberSample {
+    sample(field) {
+      let exit = javaCrash(pid: Int32($0 + 1), message: "x")
+      return try appBatch([.androidExit(API.AppExit(exit: exit, before: []))])
+    }
+  }
+  func logged(_ field: String, _ site: API.LogSite) -> NumberSample {
+    holding(
+      field,
+      .loggedError(
+        API.AppError(
+          at: at(runStartMilliseconds), severity: .error, message: "no stock", attributes: [],
+          count: 1, site: site, traceID: nil, spanID: nil, before: [])))
+  }
+  let swift = API.LogSite.swift(
+    API.SwiftSite(fileID: "Shop/Cart.swift", function: "load()", line: 7))
+  let jvm = API.LogSite.jvm(
+    API.JVMSite(frames: [
+      API.JVMFrame(className: "app.shop.Cart", method: "load", file: "Cart.kt", line: 8)
+    ]))
+  let line = API.LineBefore(
+    at: at(runStartMilliseconds), severity: .info, message: "before it", attributes: [])
+  let dropped = API.AppRecord.dropped(
+    API.Dropped(at: at(runStartMilliseconds), what: .lines, count: 1))
+  return [
+    sample("Input.sentAt") { _ in try appBatch([appRun()]) },
+    sample("AppLaunch.startedAt") { _ in try appBatch([appRun()], launchStart: true) },
+    holding("AppOperation.start", appRun()),
+    holding("AppOperation.durationMicroseconds", appRun()),
+    holding("LineBefore.at", appRun("checkout", .failed, before: [line])),
+    logged("AppError.at", swift), logged("AppError.count", swift),
+    logged("SwiftSite.line", swift), logged("JVMFrame.line", jvm),
+    holding(
+      "AppDiagnostic.at",
+      .metricKitDiagnostic(
+        API.AppDiagnostic(
+          at: at(runStartMilliseconds), diagnostic: API.MetricKitDiagnostic(payloadJSON: "{}"),
+          before: []))),
+    holding(
+      "KeptLines.at",
+      .lines(API.KeptLines(at: at(runStartMilliseconds), lines: [], leftOut: 0))),
+    holding(
+      "KeptLines.leftOut",
+      .lines(API.KeptLines(at: at(runStartMilliseconds), lines: [line], leftOut: 1))),
+    holding("Dropped.at", dropped), holding("Dropped.count", dropped),
+    exit("AndroidExit.reason"), exit("AndroidExit.status"), exit("AndroidExit.importance"),
+    exit("AndroidExit.pssKB"), exit("AndroidExit.rssKB"), exit("AndroidExit.at"),
+    exit("AndroidExit.pid"),
+  ]
+}
+
 /// A line of a schema that may declare a number, in a form the reader above does not know, ends the test that reads it:
 /// what it passed over would be a number never sent.
 @Test func aLineOfASchemaThatIsNotReadIsSaid() throws {
@@ -157,7 +223,8 @@ private func appSamples() -> [NumberSample] {
 /// name of its field, and nothing that reads it later ends the server: a look, a daily pass and every answer. The fields
 /// are read off the two schemas, so one added to them fails here until a batch holds it.
 @Test func everyNumberSentIsStoredOrRefusedByItsFieldAndEndsNothing() async throws {
-  let schemas = [("v1", appSamples()), ("server-v1", serverSamples())]
+  let serverSamples = serverSamples() + timedServerSamples()
+  let schemas = [("v1", appSamples() + timedAppSamples()), ("server-v1", serverSamples)]
   for (schema, samples) in schemas {
     let sampled = Set(samples.map(\.field)).sorted()
     #expect(sampled == (try sentNumbers(ofSchema: schema).map(\.field)), "\(schema)")
@@ -175,15 +242,16 @@ private func appSamples() -> [NumberSample] {
       }
       // the build the samples' installs run
       try await releaseStep(server, key: appKey, version: "1.4.0", build: "212")
-      func send(_ body: Data, _ schema: String) async throws -> Response {
-        let (path, key) =
-          schema == "v1" ? (API.SendRecords.path, appKey) : (sendServerRecordsPath, serverKey)
+      func send(_ body: Data, of sample: NumberSample, _ schema: String) async throws -> Response {
+        let key = schema == "v1" ? appKey : serverKey
         return try await server.send(
-          .post, "/" + path, headers: [(name: "Authorization", value: "Bearer \(key)")], body: body)
+          .post, "/" + sample.path, headers: [(name: "Authorization", value: "Bearer \(key)")],
+          body: body)
       }
-      for sample in serverSamples() {
+      for sample in serverSamples {
         let first = String(decoding: try sample.batch(0), as: UTF8.self).replacing(c1, with: c2)
-        #expect(try await send(Data(first.utf8), "server-v1").status == 200, "\(sample.field)")
+        let answer = try await send(Data(first.utf8), of: sample, "server-v1")
+        #expect(answer.status == 200, "\(sample.field)")
       }
       // so what is sent as sampled at the least rate is held, and weighs a million
       for service in ["android", "shop-api"] {
@@ -200,7 +268,8 @@ private func appSamples() -> [NumberSample] {
           try server.clock.advance(seconds: 1)
           for value in numbers.first(where: { $0.field == sample.field })?.values ?? [] {
             index += 1
-            let answer = try await send(try sample.batch(index, holding: value), schema)
+            let answer = try await send(
+              try sample.batch(index, holding: value), of: sample, schema)
             guard answer.status != 200 else { continue }
             let words =
               "\(sample.field) of \(value): \(String(decoding: answer.body, as: UTF8.self))"
