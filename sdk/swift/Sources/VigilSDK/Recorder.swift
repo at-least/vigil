@@ -469,7 +469,7 @@ private actor Recording {
   }
 
   /// Counts what was thrown away, until `recordThrownAway`.
-  func threwAway(_ gone: ThrownAway) { thrownAway.merge(gone, uniquingKeysWith: +) }
+  func threwAway(_ gone: ThrownAway) { thrownAway.merge(gone, uniquingKeysWith: together) }
 
   /// Records what was thrown away since the last, which the next tick seals.
   func recordThrownAway() throws {

@@ -591,3 +591,107 @@ func anOperationRecordedInWhatIsNotSentIsNotRecordedAsNotEnded(startMs: Int64) t
   #expect(try queue.sentAndNot(at: atOnce).sent.flatMap(\.messages) == ["a"])
   #expect(said.lines.count == 1, "\(said.lines)")
 }
+
+/// Writes `number` for each of `fields` in the file `name`.
+private func write(_ number: Int64, for fields: [String], in name: String, of dir: URL) throws {
+  let file = dir.appending(path: name)
+  var text = try String(contentsOf: file, encoding: .utf8)
+  for field in fields {
+    text.replace(try Regex("\"\(field)\":[0-9]+"), with: "\"\(field)\":\(number)")
+  }
+  try Data(text.utf8).write(to: file)
+}
+
+/// The first and the last millisecond of the years that vigil takes a time in.
+private let firstTimeMs: Int64 = -377_705_116_800_000
+private let lastTimeMs: Int64 = 253_402_300_799_999
+
+/// A time on the disk that cannot be one, near the ends of what an Int64 holds among them, ends no process: what it stands in
+/// does not read, which is said and counted.
+@Test(
+  .ownFolder, arguments: [.min, .min + 11, firstTimeMs - 1, lastTimeMs + 1, .max] as [Int64])
+func aTimeThatCannotBeOneDoesNotRead(time: Int64) throws {
+  let dir = try temporaryDirectory()
+  let killed = try opened(dir)
+  try killed.append("a")
+  try killed.begin(begun("sync", span: "2"))
+  try write(time, for: ["beganAtMs"], in: "current.records", of: dir)
+  try write(time, for: ["startMs"], in: "operations.running", of: dir)
+  let said = Said()
+  let next = queue(dir, say: { said.append($0) })
+  let lost = try next.open(
+    launch: launch("2.2"), at: atOnce, previousLines: [line("a", at: date(ofMilliseconds: -1))])
+  #expect(lost == 1, "the operation")
+  let (sent, not) = try next.sentAndNot(at: atOnce)
+  #expect(sent.flatMap(\.records).isEmpty)
+  #expect(not == [.batches: 1])
+  let why =
+    "expected a time as the milliseconds since 1970, in the years -9999 to 9999, found another number"
+  #expect(
+    said.lines == [
+      "vigil could not read a line of operations.running: startMs: \(why)",
+      "vigil could not read the head of 0000000000002.batch: beganAtMs: \(why)",
+    ])
+}
+
+/// The times that the SDK reads of its own files are those that vigil takes: the first and the last of them read, and each is
+/// one that a record is written with, where the one beside it is not.
+@Test(.ownFolder, arguments: [(firstTimeMs, firstTimeMs - 1), (lastTimeMs, lastTimeMs + 1)])
+func theTimesOfTheDiskAreThoseOfTheAPI(time: Int64, beside: Int64) throws {
+  let dir = try temporaryDirectory()
+  let queue = queue(dir)
+  _ = try queue.open(launch: launch("2.1"), at: date(ofMilliseconds: time))
+  let file = try #require(try queue.batches().first)
+  #expect(try queue.read(file, at: date(ofMilliseconds: time))?.head.beganAtMs == time)
+  _ = try jsonLine(line("a", at: date(ofMilliseconds: time)))
+  #expect(throws: OneRPCMisfit.self) {
+    try jsonLine(line("a", at: date(ofMilliseconds: beside)))
+  }
+}
+
+/// Counts whose sum no Int holds end no process, whichever way they are added up: they are the most that one holds.
+@Test(.ownFolder) func countsPastWhatAnIntHoldsAreTheMostItHolds() throws {
+  let dir = try temporaryDirectory()
+  let killed = try opened(dir)
+  try killed.count(.lines, 3)
+  try write(.max, for: ["count"], in: "current.records", of: dir)
+  let next = try opened(dir, "2.2")
+  try next.count(.lines, 5)
+  // beside a record each stands by itself
+  try next.append("a")
+  try next.count(.lines, 5)
+  try next.seal()
+  let batch = try #require(try next.batches().last)
+  #expect(try next.read(batch, at: atOnce)?.counts == ["lines \(Int.max)", "lines 5"])
+  #expect(try next.throwAway(batch) == [.lines: .max, .batches: 1])
+}
+
+/// Nor do counts that several batches of a queue hold.
+@Test(.ownFolder) func countsOfBatchesTrimmedTogetherAreTheMostAnIntHolds() throws {
+  let dir = try temporaryDirectory()
+  let queue = try opened(dir)
+  for _ in 0..<2 {
+    try queue.count(.lines, .max)
+    try queue.seal()
+  }
+  let none = BatchQueue(
+    dir: dir, limits: BatchQueue.Limits(batch: batchLimitBytes, queue: 0), say: { _ in })
+  #expect(try none.trim(beingSent: nil) == [.lines: .max, .batches: 1])
+}
+
+/// A count under 0 is none: it does not read, as it would take from the others.
+@Test(.ownFolder) func aCountUnderNoneDoesNotRead() throws {
+  let dir = try temporaryDirectory()
+  let killed = try opened(dir)
+  try killed.count(.lines, 3)
+  try write(.min, for: ["count"], in: "current.records", of: dir)
+  let said = Said()
+  let next = queue(dir, say: { said.append($0) })
+  #expect(try next.open(launch: launch("2.2"), at: atOnce) == 0)
+  #expect(try next.sentAndNot(at: atOnce).not == [.batches: 1])
+  #expect(
+    said.lines == [
+      "vigil could not read a record of 0000000000002.batch: dropped.count: expected a number of 0 or more, "
+        + "found one under 0"
+    ])
+}

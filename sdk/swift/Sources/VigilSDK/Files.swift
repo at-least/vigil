@@ -94,3 +94,32 @@ func milliseconds(_ date: Date) -> Int64 {
 func date(ofMilliseconds milliseconds: Int64) -> Date {
   Date(timeIntervalSince1970: Double(milliseconds) / 1000)
 }
+
+/// A time in a file of the SDK's, in milliseconds since 1970: one outside the years that vigil takes a time in does not read.
+/// So two that were read, or one and the device's clock, are taken from each other, and what is left is multiplied to
+/// microseconds, with no overflow, which would end the app's process at each launch.
+@propertyWrapper
+struct TimeOnDisk: Codable, Equatable, Sendable {
+  /// The years -9999 to 9999 in UTC, as the generated client has them for itself.
+  private static let times: ClosedRange<Int64> = -377_705_116_800_000...253_402_300_799_999
+
+  var wrappedValue: Int64
+
+  init(wrappedValue: Int64) { self.wrappedValue = wrappedValue }
+
+  init(from decoder: any Decoder) throws {
+    wrappedValue = try decoder.singleValueContainer().decode(Int64.self)
+    guard Self.times.contains(wrappedValue) else {
+      throw OneRPCWire.decodingError(
+        at: decoder.codingPath,
+        problemThatMayBeLogged:
+          "expected a time as the milliseconds since 1970, in the years -9999 to 9999, found another number"
+      )
+    }
+  }
+
+  func encode(to encoder: any Encoder) throws {
+    var container = encoder.singleValueContainer()
+    try container.encode(wrappedValue)
+  }
+}

@@ -7,7 +7,7 @@ struct BatchHead: Codable, Equatable {
   var launch: API.AppLaunch
   var launchStart: Bool
   /// When the first of its records was, by the device's clock.
-  var beganAtMs: Int64
+  @TimeOnDisk var beganAtMs: Int64
 }
 
 /// A batch as its file holds it, which says nothing of when it is sent.
@@ -25,6 +25,13 @@ struct SealedBatch: Equatable {
 
 /// How much the SDK threw away, by what it was.
 typealias ThrownAway = [API.DroppedKind: Int]
+
+/// Two counts of what was thrown away as one, at the most what an Int holds: they are read from the disk, where one may be any
+/// number, and a sum that overflowed would end the app's process at each launch.
+func together(_ one: Int, _ other: Int) -> Int {
+  let (sum, isPastTheMost) = one.addingReportingOverflow(other)
+  return isPastTheMost ? .max : sum
+}
 
 /// The records on the disk until vigil has them, so a crash or an OS kill loses none.
 ///
@@ -287,7 +294,7 @@ final class BatchQueue {
     var sums: [API.Dropped] = []
     for count in counts(in: waited) + more {
       if let index = sums.firstIndex(where: { $0.what == count.what }) {
-        sums[index].count += count.count
+        sums[index].count = together(sums[index].count, count.count)
       } else {
         sums.append(count)
       }
@@ -450,7 +457,8 @@ final class BatchQueue {
     return batch
   }
 
-  /// What `file` holds, or nil where any line of it does not read, which is said where it `isSaid`.
+  /// What `file` holds, or nil where any line of it does not read, a count under 0 among them, which is said where it
+  /// `isSaid`.
   private func readWhole(_ file: URL, isSaid: Bool = true) throws -> SealedBatch? {
     // what reading takes goes with this batch, and not with the last of a queue's
     try autoreleasepool {
@@ -468,6 +476,14 @@ final class BatchQueue {
             API.AppRecord.self, from: Data(line), nameOfTheWhole: "a record of \(name)",
             isSaid: isSaid)
         else { return nil }
+        if case .dropped(let dropped) = record, dropped.count < 0 {
+          if isSaid {
+            say(
+              "vigil could not read a record of \(name): dropped.count: expected a number of 0 or more, found one under 0"
+            )
+          }
+          return nil
+        }
         records.append(record)
       }
       return SealedBatch(head: head, records: records)
@@ -498,7 +514,7 @@ final class BatchQueue {
     var gone: ThrownAway = [:]
     while total > limits.queue, let oldest = listed.popFirst() {
       total -= sizes[oldest] ?? 0
-      gone.merge(try throwAway(oldest), uniquingKeysWith: +)
+      gone.merge(try throwAway(oldest), uniquingKeysWith: together)
     }
     return gone
   }
@@ -518,8 +534,10 @@ final class BatchQueue {
     let batch = try readWhole(file, isSaid: false)
     let counts = counts(in: batch)
     var gone: ThrownAway = [:]
-    for count in counts { gone[count.what, default: 0] += count.count }
-    if counts.isEmpty || counts.count != batch?.records.count { gone[.batches, default: 0] += 1 }
+    for count in counts { gone[count.what] = together(gone[count.what] ?? 0, count.count) }
+    if counts.isEmpty || counts.count != batch?.records.count {
+      gone[.batches] = together(gone[.batches] ?? 0, 1)
+    }
     try FileManager.default.removeItem(at: file)
     return gone
   }

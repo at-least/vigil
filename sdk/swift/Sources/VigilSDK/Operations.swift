@@ -29,7 +29,7 @@ struct Begun: Codable, Equatable, Sendable {
   var traceID: String
   var spanID: String
   /// When it began, in milliseconds since 1970.
-  var startMs: Int64
+  @TimeOnDisk var startMs: Int64
 
   /// The record vigil takes: an app's operation is a root, as no request reaches an app.
   func record(_ end: End, durationMs: Int64, before: [API.LineBefore]) -> API.AppOperation {
