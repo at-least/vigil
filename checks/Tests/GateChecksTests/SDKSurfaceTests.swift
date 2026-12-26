@@ -266,33 +266,14 @@ private func twoSDKs(
   ]
 }
 
-/// What is found where the two are to offer one surface.
-private func surfaces(_ files: [RepositoryFile]) -> [Finding] {
-  sdkSurfaces(files, alone: NamesOfOneSDK())
-}
-
 private let wantsTheSame =
-  "want [] and [] (namesOfOneSDK), else the same names on both, vigil.start among them: give the other SDK each name, "
-  + "or keep it from an app (Kotlin's internal or private; no public in Swift), and take a name that both offer out of "
-  + "namesOfOneSDK"
-
-/// A name that is said to be one SDK's is no finding, and is one again once it is both's or neither's.
-@Test func aNameSaidToBeOneSDKsIsRefusedOnceItIsNot() {
-  let flush = NamesOfOneSDK(android: ["vigil.flush"])
-  let kotlin = "    public fun flush() {}"
-  let swift = "  public static func flush() {}"
-  #expect(sdkSurfaces(twoSDKs(kotlinExtra: kotlin), alone: flush) == [])
-  for files in [
-    twoSDKs(), twoSDKs(kotlinExtra: kotlin, swiftExtra: swift), twoSDKs(swiftExtra: swift),
-  ] {
-    #expect(sdkSurfaces(files, alone: flush).count == 1)
-  }
-}
+  "want the same names on both, vigil.start among them: give the other SDK each name, or keep it from an app (Kotlin's "
+  + "internal or private; no public in Swift)"
 
 @Test func aNameOneSDKAloneOffersIsRefused() {
-  #expect(surfaces(twoSDKs()) == [])
+  #expect(sdkSurfaces(twoSDKs()) == [])
   #expect(
-    surfaces(twoSDKs(kotlinExtra: "    public fun flush() {}")) == [
+    sdkSurfaces(twoSDKs(kotlinExtra: "    public fun flush() {}")) == [
       Finding(
         place: "sdk",
         message:
@@ -300,13 +281,13 @@ private let wantsTheSame =
           + wantsTheSame)
     ])
   #expect(
-    surfaces(twoSDKs(swiftExtra: "  public static var installID = \"\"")).map(\.message) == [
+    sdkSurfaces(twoSDKs(swiftExtra: "  public static var installID = \"\"")).map(\.message) == [
       "Android's SDK alone offers [] and iOS's alone [\"vigil.installid\"], of 8 and 9 names, "
         + wantsTheSame
     ])
   // a case of one SDK's enum, and a property of a constructor that begins the line after its class
   #expect(
-    surfaces(
+    sdkSurfaces(
       twoSDKs(
         kotlinExtra:
           "    public class Operation\n    internal constructor(public val traceparent: String) {}",
@@ -318,9 +299,9 @@ private let wantsTheSame =
 }
 
 @Test func theGeneratedAPIIsNoNameOfTheSurface() {
-  #expect(surfaces(twoSDKs()) == [])
+  #expect(sdkSurfaces(twoSDKs()) == [])
   #expect(
-    surfaces(twoSDKs(apiVisibility: "public")).map(\.message) == [
+    sdkSurfaces(twoSDKs(apiVisibility: "public")).map(\.message) == [
       "Android's SDK alone offers [\"launch\", \"launch.installid\"] and iOS's alone [], of 10 and 8 names, "
         + wantsTheSame
     ])
@@ -328,7 +309,7 @@ private let wantsTheSame =
 
 @Test func aSeverityOneSDKAloneHasIsRefused() {
   #expect(
-    surfaces(twoSDKs(swiftCases: "info, warn, error")).map(\.message) == [
+    sdkSurfaces(twoSDKs(swiftCases: "info, warn, error")).map(\.message) == [
       "Android's SDK alone offers [\"vigil.severity.fatal\"] and iOS's alone [], of 8 and 7 names, "
         + wantsTheSame,
       "Android's severities are [\"info\", \"warn\", \"error\", \"fatal\"] (enum class Severity in Vigil.kt) "
@@ -349,11 +330,11 @@ private let wantsTheSame =
 
 /// The Swift SDK's tests give limits of their own, so none fails when an app's batch is held to another number.
 @Test func aSwiftBatchHeldToAnotherNumberThanTheWiresIsRefused() {
-  let queue = "sdk/swift/Sources/VigilSDK/LogQueue.swift"
+  let queue = "sdk/swift/Sources/VigilSDK/BatchQueue.swift"
   let recorder = "sdk/swift/Sources/VigilSDK/Recorder.swift"
   func findings(
     app: String = "static let app = Limits(batch: batchLimitBytes, queue: 9)",
-    items: String = "LogQueue(dir: dir, limits: limits)"
+    items: String = "BatchQueue(dir: dir, limits: limits)"
   ) -> [Finding] {
     swiftLimits([
       RepositoryFile(
@@ -376,7 +357,7 @@ private let wantsTheSame =
     findings(app: "static let app = Limits(\n    batch: batchLimitBytes,\n    queue: 9)") == [])
   // limits that were made elsewhere are handed on under any label
   for handed in ["limits: .app", "limits: self.limits", "limits: limits"] {
-    #expect(findings(items: "LogQueue(dir: dir, \(handed))") == [], "\(handed)")
+    #expect(findings(items: "BatchQueue(dir: dir, \(handed))") == [], "\(handed)")
   }
   // a comment that says it, beside an argument that is another
   #expect(
@@ -387,7 +368,7 @@ private let wantsTheSame =
   // by whatever name the limits are made, and in whichever file
   for made in ["Limits(batch: 1, queue: 4)", ".init(\n  batch: 1, queue: 4)"] {
     #expect(
-      findings(items: "LogQueue(limits: \(made))")
+      findings(items: "BatchQueue(limits: \(made))")
         == said(recorder + (made.contains("\n") ? ":3" : ":2"), "1"), "\(made)")
   }
   // none is read of a comment, nor of a file that is gone
@@ -401,7 +382,7 @@ private let wantsTheSame =
 
 @Test func theCheckOfTheSurfaceSaysItReadsTooLittle() {
   let files = twoSDKs().filter { $0.fileExtension != ".kt" || $0.path.hasSuffix("/Vigil.kt") }
-  #expect(surfaces(files).map(\.place) == ["git ls-files"])
+  #expect(sdkSurfaces(files).map(\.place) == ["git ls-files"])
 }
 
 /// A span or a handler of the SDK's own that a server could name is refused, as it is given each as the API's, and so is

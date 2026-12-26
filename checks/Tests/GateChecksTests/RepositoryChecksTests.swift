@@ -1047,7 +1047,7 @@ private func tests(swift: String, kotlin: String) -> [RepositoryFile] {
   [
     RepositoryFile(path: "server/Tests/StoreTests/StoreTests.swift", text: swift),
     RepositoryFile(path: "checks/Tests/ATests/A.swift", text: swift),
-    RepositoryFile(path: "sdk/swift/Tests/VigilSDKTests/LogQueueTests.swift", text: swift),
+    RepositoryFile(path: "sdk/swift/Tests/VigilSDKTests/BatchQueueTests.swift", text: swift),
     RepositoryFile(path: "sdk/swift-server/Tests/VigilServerTests/QueueTests.swift", text: swift),
     RepositoryFile(path: "sdk/android/src/test/java/vigil/sdk/ATest.kt", text: kotlin),
     RepositoryFile(path: "e2e/trace/vigil/sdk/TraceTest.kt", text: kotlin),
@@ -1093,7 +1093,7 @@ private func tests(swift: String, kotlin: String) -> [RepositoryFile] {
         "`import TestFolder`, `try withFolder { folder in … }` in the test, and \"TestFolder\" among the dependencies "
           + "of ATests in checks/Package.swift"),
       said(
-        "sdk/swift/Tests/VigilSDKTests/LogQueueTests.swift:2", swift,
+        "sdk/swift/Tests/VigilSDKTests/BatchQueueTests.swift:2", swift,
         "`@Test(.ownFolder)` before the test's `func` and `let folder = try temporaryDirectory()` in it, both of the "
           + "target's own Support.swift"),
       said(

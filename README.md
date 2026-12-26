@@ -20,9 +20,9 @@ many machines they run on, all report to one vigil. Apps carry vigil's
 own SDK (`sdk/android`, `sdk/swift`), which sends the platform's own reports
 of a crash, a hang or a kill (Android's exit records, iOS's MetricKit), each
 error the app logs with where it was logged, and operations: a named piece of
-work (a purchase, a sign-in) with its outcome and duration. An iOS app also
-sends its log lines; an Android app's stay on the device, and are sent with a
-problem they came before, or as its user writes to support.
+work (a purchase, a sign-in) with its outcome and duration. An app's log lines
+stay on the device, and are sent with a problem they came before, or as its user
+writes to support.
 Servers carry the servers' SDK (`sdk/swift-server`), which sends the same vigil
 their log lines and the spans of each request, and a request an app makes
 carries its trace, so the app's failure and the server's lines of that request
@@ -30,8 +30,8 @@ read as one. Each SDK is taken by this repository's git URL at a tag; a server
 also enables the package trait `Server`, which is off by default, so that an app
 gets none of the packages the servers' SDK takes (DESIGN.md has the lines).
 
-An Android app sends every operation and every problem, which vigil stores and
-counts and its answers do not show yet. From an iOS app and a server it takes
+An app sends every operation and every problem, which vigil stores and
+counts and its answers do not show yet. From a server it takes
 enough to judge, not every record: normal traffic is sampled where it starts, at
 a rate vigil sets, while a problem (a crash, an error, a failed or too slow
 operation) is always sent with the lines that led to it.
@@ -69,7 +69,7 @@ a deploy ────► verification (the new release vs the ones before)
 
 ```
 Android apps (vigil SDK)   ──every operation and problem─────┐
-iOS apps (vigil SDK)       ──sampled records, every problem──┤
+iOS apps (vigil SDK)       ──every operation and problem─────┤
 servers (vigil SDK)        ──sampled traces, every problem───┼──► vigil ──► SQLite, files
 release and deploy steps       ──symbol files, commits───────────┘        ▲
                                                                           │ status, findings, briefs, queries

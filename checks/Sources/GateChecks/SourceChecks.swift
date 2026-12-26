@@ -316,7 +316,7 @@ private final class BlockingCalls: SyntaxVisitor {
         "\(called) blocks its thread, and nothing in the apps' SDK waits for another: on the recorder's queue it "
           + "keeps what the app logs meanwhile off the disk, and an app that dies then loses it. Make what it waits "
           + "for `async`, `await` it in a Task beside the queue and give the answer to the queue, as Recorder's "
-          + "tick and takeOnQueue do; for a delay, take a timer on the queue or `Task.sleep`")
+          + "send and take do; for a delay, take a timer on the queue or `Task.sleep`")
     } else if let member = node.calledExpression.as(MemberAccessExprSyntax.self),
       member.base != nil,
       ["sync", "asyncAndWait"].contains(member.declName.baseName.text)
@@ -326,7 +326,7 @@ private final class BlockingCalls: SyntaxVisitor {
         "\(member.declName.baseName.text) holds its caller's thread until the queue has done all it was given "
           + "before, and nothing in the apps' SDK waits for another: the app's own thread would stand still through a trim's deletes, and on the "
           + "recorder's queue itself it never ends. Give the queue the work with `async`; where its answer is "
-          + "wanted, `await` it by `withCheckedContinuation`, as Recorder's takeOnQueue does")
+          + "wanted, `await` it by `withCheckedContinuation`, as Recorder's settleWrites does")
     }
     return .visitChildren
   }

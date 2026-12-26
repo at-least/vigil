@@ -149,3 +149,13 @@ private func firstStart() -> Vigil.Started {
 private func secondStart() -> Vigil.Started {
   exit(0)
 }
+
+/// The process started before this test, and after the machine did.
+@Test func theProcessStartIsTheKernels() {
+  let said = Said()
+  let started = Vigil.processStart(orElse: { .distantFuture }, say: { said.append($0) })
+  #expect(said.lines == [])
+  #expect(started < Date())
+  let age = ProcessInfo.processInfo.systemUptime
+  #expect(started > Date() - age - 60)
+}

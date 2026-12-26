@@ -567,8 +567,8 @@ func aJSONDecoderOfNoFunctionIsToBeMovedIntoOne(_ member: String) throws {
     await lines(swiftSDK + "Vigil.swift", swift)
       == [2, 4, 5, 6, 7, 8, 9, 10].map { "\(swiftSDK)Vigil.swift:\($0)" })
   #expect(
-    await lines(swiftSDK + "LogQueue.swift", swift)
-      == [1, 2, 4, 5, 6, 7, 8, 9, 10].map { "\(swiftSDK)LogQueue.swift:\($0)" })
+    await lines(swiftSDK + "BatchQueue.swift", swift)
+      == [1, 2, 4, 5, 6, 7, 8, 9, 10].map { "\(swiftSDK)BatchQueue.swift:\($0)" })
   #expect(
     await lines(kotlinSDK + "Vigil.kt", kotlin)
       == [3, 4, 5, 6].map { "\(kotlinSDK)Vigil.kt:\($0)" })

@@ -35,114 +35,10 @@ error; and what a fix brought.
 
 ## The records on the wire
 
-OneRPC's schema as it is to stand in `sdk/swift/Schema`. The two new methods stand beside today's until all three SDKs send
-them; then `SendRecords`, `GetSettings`, `SendServerRecords` and `GetServerSettings` go with all types that they alone hold.
-Types that are named and not written here stay as they are. An app's key takes the first method alone and a server's the
+The apps' method, `SendBatch`, stands in `sdk/swift/Schema/v1`, and the apps' SDKs send by it. The servers' is to stand as below in
+`sdk/swift/Schema/server-v1`. The two stand beside today's until the servers' SDK sends its own; then `SendRecords`, `GetSettings`, `SendServerRecords` and `GetServerSettings` go with all types that they alone hold.
+Types that are named and not written here stay as they are, or are of the same form in the apps' schema. An app's key takes the first method alone and a server's the
 second, so a key taken out of an app can never write a server's record.
-
-```swift
-// Schema/v1, the apps'
-enum SendBatch: SignedIn {
-  struct Input {
-    /// A lowercase UUID the SDK gives the batch when it seals it: a batch sent again is stored once.
-    var batchID: String
-    /// The sender's clock as it sends, set anew at each try: what the clock is wrong by is taken off every time in the batch.
-    var sentAt: Date
-    var launch: AppLaunch
-    /// The launch's first batch: the server counts a launch by it. Sent at once at the start.
-    var launchStart: Bool
-    var records: [AppRecord]
-  }
-  /// Tells vigil's answer from a 200 of something in front of it.
-  struct Output { var batchID: String }
-}
-
-struct AppLaunch {
-  /// A lowercase UUID the SDK keeps for the install: the caller of every operation of the app.
-  var installID: String
-  var version: String
-  var build: String
-  var environment: Environment
-  var osVersion: String
-  var deviceModel: String
-  var platform: Platform
-  /// When the process started: the hour that the launch is counted in, however late its first batch comes.
-  var startedAt: Date
-}
-
-enum AppRecord {
-  case operation(AppOperation)
-  case loggedError(AppError)
-  case androidExit(AppExit)
-  case metricKitDiagnostic(AppDiagnostic)
-  /// The lines kept on the phone, sent as the person opens the mail to support. Alone in its batch.
-  case lines(KeptLines)
-  case dropped(Dropped)
-}
-
-struct AppOperation {
-  var name: String
-  var traceID: String
-  var spanID: String
-  var parentSpanID: String?
-  var start: Date
-  var durationMicroseconds: Int64
-  var outcome: Outcome
-  /// Nil of an `ok` that has no kinds, and of nothing else.
-  var word: String?
-  /// Of a failed one alone.
-  var before: [LineBefore]
-}
-
-/// `ok`: who asked got what they asked for. `refused`: a rule said no. `failed`: we, or a service we need, could not.
-enum Outcome: String { case ok, refused, failed }
-
-/// Sent once a launch for each site.
-struct AppError {
-  var at: Date
-  var severity: ErrorSeverity   // an app sends no `warn`
-  var message: String
-  var attributes: [Attribute]
-  var count: Int
-  var site: LogSite
-  var traceID: String?
-  var spanID: String?
-  var before: [LineBefore]
-}
-struct AppExit {
-  var exit: AndroidExit
-  var before: [LineBefore]
-}
-struct AppDiagnostic {
-  /// When the platform gave it to the app. The payload's own times are a day's bounds at the best.
-  var at: Date
-  var diagnostic: MetricKitDiagnostic
-  var before: [LineBefore]
-}
-
-enum ErrorSeverity: String { case warn, error, fatal }
-
-/// A line that counts nothing: it is there for who reads the problem. At most 50 of an app's, 20 of a server's.
-struct LineBefore {
-  var at: Date
-  var severity: LogSeverity
-  var message: String
-  var attributes: [Attribute]
-}
-struct KeptLines {
-  var at: Date
-  var lines: [LineBefore]
-  var leftOut: Int
-}
-
-/// What the SDK threw away, by what it was: a file too old, a queue that was full.
-struct Dropped {
-  var at: Date
-  var what: DroppedKind
-  var count: Int
-}
-enum DroppedKind: String { case batches, records, lines }
-```
 
 ```swift
 // Schema/server-v1, the servers'. Outcome, ErrorSeverity, LineBefore (with this folder's ServerSeverity and ServerAttribute),
@@ -330,12 +226,10 @@ the rate at which it was dismissed.
 
 ## The order
 
-By the numbers of the plan; 0 and 1, mends of parts that stay, are not of this file. Each stage takes out what it makes
+By the numbers of the plan; 0 and 1 are mends of parts that stay, and 2, the apps' SDKs, is built. Each stage takes out what it makes
 needless.
 
-- **2.** The Swift SDK sends by the new method, with the lines for support, and what the gate lists as one app's SDK's alone
-  (`namesOfOneSDK`, `linesOfOneSDK`) goes. The server takes, counts and keeps
-  what comes by it already, today's beside it.
+
 - **3.** The servers' SDK: the flow's call, the request's id, the split of time, the sign of life. Then today's methods,
   settings, sampling and the tables of both go.
 - **4.** What opens a problem, and a fix; and when a release of an app is live, decided of what comes by the new method, as these

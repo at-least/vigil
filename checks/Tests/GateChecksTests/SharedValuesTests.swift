@@ -216,7 +216,7 @@ private func shared(_ what: String, _ files: [String: String]) throws -> [Findin
 @Test func aLineOneSDKWordsOtherwiseIsRefused() {
   func said(
     _ kotlin: String, _ swift: String,
-    alone: LinesOfOneSDK = LinesOfOneSDK(),
+    alone: [String] = [],
     server: String = #""vigil.queue status=full dropped_lines=\(lines) dropped_starts=\(starts)""#
   ) -> [String] {
     sdkLines(
@@ -236,9 +236,7 @@ private func shared(_ what: String, _ files: [String: String]) throws -> [Findin
       + "dropped_starts=\(dropped.starts)"
     """#
   #expect(said(kotlin, swift) == [])
-  #expect(
-    said(kotlin.replacing("dropped_starts", with: "starts"), swift) == ["sdk"],
-    "a server's line is in the words of one of the apps' SDKs")
+  #expect(said(kotlin.replacing("dropped_starts", with: "starts"), swift) == ["sdk"])
   #expect(said(kotlin, swift + "\n\"vigil.send status=refused reason=\\(reason)\"") == ["sdk"])
   #expect(said(kotlin, "") == ["sdk"])
   // a server's SDK logs a part of theirs, in their words
@@ -256,14 +254,15 @@ private func shared(_ what: String, _ files: [String: String]) throws -> [Findin
     """#
   #expect(said(kotlin + long, swift + called) == [])
   #expect(said(kotlin + long, swift + called.replacing("retry", with: "again")) == ["sdk"])
-  // a line said to be one SDK's is refused once it is not
-  let refused = LinesOfOneSDK(ios: ["vigil.send status=refused reason=*"])
-  let swiftRefuses = swift + "\n\"vigil.send status=refused reason=\\(reason)\""
-  #expect(said(kotlin, swiftRefuses, alone: refused) == [])
-  #expect(said(kotlin, swift, alone: refused) == ["sdk"])
+  // a line said to be the servers' alone is refused once it is not
+  let settings = #""vigil.settings status=refused reason=\(reason)""#
+  let alone = ["vigil.settings status=refused reason=*"]
+  #expect(said(kotlin, swift, alone: alone, server: settings) == [])
+  #expect(said(kotlin, swift, server: settings) == ["sdk/swift-server"])
+  #expect(said(kotlin, swift, alone: alone) == ["sdk/swift-server"])
   #expect(
-    said(kotlin + "\n\"vigil.send status=refused reason=$reason\"", swiftRefuses, alone: refused)
-      == ["sdk"])
+    said(kotlin + settings, swift + settings, alone: alone, server: settings)
+      == ["sdk/swift-server"])
 }
 
 /// A number beside a constant's name is a second place for its value.
