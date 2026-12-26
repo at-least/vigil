@@ -221,10 +221,13 @@ private struct ParsedFiles {
       return file
     }
     let file = parse(id) { (bytes, budget) throws(SymbolFileError) in
-      do throws(TooMuchWork) {
+      do throws(MappingError) {
         return try Mapping(parsing: bytes, budget: &budget)
       } catch {
-        throw .tooMuchWork(error)
+        switch error {
+        case .broken(let line): throw .malformed("\(line.words): \(line.start)")
+        case .tooMuchWork(let spent): throw .tooMuchWork(spent)
+        }
       }
     }
     mappings[id] = file

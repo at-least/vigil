@@ -1,6 +1,8 @@
 import Budget
+import CraftedInputs
 import Domain
 import Foundation
+import Retrace
 import Symbolicate
 import Testing
 
@@ -83,12 +85,9 @@ let mapID = "5cb7076925f9237da96d422c5ca8b86b05a41c0103bed12bbbb794f42b022cf5"
 @Test func anUploadTooLargeForTheServerIsToldApartFromACraftedOne() {
   let count = 400 << 20
   let left = TooMuchWork(resource: .bytes, limit: maxBytes - count)
-  let large = UploadRefusal(left, reading: count, sharing: maxBytes)
   #expect(
-    large.description
-      == "the symbol file is 419430400 bytes, and takes with what is made of it more than the 1610612736 bytes the "
-      + "server may hold: uploading it again changes nothing, and only a server whose maxBytes "
-      + "(server/Sources/Budget/WorkBudget.swift) is raised takes it")
+    UploadRefusal(left, reading: count, sharing: maxBytes)
+      == .tooLarge(bytes: count, sharing: maxBytes))
   // the bound its own size gives it, of either kind, is one that no build's file passes
   let small = 1 << 20
   let own = WorkBudget(reading: small)
@@ -96,9 +95,85 @@ let mapID = "5cb7076925f9237da96d422c5ca8b86b05a41c0103bed12bbbb794f42b022cf5"
     TooMuchWork(resource: .bytes, limit: own.bytesLimit),
     TooMuchWork(resource: .steps, limit: own.stepsLimit),
   ] {
-    #expect(
-      UploadRefusal(spent, reading: small, sharing: maxBytes).description
-        == "the symbol file costs more to read than a symbol file of its size (\(spent)): it is corrupt or crafted; "
-        + "upload the file the build wrote")
+    #expect(UploadRefusal(spent, reading: small, sharing: maxBytes) == .tooMuchWork(spent))
+  }
+}
+
+/// A file whose reading passes the budget that its size gives it is refused by `identify` itself.
+@Test func aFileThatCostsMoreToReadThanItsSizeIsRefused() throws {
+  let library = Crafted.elfNotesOverOneRegion(count: 100, size: 1_200_000)
+  let limit = WorkBudget(reading: library.count).bytesLimit
+  #expect(throws: UploadRefusal.tooMuchWork(TooMuchWork(resource: .bytes, limit: limit))) {
+    try identified(library)
+  }
+}
+
+/// A mapping's id is drawn before it is made, as is all that an upload's reading makes: one that its body leaves no room
+/// for is refused.
+@Test func aMappingIsReadWithinWhatItsBodyLeaves() throws {
+  let mapping = Array("# pg_map_id: \(mapID)\nA -> a:\n".utf8)
+  let room = mapping.count + mapID.utf8.count
+  #expect(try identify(mapping, sharing: room) == [DebugID(kind: .r8Mapping, id: mapID)])
+  #expect(throws: UploadRefusal.tooLarge(bytes: mapping.count, sharing: room - 1)) {
+    try identify(mapping, sharing: room - 1)
+  }
+}
+
+/// A mapping that has its id, whose every line is looked at.
+@Test func aBrokenMappingIsRefusedWithItsLine() throws {
+  func refused(_ lines: String) throws -> BrokenLine? {
+    do throws(UploadRefusal) {
+      _ = try identified(Array("# pg_map_id: \(mapID)\n\(lines)".utf8))
+      return nil
+    } catch {
+      guard case .brokenMapping(let line) = error else {
+        throw error
+      }
+      return line
+    }
+  }
+  let cut = try #require(try refused("A -> a:\n    void m() -> a\nB -> \n"))
+  #expect((cut.number, cut.fault) == (4, .noClass))
+  #expect(cut.start == "B -> ")
+  let member = try #require(try refused("    void m() -> a\nA -> a:\n"))
+  #expect((member.number, member.fault) == (2, .memberBeforeAnyClass))
+  // what R8 may write one day, and what a report reads nothing of
+  #expect(try refused("# a comment\n# {\"id\":\"later\"}\n\n#\nA -> a:\n#{\n") == nil)
+}
+
+/// The file is on the disk already, from before an upload was looked at, or its text was changed there: the report's frames
+/// are unreadable, and the journal says the line.
+@Test func aStoredMappingThatIsBrokenLeavesItsFramesUnreadable() throws {
+  let file = DebugID(kind: .r8Mapping, id: mapID)
+  var budget = WorkBudget(reading: 0)
+  let read = try symbolicate(
+    try readReport(
+      .androidExit,
+      body: exitBody(
+        reason: 4, javaStackTrace: "java.lang.Error: x\n\tat a.a(r8-map-id-\(mapID):1)\n")),
+    files: [file: Array("A -> a:\n    void m() -> a\nnot a line\n".utf8)], budget: &budget,
+    sharing: WorkBudget(bytes: maxBytes, steps: maxSteps))
+  #expect(
+    read.resolved.exceptions.flatMap(\.frames).map(\.naming) == [.unreadable(file, why: .malformed)]
+  )
+  #expect(
+    read.unreadableFiles.map(\.reason) == [
+      "malformed symbol file: line 3 is not indented, and is no class: `original -> obfuscated:`: not a line"
+    ])
+}
+
+/// An upload's bytes are each drawn once as its id is looked for and once as its lines are looked at, so no mapping is
+/// refused for the work, one of `symbolFileLimitBytes` neither (`theLargestMappingIsWithinTheStepsOfItsLook`).
+@Test func aMappingsLookTakesAtMostTwoStepsForEachByte() throws {
+  let header = "# pg_map_id: \(mapID)\n"
+  for lines in [
+    String(repeating: "\n", count: 10_000), String(repeating: "#\r\n", count: 10_000),
+    String(repeating: "A -> a:\n v m() -> a\n", count: 10_000),
+  ] {
+    let mapping = Array((lines.first == "#" ? lines + header : header + lines).utf8)
+    var budget = WorkBudget(bytes: 64, steps: 2 * mapping.count)
+    _ = try MapID(mapping: mapping, budget: &budget)
+    #expect(budget.stepsSpent > 0)
+    try look(atMapping: mapping, budget: &budget)
   }
 }

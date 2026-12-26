@@ -18,8 +18,8 @@ public struct MapID: RawRepresentable, Hashable, Sendable {
   public init?(mapping bytes: [UInt8], budget: inout WorkBudget) throws(TooMuchWork) {
     let key = Array("# pg_map_id:".utf8)
     var lines = Lines(bytes)
+    // bounded: a turn a line, whose bytes `next` draws
     while let line = try lines.next(budget: &budget).map(trimmingWhitespace) {
-      try budget.step()
       guard line.first == UInt8(ascii: "#") else {
         return nil
       }

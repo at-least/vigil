@@ -13,8 +13,19 @@ public struct Mapping: Sendable {
 
   /// Keeps `bytes` for as long as the mapping is kept, as its names are parts of it. Draws a step for each byte scanned
   /// or hashed, and the bytes of all it keeps beside `bytes`.
-  public init(parsing bytes: [UInt8], budget: inout WorkBudget) throws(TooMuchWork) {
-    var lines = MappingLines(bytes)
+  public init(parsing bytes: [UInt8], budget: inout WorkBudget) throws(MappingError) {
+    var mapping = Mapping()
+    try MappingLines.read(bytes, budget: &budget) { (lines, budget) throws(TooMuchWork) in
+      try mapping.read(&lines, budget: &budget)
+    }
+    self = mapping
+  }
+
+  private init() {}
+
+  private mutating func read(_ lines: inout MappingLines, budget: inout WorkBudget)
+    throws(TooMuchWork)
+  {
     while let line = try lines.nextClass(budget: &budget) {
       try budget.step()
       try budget.allocate(
@@ -26,14 +37,14 @@ public struct Mapping: Sendable {
       var mapped =
         classes.removeValue(forKey: obfuscated) ?? MappedClass(original: original, members: [:])
       mapped.original = original
-      try read(&lines, into: &mapped, budget: &budget)
+      try readClass(&lines, into: &mapped, budget: &budget)
       classes[obfuscated] = mapped
     }
   }
 
   /// The lines of one class, up to the next one's. A header is about the class or the member above it, and nothing is kept
   /// of a field or of its headers.
-  private mutating func read(
+  private mutating func readClass(
     _ lines: inout MappingLines, into mapped: inout MappedClass, budget: inout WorkBudget
   ) throws(TooMuchWork) {
     var isUnderTheClass = true

@@ -1,6 +1,74 @@
 // Copyright (c) 2017 Sentry (https://sentry.io) and individual contributors; BSD-3-Clause (THIRD_PARTY_NOTICES.md).
 
-import Budget
+public import Budget
+import MarkRuns
+
+/// Why a mapping is not read.
+public enum MappingError: Error, Equatable, Sendable {
+  case broken(BrokenLine)
+  case tooMuchWork(TooMuchWork)
+}
+
+/// The first line of a mapping that is neither a class, a member of one, a comment nor blank: R8 writes none, so the file was
+/// cut, or is something else.
+public struct BrokenLine: Equatable, Sendable {
+  public enum Fault: Error, Equatable, Sendable {
+    case memberBeforeAnyClass
+    /// Not indented, as a class's line is.
+    case noClass
+    /// Indented, as a member's line is.
+    case noMember
+    case notUTF8
+  }
+
+  /// The first line of the file is 1.
+  public let number: Int
+  public let fault: Fault
+  /// What the line holds, of a long one its first `maxStartBytes`.
+  public let start: String
+  public let bytesLeftOut: Int
+
+  /// `line 3 is …`, as the journal and an upload's refusal say it; the line's own text is not in it.
+  public var words: String {
+    let wrong =
+      switch fault {
+      case .memberBeforeAnyClass:
+        "is a class's member, as it is indented, and no class stands before it"
+      case .noClass: "is not indented, and is no class: `original -> obfuscated:`"
+      case .noMember:
+        "is indented, and is neither a field nor a method of a class: `type name -> obfuscated`, or "
+          + "`start:end:type name(arguments):start:end -> obfuscated`"
+      case .notUTF8: "is not UTF-8"
+      }
+    return "line \(number) \(wrong)"
+  }
+
+  /// A line may be the whole file.
+  static let maxStartBytes = 200
+
+  fileprivate init(_ line: ArraySlice<UInt8>, number: Int, _ fault: Fault) {
+    self.number = number
+    self.fault = fault
+    var end = min(line.count, Self.maxStartBytes)
+    // back to where the character begins that the bound would cut
+    // bounded: at most maxStartBytes
+    while end > 0, end < line.count, line[line.startIndex + end] & 0b1100_0000 == 0b1000_0000 {
+      end -= 1
+    }
+    let start = line.prefix(end)
+    self.start = withoutLongMarkRuns(String(decoding: start, as: UTF8.self))
+    bytesLeftOut = line.count - start.count
+  }
+}
+
+/// Reads each line of a mapping as `Mapping(parsing:)` does and keeps none of them, so that an upload is refused for a
+/// broken one before a report names the file. Draws a step for each byte, and no bytes.
+public func look(atMapping bytes: [UInt8], budget: inout WorkBudget) throws(MappingError) {
+  try MappingLines.read(bytes, budget: &budget) { (lines, budget) throws(TooMuchWork) in
+    // bounded: a turn a class, whose lines' bytes `nextClass` draws
+    while try lines.nextClass(budget: &budget) != nil {}
+  }
+}
 
 /// `original -> obfuscated:`
 struct ClassLine {
@@ -29,25 +97,45 @@ enum LineOfAClass {
 }
 
 /// A mapping's lines in turn, each told by itself alone: a class, a member of it, a comment or nothing but white space.
-/// It keeps none of them. A comment, and a header before the first class, say nothing of a class.
+/// It keeps none of them. A comment, and a header before the first class, say nothing of a class. They end at the
+/// mapping's end or at a broken line, which `read` alone tells apart.
 struct MappingLines {
   private var lines: Lines
+  private var number = 0
   /// The class's line that ended the class before it.
   private var ahead: ClassLine?
+  private var isPastAClass = false
+  private var broken: BrokenLine?
 
-  init(_ mapping: [UInt8]) {
+  private init(_ mapping: [UInt8]) {
     lines = Lines(mapping)
   }
 
-  /// The next class's line, past what is left of the class before it; nil at the mapping's end.
+  /// Gives `take` the lines of `mapping`, and throws the broken one that they ended at.
+  static func read(
+    _ mapping: [UInt8], budget: inout WorkBudget,
+    _ take: (inout MappingLines, inout WorkBudget) throws(TooMuchWork) -> Void
+  ) throws(MappingError) {
+    var lines = MappingLines(mapping)
+    do throws(TooMuchWork) {
+      try take(&lines, &budget)
+    } catch {
+      throw .tooMuchWork(error)
+    }
+    if let broken = lines.broken {
+      throw .broken(broken)
+    }
+  }
+
+  /// The next class's line, past what is left of the class before it; nil at the lines' end.
   mutating func nextClass(budget: inout WorkBudget) throws(TooMuchWork) -> ClassLine? {
     if let ahead {
       self.ahead = nil
       return ahead
     }
     // bounded: a turn a line, whose bytes `next` draws
-    while let line = try lines.next(budget: &budget) {
-      if case .class(let line)? = Line(line) {
+    while let line = try next(budget: &budget) {
+      if case .class(let line) = line {
         return line
       }
     }
@@ -57,15 +145,37 @@ struct MappingLines {
   /// The next line of the class that `nextClass` answered; nil at its end.
   mutating func nextOfClass(budget: inout WorkBudget) throws(TooMuchWork) -> LineOfAClass? {
     // bounded: a turn a line, whose bytes `next` draws
-    while let line = try lines.next(budget: &budget) {
-      switch Line(line) {
+    while let line = try next(budget: &budget) {
+      switch line {
       case .class(let line):
         ahead = line
         return nil
-      case .ofAClass(let line): return line
-      case .comment, .blank, nil: continue
+      case .member(let line): return line
+      case .header(let json): return .header(json)
+      case .comment, .blank: continue
       }
     }
+    return nil
+  }
+
+  private mutating func next(budget: inout WorkBudget) throws(TooMuchWork) -> Line? {
+    guard broken == nil, let line = try lines.next(budget: &budget) else {
+      return nil
+    }
+    number += 1
+    let fault: BrokenLine.Fault
+    do throws(BrokenLine.Fault) {
+      let read = try Line(line)
+      switch read {
+      case .class: isPastAClass = true
+      case .member where !isPastAClass: throw .memberBeforeAnyClass
+      case .member, .header, .comment, .blank: break
+      }
+      return read
+    } catch {
+      fault = error
+    }
+    broken = BrokenLine(line, number: number, fault)
     return nil
   }
 }
@@ -98,13 +208,16 @@ struct Lines {
 
 private enum Line {
   case `class`(ClassLine)
-  case ofAClass(LineOfAClass)
+  /// A field or a method.
+  case member(LineOfAClass)
+  /// A comment's JSON, not decoded.
+  case header(ArraySlice<UInt8>)
   case comment
   case blank
 
-  /// Nil for a line of no form that a mapping has. White space around an arrow and at a line's end is passed over, as R8's
-  /// own reader does, and a name may hold a space, as a Kotlin function's between backticks does on Android 11 and later.
-  init?(_ line: ArraySlice<UInt8>) {
+  /// White space around an arrow and at a line's end is passed over, as R8's own reader does, and a name may hold a
+  /// space, as a Kotlin function's between backticks does on Android 11 and later.
+  init(_ line: ArraySlice<UInt8>) throws(BrokenLine.Fault) {
     let text = trimmingWhitespace(line)
     guard let first = text.first else {
       self = .blank
@@ -112,29 +225,31 @@ private enum Line {
     }
     if first == UInt8(ascii: "#") {
       let comment = trimmingWhitespace(text.dropFirst())
-      self = comment.first == UInt8(ascii: "{") ? .ofAClass(.header(comment)) : .comment
+      self = comment.first == UInt8(ascii: "{") ? .header(comment) : .comment
       return
     }
     guard (try? UTF8Span(validating: text.span)) != nil else {
-      return nil
+      throw .notUTF8
     }
     if text.startIndex == line.startIndex {
       guard let line = ClassLine(text) else {
-        return nil
+        throw .noClass
       }
       self = .class(line)
     } else {
       guard let line = LineOfAClass(member: text) else {
-        return nil
+        throw .noMember
       }
-      self = .ofAClass(line)
+      self = .member(line)
     }
   }
 }
 
 extension ClassLine {
   fileprivate init?(_ line: ArraySlice<UInt8>) {
-    guard line.last == UInt8(ascii: ":"), let (original, obfuscated) = sides(of: line.dropLast())
+    // a second colon is another line's, put behind this one
+    guard line.last == UInt8(ascii: ":"), let (original, obfuscated) = sides(of: line.dropLast()),
+      line.dropLast().index(where: { $0 == UInt8(ascii: ":") }) == nil
     else {
       return nil
     }

@@ -1140,15 +1140,15 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
       store: try await Store(path: path, failingWhileFileAt: lever.path), blobs: blobs)
     do {
       _ = try await service.store.write { tx in try tx.insertProject(slug: "shop") }
-      try await store(mapping("abc", "first"), in: service)
+      try await store(mapping("abc", "# first"), in: service)
       let stored = try symbolFiles(service)
       #expect(stored.count == 1)
       try Data("writes".utf8).write(to: lever)
       await #expect(throws: StoreError.self) {
-        try await store(mapping("abc", "second"), in: service)
+        try await store(mapping("abc", "# second"), in: service)
       }
       #expect(try symbolFiles(service) == stored)
-      #expect(try blobs.read(BlobKey(rawValue: stored[0])) == mapping("abc", "first"))
+      #expect(try blobs.read(BlobKey(rawValue: stored[0])) == mapping("abc", "# first"))
     } catch {
       await service.close()
       throw error

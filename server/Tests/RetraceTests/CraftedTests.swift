@@ -96,7 +96,7 @@ import Testing
   let numbers = String(repeating: "1,", count: 50_000) + "1"
   let bytes = Array("A -> a:\n# {\"id\":\"x\",\"y\":[\(numbers)]}\n".utf8)
   var budget = WorkBudget(bytes: 1 << 20, steps: 1 << 20)
-  #expect(throws: TooMuchWork(resource: .bytes, limit: 1 << 20)) {
+  #expect(throws: MappingError.tooMuchWork(TooMuchWork(resource: .bytes, limit: 1 << 20))) {
     _ = try Mapping(parsing: bytes, budget: &budget)
   }
 }

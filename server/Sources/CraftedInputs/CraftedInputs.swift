@@ -301,6 +301,14 @@ public enum Crafted {
       ], data: table)
   }
 
+  /// An ELF library whose first `count` sections are notes over one region of `size` zeros, a whole number of times the 12
+  /// bytes of an empty note, none of them a build id.
+  public static func elfNotesOverOneRegion(count: Int, size: Int) -> [UInt8] {
+    elf(
+      (0..<count).map { ElfSection(name: ".note.\($0)", type: 7, offset: 0, size: size) },
+      data: [UInt8](repeating: 0, count: size))
+  }
+
   /// An ELF library whose `count` sections are all `.debug_<name>` over one region of `size` bytes.
   public static func elfDuplicateDebugSections(count: Int, size: Int, name: String = "line")
     -> [UInt8]

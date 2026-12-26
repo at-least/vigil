@@ -735,7 +735,13 @@ with none of its text.
   reads the id from the file (the R8 mapping's `# pg_map_id`, each Mach-O slice's LC_UUID in lower case, an ELF's
   whole GNU build id in lower-case hex, as a tombstone's frame names it), so a release step needs bash and curl and no
   vigil command, and answers the ids it read. A mapping without `pg_map_id` is refused: nothing in the app would
-  name it; so is a stripped binary, which names no line. The body goes to its file on the disk as it comes, stands there
+  name it; so is a stripped binary, which names no line. So is a mapping with a broken line, the answer saying the line's
+  number, what is wrong there and the line itself, cut: a class's member before any class, or a line that is neither a class, a
+  member, a comment nor blank (`BrokenLine`, server/Sources/Retrace/MappingLines.swift). A comment or a JSON header of a form
+  that vigil does not know is passed over, as R8's doc/retrace.md has a tool do. The look reads each line as a report does and
+  keeps none, so a mapping that is taken is one that a report reads. What it cannot see is a mapping that was cut in the midst of a line
+  whose rest is whole by its form (`    1:1:void m():7:7 -> ab` cut to `-> a`), or cut between two lines: it is stored, and
+  the crashes of the classes past the cut keep their obfuscated names. The body goes to its file on the disk as it comes, stands there
   once, under `symbols/<project>/<upload>`, and each id's row names it. An upload of the same kind and id takes that id for
   its own file, and the other ids of the earlier one are read from there as before (section 4 has when a file is deleted).
   An upload whose rows are refused replaces nothing; one whose project was deleted meanwhile leaves no file and is
@@ -2203,7 +2209,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     are smaller, they are measured again there or the work moves to a thread of a set stack size.
     What a reader allocates or loops over grows with its input's bytes and no faster, so a crafted input is refused
     rather than aborting or stalling the worker or the upload. Every reader entry they call (`SymbolTable(reading:)`,
-    a table's `locations`, `SymbolFile.slices`, `Mapping(parsing:)`, `MapID(mapping:)`, `readTombstone`, `keptTombstone`, `Reports.read`, `Reports.kept`,
+    a table's `locations`, `SymbolFile.slices`, `Mapping(parsing:)`, `look(atMapping:)`, `MapID(mapping:)`, `readTombstone`, `keptTombstone`, `Reports.read`, `Reports.kept`,
     `symbolicate`, and `Remapper`, a mapping's lookups) takes a `WorkBudget` (the `Budget` target) of the
     bytes it holds of what it reads and makes of it (a section's copy, a decoded name, a row of a table; what it holds no
     longer it gives back, `letGo`) and the steps of its
@@ -2281,10 +2287,10 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
 11. **A refusal worded in an internal term.** Errors are typed (`throws(IngestRefusal)`, `throws(UploadRefusal)`,
     `throws(Refusal)`, `throws(QueryRefusal)`, `throws(AdminRefusal)`, a storage failure a case of the last two), and
     for each type one switch maps each case to its words. It is the surface's `words`, beside the status where the surface
-    is HTTP, but for three: an `IngestRefusal`'s is `APIError.init`, with the status too; a `Refusal`'s `words` gives the
-    words alone, as its one status stands in the switch over the `VerbRefusal` that holds it; an upload's words are
-    `UploadRefusal`'s own `description`, which a test asks without a server, and each of its refusals is a 400. Held by
-    the compiler's exhaustiveness.
+    is HTTP, but for two: an `IngestRefusal`'s and an `UploadRefusal`'s is `APIError.init`, with the status too; a
+    `Refusal`'s `words` gives the words alone, as its one status stands in the switch over the `VerbRefusal` that holds it.
+    What is wrong with a mapping's line has its words at `BrokenLine`, as an upload's answer and the journal both say it.
+    Held by the compiler's exhaustiveness.
 12. **Untyped text in the journal.** A line whose keys no compiler checks cannot be queried by the runbook. Held by a
     swift-syntax check refusing `import Logging` and `Logger(` outside Journal, HTTP, the executable's entry and
     TracedServer, which logs as a user's server does, and by an acceptance test that every line serve writes parses as
@@ -2738,7 +2744,7 @@ What the server or an SDK needs is taken in this order:
    `healthAnswers503WhileTheWriterFailsThoughReadersAnswer`, `aDatabaseLeverThatIsNoAbsolutePathIsRefused`,
    `aStopIsNoFailureInTheJournal`, `theTestLeversSetAreAWarningAtStart`, `aLogLevelThatIsNoLevelIsRefused`,
    `serveGoesOnWhenItsJournalsReaderIsGone`, `serveGoesOnWhenItsJournalCannotBeWritten`.
-10. **Symbol files.** `POST /api/v1/symbols`, reading each kind's id, refusing a mapping without `pg_map_id`.
+10. **Symbol files.** `POST /api/v1/symbols`, reading each kind's id, refusing a mapping without `pg_map_id` or with a broken line.
     Depends on 1, 9. Tests: `eachKindOfSymbolFileIsFoundByItsId`, `aMappingWithoutAMapIdIsRefused`,
     `aSymbolFileDeclaredPastTheLimitIsRefusedUnread`, `aSymbolFileSentInChunksIsRefusedWhereItPassesTheLimit`,
     `aUniversalFileStandsOnceAndGoesWithItsLastId`, `aStartDeletesTheFilesThatNoRowNames`,

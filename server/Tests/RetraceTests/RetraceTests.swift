@@ -16,7 +16,7 @@ func text(_ path: String) throws -> String {
 }
 
 /// A mapping parsed within the budget of its size, as the worker parses one.
-func parse(_ mapping: [UInt8]) throws(TooMuchWork) -> Mapping {
+func parse(_ mapping: [UInt8]) throws(MappingError) -> Mapping {
   var budget = WorkBudget(reading: mapping.count)
   return try Mapping(parsing: mapping, budget: &budget)
 }
