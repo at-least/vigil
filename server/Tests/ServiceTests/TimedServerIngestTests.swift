@@ -42,14 +42,15 @@ private struct NotStored: Error {}
 extension Service {
   fileprivate func send(
     _ records: [API.ServerSent], version: String = "c1",
-    environment: API.ServerEnvironment = .production, daysLater: Int64 = 0
+    environment: API.ServerEnvironment = .production, daysLater: Int64 = 0,
+    of service: String = "shop-api"
   ) async throws -> StoredTimedBatch {
     let later = daysLater * 86_400
     let arrival = now.adding(later * 1_000_000)
     let input = API.SendServerBatch.Input(
       batchID: UUID().uuidString, sentAt: at.addingTimeInterval(Double(later)),
       process: API.ServerProcessRun(
-        service: "shop-api", version: version, environment: environment,
+        service: service, version: version, environment: environment,
         instance: UUID().uuidString, host: "web-1", startedAt: at),
       records: records)
     let outcome = try await ingest(
@@ -145,6 +146,47 @@ extension Service {
     let ofTheNextDay = try await service.send([run("kept", hoursAgo: 2)], daysLater: 1)
     #expect(ofTheNextDay.runsPastTheCounts == 0)
     #expect(try await service.hours().contains("kept|ok||2|c1|1"))
+  }
+}
+
+/// Where the day has fewer places than a batch wants, the ends that ran most have them, then the ones that are there longest, and
+/// of one end the older hour: so what is counted by its own name is no matter of chance.
+@Test func theDaysLastPlacesGoToWhatRanMost() async throws {
+  try await withService { service, _, server in
+    try await service.fillTheDaysCounts(to: maxNewRunCountsPerDay - 5, of: server)
+    // each twice in its hour, the one with the most runs last, and one end in two hours
+    let past = try await service.send(
+      (1...9).flatMap { [run("\($0)"), run("\($0)")] }
+        + [run("3", hoursAgo: 4), run("3", hoursAgo: 4)] + (0..<3).map { _ in run("most") }
+        + [run("once")])
+    #expect(past.runsPastTheCounts == 13)
+    #expect(
+      try await service.hours() == [
+        "(other)|ok||0|c1|13", "1|ok||0|c1|2", "2|ok||0|c1|2", "3|ok||0|c1|2", "3|ok||4|c1|2",
+        "most|ok||0|c1|3",
+      ])
+  }
+}
+
+/// What is counted under `(other)` is written by its outcome and its hour, so a batch writes the same rows in the same order in
+/// every process.
+@Test func whatIsPastTheDaysPlacesIsWrittenInAnOrder() async throws {
+  try await withService { service, _, server in
+    try await service.fillTheDaysCounts(to: maxNewRunCountsPerDay, of: server)
+    // the ends of each service are made as they are first written; an hour of its own gives each batch other keys
+    for hours in 0..<8 {
+      _ = try await service.send(
+        [API.Outcome.refused, .ok, .failed].map { run("a", .work, $0, hoursAgo: hours) },
+        of: "api-\(hours)")
+    }
+    let others = try await service.texts("run_names", ["id", "name"], by: "id")
+      .filter { $0[1] == "(other)" }.map { $0[0] }
+    #expect(others.count == 8)
+    let ends = try await service.texts("run_ends", ["name_id", "outcome"], by: "id")
+    for name in others {
+      let outcomes = ends.filter { $0[0] == name }.map { $0[1] }
+      #expect(outcomes == ["failed", "ok", "refused"])
+    }
   }
 }
 

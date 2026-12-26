@@ -242,6 +242,32 @@ extension Store {
   }
 }
 
+/// A page writes the days that it adds its hours to by their end, then by their release and their hour, the same in every
+/// process.
+@Test func thePagesDaysAreWrittenInAnOrder() async throws {
+  try await withStore { store, _ in
+    try await store.write { tx in
+      try fillHours(tx, Shop(tx), days: 31...32)
+      _ = try tx.db.execute(
+        ofATest("CREATE TABLE written (id INTEGER PRIMARY KEY, end_id, release_id, hour)"))
+      _ = try tx.db.execute(
+        ofATest(
+          """
+          CREATE TRIGGER day_written AFTER INSERT ON run_hours BEGIN INSERT INTO written (end_id, release_id, hour)
+          VALUES (NEW.end_id, NEW.release_id, NEW.hour); END
+          """))
+    }
+    _ = try await store.sweepTimed(at: noon, rows: 1_000)
+    let day: SQL = "end_id || ' ' || release_id || ' ' || hour"
+    let written = try await store.texts("SELECT \(sql: day) AS what FROM written ORDER BY id")
+    #expect(written.count == 8)
+    #expect(
+      try await store.texts(
+        "SELECT \(sql: day) AS what FROM run_hours ORDER BY end_id, release_id, hour")
+        == written)
+  }
+}
+
 /// A thing that was counted, of a release of its own: a run, an error and a launch in the hour of `happened`, which a batch
 /// brought at `seen`.
 private func count(

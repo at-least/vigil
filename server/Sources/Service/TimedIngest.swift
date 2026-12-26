@@ -332,22 +332,32 @@ private struct TimedWrite {
   }
 
   /// Adds the runs taken to their hours, a row of each once. Those of an hour that would be a row more than the day makes are
-  /// added to that of `otherRuns`, by their outcome, which is made whatever the day made.
+  /// added to that of `otherRuns`, by their outcome, which is made whatever the day made. The last places that the day has go to
+  /// the hours with the most runs, then by the end and the hour: a dictionary's own order is another in each process.
   mutating func addRuns() throws {
     // lookup: what is added to an hour's row of `otherRuns`, found by its key
     var others: [HourOfOthers: RunDurations] = [:]
-    for (key, (outcome, durations)) in hours
+    let mostRunsFirst = hours.sorted {
+      (-$0.value.durations.runs, $0.key.end.rawValue, $0.key.hour)
+        < (-$1.value.durations.runs, $1.key.end.rawValue, $1.key.hour)
+    }
+    for (key, (outcome, durations)) in mostRunsFirst
     where
       try !tx.countRuns(durations, of: key.end, release: release, hour: key.hour, on: day)
     {
       stored.runsPastTheCounts += durations.runs
       others[HourOfOthers(outcome: outcome, hour: key.hour), default: RunDurations()] += durations
     }
-    for (key, durations) in others {
+    let othersInOrder = others.sorted {
+      ($0.key.outcome.rawValue, $0.key.hour) < ($1.key.outcome.rawValue, $1.key.hour)
+    }
+    for (key, durations) in othersInOrder {
       try tx.addRuns(
         durations, of: try ends.endOfOthers(key.outcome, in: tx), release: release, hour: key.hour)
     }
-    for (name, time) in newestOK { try tx.sawOK(of: name, at: time) }
+    for (name, time) in newestOK.sorted(by: { $0.key.rawValue < $1.key.rawValue }) {
+      try tx.sawOK(of: name, at: time)
+    }
   }
 
   /// Keeps what the code says of a flow. A debug process's says nothing of what runs in production.

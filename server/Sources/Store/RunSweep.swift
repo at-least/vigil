@@ -126,7 +126,7 @@ extension WriteTx {
   }
 
   /// Adds a page of the hours' runs into their days', and answers how many rows it took away. Each day's row is read and
-  /// written once for all the hours of the page.
+  /// written once for all the hours of the page, in the order of its key, the same in every process.
   private func foldRunHours(before hour: Int64, limit: Int) throws -> Int {
     let hours = try db.rows(runHours.unfolded(before: hour, limit: limit, reading: ", durations"))
     // lookup: what is added to a day's row, found by its key
@@ -143,7 +143,11 @@ extension WriteTx {
         AND hour = \(hour)
         """)
     }
-    for (day, durations) in days {
+    let daysInOrder = days.sorted {
+      ($0.key.end.rawValue, $0.key.release.rawValue, $0.key.hour)
+        < ($1.key.end.rawValue, $1.key.release.rawValue, $1.key.hour)
+    }
+    for (day, durations) in daysInOrder {
       try addRuns(durations, of: day.end, release: day.release, hour: day.hour)
     }
     return hours.count
