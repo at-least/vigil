@@ -598,10 +598,11 @@ private let kotlinFileCalls = kotlinSDKFolder + "java/vigil/sdk/Files.kt"
 
 /// The calls of java.io.File that change files or list a folder and answer a failure by a false or a null, in the Android SDK's sources but the one file
 /// that reads what they answer: a call whose answer nobody reads takes a batch that stays for one that went, and a folder
-/// that does not list for an empty queue. Known by the name alone after a `.` or a `::`, so one inside `with(file)` passes.
+/// that does not list for an empty queue. Known by the name alone, after a `.` where a parenthesis or a brace opens
+/// behind it, as a property may have the name too, and after a `::` always; so one inside `with(file)` passes.
 func silentFileCalls(_ files: [RepositoryFile]) -> [Finding] {
   let call =
-    #/(?:\.|::)(delete|deleteRecursively|mkdirs?|renameTo|listFiles|list|createNewFile)\b\s*(?:[({]|$|[,)])/#
+    #/(?:::|\.(?=\w+\s*[({]))(delete|deleteRecursively|mkdirs?|renameTo|listFiles|list|createNewFile)\b/#
   let fixes = [
     "delete": "deleteOrThrow(file)", "deleteRecursively": "deleteOrThrow(file)",
     "mkdir": "makeFolder(dir)", "mkdirs": "makeFolder(dir)", "renameTo": "renameOrThrow(from, to)",
