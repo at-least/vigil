@@ -24,16 +24,16 @@ work (a purchase, a sign-in) with its outcome and duration. An iOS app also
 sends its log lines; an Android app's stay on the device, and are sent with a
 problem they came before, or as its user writes to support.
 Servers carry the servers' SDK (`sdk/swift-server`), which sends the same vigil
-their log lines and the spans of each request, and a request an app makes
-carries its trace, so the app's failure and the server's lines of that request
-read as one. Each SDK is taken by this repository's git URL at a tag; a server
+every request with how it ended, and each error they log with the lines of its
+request before it, and a request an app makes carries its trace, so the app's
+failure and the server's error of that request read as one. Each SDK is taken by this repository's git URL at a tag; a server
 also enables the package trait `Server`, which is off by default, so that an app
 gets none of the packages the servers' SDK takes (DESIGN.md has the lines).
 
-An Android app sends every operation and every problem, which vigil stores and
-counts and its answers do not show yet. From an iOS app and a server it takes
-enough to judge, not every record: normal traffic is sampled where it starts, at
-a rate vigil sets, while a problem (a crash, an error, a failed or too slow
+An Android app sends every operation and every problem, and a server every
+request and every error, which vigil stores and counts and its answers do not
+show yet. From an iOS app it takes enough to judge, not every record: normal
+traffic is sampled where it starts, at a rate vigil sets, while a problem (a crash, an error, a failed or too slow
 operation) is always sent with the lines that led to it.
 That keeps a whole cluster in one SQLite file. A project also stores no more
 than a set amount in a day, whatever sends to it: past that everything is

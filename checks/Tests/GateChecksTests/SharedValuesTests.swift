@@ -216,14 +216,12 @@ private func shared(_ what: String, _ files: [String: String]) throws -> [Findin
 @Test func aLineOneSDKWordsOtherwiseIsRefused() {
   func said(
     _ kotlin: String, _ swift: String,
-    alone: LinesOfOneSDK = LinesOfOneSDK(),
-    server: String = #""vigil.queue status=full dropped_lines=\(lines) dropped_starts=\(starts)""#
+    alone: LinesOfOneSDK = LinesOfOneSDK()
   ) -> [String] {
     sdkLines(
       [
         RepositoryFile(path: "sdk/android/src/main/java/vigil/sdk/Recorder.kt", text: kotlin),
         RepositoryFile(path: "sdk/swift/Sources/VigilSDK/Recorder.swift", text: swift),
-        RepositoryFile(path: "sdk/swift-server/Sources/VigilServer/Queue.swift", text: server),
       ], alone: alone
     ).map(\.place)
   }
@@ -236,17 +234,9 @@ private func shared(_ what: String, _ files: [String: String]) throws -> [Findin
       + "dropped_starts=\(dropped.starts)"
     """#
   #expect(said(kotlin, swift) == [])
-  #expect(
-    said(kotlin.replacing("dropped_starts", with: "starts"), swift) == ["sdk"],
-    "a server's line is in the words of one of the apps' SDKs")
+  #expect(said(kotlin.replacing("dropped_starts", with: "starts"), swift) == ["sdk"])
   #expect(said(kotlin, swift + "\n\"vigil.send status=refused reason=\\(reason)\"") == ["sdk"])
   #expect(said(kotlin, "") == ["sdk"])
-  // a server's SDK logs a part of theirs, in their words
-  #expect(said(kotlin, swift, server: "") == ["sdk/swift-server"])
-  #expect(
-    said(kotlin, swift, server: #""vigil.queue status=full dropped=\(lines)""#) == [
-      "sdk/swift-server"
-    ])
   // a third literal, and an interpolation with a call in it
   let long = #"""
     "vigil.send status=refused " + "reason=${reason.take(10)} " + "retry=no"

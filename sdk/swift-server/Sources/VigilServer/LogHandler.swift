@@ -4,7 +4,8 @@ import Tracing
 import VigilServerWire
 
 /// Records each logger call at `logLevel` or above: `Vigil.logHandler`, which goes beside the handler the server
-/// already logs to, in a `MultiplexLogHandler`.
+/// already logs to, in a `MultiplexLogHandler`. One at `warning` or above is an error; one below is held for an error that
+/// may follow it, and sent with that alone.
 struct VigilLogHandler: LogHandler {
   let recorder: Recorder
 
@@ -35,17 +36,19 @@ struct VigilLogHandler: LogHandler {
       pairs["error.message"] = "\(error)"
       pairs["error.type"] = "\(String(reflecting: type(of: error)))"
     }
+    let (severity, errorSeverity) = severities(of: event.level)
     let line = LoggedLine(
-      line: API.ServerLine(
-        at: Date(), severity: severity(of: event.level),
-        message: bounded(event.message.description, to: maxMessageBytes),
+      line: API.LineBefore(
+        at: recorder.date(), severity: severity,
+        message: bounded(masked(event.message.description), to: maxMessageBytes),
         attributes: attributes(
           of: pairs.compactMap { key, value in
             sentValue(ofMetadata: value, under: key).map { (key, $0) }
           })),
+      severity: errorSeverity,
       site: API.ServerSite(
         fileID: event.file, function: event.function, line: Int(clamping: event.line)),
-      span: ServiceContext.current?.localSpan)
+      place: ServiceContext.current?.localSpan.map(LinePlace.init))
     recorder.log(line)
   }
 }
@@ -61,12 +64,13 @@ private func sentValue(ofMetadata value: Logger.Metadata.Value, under key: Strin
   }
 }
 
-/// swift-log's levels as vigil's four severities: its `notice` is a normal event worth noting, not a warning.
-private func severity(of level: Logger.Level) -> API.ServerSeverity {
+/// swift-log's levels as vigil's severities of a line and of an error, which one below `warning` is not: its `notice` is a
+/// normal event worth noting.
+private func severities(of level: Logger.Level) -> (API.ServerSeverity, API.ErrorSeverity?) {
   switch level {
-  case .trace, .debug, .info, .notice: .info
-  case .warning: .warn
-  case .error: .error
-  case .critical: .fatal
+  case .trace, .debug, .info, .notice: (.info, nil)
+  case .warning: (.warn, .warn)
+  case .error: (.error, .error)
+  case .critical: (.fatal, .fatal)
   }
 }

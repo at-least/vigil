@@ -120,36 +120,22 @@ server/Sources/TracedServer/Main.swift is a whole one, with Hummingbird, which v
   `service` is the server's name in the project, one for all its processes. `version` is the commit the binary was built
   from. `environment` is `.production` for the deployed server alone; what a `.debug` one sends is judged by nothing.
 - The deploy step registers the release before the new processes start, as `vigil-admin project create` prints it: with
-  `service` and `version` as the configuration has them, and no build. An unregistered release still makes its deploy at
-  its first production record or settings call, but names no commits, so no finding of it has suspects and no fix is
+  `service` and `version` as the configuration has them, and no build. An unregistered release names no commits, so nothing found of it has suspects and no fix is
   matched.
-- What is logged at `error` or above, and a request answered with a status of 500 or more, are problems, sent whatever
-  the rate, as an app's errors are: a caller's mistake (a 400, a 404) is logged below the service's threshold. An
+- Every request is sent, with how it ended: `ok`, `refused` by a 4xx, `failed` by a 5xx or by an error with no answer. A log line at `warning` or above is
+  an error, sent with the lines of its request before it, whatever their level, so what leads to an error is logged at `info` or `debug`, and
+  what is no error (a caller's mistake, a retry that will do) at no more than `notice`: vigil would show it as one. Every other line
+  stays in the server's own log. A logger's level is below what is to be kept for an error: what it does not take, vigil never sees. An
   error's group is the site of its logger call, so a helper that logs for others takes `file: String = #fileID,
   function: String = #function, line: UInt = #line` and passes them on.
-- Of a request its span sends the path, the user agent, the method, the status and the sizes, as the middleware records
-  them. Its query string and its caller's address and port are left out whatever records them on a span, by name:
-  OpenTelemetry's attributes of them, and the headers that proxies and content networks write a caller's address in,
-  both listed in sdk/swift-server/Sources/VigilServer/Request.swift; so are the connection strings of a database and of
-  a broker, for the password in them, and an answer's headers that hold a URL among other things, listed there too. Of a
-  URL under one of the names listed there, the headers `referer` and `location` among them, the query, the fragment and a
-  user and password before the host are cut. An attribute of any other name is sent as it is, a URL with
-  its query too, and so is any other header the server has its middleware record, but for the three of the next point.
-- The headers `authorization`, `cookie` and `set-cookie`, of a request and of an answer, are never sent, also where the
-  server has a middleware record them, as each may hold what signs its user in: neither on a span nor among the headers
-  that `LogRequestsMiddleware` writes. Every other header it has that middleware write is sent whole, `x-forwarded-for`
-  and `referer` too. A key of the server's own metadata is its own word, one named `cookie` too, and is sent, but for
-  `hb.request.headers`, the key that middleware writes under: a value there that is no dictionary of names and values is
-  left out whole.
-- Of a call the server makes, the server called, its port and the URL, cut after its path, are sent, and with them a
-  secret that stands in the path. The path of a request, the words of an error and the name a span is given are sent as
-  they are, so the server puts no user's data in them.
-- A message's changing values stand in its metadata, not in its text, and no user's data in either, as both are sent as
-  they are, but for what `LogRequestsMiddleware` logs: the URI is cut after its path, and the headers go without the
-  three above; a span's name is a fixed word or a route's pattern (`/items/{id}`, as Hummingbird's middleware names
+- A message's changing values stand in its metadata, not in its text, and no person's data in either. What is plainly a mail address or a phone
+  number is masked in both, which mends the plainest mistake and no other: a name or a street goes as it is. Of what
+  `LogRequestsMiddleware` logs the URI is cut after its path, and the headers `authorization`, `cookie` and `set-cookie` are left out, as each may hold what signs a
+  user in. Every other header it is told to write is sent whole, `x-forwarded-for` and `referer` too. A key of the server's
+  own metadata is its own word, one named `cookie` too, and is sent.
+- Of a span its name goes, how it ended, how long it took and the type of its error: none of its attributes, whatever the middleware records, and none of the error's words. A
+  span's name is a fixed word or a route's pattern (`/items/{id}`, as Hummingbird's middleware names
   one), as each name is counted apart.
 - A request's operation is named by its method and its route's pattern, `GET /items/{id}`: the SDK puts the method
   before the name the framework gives, unless that says it already. Each method that IANA registers for HTTP makes an
-  operation of its own of a route; any other is `HTTP` there, as a caller can make one up (`PURGE /x` is `HTTP /x`). A
-  time budget names the operation whole: `vigil-admin service set <project> <service> --budget "GET /items/{id}=200"`, and
-  `--no-budget "GET /items/{id}"` takes it away again.
+  operation of its own of a route; any other is `HTTP` there, as a caller can make one up (`PURGE /x` is `HTTP /x`).

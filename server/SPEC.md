@@ -23,8 +23,8 @@ A project is one codebase: its iOS and Android apps and its servers are its **se
 (an install of an app, a process of a server, however many machines a cluster runs) reports to the one vigil.
 Apps send through vigil's own SDKs: their platform's crash, hang and exit reports, their log lines, an error they
 log with where it was logged, and **operations**, a named piece of work (a purchase, a sign-in, a sync) with its
-outcome and duration. Servers send through the servers' SDK, by an API of their own (5.4): their log lines, and each
-span their framework or libraries make is an operation too. An app's request carries a W3C `traceparent`, so a failure the app saw and the server's lines of that
+outcome and duration. Servers send through the servers' SDK, by an API of their own (5.4): each request, with how it ended, each
+piece of work that a span is made of, and each error they log with the lines before it. An app's request carries a W3C `traceparent`, so a failure the app saw and the server's errors of that
 request are one trace.
 
 The aim is enough to judge, never every record. Normal traffic is sampled at its source, by install for an app and by
@@ -1141,167 +1141,112 @@ swift-nio is what AsyncHTTPClient is built on, so in every build that has it, an
 and body are its types, whose members a file may read only of a module its target names (`MemberImportVisibility`).
 
 It speaks an API of its own, sdk/swift/Schema/server-v1, apart from the apps', as a released method freezes every type
-it holds and no app needs a server's: `GetServerSettings` at its start and whenever vigil's last answer, a batch's too, is
-a day old (`settingsMaxAge`), naming its release (its version, no
-build), environment, instance and host, and `SendServerRecords` batches of one process, each with a `batchID`, so a
-batch sent again is stored once. Both answer its settings and, of every service of the project, the rates it holds with
-those it replaced in the last `rateHeldFor` (the carried rates it follows), so a rate set an hour ago is followed from
-its next batch. A batch holds four kinds of record: a part of a trace, its spans and lines of this process under the one
-sampling decided for them; a line written in no span, sampled by itself at the service's own rate, with the lines before
-it when it is a logged error; a count of problems past the cap; and a line of the SDK's own, sent whatever the sampling
-and weighing 1. What is outside the sample names no rate, so a process with no settings yet claims none. A logged error
-is a line with its site, and a span says itself whether it ran past the budget its process held, since `service set` may
-have changed vigil's. `Ingest.plan` refuses a batch with 400 (`IngestRefusal` lists why), a service that is no name
-(`isName`) or is an app's among the reasons, as a server's batch would write into that app's service; a line of a
-severity it does not know is skipped and counted, but a logged error of one refuses the batch, as a problem is never
-left out in silence; the logged errors past `maxErrorsPerServerBatch`, more than the SDK can put into one batch, are left
-out and counted there too. The 400 drops every request the batch holds, so the SDK sends nothing that earns it: its set-up
-refuses a service, a version or a host the plan would, before the server serves (and a version or a host of more
-than `maxSetUpBytes`, as both go with every batch, and a full one would then be past ingest's limit; and a text in the
-key's place that vigil makes no key of (`isKey`), as the key's bytes are replaced wherever an answer repeats them, and a
-short text's would be found in a good answer; and a URL that holds a user or a password;
-nothing the SDK says holds the key or a URL's user or password), a span a library named "" goes as
-`unnamed`, and a duration is read off a clock that never steps back. A rate or an origin vigil does not hold is no such reason, as a process cut off
-from vigil cannot know its rate was changed: what was sampled by it is stored as outside the sample, its problems
-counted whole and the rest as their context, its origin the server itself where the project has no service of the name.
-What is outside the sample with no problem is not stored, whoever said it was; the batch's journal line counts both
-(`rate_not_held`, `left_out`). The SDK takes settings older than `rateHeldFor` as none, as the apps' do. Its settings
-(the rate, the threshold, each operation's time budget) are vigil's, set by `service set` as an app's are, so a server's
-are changed without a deploy; until it has them it sends its problems alone. Its queue is in memory, sent each
-`sendInterval` and at a graceful stop, for `stopTimeout` at most: a process that dies loses the records of its last
-seconds, as a server's own crash is not vigil's to see (9). A batch vigil did not answer as stored, its whole answer
-within `requestTimeout`, is sent again as it was, under its own id, after a wait that doubles to `maxBackoff`; one it refused, by a 400 with its error shape and by no other answer
-(5.1), is dropped, and a call for the settings it refused so is made again a day later. The queue and
-the traces held (below) have at most `maxRecorderBytes` together (a guess, measured on no server), the batch on its way
-among them, each record counted at no less than the bytes it is sent as. Past it the larger of the two gives way. Where
-that is the held traces, those held longest are released (below), one after another, until the two are under the limit or
-the held ones are no larger than the queue. One of the sample only moves to the queue by it, which makes no room, so one
-record past the limit may release up to half of the limit in traces, and then drop the queue's oldest. Where it is the
-queue, its oldest records go, and a `warn` line of its own at the head of the next batch says what went in the apps' words,
-`vigil.queue status=full dropped_lines=N dropped_payloads=M dropped_starts=0`, so one query reads every SDK's trims.
-No trim takes that line, as it is in no queue, but it goes with its batch where vigil refuses that or a stop loses it, so
-here too the numbers are the least that was lost. A
-refused batch, and a refused call for the settings, is such a line too, in the apps' words; a batch's with how many were
-refused since the start, and only at each doubling of that count, as its reason names a record's place and value and may
-be a new one each time. What vigil cannot be told, as
-it does not answer (a send that fails, once a streak, and what a stop lost), is a line on the process's standard error. So
-is a bootstrap the server forgot, as vigil sees such a server ask for its settings and send nothing: its status says that
-no batch ever arrived (`noSignal`), as of one with no traffic, and no setup gap names it. Where neither a line nor a span was recorded, the line gives the missing
-calls to write, `bootstrapWait` after the start and as `Vigil.run` ends, but where the body threw, as it may have ended
-before them. A quiet server that is set up is known by having asked its `Vigil` for the handler and the tracer, and is
-told nothing. A round of sends ends with the batch that took all that
-waited, and what is recorded meanwhile waits for the next, so a server that records without a pause sends each
-`sendInterval` all the same. A logger call and a span's
-end hand their record over and return: neither waits on the queue, the network or a lock held across a send, and neither
-throws, as both run on the server's request path. The SDK's own sends make no record: its AsyncHTTPClient is one of its
-own, handed no Logger and no Tracer (left alone it takes the one the process has set up when it is made), so a send can
-never be traced, sent and traced again. An `app` key is refused for a server batch, and a `server` key for an
-app's, as any app binary holds an app key and one forged record would make a service or deploy a release.
+it holds and no app needs a server's. It sends everything by one call of it, `SendServerBatch` (6.7), and asks vigil for
+nothing: no rate, no threshold and no setting, so what a server sends is read in its code alone. A batch is of one process: its
+service, version, environment, instance, host and start. Its records are an operation, an error of the log, how many more
+of an error a minute had, that the process stopped as it was told to, and how much the SDK threw away.
 
-- **A line** is each logger call at its handler's level or above: its time, its level read into the four severities
-  (`trace`, `debug`, `info` and `notice` info, `warning` warn, `error` error, `critical` fatal; swift-log's `notice` is
-  a normal event worth noting, not a warning), its message, its metadata as attributes (the logger's label is none), and
-  the trace and span the call was made in. The metadata is the server's own words and is sent as it is, but for two keys
+- **Sending.** The queue is in memory, sent each `sendInterval` and as `Vigil.run` ends, for `stopTimeout` at most: a process
+  that dies loses the records of its last seconds, as a server's own crash is not vigil's to see (9). A batch holds `batchLimitBytes` at the most, ingest's limit on
+  a body, and says the machine's clock at each try (`sentAt`), so what the clock is wrong by is taken off however late the
+  try that arrives. One that vigil did not answer as stored, its whole answer within `requestTimeout`, is sent again as it
+  was, under its own id, after a wait that doubles to `maxBackoff`; a 200 is vigil's only with that batch's id, as a proxy's
+  page answers 200 too. A 429 or a 503 that names a time has the next try wait for that long, where it is longer: vigil
+  says when a day's bound is over, and a try before it is a batch sent for nothing. One vigil refused, by a 400 with its
+  error shape and by no other answer (5.1), is dropped. A round of sends ends with the batch that took all that waited, and
+  what is recorded meanwhile waits for the next, so a server that records without a pause sends each `sendInterval` all the same.
+- **A sign of life.** Where vigil answered no batch for `signOfLifeInterval`, an empty one goes, so vigil tells a process
+  with nothing to say from one that died. `Vigil.run` sends that the process stopped as the last record where its body
+  returned, as that is how a server ends that is told to; where the body threw it sends all but that, as nobody asked for that end.
+- **What the SDK throws away is a count in vigil.** The queue has at most `maxQueueBytes` (a guess, measured on no server),
+  the batch on its way among them, each record counted at no less than the bytes it is sent as; past it its oldest
+  records go. The next batch says at its head how many records and how many refused batches went. That a batch was thrown away
+  is no reason to send one by itself: a vigil that refuses every batch would be sent the next at once. What vigil cannot be told, as
+  it does not answer (a send that fails, once a streak, what a stop lost, and that it was not told of the stop), is a line on the
+  process's standard error, and so is why a batch was refused, at each doubling of their count, as the reason names a record's place and value and may
+  be a new one each time.
+- **Nothing that vigil refuses a batch for is sent**, as that would lose every record in it: the set-up refuses a service, a
+  version or a host that vigil would, before the server serves (and a version or a host of more
+  than `maxSetUpBytes`, as both go with every batch, and a full one would then be past ingest's limit; and a text in the
+  key's place that vigil makes no key of (`isKey`), as the key's bytes are replaced wherever an answer repeats them, and a
+  short text's would be found in a good answer; and a URL that holds a user or a password;
+  nothing the SDK says holds the key or a URL's user or password), a span a library named "" goes as
+  `unnamed`, and a duration is read off a clock that never steps back.
+- **A bootstrap the server forgot** is a line on standard error too, as vigil sees such a server as one with no traffic. Where neither a line nor a span was recorded, the line gives the missing
+  calls to write, `bootstrapWait` after the start and as `Vigil.run` ends, but where the body threw, as it may have ended
+  before them. A quiet server that is set up is known by having asked its `Vigil` for the handler and the tracer, and is
+  told nothing.
+- **A request waits for nothing of it.** A logger call and a span's
+  end hand their record over and return: neither waits on the queue, the network or a lock held across a send, and neither
+  throws, as both run on the server's request path. The SDK's own sends make no record: its AsyncHTTPClient is one of its
+  own, handed no Logger and no Tracer (left alone it takes the one the process has set up when it is made), so a send can
+  never be traced, sent and traced again.
+- **A request** is each span of kind `server`, which the framework's middleware makes, named by its method and its route,
+  `GET /orders` and `POST /orders`, as a route's pattern alone would count the two as one;
+  a name that says its method already stays as it is. What a caller makes up is in no name of a framework's that names by the route: a path that no
+  route takes is `GET NotFound`, whatever it is, and a method that IANA does not register for HTTP, which HTTP/2 lets
+  through, is `HTTP` there, as OpenTelemetry has it. It ends by its answer's status: under 400 `ok`; 4xx `refused`, the
+  word `http_404`; 5xx `failed`, `http_500`; and one with an error and no status `failed`, `unnamed`. A failed one has the
+  type of its error as its `detail`, by its short name, as the long one of a private type holds an address of the build.
+- **Work** is any other span that is no call to somewhere else: a job's, a consumer's, a `withSpan` of the server's own. It is `ok`, or `failed` with the word
+  `unnamed` and its error's type. A span of kind `client` or `producer` is such a call, which has no row: a line written in it is of the operation it is made in, and so is the parent that a request made in it names.
+- **None of a span's attributes is sent**, nor its status's message, the error's words, its events or its links: a request's query, its caller's
+  address, its headers, a database's statement and its connection string stand there, whoever wrote them. The method and
+  the status are read off them for the name and the end.
+- **An error** is a logger call at `warning` or above, its severity `warn`, `error` or (`critical`) `fatal`: with the call's `file`, `function`
+  and `line` as its site, its message, its metadata as attributes (the logger's label is none), the trace and the span it
+  was made in, and the up to `maxLinesBefore` lines before it of the same request, whatever their level; of the process, where it is of
+  no request. Any other line is held for such an error alone and never sent, as the server's own log has it. Of a request the lines are held until the
+  last of its work has let go of its context, in `maxHeldLineBytes` for all requests together (a guess, measured on no server): past it the lines of the request that has held them
+  longest go, all of them, so a request that never ends costs no more than that. An error's own lines have at most `maxBytesBefore` bytes.
+  A minute sends the first `maxErrorsPerSiteAndMinute` of a site and severity whole (a guess, measured on no server), and then how many more came with the first one's message, as a loop
+  would else send as many as it turns. A site is a place of the program's source, so the code bounds how many are counted apart.
+- **A line's words.** The metadata is the server's own words and is sent as it is, but for two keys
   of Hummingbird's `LogRequestsMiddleware`: `hb.request.path`, under which it writes each request's whole URI, and which
-  is cut as a span's `url.path` is; and `hb.request.headers`, under which it writes the request's headers, those that
+  is cut after its path, so without its query and its fragment, where a sign-in's token may stand, and
+  loses the user and the password before its host; and `hb.request.headers`, under which it writes the request's headers, those that
   the server has it write, a dictionary that `authorization`, `cookie` and `set-cookie` are taken out of, their names in
   any case, and that is sent with every other header as it is. A value there that is no dictionary has no names to go by
   and is left out whole. A dictionary among the metadata, those headers' too, is written with its pairs in the order of
-  their names, as swift-log's own words for it have them in another order in each process. A call at or above the threshold is also a logged error, its site the call's `file`, `function`
-  and `line`; a server's event is one occurrence, so `error_rate` reads occurrences over roots.
-- **A span** is an operation: its name, its outcome (failed when its status is an error or its
-  `http.response.status_code` is 500 or more, as a handler that returns a 5xx answer sets no error status; else ok), the
-  reason of a failed one (its status's message; else the words of the error recorded in it, as `withSpan` records what
-  its body threw and sets a status of no message; else that status code), its duration, attributes, trace, span and
-  parent. Its attributes leave without a request's query string and its caller's address and port, which are a user's
-  data, whoever put them on the span and whatever the server's set-up says; of an attribute known to hold a URL or a
-  path the value is cut after its path, so without its query and its fragment, where a sign-in's token may stand, and
-  loses the user and the password before its host; the connection string of a database or a broker, which may hold a
-  password and is often no one URL, an answer's headers that hold a URL among other things, so that no cut finds its
-  query, and the headers `authorization`, `cookie` and `set-cookie` of a request and of an answer, each of which
-  may hold what signs a user in, are left out whole; and what is left out takes none of the places of `maxAttributes`.
-  They are known by name, by one table (sdk/swift-server/Sources/VigilServer/Request.swift): OpenTelemetry's names,
-  present and older; the headers in which a proxy or a content network writes the caller, those too of which no writer's
-  document was found but whose name says it or is a variant of one here (`x-forwarded`); the three that may hold what
-  signs a user in; and the headers whose value is a URL, `referer` and `location` among them, or holds one. An
-  attribute of any other name is sent as it is. Hummingbird writes older names, and one it changes is met by
-  `nothingStoredHoldsARequestsQueryOrItsCallersAddress` and `nothingStoredHoldsAHeaderThatSignsAUserIn`, which read the
-  values. The other end of a call the server makes is no caller, nor is the broker a consumer's span has there, and its
-  address is sent. A span with no parent, or whose parent came from another process in a request's `traceparent`, is a
-  root, its parent marked on the wire as of this process or of another, and the roots are the server's exposure: a
-  request an app's operation made is a root of the server it reached, so exposure does not shrink as an app wraps more
-  of its requests, and it is decided where the span is made, as the app's side of the trace may come later or never. Its
-  name is the one it had at its end, and a request's (a span of kind `server` with a method) says its method first, `GET
-  /orders` and `POST /orders`, as a route's pattern alone would give the two one budget, one failure rate and one count;
-  a name that says its method already stays as it is. The SDK makes the name once, at the span's end, before the budget
-  is read, so the budgets of `service set`, the cap, the counts and what is stored go by the one name, held to its limit
-  with the method in it. What a caller makes up is in no name of a framework's that names by the route: a path that no
-  route takes is `GET NotFound`, whatever it is, and a method that IANA does not register for HTTP, which HTTP/2 lets
-  through, is `HTTP` there, as OpenTelemetry has it.
-- **Sampling** is decided once, where a trace begins, and followed at the rate it was made at by every service the trace
-  reaches: nothing samples twice. A trace an app began comes with the app's decision, the `traceparent`'s sampled flag
-  and vigil's own `tracestate` entry, `vigil=s:<service>;r:<rate>` (the app's service and its rate as a decimal
-  fraction, which an app's SDK writes), so a sampled install's request is sampled on every server it reaches, at the
-  app's rate and with the app's service as its origin, and a flag of 0 sends its problems alone there too. The entry is
-  followed only when its rate is one that service of the project held in the last `rateHeldFor`, as vigil's last answer
-  said: any caller can send headers, and a forged rate would be a forged weight. A true rate is no proof of who wrote it,
-  which is known and not prevented: whoever knows one, as each third party that a server calls reads it in `tracestate`,
-  chooses by the flag whether its requests are in the sample. A trace with no such entry, or one not
-  followed (a flag set by another vendor's tracer, a rate no service has), is decided by the server itself, its trace id
-  kept: by one number drawn for the request from the system's generator, sampled where it is under the server's rate, with
-  the server as its origin. The trace id decides nothing, as the caller chooses it: one that could put its requests into
-  the sample would have each stand for the inverse of the rate, so that many which succeed hide a regression and many
-  which fail make one. A trace of which a request runs in the process already is not drawn for again: another of its
-  requests that carries no entry to follow goes by the running one's sampling, so a caller that makes two at once, or a
-  service that calls back and keeps no `tracestate`, leaves no trace with a part missing. The process holds a trace's
-  sampling for that no longer than its requests run, and follows it for `maxHeldTrace` at most, as
-  long as a trace is held whole: a client may name one trace for all it asks, whose requests never cease to overlap. What
-  is lost, and known: where a foreign trace reaches two servers with no server of the project before them, or two
-  processes of one, as each process keeps its own running traces, each draws for itself, and one may keep its part where
-  the other does not. So may two requests of one trace in one process, where nothing of it ran there in between, or where
-  the first has been open for longer than `maxHeldTrace` and the trace comes back without its entry. The requests of one trace that overlap are in the sample or out of it together, so
-  they are fewer samples than their number; and those which follow a request begun before the settings came are in no
-  estimate, for `maxHeldTrace` at most. The trace's outgoing `tracestate` carries the
-  server's entry on, first, and the other vendors' entries in their order, within `maxEntries`, the most entries the
+  their names, as swift-log's own words for it have them in another order in each process.
+- **The mask.** What is plainly a mail address, or plainly a phone number (`+` and the 8 to 15 digits of one, or a Taiwanese mobile's, with single spaces or hyphens between),
+  is `[mail]` or `[phone]` in a message, in an attribute's value and in a `detail` before it leaves the process: a person's data
+  there is a mistake of the server's code, and this keeps the plainest of it at home. It is one pass over the bytes. A number
+  that is part of a word, of a longer number or of one with hyphens stays, as an order's and an id are. An id, a caller, a
+  subject, a name and a word are never masked: the code says what goes there, and one masked would name nothing.
+- **A trace goes on under its caller's id**: a request that comes with a `traceparent` is of that trace, its parent the caller's span, and
+  each request that the server makes in it carries the trace on, its flag `01`, as vigil takes every trace whatever
+  its caller's flag says. The caller's `tracestate` goes on with the other vendors' entries as they came and without
+  vigil's, which said how a trace was sampled, within `maxEntries`, the most entries the
   recommendation allows, and `maxTracestateBytes`, the bytes it has every participant pass on at least, as a caller's
   header may be of any length: where some must go, whole ones do, those over
-  `largeEntryBytes` first and then the last ones. A request passed on in no span of this server's has its `tracestate` go
-  on as it came where it is within the two bounds, and else cut the same way, as its `traceparent` does. The caller's
+  `largeEntryBytes` first and then the last ones. A request passed on in no span of this server's goes under its caller's
+  own span. The caller's
   header is read once, as the request comes, before the server knows who sent it, and no more of it is kept than what is
   written on. One over `maxReadTracestateBytes`, which is more than a server takes of a header, or with a byte in an
   entry that the recommendation allows in none (all but printable ASCII; around an entry it has spaces and tabs), is as
-  one that did not come, and an entry of vigil's whose service is no name (`isName`) is no entry. So what is compared
-  with the rates held, while every logger call waits, is at most a name long. A server's own rate so bounds only the traces that
-  begin there: its rows from an app's requests are lowered by the app's rate (`dayFull` names it). Each part of a
-  trace goes with the rate it was sampled at, or none, and its origin, from which ingest sets its records' weights (6.1).
-- **A held trace.** The SDK holds a local root's spans and the lines written in them until that root ends, then sends
-  all of them when they hold a problem (a failed span, one past its budget, a line at or above the threshold) and else
-  by the sampling; two requests of one trace are two local roots, each held and sent by itself. So a problem's request comes whole and a sampled one too; the lines and spans sent only as a
-  problem's context have weight 0. A trace outside the sample is sent whole while any one of its problems, a site's logged
-  error or an operation's failure, is of a site or an operation under `problemTracesPerMinute` (a guess, measured on no
-  server) whole traces in the minute, and is one more of each it holds a problem of; where each is past it, the SDK sends, at the minute's end, one count record of the site, or of
-  the operation name and its origin, with how many more came, which ingest adds to the counts of the minute it takes the
-  batch in, as it counts every record (`error_minutes`, `group_releases`, `operation_minutes`' `problems`) and stores no
-  row for (a site's first message goes with its count, which titles a group that no error sent whole has made): a
-  server's loop would otherwise send every request whole, and its counts stay whole. A minute tells the first `maxProblemOperations`
-  operations it meets apart, each once for each origin it has (a guess, measured on no server): a framework that names a span by its path has as
-  many operations as a caller makes up, and each would be sent whole and then be a record that pushes real ones out of the
-  queue. The operations past them are one together for each origin, `(other)`, under the same cap, and counted by that
-  name, which is vigil's own for those past `maxOperationNames`, so no deploy judges them; one of the server's own that first fails in a minute whose
-  places a caller took is among them, and known by name again in each
-  later minute whose places are not taken before it fails, as a caller may take them again. A site is a place of
-  the program's source and a severity, which no caller makes up, so the code bounds how many there are. An error logged in no span and
-  outside the sample is under the same cap of its site, and past it counted the same; a sampled one is sent whatever the
-  cap, as a sampled trace is. A sampled trace is sent whole whatever the cap, as
-  `failure_rate`'s population is the sampled traces and a cap on them would bias it. A trace held past `maxHeldTrace`,
-  or of `maxHeldRecords` records or `maxHeldBytes` bytes (guesses, measured on no server), is released: sent
-  or left on what it holds, as those held longest are where all that is held and waits is past `maxRecorderBytes`
-  (above); what follows keeps its sampling, and a later part that holds a problem is sent all the same. A line written in no span is sent when it is a
-  problem, with the last `contextLines` lines of the process before it (a ring in memory, of which the oldest past
-  `maxContextBytes` are left out; each keeps the span it was
-  written in; one sent as sampled is left out, as it is stored of itself, and one sent as another problem's context is
-  sent again, as it may be deleted with that one, so a line of a trace sent later may be stored twice, once of weight
-  0), and else by the rate on a number drawn for it, as it has no trace whose sampling it could go by, and it stands for itself.
+  one that did not come.
+
+An `app` key is refused for a server's batch, and a `server` key for an
+app's, as any app binary holds an app key and one forged record would make a service or deploy a release.
+
+`GetServerSettings` and `SendServerRecords`, by which a server's SDK sampled, stand in the schema and in the server until what they alone
+fill goes (NEXT.md), and no SDK calls them. The first answers a service's settings and, of every service of the project, the rates it holds with
+those it replaced in the last `rateHeldFor`. A batch of the second holds four kinds of record: a part of a trace, its spans and lines of one process under the one
+sampling decided for them; a line written in no span, sampled by itself, with the lines before
+it when it is a logged error; a count of problems past a minute's; and a line of the SDK's own, which weighs 1. What is outside the sample names no rate. A logged error
+is a line with its site, and a span says itself whether it ran past the budget its process held, since `service set` may
+have changed vigil's. A span with no parent, or whose parent came from another process, is a
+root, and the roots are the server's exposure. `Ingest.plan` refuses a batch with 400 (`IngestRefusal` lists why), a service that is no name
+(`isName`) or is an app's among the reasons, as a server's batch would write into that app's service; a line of a
+severity it does not know is skipped and counted, but a logged error of one refuses the batch, as a problem is never
+left out in silence; the logged errors past `maxErrorsPerServerBatch` are left
+out and counted there too. A rate or an origin vigil does not hold is no such reason, as a process cut off
+from vigil cannot know its rate was changed: what was sampled by it is stored as outside the sample, its problems
+counted whole and the rest as their context, its origin the server itself where the project has no service of the name.
+What is outside the sample with no problem is not stored, whoever said it was; the batch's journal line counts both
+(`rate_not_held`, `left_out`).
+
 - A server's deploy step registers its release (5.2) with `service=` and `version=` its commit; no build.
 
 ### 5.5 Server admin
@@ -1565,7 +1510,7 @@ none).
   disagree with its rate: `1/rate` for a sampled record that is no problem, at the rate it was sampled at (its origin's,
   5.4); 1 for a problem, which on an app is every operation an install outside the sample sends, as it sends problems
   alone, judged by the budget it held, and on a server a failed span or one its process says passed the budget it held;
-  1 for a line of the servers' SDK's own (5.4); 0 for a line, or a server's operation, sent only as a problem's context.
+  1 for a line that a servers' SDK says of itself (5.4); 0 for a line, or a server's operation, sent only as a problem's context.
   Each count adds the weight to its `Estimated` and 1 to its `Sampled`, so a later change of rate changes no stored
   count. Beside its weight a record keeps whether its install or trace was sampled (`sampled`), a problem's too: an
   operation's rate rules count the sampled records alone, so the problems that an install or a trace outside the sample
@@ -2212,7 +2157,7 @@ write their lines.
 ### 6.7 A batch that says its own time
 
 `SendBatch`, an app's, and `SendServerBatch`, a server's, send everything: no rate, no weight, no settings and no estimate stands
-between what happened and what is counted. The Android SDK sends by the first (5.1). They go beside today's two methods until every SDK sends them (NEXT.md), and what they
+between what happened and what is counted. The Android SDK sends by the first (5.1) and the servers' SDK by the second (5.4). They go beside today's two methods until every SDK sends them (NEXT.md), and what they
 bring goes into tables of its own (`runs`, `run_names`, `run_ends`, `run_hours`, `group_hours`, `launch_hours`, `sender_days`) and into
 `groups`, `reports`, `batch_launches`, `instances` and `releases`. It is in no count of today's: a rule that added a counted run to an
 estimated one would be of neither. Nothing is asked of the new tables yet; the tests ask them by SQL. Three of today's answers show a report that it brought,
@@ -2625,11 +2570,11 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
 - **The status**: the `status` tool and the head of `findings` through the CLI and MCP (AcceptanceTests), its lines
   decided from values (FindingsTests). No page is served, so no test opens a browser, and every test of the server is
   Swift.
-- **The servers' SDK**: its holding, sampling, queue and sending as unit tests of its package, and its batches against
+- **The servers' SDK**: what it records, holds, masks and sends as unit tests of its package, and its batches against
   the harness server as acceptance tests, which run `TracedServer`: a server as a user's is, with Hummingbird and
-  the SDK, a target of server/Package.swift that is no part of vigil. A trace is read back by the `trace` tool, and
-  how it was sampled, which no agent's answer says, by RUNBOOK.md's query of that.
-- **A trace end to end** on Linux, AcceptanceTests' `anAppsFailedRequestAndTheServersLinesAreOneTrace`, run when
+  the SDK, a target of server/Package.swift that is no part of vigil. What came of a batch is asked of the tables that
+  the method fills, as no agent's answer reads them yet.
+- **A trace end to end** on Linux, AcceptanceTests' `anAppsFailedRequestAndTheServersErrorAreOneTrace`, run when
   `ANDROID_HOME` is set: the Kotlin SDK runs on the JVM, its sources and those of e2e/trace built and run as a module
   of e2e/android's Gradle build, and opens a launch as `Vigil.start` does, but for Android's `Context`, which no JVM
   has. Two operations each make a request to a `TracedServer`, which answers one and fails the other: the app's
@@ -2755,7 +2700,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
   - A value two languages or two programs must each write is one in all of them, read in its own unit: the table
     `sharedValues` of checks/Sources/GateChecks/SharedValues.swift names each with what breaks when one differs. The
     lines an SDK writes of its own (`vigil.queue status=full`) have the same words in both of the apps', but for those that
-    `linesOfOneSDK` lists as written by one alone, and each of the servers' SDK's is one of theirs.
+    `linesOfOneSDK` lists as written by one alone; the servers' SDK writes none, as what it threw away is a count.
   - No document gives the value of a constant of the server or the SDKs beside its name: the code alone says it. Nor does the doc comment
     of what an app or a server calls in an SDK give a number, but a version after its system's or tool's name or in code.
   - RUNBOOK.md lists each journal line with its level and fields as the `JournalEvent` types have them, and the
@@ -3103,9 +3048,8 @@ What the server or an SDK needs is taken in this order:
     `aPercentileIsReadFromTheHistogram`.
 25. **The servers' SDK.** `VigilServer` in sdk/swift-server, which takes
     `serverSDKPackages` alone (the gate's dependency check holding it to that list, and its gate part on Linux and on macOS) and which a
-    server takes by this repository's git URL with the trait `Server`, an app pinning none of those packages: its `LogHandler`, `Tracer` and `Instrument`, the held trace, sampling at the local root
-    by a followed `vigil=` entry, a request of the trace that runs there or a number drawn, the per-minute cap on problem traces and its count records, the
-    bounded in-memory queue and ring, and sends that make no record of their own. The servers' API (5.4). Ingest of
+    server takes by this repository's git URL with the trait `Server`, an app pinning none of those packages: its `LogHandler`, `Tracer` and `Instrument`, the
+    bounded in-memory queue and the lines held for an error, the mask, and sends that make no record of their own (5.4). The servers' API. Ingest of
     server batches, whose key's kind the path tells before the body is read: services of kind `server`, their instances'
     hosts, a release a deploy at its first production record or settings call, the registration's `service=`, root
     operations as exposure, `serverWindow`, the keep rule for a problem operation's body, counted over its name's
@@ -3115,27 +3059,24 @@ What the server or an SDK needs is taken in this order:
     no whole day its release served, that no volume was judged; in a brief the origins a rate or a volume was judged by,
     each by its service's name with its runs before and after. An end-to-end test on Linux: a harness server, a
     Hummingbird server with the SDK, and a request made inside an app SDK's operation (the Kotlin SDK's, on the JVM),
-    read back as one trace. Depends on 24. Tests: `aBudgetAndAThresholdMakeAProblem`, `aServersLineSentWithItsSiteIsALoggedErrorThere`,
+    read back as one trace. Depends on 24. Tests: `aServersLineSentWithItsSiteIsALoggedErrorThere`,
     `aSpanIsAnOperationAndARootIsExposure`, `aServersReleaseIsADeployAtItsFirstRecord`,
     `aServersLoggedErrorIsGroupedAsItIsStored`, `aServersVerdictIsSaidInRootOperations`,
     `aServerBatchWithoutAVersionIsRefused`, `aServerBatchWithAnAppsKeyIsRefused`,
     `aSpanAnAppsOperationMadeIsStillAServersRoot`, `aServersVolumeIsJudgedOnAWholeWindowAlone`,
-    `aTraceSampledOnOneServerIsSampledOnEvery`, `aProblemsTraceIsSentWholeWhateverTheRate`,
-    `aCallersTraceIDDecidesNothing`, `aServerFollowsTheEntryOfTheServerBeforeItInTheSampleAndOutOfIt`,
-    `requestsOfOneTraceAtTheSameTimeAreSampledAlike`, `anAppsFailedRequestAndTheServersLinesAreOneTrace`,
-    `aServerDeployDecidesAtTheEndOfItsWindow`, `aServerSendsAFewProblemTracesAMinuteAndCountsTheRest`,
-    `theOperationsPastAMinutesBoundAreCountedAsOne`, `theOperationsPastAMinutesBoundAreOneOfEachOrigin`,
-    `aServersCountOfItsOtherOperationsIsNoOperations`,
-    `aSampledTraceIsSentWholePastTheProblemCap`, `aCarriedRateNoAppHasIsDecidedByTheServer`,
-    `aFlagWithoutVigilsEntryIsDecidedByTheServer`, `aServersOperationsAreJudgedByOriginAndSummed`,
+    `anAppsFailedRequestAndTheServersErrorAreOneTrace`, `aServerDeployDecidesAtTheEndOfItsWindow`,
+    `aServersCountOfItsOtherOperationsIsNoOperations`, `aServersOperationsAreJudgedByOriginAndSummed`,
     `aServersVolumeIsJudgedOnADayItsReleaseServed`, `aServersFixesAreVerifiedByTheNextWholeDay`,
     `theServerQueueDropsItsOldestPastItsBound`, `theSDKsOwnSendsMakeNoSpanOrLine`,
-    `aRequestIsSentWithoutItsQueryAndItsCallersAddress`, `aCallIsSentWithoutItsQuery`,
-    `nothingStoredHoldsARequestsQueryOrItsCallersAddress`, `aHeaderThatSignsAUserInIsNotSent`,
-    `aRequestsLoggedHeadersAreSentWithoutThoseThatSignAUserIn`,
+    `nothingStoredHoldsARequestsQueryOrItsCallersAddress`, `aRequestsLoggedHeadersAreSentWithoutThoseThatSignAUserIn`,
     `aRequestsLoggedHeadersThatAreNoDictionaryAreNotSent`, `nothingStoredHoldsAHeaderThatSignsAUserIn`,
     `aRequestIsNamedByItsMethodAndItsRoute`, `aRequestsOperationIsStoredUnderItsMethodAndItsRoute`,
-    `anAppThatTakesThisRepositoryPinsItAlone`, `aServerThatForgotTheTraitIsToldTheLineToWrite`.
+    `anAppThatTakesThisRepositoryPinsItAlone`, `aServerThatForgotTheTraitIsToldTheLineToWrite`,
+    `aTraceGoesOnFromOneServerToTheNext`, `everyRequestOfTenThousandIsCountedOnce`,
+    `anErrorHasTheLastTwentyLinesOfItsRequestWhileOthersRunBesideIt`, `theSixthErrorOfASiteInAMinuteIsCounted`,
+    `memoryDoesNotFollowWhatAServerRecords`, `whereNothingIsSentForFiveMinutesAnEmptyBatchGoes`,
+    `aStopThatWasAskedForIsTheLastRecord`, `aPlainMailAddressAndAPlainPhoneNumberAreMasked`,
+    `anOrdersNumberAndALongRunOfDigitsStay`, `noAttributeOfASpanIsSent`, `theNextTryIsAfterTheTimeThatAnAnswerNames`.
 26. **The agents' surface compacted.** Every answer as lines under a fields line; `status` whole (each service's
     newest deploy against the time before it); `findings` as lines; the brief at its bound with its Subject and
     Next; the five queries, `logs` with its filters, `operations` and `trace` new; no other tool reads (what every

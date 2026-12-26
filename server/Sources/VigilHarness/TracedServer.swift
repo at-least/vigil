@@ -5,7 +5,7 @@ private let tracedServer = binary.deletingLastPathComponent().appending(path: "T
 
 extension Server {
   /// Runs `body` with the address of a TracedServer that sends this vigil what it logs and traces, as `service` and with
-  /// the project's server `key`, once it holds its settings; and stops it as a deploy does, so that when this returns
+  /// the project's server `key`; and stops it as a deploy does, so that when this returns
   /// vigil has all it recorded. What `body` throws comes with what the server wrote on both outputs, as the test's folder
   /// is deleted before it is read; so does an end of the server's own, which `body` may have met as a request refused, or
   /// not at all.
@@ -15,18 +15,8 @@ extension Server {
     let run = tracedRun(of: service)
     let (answer, end) = try await serveTraced(
       in: folder, as: run, sendingTo: url, service: service, key: key,
-      errors: .file(folder.appending(path: "\(run).err"))
-    ) { address in
-      // its requests name the sampling by a rate only once it has one
-      let holdsSettings = try await becomesTrue {
-        try await !request(.get, "/tracestate", of: address).body.isEmpty
-      }
-      guard holdsSettings else {
-        throw HarnessError(
-          description: "TracedServer has no settings after \(waitedBeforeGivingUp)")
-      }
-      return try await body(address)
-    }
+      errors: .file(folder.appending(path: "\(run).err")),
+      body)
     if let ended = endOfItsOwn(end) {
       throw HarnessError(
         description: "\(ended); \(whatWasWritten(to: outputs(of: run, in: folder)))")

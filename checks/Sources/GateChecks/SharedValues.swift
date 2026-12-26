@@ -136,7 +136,6 @@ let sharedValues: [SharedValue] =
       why: "an SDK that samples by older settings sends batches ingest refuses",
       places: [
         constant(swift + "Sampling.swift", "rateHeldFor", unit: 1_000_000),
-        constant(serverSDK, "rateHeldFor", unit: 1_000_000),
         constant(domain + "Service.swift", "rateHeldFor"),
       ]),
     SharedValue(
@@ -170,14 +169,6 @@ let sharedValues: [SharedValue] =
       places: [
         constant(domain + "Text.swift", "maxNameLength"), constant(serverSDK, "maxNameLength"),
       ]),
-    SharedValue(
-      what: "the name of the operations past those that are told apart",
-      why:
-        "vigil would take the servers' SDK's count of the rest as an operation of that name, and judge it",
-      places: [
-        constant(domain + "Operations.swift", "otherOperations"),
-        constant(serverSDK, "otherOperations"),
-      ]),
     serversName("what a service's name begins with", "nameFirst"),
     serversName("what follows in a service's name", "nameRest"),
     SharedValue(
@@ -189,13 +180,6 @@ let sharedValues: [SharedValue] =
         SharedValue.Place(path: domain + "Service.swift", written: .enumCases("AppPlatform")),
         SharedValue.Place(
           path: serverSDKFolder + "Vigil.swift", written: .enumCases("AppPlatform")),
-      ]),
-    SharedValue(
-      what: "the age of settings past which an SDK asks again",
-      why: oneSDK,
-      places: [
-        constant(swift + "Sampling.swift", "maxAge", unit: 1_000),
-        constant(serverSDK, "settingsMaxAge", unit: 1_000),
       ]),
     bound(
       "the bytes of a line's message", constant(kotlin + "Recorder.kt", "MAX_MESSAGE_BYTES"),
@@ -257,10 +241,11 @@ let sharedValues: [SharedValue] =
         constant("server/Sources/Ingest/TimedBatch.swift", "maxLinesBeforeOfApp"),
       ]),
     SharedValue(
-      what: "the lines a problem outside the sample is sent with",
-      why: oneSDK,
+      what: "the lines before an error of a server's",
+      why: "ingest leaves out the lines that an SDK sends past the server's number",
       places: [
-        constant(swift + "LogQueue.swift", "contextLines"), constant(serverSDK, "contextLines"),
+        constant(serverSDK, "maxLinesBefore"),
+        constant("server/Sources/Ingest/TimedBatch.swift", "maxLinesBeforeOfServer"),
       ]),
     bothSDKs(
       "the batches at their limit that a device keeps",
@@ -402,7 +387,7 @@ let sharedValues: [SharedValue] =
         text("server/testdata/swiftdemangle/NOTICE", #"^([0-9a-f]{40}) \(MIT\)"#),
       ]),
     SharedValue(
-      what: "the threshold of a launch or a process whose service's settings are not known",
+      what: "the threshold of a launch whose service's settings are not known",
       why:
         "such a one would send as logged errors other lines than a service vigil just made asks for",
       places: [
@@ -411,7 +396,6 @@ let sharedValues: [SharedValue] =
           "sdk/swift/Sources/VigilSDK/Sampling.swift",
           #"sampled: false, rate: 1, threshold: \.(\w+)"#
         ),
-        text(serverSDKFolder + "Recording.swift", #"settings\?\.threshold \?\? \.(\w+)"#),
       ]),
     SharedValue(
       what: "the version of rust-proguard its ported files and test cases are taken from",
@@ -613,8 +597,8 @@ private let linesOfOneSDK = LinesOfOneSDK(
   ])
 
 /// Each `vigil.<what> status=…` line an SDK logs of itself is in the same words on both platforms, so one query reads
-/// both: `*` stands for what either puts into it. A line of the servers' SDK is one of theirs, or one query would read
-/// an app's trims and not a server's.
+/// both: `*` stands for what either puts into it. The servers' SDK logs none: what it threw away is a count in the table of
+/// its process.
 func sdkLines(_ files: [RepositoryFile]) -> [Finding] { sdkLines(files, alone: linesOfOneSDK) }
 
 func sdkLines(_ files: [RepositoryFile], alone: LinesOfOneSDK) -> [Finding] {
@@ -635,22 +619,10 @@ func sdkLines(_ files: [RepositoryFile], alone: LinesOfOneSDK) -> [Finding] {
       )
     ]
   }
-  let servers = lines(serverSDKFolder, ".swift")
-  let apps = android.union(ios)
-  var findings: [Finding] = []
-  if servers.isEmpty || !servers.isSubset(of: apps) {
-    findings.append(
-      Finding(
-        place: "sdk/swift-server",
-        message:
-          "logs \(servers.count) `vigil.<what> status=` lines of its own, of them \(servers.subtracting(apps).sorted()) "
-          + "in no words of the apps' SDKs: write theirs, \(apps.sorted()), as one query reads every SDK's lines, or "
-          + "correct ownLines in \(thisFile) if they are written another way"))
-  }
   let androidOnly = android.subtracting(ios).sorted()
   let iosOnly = ios.subtracting(android).sorted()
-  guard androidOnly != alone.android || iosOnly != alone.ios else { return findings }
-  return findings + [
+  guard androidOnly != alone.android || iosOnly != alone.ios else { return [] }
+  return [
     Finding(
       place: "sdk",
       message:

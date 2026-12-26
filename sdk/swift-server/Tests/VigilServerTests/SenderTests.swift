@@ -7,8 +7,8 @@ import VigilServerWire
 
 @testable import VigilServer
 
-/// A vigil that answers each request by what a test scripts, and keeps what it was sent.
-private final class ScriptedVigil: OneRPCSignedInTransport {
+/// A vigil that answers each batch by what a test scripts, and keeps what it was sent.
+private final class ScriptedVigil: BatchTransport {
   struct Unreachable: Error, CustomStringConvertible {
     var description: String { "connection refused" }
   }
@@ -16,60 +16,57 @@ private final class ScriptedVigil: OneRPCSignedInTransport {
   /// To a batch; nil once the script is through, for a batch stored.
   enum Answer: Sendable {
     case unreachable
-    case status(Int, body: String)
+    case status(Int, body: String, retryAfter: Int? = nil)
   }
 
   private struct State {
-    var toBatches: [Answer]
-    var toSettings: [Answer]
-    var batches: [API.SendServerRecords.Input] = []
-    var settingsCalls = 0
+    var script: [Answer]
+    var batches: [API.SendServerBatch.Input] = []
+    var retryAfterSeconds: Int?
   }
 
-  let answer: API.ServerSettings
   private let state: Mutex<State>
 
-  init(
-    toBatches: [Answer] = [], toSettings: [Answer] = [], settings answer: API.ServerSettings
-  ) {
-    self.answer = answer
-    state = Mutex(State(toBatches: toBatches, toSettings: toSettings))
+  init(_ script: [Answer] = []) {
+    state = Mutex(State(script: script))
   }
 
-  var batches: [API.SendServerRecords.Input] { state.withLock { $0.batches } }
-  var settingsCalls: Int { state.withLock { $0.settingsCalls } }
-  var records: [API.ServerRecord] { batches.flatMap(\.records) }
+  var batches: [API.SendServerBatch.Input] { state.withLock { $0.batches } }
+  var records: [API.ServerSent] { batches.flatMap(\.records) }
+  var retryAfterSeconds: Int? { state.withLock { $0.retryAfterSeconds } }
 
   func send(_ request: OneRPCRequest) async throws(Unreachable) -> OneRPCResponse {
-    let body = request.body ?? Data()
-    if request.path == API.SendServerRecords.path {
-      guard let batch = try? JSONDecoder().decode(API.SendServerRecords.Input.self, from: body)
-      else { return OneRPCResponse(status: 400, body: Data("no batch".utf8)) }
-      let scripted = state.withLock {
-        $0.batches.append(batch)
-        return $0.toBatches.isEmpty ? nil : $0.toBatches.removeFirst()
-      }
-      return try answered(
-        scripted, else: API.SendServerRecords.Output(batchID: batch.batchID, settings: answer))
-    }
+    guard request.path == API.SendServerBatch.path,
+      let batch = try? JSONDecoder().decode(
+        API.SendServerBatch.Input.self, from: request.body ?? Data())
+    else { return OneRPCResponse(status: 400, body: Data("no batch".utf8)) }
     let scripted = state.withLock {
-      $0.settingsCalls += 1
-      return $0.toSettings.isEmpty ? nil : $0.toSettings.removeFirst()
+      $0.batches.append(batch)
+      $0.retryAfterSeconds = nil
+      let answer = $0.script.isEmpty ? nil : $0.script.removeFirst()
+      if case .status(_, _, let seconds) = answer { $0.retryAfterSeconds = seconds }
+      return answer
     }
-    return try answered(scripted, else: API.GetServerSettings.Output(settings: answer))
-  }
-
-  private func answered(_ scripted: Answer?, else output: some Encodable) throws(Unreachable)
-    -> OneRPCResponse
-  {
     switch scripted {
     case .unreachable: throw Unreachable()
-    case .status(let status, let body): return OneRPCResponse(status: status, body: Data(body.utf8))
+    case .status(let status, let body, _):
+      return OneRPCResponse(status: status, body: Data(body.utf8))
     case nil:
-      guard let body = try? JSONEncoder().encode(output) else { throw Unreachable() }
+      guard
+        let body = try? JSONEncoder().encode(API.SendServerBatch.Output(batchID: batch.batchID))
+      else { throw Unreachable() }
       return OneRPCResponse(status: 200, body: body)
     }
   }
+}
+
+extension API.SendServerBatch.Input {
+  /// The same but for its time, which each try has its own of.
+  fileprivate func isTheSame(as other: Self) -> Bool {
+    batchID == other.batchID && process == other.process && records == other.records
+  }
+
+  fileprivate var names: [String] { records.operations.map(\.name) }
 }
 
 private final class Said: Sendable {
@@ -78,9 +75,10 @@ private final class Said: Sendable {
   func say(_ line: String) { lines.withLock { $0.append(line) } }
 }
 
-private let process = API.ServerProcess(
+private let process = API.ServerProcessRun(
   service: shop, version: "0c9e01", environment: .production,
-  instance: "2e3f4a5b-6c7d-4e8f-9a0b-1c2d3e4f5a6b", host: "web-1")
+  instance: "2e3f4a5b-6c7d-4e8f-9a0b-1c2d3e4f5a6b", host: "web-1",
+  startedAt: Date(timeIntervalSince1970: 1_765_400_000))
 
 private func makeSender(
   _ recorder: Recorder, _ vigil: ScriptedVigil, _ said: Said = Said()
@@ -95,48 +93,131 @@ private func refusal(_ detail: String) -> String {
   #"{"errors":[{"status":"400","code":"BAD","title":"Bad","detail":"\#(detail)"}]}"#
 }
 
-@Test func aProcessAsksForItsSettingsFirstAndSamplesByThem() async {
-  let recorder = makeRecorder(nil)
-  let vigil = ScriptedVigil(settings: settings(rate: 1))
+@Test func aRoundSendsWhatWaitsAndNothingWhereNothingDoes() async {
+  let clock = Clock()
+  let recorder = makeRecorder(clock: clock)
+  let vigil = ScriptedVigil()
   let sender = makeSender(recorder, vigil)
   await sender.round()
-  #expect(vigil.settingsCalls == 1)
   #expect(vigil.batches.isEmpty, "nothing recorded")
   recorder.request()
+  clock.advance(by: sendInterval)
   await sender.round()
+  await sender.round()
+  #expect(vigil.batches.map(\.names) == [["GET /cart"]])
   #expect(vigil.batches.map(\.process) == [process])
-  #expect(vigil.records.parts.map(\.sampledAt) == [1])
-  #expect(vigil.settingsCalls == 1)
+  #expect(vigil.batches.map(\.sentAt) == [clock.date])
 }
 
-/// They are held as they ended, a request's own last of all.
-@Test func aBatchHasATracesSpansInTheOrderTheyBegan() async {
-  let recorder = makeRecorder(settings(rate: 1))
-  let vigil = ScriptedVigil(settings: settings(rate: 1))
+/// By it vigil knows a process with nothing to say from one that died: five minutes after vigil last answered a batch,
+/// and not after the last one recorded.
+@Test func whereNothingIsSentForFiveMinutesAnEmptyBatchGoes() async {
+  let clock = Clock()
+  let recorder = makeRecorder(clock: clock)
+  let vigil = ScriptedVigil()
   let sender = makeSender(recorder, vigil)
-  let tracer = VigilTracer(recorder: recorder)
-  let began = DefaultTracerClock.now.nanosecondsSinceEpoch
-  func span(_ name: String, _ later: UInt64, in context: ServiceContext) -> VigilSpan {
-    tracer.startSpan(name, context: context, at: Began(nanosecondsSinceEpoch: began + later))
+  func pass(_ time: Duration) async {
+    clock.advance(by: time)
+    await sender.round()
   }
-  let request = span("GET /cart", 0, in: .topLevel)
-  let first = span("first", 1_000_000, in: request.context)
-  let second = span("second", 2_000_000, in: request.context)
-  let third = span("third", 2_000_000, in: request.context)
-  for ended in [third, second, first, request] {
-    ended.end()
+  await pass(.seconds(299))
+  #expect(vigil.batches.isEmpty)
+  await pass(.seconds(1))
+  #expect(vigil.batches.map(\.records) == [[]])
+  await pass(.seconds(100))
+  recorder.request()
+  await pass(.seconds(5))
+  #expect(vigil.batches.count == 2, "what was recorded is a sign of life too")
+  await pass(.seconds(299))
+  #expect(vigil.batches.count == 2)
+  for _ in 0..<3 {
+    await pass(.seconds(300))
   }
-  await sender.round()
-  // of the two that began in one instant the one that ended first is first
-  #expect(
-    vigil.records.parts.map { $0.spans.map(\.name) } == [["GET /cart", "first", "third", "second"]])
+  #expect(vigil.batches.count == 5)
+  #expect(vigil.batches.dropFirst(2).allSatisfy { $0.records.isEmpty })
 }
 
-private struct Began: TracerInstant {
-  var nanosecondsSinceEpoch: UInt64
-  static func < (one: Began, other: Began) -> Bool {
-    one.nanosecondsSinceEpoch < other.nanosecondsSinceEpoch
+/// A body that returned is a stop that somebody asked for, and one that threw is not: vigil tells the two apart by this
+/// record alone, the last of the process's.
+@Test func aStopThatWasAskedForIsTheLastRecord() async {
+  let clock = Clock()
+  let recorder = makeRecorder(clock: clock)
+  let vigil = ScriptedVigil()
+  recorder.request()
+  for n in 0..<6 {
+    recorder.log("no stock \(n)", .error)
   }
+  await makeSender(recorder, vigil).finish(isAskedFor: true)
+  #expect(vigil.batches.count == 1)
+  #expect(vigil.records.last == .stopped(API.Stopped(at: clock.date)))
+  #expect(vigil.records.stops.count == 1)
+  #expect(vigil.records.furtherErrors.map(\.count) == [1], "the minute's counts go before it")
+  // with nothing else to say too
+  let quiet = ScriptedVigil()
+  await makeSender(makeRecorder(clock: clock), quiet).finish(isAskedFor: true)
+  #expect(quiet.batches.map(\.records) == [[.stopped(API.Stopped(at: clock.date))]])
+}
+
+@Test func aServerThatThrewTellsNoStop() async {
+  let recorder = makeRecorder()
+  let vigil = ScriptedVigil()
+  let said = Said()
+  recorder.request()
+  await makeSender(recorder, vigil, said).finish(isAskedFor: false)
+  #expect(vigil.batches.map(\.names) == [["GET /cart"]])
+  #expect(vigil.records.stops.isEmpty)
+  let quiet = ScriptedVigil()
+  await makeSender(makeRecorder(), quiet, said).finish(isAskedFor: false)
+  #expect(quiet.batches.isEmpty)
+  #expect(said.all.isEmpty)
+}
+
+/// A batch of the round before, whose answer never came, goes first, and the stop behind it.
+@Test func aStopIsToldBehindTheBatchThatWasLeft() async {
+  let recorder = makeRecorder()
+  let vigil = ScriptedVigil([.unreachable])
+  let sender = makeSender(recorder, vigil)
+  recorder.request("first")
+  await sender.round()
+  await sender.finish(isAskedFor: true)
+  #expect(vigil.batches.map(\.names) == [["first"], ["first"], []])
+  #expect(vigil.batches[1].isTheSame(as: vigil.batches[0]))
+  #expect(vigil.batches[2].records.stops.count == 1)
+}
+
+/// However the network treats them: vigil stores a batch once by its id, so what it counts is what the batches of
+/// different ids hold.
+@Test func everyRequestOfTenThousandIsSentOnce() async throws {
+  let clock = Clock()
+  let recorder = makeRecorder(clock: clock)
+  // each answer lost behind a batch that vigil may have stored, and a refusal to take more for now
+  let vigil = ScriptedVigil([
+    .unreachable, .status(503, body: ""), .status(200, body: "<html>"),
+    .status(429, body: refusal("slow")),
+  ])
+  let sender = makeSender(recorder, vigil)
+  await withTaskGroup(of: Void.self) { group in
+    for part in 0..<10 {
+      group.addTask {
+        for n in 0..<1_000 {
+          recorder.request("\(part) \(n)")
+        }
+      }
+    }
+  }
+  for _ in 0..<10 {
+    await sender.round()
+    clock.advance(by: maxBackoff)
+  }
+  await sender.finish(isAskedFor: true)
+  // lookup: a batch sent again is the first of its id
+  let stored = Dictionary(vigil.batches.map { ($0.batchID, $0.records) }) { first, _ in first }
+  let requests = stored.values.flatMap(\.operations)
+  #expect(requests.count == 10_000)
+  #expect(Set(requests.map(\.name)).count == 10_000)
+  #expect(Set(requests.map(\.spanID)).count == 10_000)
+  #expect(vigil.batches.count > stored.count)
+  #expect(vigil.records.dropped.isEmpty)
 }
 
 /// vigil sees such a server as one with no traffic, so it is told on standard error, once, a minute after its start. One
@@ -145,14 +226,14 @@ private struct Began: TracerInstant {
   arguments: [[], [.logging], [.tracing], [.logging, .tracing]] as [Set<Bootstrap>], [false, true])
 func aServerThatForgotABootstrapIsToldAfterAMinute(_ made: Set<Bootstrap>, records: Bool) async {
   let clock = Clock()
-  let recorder = makeRecorder(nil, clock: clock)
+  let recorder = makeRecorder(clock: clock)
   let vigil = Vigil(recorder: recorder)
   if made.contains(.logging) { _ = vigil.logHandler }
   if made.contains(.tracing) { _ = vigil.tracer }
   let said = Said()
-  let sender = makeSender(recorder, ScriptedVigil(settings: settings(rate: 1)), said)
+  let sender = makeSender(recorder, ScriptedVigil(), said)
   if records {
-    // a line outside the sample, which no batch holds
+    // a line that is no error, which no batch holds
     recorder.log("asked")
   }
   clock.advance(by: bootstrapWait - .seconds(1))
@@ -169,55 +250,34 @@ func aServerThatForgotABootstrapIsToldAfterAMinute(_ made: Set<Bootstrap>, recor
   }
 }
 
-/// Each batch's answer brings them, so a process that sends asks no more; one with nothing to send asks daily.
-@Test func theSettingsAreAskedForAgainADayAfterTheLastAnswer() async {
-  let clock = Clock()
-  let recorder = makeRecorder(nil, clock: clock)
-  let vigil = ScriptedVigil(settings: settings(rate: 1))
-  let sender = makeSender(recorder, vigil)
-  await sender.round()
-  clock.advance(by: settingsMaxAge)
-  recorder.request()
-  await sender.round()
-  #expect(vigil.settingsCalls == 1)
-  clock.advance(by: settingsMaxAge)
-  await sender.round()
-  #expect(vigil.settingsCalls == 1, "a day after the batch's answer, and no longer")
-  clock.advance(by: .seconds(1))
-  await sender.round()
-  #expect(vigil.settingsCalls == 2)
-}
-
-/// Under its own id, which vigil stores once, whatever kept it from an answer; and said once a streak.
+/// Under its own id, which vigil stores once, whatever kept it from an answer, and by the machine's clock at each try;
+/// and said once a streak.
 @Test func aBatchNotStoredIsSentAgainAsItWas() async {
   let clock = Clock()
-  let recorder = makeRecorder(settings(rate: 1), clock: clock)
-  let vigil = ScriptedVigil(
-    toBatches: [
-      .unreachable, .status(500, body: refusal("the database")),
-      .status(429, body: refusal("slow")),
-      .status(200, body: "<html>Sign in to the network</html>"),
-      .status(
-        200,
-        body:
-          #"{"batchID":"another","settings":{"rate":1,"threshold":"error","budgets":[],"origins":[]}}"#
-      ),
-    ], settings: settings(rate: 1))
+  let recorder = makeRecorder(clock: clock)
+  let vigil = ScriptedVigil([
+    .unreachable, .status(500, body: refusal("the database")),
+    .status(429, body: refusal("slow")),
+    .status(200, body: "<html>Sign in to the network</html>"),
+    .status(200, body: #"{"batchID":"another"}"#),
+  ])
   let said = Said()
   let sender = makeSender(recorder, vigil, said)
   recorder.request("first")
+  var times: [Date] = []
   for _ in 0..<5 {
+    times.append(clock.date)
     await sender.round()
     recorder.request("later")
     clock.advance(by: maxBackoff)
   }
-  #expect(Set(vigil.batches.map(\.batchID)).count == 1)
-  #expect(vigil.batches.allSatisfy { $0 == vigil.batches[0] })
   #expect(vigil.batches.count == 5)
+  #expect(vigil.batches.allSatisfy { $0.isTheSame(as: vigil.batches[0]) })
+  #expect(vigil.batches.map(\.sentAt) == times)
   await sender.round()
   #expect(vigil.batches.count == 7, "the batch, and what came meanwhile")
-  #expect(vigil.batches[5] == vigil.batches[0])
-  #expect(vigil.batches[6].records.parts.count == 5)
+  #expect(vigil.batches[5].isTheSame(as: vigil.batches[0]))
+  #expect(vigil.batches[6].names == Array(repeating: "later", count: 5))
   #expect(
     said.all == [
       "could not send to http://vigil.test, will try again: connection refused",
@@ -225,33 +285,52 @@ func aServerThatForgotABootstrapIsToldAfterAMinute(_ made: Set<Bootstrap>, recor
     ])
 }
 
-/// A page of a proxy's, or JSON of some other shape, is no word of vigil's on a batch or on the settings, whatever its
-/// status: dropped for it, one batch after another would empty the queue while such a proxy stands.
+/// A 429 and a 503 say when vigil takes more, which is past the wait of the SDK's own; no other status says so, and one
+/// that names a shorter time than that wait shortens it for nobody.
+@Test(
+  arguments: [
+    (429, 1_800, 1_800), (503, 90, 90), (503, 2, 5), (500, 90, 5), (429, nil, 5), (429, -7, 5),
+    (429, 10_000_000, 86_400),
+  ] as [(Int, Int?, Int)])
+func theNextTryIsAfterTheTimeThatAnAnswerNames(_ status: Int, _ named: Int?, _ wanted: Int) async {
+  for body in [refusal("slow"), "a proxy's"] {
+    let clock = Clock()
+    let recorder = makeRecorder(clock: clock)
+    let vigil = ScriptedVigil([.status(status, body: body, retryAfter: named)])
+    let sender = makeSender(recorder, vigil)
+    recorder.request()
+    await sender.round()
+    clock.advance(by: .seconds(wanted - 1))
+    await sender.round()
+    #expect(vigil.batches.count == 1)
+    clock.advance(by: .seconds(1))
+    await sender.round()
+    #expect(vigil.batches.count == 2)
+  }
+}
+
+/// A page of a proxy's, or JSON of some other shape, is no word of vigil's on a batch, whatever its status: dropped for it,
+/// one batch after another would empty the queue while such a proxy stands.
 @Test(arguments: [
   ("<html>Bad Request</html>", "<html>Bad Request</html>"), ("", "an empty body"),
   (#"{"error":"bad host"}"#, #"{"error":"bad host"}"#),
 ]) func a400ThatIsNotVigilsIsLater(_ body: String, said words: String) async {
   let clock = Clock()
-  let recorder = makeRecorder(nil, clock: clock)
-  let vigil = ScriptedVigil(
-    toBatches: [.status(400, body: body)], toSettings: [.status(400, body: body)],
-    settings: settings(rate: 1))
+  let recorder = makeRecorder(clock: clock)
+  let vigil = ScriptedVigil([.status(400, body: body)])
   let said = Said()
   let sender = makeSender(recorder, vigil, said)
-  recorder.request(failed: true)
-  for _ in 0..<3 {
+  recorder.request()
+  for _ in 0..<2 {
     await sender.round()
     clock.advance(by: maxBackoff)
   }
-  #expect(vigil.settingsCalls == 2, "asked again after a failure's wait, and not a day later")
   #expect(vigil.batches.count == 2, "the batch, and the same again")
-  #expect(vigil.batches.last == vigil.batches.first)
-  #expect(vigil.records.own.isEmpty, "\(vigil.records.own)")
-  let failure =
-    "could not send to http://vigil.test, will try again: http 400: not vigil's answer: "
+  #expect(vigil.batches[1].isTheSame(as: vigil.batches[0]))
   #expect(
     said.all == [
-      failure + words, "vigil answers again", failure + words, "vigil answers again",
+      "could not send to http://vigil.test, will try again: http 400: not vigil's answer: " + words,
+      "vigil answers again",
     ])
 }
 
@@ -259,69 +338,65 @@ func aServerThatForgotABootstrapIsToldAfterAMinute(_ made: Set<Bootstrap>, recor
 /// again among it: the oldest that waits goes, and is counted once vigil answers.
 @Test func aQueueThatNeverGoesIsHeldToItsBound() async {
   let clock = Clock()
-  let limit = 10_000
-  let recorder = makeRecorder(settings(rate: 1), clock: clock, limit: limit)
+  let limit = 20_000
+  let recorder = makeRecorder(clock: clock, queueLimit: limit)
   let page = ScriptedVigil.Answer.status(400, body: "<html>Bad Request</html>")
-  let vigil = ScriptedVigil(
-    toBatches: Array(repeating: page, count: 50), settings: settings(rate: 1))
+  let vigil = ScriptedVigil(Array(repeating: page, count: 50))
   let sender = makeSender(recorder, vigil)
   var most = 0
   for number in 0..<50 {
-    recorder.log("\(number) " + String(repeating: "x", count: 1_000))
+    recorder.request("\(number) ")
     await sender.round()
-    most = max(most, recorder.with { recording, _ in recording.bytes })
+    most = max(most, recorder.with { recording, _ in recording.queue.bytes })
     clock.advance(by: maxBackoff)
   }
   #expect(vigil.batches.count == 50)
-  #expect(vigil.batches.allSatisfy { $0 == vigil.batches[0] })
+  #expect(vigil.batches.allSatisfy { $0.isTheSame(as: vigil.batches[0]) })
   #expect(most <= limit)
   #expect(most > limit / 2)
   await sender.round()
   let kept = vigil.batches.dropFirst(51).flatMap(\.records)
-  #expect(kept.loose.last?.line.message.hasPrefix("49 ") == true, "the newest are kept")
-  let dropped = 49 - kept.loose.count
-  #expect(
-    vigil.records.own == [
-      "vigil.queue status=full dropped_lines=\(dropped) dropped_payloads=0 dropped_starts=0"
-    ])
+  #expect(kept.operations.last?.name == "49 ", "the newest are kept")
+  #expect(kept.dropped.map(\.what) == [.records])
+  #expect(kept.dropped.map(\.count) == [49 - kept.operations.count])
 }
 
 /// vigil answered in between, if only to refuse, so the second failure is news, and waits as a first one does.
 @Test func aFailureAfterAnAnswerIsAStreakOfItsOwn() async {
   let clock = Clock()
-  let recorder = makeRecorder(nil, clock: clock)
-  let vigil = ScriptedVigil(
-    toBatches: [.status(400, body: refusal("no such field")), .unreachable],
-    toSettings: [.unreachable], settings: settings(rate: 1))
+  let recorder = makeRecorder(clock: clock)
+  let vigil = ScriptedVigil([
+    .unreachable, .unreachable, .status(400, body: refusal("no such field")), .unreachable,
+  ])
   let said = Said()
   let sender = makeSender(recorder, vigil, said)
-  await sender.round()
-  clock.advance(by: sendInterval)
-  // the settings are answered now, and nothing is sent
-  await sender.round()
+  let failure = "could not send to http://vigil.test, will try again: connection refused"
+  recorder.request("refused")
+  for _ in 0..<3 {
+    await sender.round()
+    clock.advance(by: maxBackoff)
+  }
   #expect(
     said.all == [
-      "could not send to http://vigil.test, will try again: connection refused",
+      failure, "vigil refused a batch, which is dropped: no such field (1 refused since the start)",
       "vigil answers again",
     ])
-  recorder.request("refused")
-  await sender.round()
   recorder.request("unreachable")
   await sender.round()
-  #expect(
-    said.all.last == "could not send to http://vigil.test, will try again: connection refused")
+  #expect(said.all.last == failure)
   clock.advance(by: sendInterval)
   await sender.round()
-  #expect(vigil.batches.count == 3, "after a first failure's wait")
+  #expect(vigil.batches.count == 5, "after a first failure's wait")
   #expect(said.all.last == "vigil answers again")
 }
 
 /// Else a server that records without a pause sends without one: a batch, and a write of vigil's, for each few records.
 @Test func aRoundLeavesWhatIsRecordedWhileItSendsToTheNext() async {
   /// A vigil that stores each batch, during whose sending the server ends a request.
-  struct BusyVigil: OneRPCSignedInTransport {
+  struct BusyVigil: BatchTransport {
     let recorder: Recorder
     let vigil: ScriptedVigil
+    var retryAfterSeconds: Int? { nil }
     func send(_ request: OneRPCRequest) async throws(ScriptedVigil.Unreachable) -> OneRPCResponse {
       if vigil.batches.count < 10 {
         recorder.request("meanwhile")
@@ -329,25 +404,24 @@ func aServerThatForgotABootstrapIsToldAfterAMinute(_ made: Set<Bootstrap>, recor
       return try await vigil.send(request)
     }
   }
-  let recorder = makeRecorder(settings(rate: 1))
-  let vigil = ScriptedVigil(settings: settings(rate: 1))
+  let recorder = makeRecorder()
+  let vigil = ScriptedVigil()
   let sender = Sender(
     recorder: recorder, process: process, address: "http://vigil.test",
     transport: BusyVigil(recorder: recorder, vigil: vigil),
     say: { _ in })
   recorder.request("before")
   await sender.round()
-  #expect(vigil.batches.map { $0.records.parts.flatMap(\.spans).map(\.name) } == [["before"]])
+  #expect(vigil.batches.map { $0.names } == [["before"]])
   await sender.round()
-  #expect(vigil.batches.last?.records.parts.flatMap(\.spans).map(\.name) == ["meanwhile"])
+  #expect(vigil.batches.last?.names == ["meanwhile"])
   #expect(vigil.batches.count == 2)
 }
 
 @Test func theWaitAfterAFailureDoublesToItsMost() async {
   let clock = Clock()
-  let recorder = makeRecorder(settings(rate: 1), clock: clock)
-  let vigil = ScriptedVigil(
-    toBatches: Array(repeating: .unreachable, count: 9), settings: settings(rate: 1))
+  let recorder = makeRecorder(clock: clock)
+  let vigil = ScriptedVigil(Array(repeating: .unreachable, count: 9))
   let sender = makeSender(recorder, vigil)
   recorder.request()
   var waits: [Int] = []
@@ -367,20 +441,20 @@ func aServerThatForgotABootstrapIsToldAfterAMinute(_ made: Set<Bootstrap>, recor
 }
 
 /// What answers at vigil's address may be anything, and one Character of its words any number of bytes: a line on standard
-/// error, and one in a batch, holds as few of an answer's as of a page's.
+/// error holds as few of an answer's as of a page's.
 @Test func anAnswersWordsAreSaidWithinTheirBytes() async throws {
   let marks = marked("a")
   let named = String(
     decoding: try JSONEncoder().encode(
-      API.SendServerRecords.Output(batchID: marks, settings: settings(rate: 1))), as: UTF8.self)
+      API.SendServerBatch.Output(batchID: marks)), as: UTF8.self)
   for (answer, start) in [
     (.status(500, body: refusal(marks)), "will try again: http 500: a"),
     (.status(502, body: marks), "will try again: http 502: not vigil's answer: a"),
     (.status(200, body: named), "not vigil's answer: it names the batch \"a"),
     (.status(400, body: refusal(marks)), "vigil refused a batch, which is dropped: a"),
   ] as [(ScriptedVigil.Answer, String)] {
-    let recorder = makeRecorder(settings(rate: 1))
-    let vigil = ScriptedVigil(toBatches: [answer], settings: settings(rate: 1))
+    let recorder = makeRecorder()
+    let vigil = ScriptedVigil([answer])
     let said = Said()
     let sender = makeSender(recorder, vigil, said)
     recorder.request()
@@ -389,41 +463,41 @@ func aServerThatForgotABootstrapIsToldAfterAMinute(_ made: Set<Bootstrap>, recor
     #expect(line.unicodeScalars.contains(start.unicodeScalars), "\(line.prefix(120))")
     // the words of the SDK's own beside the answer's
     #expect(line.utf8.count <= maxReasonBytes + 120, "\(start)")
-    for own in recorder.sent().own {
-      #expect(own.utf8.count <= maxReasonBytes + 120, "\(start)")
-    }
   }
 }
 
-/// A 400 says vigil never stores it, so sending it again would keep every later one back.
-@Test func aRefusedBatchIsDroppedAndSaid() async {
-  let recorder = makeRecorder(settings(rate: 1))
-  let vigil = ScriptedVigil(
-    toBatches: [.status(400, body: refusal("no such field"))], settings: settings(rate: 1))
+/// A 400 says vigil never stores it, so sending it again would keep every later one back. The next batch counts it, and
+/// none goes for that alone, or a vigil that refuses every batch would be sent the next at once.
+@Test func aRefusedBatchIsDroppedAndCountedByTheNext() async {
+  let clock = Clock()
+  let recorder = makeRecorder(clock: clock)
+  let vigil = ScriptedVigil([
+    .status(400, body: refusal("no such field")), .status(400, body: refusal("no such name")),
+  ])
   let said = Said()
   let sender = makeSender(recorder, vigil, said)
   recorder.request("first")
   await sender.round()
   await sender.round()
-  #expect(vigil.batches.count == 2, "the batch, and the line that says so")
-  #expect(
-    vigil.records.own == [
-      "vigil.send status=refused reason=no such field (1 refused since the start)"
-    ])
+  #expect(vigil.batches.count == 1)
   #expect(
     said.all == [
       "vigil refused a batch, which is dropped: no such field (1 refused since the start)"
     ])
   recorder.request("second")
   await sender.round()
-  #expect(vigil.batches.last?.records.parts.flatMap(\.spans).map(\.name) == ["second"])
+  recorder.request("third")
+  await sender.round()
+  #expect(vigil.batches.map(\.names) == [["first"], ["second"], ["third"]])
+  // what the second said was refused with it
+  #expect(vigil.batches.map { $0.records.dropped.map(\.count) } == [[], [1], [2]])
+  #expect(vigil.records.dropped.allSatisfy { $0.what == .batches && $0.at == clock.date })
 }
 
 /// An error body may hold no error: its batch is refused all the same, and said to be with no reason.
 @Test func aRefusalThatNamesNoErrorIsSaidToHaveNoDetail() async {
-  let recorder = makeRecorder(settings(rate: 1))
-  let vigil = ScriptedVigil(
-    toBatches: [.status(400, body: #"{"errors":[]}"#)], settings: settings(rate: 1))
+  let recorder = makeRecorder()
+  let vigil = ScriptedVigil([.status(400, body: #"{"errors":[]}"#)])
   let said = Said()
   let sender = makeSender(recorder, vigil, said)
   recorder.request()
@@ -431,186 +505,124 @@ func aServerThatForgotABootstrapIsToldAfterAMinute(_ made: Set<Bootstrap>, recor
   await sender.round()
   #expect(
     said.all == ["vigil refused a batch, which is dropped: no detail (1 refused since the start)"])
-  #expect(
-    vigil.records.own == [
-      "vigil.send status=refused reason=no detail (1 refused since the start)"
-    ])
-  #expect(vigil.batches.count == 2, "the batch, once, and the line that says so")
+  #expect(vigil.batches.count == 1, "the batch, once")
 }
 
-/// vigil's reason names the record's place, so each may be a new one: a vigil that refuses every batch, that of the line
-/// that says so among them, is told and said to have refused them a few times, however many they are.
+/// vigil's reason names the record's place, so each may be a new one: a vigil that refuses every batch is said to have
+/// refused them a few times, however many they are.
 @Test func refusalsAreSaidAtEachDoubling() async {
-  let recorder = makeRecorder(settings(rate: 1))
+  let recorder = makeRecorder()
   let vigil = ScriptedVigil(
-    toBatches: (0..<100).map { .status(400, body: refusal("records[\($0)] is x")) },
-    settings: settings(rate: 1))
+    (0..<100).map { .status(400, body: refusal("records[\($0)] is x")) })
   let said = Said()
   let sender = makeSender(recorder, vigil, said)
-  while vigil.batches.count < 100 {
+  for _ in 0..<100 {
     recorder.request()
     await sender.round()
   }
-  let counts = [1, 2, 4, 8, 16, 32, 64]
+  #expect(vigil.batches.count == 100)
   #expect(
     said.all
-      == counts.map {
+      == [1, 2, 4, 8, 16, 32, 64].map {
         "vigil refused a batch, which is dropped: records[\($0 - 1)] is x (\($0) refused since the start)"
       })
-  #expect(
-    vigil.records.own
-      == counts.map {
-        "vigil.send status=refused reason=records[\($0 - 1)] is x (\($0) refused since the start)"
-      })
-}
-
-/// Its problems go meanwhile, by no settings.
-@Test func aRefusedCallForTheSettingsKeepsNoBatchBack() async {
-  let clock = Clock()
-  let recorder = makeRecorder(nil, clock: clock)
-  let vigil = ScriptedVigil(
-    toSettings: [.status(400, body: refusal("no such field"))], settings: settings(rate: 1))
-  let said = Said()
-  let sender = makeSender(recorder, vigil, said)
-  recorder.request(failed: true)
-  await sender.round()
-  #expect(vigil.settingsCalls == 1)
-  #expect(vigil.records.parts.map(\.sampledAt) == [nil])
-  #expect(vigil.records.own == ["vigil.settings status=refused reason=no such field"])
-  #expect(
-    said.all == ["vigil refused a call for the settings, asked again in a day: no such field"])
-}
-
-/// vigil refused it for what the process is, which no later call changes, so one a round would be a line of vigil's journal
-/// every few seconds for nothing; and vigil itself may be another version by the next day.
-@Test func aRefusedCallForTheSettingsIsMadeAgainADayLater() async {
-  let clock = Clock()
-  let recorder = makeRecorder(nil, clock: clock)
-  // and the batches too, any of whose answers would bring them
-  let refused = ScriptedVigil.Answer.status(400, body: refusal("no such field"))
-  let vigil = ScriptedVigil(
-    toBatches: Array(repeating: refused, count: 10), toSettings: [refused],
-    settings: settings(rate: 1))
-  let sender = makeSender(recorder, vigil)
-  await sender.round()
-  await sender.round()
-  clock.advance(by: settingsMaxAge)
-  await sender.round()
-  #expect(vigil.settingsCalls == 1, "no more within the day")
-  clock.advance(by: .seconds(1))
-  await sender.round()
-  #expect(vigil.settingsCalls == 2, "and once it is over")
-  #expect(!recorder.with { $0.areSettingsDue(at: $1) }, "whose answer is taken")
-}
-
-@Test func aStopSendsWhatIsHeld() async {
-  let recorder = makeRecorder(settings(rate: 1))
-  let vigil = ScriptedVigil(settings: settings(rate: 1))
-  let said = Said()
-  let sender = makeSender(recorder, vigil, said)
-  let running = VigilTracer(recorder: recorder).startSpan("GET /cart", context: .topLevel)
-  recorder.log("asked", in: running.context)
-  await sender.finish()
-  #expect(vigil.records.parts.flatMap(\.lines).map(\.line.message) == ["asked"])
-  #expect(said.all.isEmpty)
-  running.end()
 }
 
 /// `Vigil.run` has returned, and a server that goes on, or a task it left, records on: nobody sends it, so it is let go.
 @Test func whatIsRecordedAfterTheLastSendIsNothing() async {
-  let recorder = makeRecorder(settings(rate: 1), draw: 0)
-  let vigil = ScriptedVigil(settings: settings(rate: 1))
-  let sender = makeSender(recorder, vigil)
-  let running = VigilTracer(recorder: recorder).startSpan("GET /cart", context: .topLevel)
-  await sender.finish()
+  let recorder = makeRecorder()
+  let sender = makeSender(recorder, ScriptedVigil())
+  await sender.finish(isAskedFor: true)
   recorder.log("late", .error)
-  recorder.log("late", in: running.context)
-  running.end()
-  recorder.request("late", failed: true)
-  recorder.with { $0.finish(at: $1) }
-  #expect(recorder.sent().isEmpty)
+  recorder.request("late")
+  #expect(recorder.sentAtTheMinutesEnd().isEmpty)
 }
 
 /// A stop is waited for by a deploy: it tries once, for its time at most, and says what is lost.
-@Test func aStopThatCannotSendSaysWhatIsLost() async {
-  let recorder = makeRecorder(settings(rate: 1))
-  let vigil = ScriptedVigil(toBatches: [.unreachable, .unreachable], settings: settings(rate: 1))
+@Test(arguments: [false, true])
+func aStopThatCannotSendSaysWhatIsLost(isAskedFor: Bool) async {
+  let recorder = makeRecorder()
+  let vigil = ScriptedVigil([.unreachable, .unreachable])
   let said = Said()
   let sender = makeSender(recorder, vigil, said)
   recorder.request("first")
   await sender.round()
-  recorder.request("second", failed: true) { recorder.log("asked", in: $0) }
-  await sender.finish()
+  recorder.request("second")
+  for n in 0..<7 {
+    recorder.log("no stock \(n)", .error)
+  }
+  await sender.finish(isAskedFor: isAskedFor)
   #expect(vigil.batches.count == 2)
-  #expect(
-    said.all.last
-      == "stopped with 2 lines and spans and 1 problems not sent, which are lost: connection refused"
-  )
+  let lost =
+    "stopped with 2 operations and 7 errors not sent, which are lost: connection refused"
+  let untold =
+    "vigil was not told of this stop, and takes it for a process that died: connection refused"
+  #expect(said.all.dropFirst() == (isAskedFor ? [lost, untold] : [lost]))
   #expect(recorder.sent().isEmpty, "what is lost is held on for nobody")
 }
 
-/// Every record was sent, and the request that still ran logged on meanwhile.
+/// Every record was sent, and a request that still ran ended meanwhile.
 @Test func aStopSaysWhatWasRecordedDuringItsLastSend() async {
   /// A vigil that stores each batch, during whose sending the server runs `meanwhile`.
-  struct SlowVigil: OneRPCSignedInTransport {
+  struct SlowVigil: BatchTransport {
     let vigil: ScriptedVigil
     let meanwhile: @Sendable () -> Void
+    var retryAfterSeconds: Int? { nil }
     func send(_ request: OneRPCRequest) async throws(ScriptedVigil.Unreachable) -> OneRPCResponse {
       meanwhile()
       return try await vigil.send(request)
     }
   }
-  let recorder = makeRecorder(settings(rate: 1))
-  let running = VigilTracer(recorder: recorder).startSpan("GET /cart", context: .topLevel)
-  let context = running.context
-  let vigil = ScriptedVigil(settings: settings(rate: 1))
+  let recorder = makeRecorder()
+  let vigil = ScriptedVigil()
   let said = Said()
   let sender = Sender(
     recorder: recorder, process: process, address: "http://vigil.test",
-    transport: SlowVigil(vigil: vigil) { recorder.log("late", in: context) },
+    transport: SlowVigil(vigil: vigil) { recorder.request("late") },
     say: { said.say($0) })
   recorder.request("done")
-  await sender.finish()
+  await sender.finish(isAskedFor: true)
   #expect(vigil.batches.count == 1)
   #expect(
     said.all == [
-      "stopped with 1 lines and spans and 0 problems not sent, which are lost: recorded during the last send or after it"
+      "stopped with 1 operations and 0 errors not sent, which are lost: recorded during the last send or after it"
     ])
-  running.end()
 }
 
 /// A vigil that takes a connection and never answers.
 @Test(.timeLimit(.minutes(10))) func aStopSendsForItsTimeAtMost() async {
-  struct SilentVigil: OneRPCSignedInTransport {
+  struct SilentVigil: BatchTransport {
     struct Cancelled: Error, CustomStringConvertible {
       var description: String { "cancelled" }
     }
+    var retryAfterSeconds: Int? { nil }
     func send(_ request: OneRPCRequest) async throws(Cancelled) -> OneRPCResponse {
       // longer than any test: only a cancel ends it
       try? await Task.sleep(for: .seconds(3_600))
       throw Cancelled()
     }
   }
-  let recorder = makeRecorder(settings(rate: 1))
+  let recorder = makeRecorder()
   let said = Said()
   let sender = Sender(
     recorder: recorder, process: process, address: "http://vigil.test", transport: SilentVigil(),
     say: { said.say($0) })
   recorder.request()
-  await sender.finish(within: .milliseconds(10))
+  await sender.finish(isAskedFor: false, within: .milliseconds(10))
   #expect(
     said.all == [
-      "stopped with 1 lines and spans and 0 problems not sent, which are lost: the stop's time was over"
+      "stopped with 1 operations and 0 errors not sent, which are lost: the stop's time was over"
     ])
 }
 
 /// The answer to the send in flight may come as the stop's time ends: what was recorded meanwhile is lost, and said.
 @Test func aStopBeginsNoSendOnceItsTimeIsOver() async {
   /// A vigil that stores each batch, and answers once its caller's time is over.
-  struct LateVigil: OneRPCSignedInTransport {
+  struct LateVigil: BatchTransport {
     let vigil: ScriptedVigil
     let recorder: Recorder
     let sendBegan: AsyncStream<Void>.Continuation
+    var retryAfterSeconds: Int? { nil }
     func send(_ request: OneRPCRequest) async throws(ScriptedVigil.Unreachable) -> OneRPCResponse {
       if vigil.batches.isEmpty {
         recorder.request("meanwhile")
@@ -623,8 +635,8 @@ func aServerThatForgotABootstrapIsToldAfterAMinute(_ made: Set<Bootstrap>, recor
       return try await vigil.send(request)
     }
   }
-  let recorder = makeRecorder(settings(rate: 1))
-  let vigil = ScriptedVigil(settings: settings(rate: 1))
+  let recorder = makeRecorder()
+  let vigil = ScriptedVigil()
   let said = Said()
   let (whileNoSendBegan, sendBegan) = AsyncStream<Void>.makeStream()
   let sender = Sender(
@@ -633,28 +645,28 @@ func aServerThatForgotABootstrapIsToldAfterAMinute(_ made: Set<Bootstrap>, recor
     say: { said.say($0) })
   recorder.request("before")
   // the time is over once a send is in flight
-  await sender.finish { for await _ in whileNoSendBegan {} }
-  #expect(vigil.batches.map { $0.records.parts.flatMap(\.spans).map(\.name) } == [["before"]])
+  await sender.finish(isAskedFor: false) { for await _ in whileNoSendBegan {} }
+  #expect(vigil.batches.map { $0.names } == [["before"]])
   #expect(
     said.all == [
-      "stopped with 1 lines and spans and 0 problems not sent, which are lost: the stop's time was over"
+      "stopped with 1 operations and 0 errors not sent, which are lost: the stop's time was over"
     ])
 }
 
 /// Under ingest's limit on a body, with as much in it as it holds.
 @Test func aBatchIsUnderIngestsLimit() async throws {
-  let recorder = makeRecorder(settings(rate: 1))
-  let vigil = ScriptedVigil(settings: settings(rate: 1))
+  let recorder = makeRecorder()
+  let vigil = ScriptedVigil()
   let sender = makeSender(recorder, vigil)
   let long = String(repeating: "x", count: maxMessageBytes)
-  for _ in 0..<200 {
-    recorder.request { recorder.log(long, in: $0) }
+  for number in 0..<200 {
+    recorder.request { recorder.log(long, .error, line: number, in: $0) }
   }
   await sender.round()
   let sizes = try vigil.batches.map { try JSONEncoder().encode($0).count }
   #expect(sizes.allSatisfy { $0 <= batchLimitBytes })
   #expect(sizes[0] > batchLimitBytes * 9 / 10)
-  #expect(vigil.records.parts.count == 200)
+  #expect(vigil.records.errors.count == 200)
 }
 
 private func makeClient() -> HTTPClient {
@@ -667,8 +679,10 @@ private func makeClient() -> HTTPClient {
 private func failure(sendingTo base: URL, key: String = aKey) async throws -> String {
   let client = makeClient()
   let said = Said()
+  let recorder = makeRecorder()
+  recorder.request()
   let sender = Sender(
-    recorder: makeRecorder(nil), process: process, address: "http://vigil.test",
+    recorder: recorder, process: process, address: "http://vigil.test",
     transport: HTTPTransport(client: client, base: base, key: key, limit: .seconds(600)),
     say: { said.say($0) })
   await sender.round()
@@ -707,16 +721,16 @@ func aPageThatRepeatsTheKeyIsSaidWithoutIt(_ status: String) async throws {
   #expect(said.contains("Bearer \(keyNotShown)"), "\(said)")
 }
 
-/// An error body may repeat it too, and of a refusal the words go into a line that is sent to vigil.
+/// An error body may repeat it too.
 @Test func aRefusalThatRepeatsTheKeyIsSaidWithoutIt() async throws {
   let body = refusal("no route takes Bearer \(aKey)")
   let listener = try Listener([
     .whole("502 Bad Gateway", body: body), .whole("400 Bad Request", body: body),
-    .whole("502 Bad Gateway", body: body),
   ])
   defer { listener.stop() }
   let clock = Clock()
-  let recorder = makeRecorder(nil, clock: clock)
+  let recorder = makeRecorder(clock: clock)
+  recorder.request()
   let client = makeClient()
   let said = Said()
   let sender = Sender(
@@ -727,15 +741,33 @@ func aPageThatRepeatsTheKeyIsSaidWithoutIt(_ status: String) async throws {
   clock.advance(by: sendInterval)
   await sender.round()
   try await client.shutdown()
+  #expect(listener.requests.count == 2)
   #expect(listener.requests.allSatisfy { $0.contains("Bearer \(aKey)") })
-  let sent = try #require(listener.bodies.last)
-  #expect(sent.contains("vigil.settings status=refused"), "\(sent)")
   let failures = said.all.filter { $0 != "vigil answers again" }
-  #expect(failures.count == 3, "a 502, a refusal, and the batch's 502: \(failures)")
-  for text in failures + [sent] {
+  #expect(failures.count == 2, "a 502 and a refusal: \(failures)")
+  for text in failures {
     #expect(!text.contains(aKey), "\(text)")
     #expect(text.contains("Bearer \(keyNotShown)"), "\(text)")
   }
+}
+
+/// `Retry-After` as vigil writes it, a number of seconds, off the answer's own head.
+@Test func theTimeAnAnswerNamesIsReadOffItsHead() async throws {
+  let listener = try Listener([
+    .whole("429 Too Many Requests", headers: ["Retry-After: 1800"], body: refusal("slow")),
+    .whole("503 Service Unavailable"),
+  ])
+  defer { listener.stop() }
+  let client = makeClient()
+  let transport = HTTPTransport(client: client, base: try listener.url, key: aKey)
+  let batch = API.SendServerBatch.Input(
+    batchID: UUID().uuidString.lowercased(), sentAt: Date(), process: process, records: [])
+  for seconds in [1_800, nil] {
+    await #expect(throws: (any Error).self) { try await transport.sendServerBatch(batch) }
+    #expect(transport.retryAfterSeconds == seconds)
+  }
+  #expect(listener.requests.count == 2)
+  try await client.shutdown()
 }
 
 /// The sender waits before it tries again, a wait that doubles: the client's own tries, one after another until the
@@ -757,10 +789,11 @@ func aPageThatRepeatsTheKeyIsSaidWithoutIt(_ status: String) async throws {
 
 /// A vigil over HTTP whose first request may take five seconds, in which its answer's head comes, and each later one as
 /// long as any does.
-private final class HurriedAtFirst: OneRPCSignedInTransport {
+private final class HurriedAtFirst: BatchTransport {
   let client: HTTPClient
   let base: URL
   private let isFirst = Mutex(true)
+  var retryAfterSeconds: Int? { nil }
 
   init(client: HTTPClient, base: URL) {
     self.client = client
@@ -772,24 +805,23 @@ private final class HurriedAtFirst: OneRPCSignedInTransport {
       defer { first = false }
       return first
     }
-    var transport = HTTPTransport(client: client, base: base, key: aKey)
-    if isFirst { transport.limit = .seconds(5) }
-    return try await transport.send(request)
+    let limit = isFirst ? .seconds(5) : requestTimeout
+    return try await HTTPTransport(client: client, base: base, key: aKey, limit: limit)
+      .send(request)
   }
 }
 
-/// Else the sender would wait on it for good: no batch, no settings, and every held trace held on.
+/// Else the sender would wait on it for good, and send nothing more.
 @Test(.timeLimit(.minutes(10)), arguments: [Listener.Answer.After.isSilent, .trickles])
 func anAnswerThatDoesNotEndFailsItsSendAlone(after head: Listener.Answer.After) async throws {
-  let settings = settings(rate: 1)
-  let answer = API.GetServerSettings.Output(settings: settings)
   let listener = try Listener([
     Listener.Answer(text: "HTTP/1.1 200 OK\r\nContent-Length: 1000000\r\n\r\n", after: head),
-    .whole("200 OK", body: String(decoding: try JSONEncoder().encode(answer), as: UTF8.self)),
+    .whole("400 Bad Request", body: refusal("no such field")),
   ])
   defer { listener.stop() }
   let clock = Clock()
-  let recorder = makeRecorder(nil, clock: clock)
+  let recorder = makeRecorder(clock: clock)
+  recorder.request()
   let client = makeClient()
   let said = Said()
   let sender = Sender(
@@ -805,6 +837,6 @@ func anAnswerThatDoesNotEndFailsItsSendAlone(after head: Listener.Answer.After) 
   clock.advance(by: sendInterval)
   await sender.round()
   try await client.shutdown()
+  #expect(listener.requests.count == 2)
   #expect(said.all.last == "vigil answers again")
-  #expect(!recorder.with { $0.areSettingsDue(at: $1) })
 }

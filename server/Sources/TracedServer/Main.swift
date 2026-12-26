@@ -8,8 +8,8 @@ import VigilServer
 /// A server as a user's is, set up as DESIGN.md says: Hummingbird, its spans and log lines vigil's by the servers' SDK. The
 /// acceptance tests run it beside vigil. Four things of it are for those tests alone, and a server needs none of them: the
 /// context `RequestOfACaller`, by which Hummingbird records each caller's address, in whose place `Router()` does;
-/// `recordedHeaders`, which its two middlewares are told to record; the routes of what a test reads or needs done, `/caller`,
-/// `/tracestate` and `/exit`; and `onServerRunning`, which prints the port that the tests' harness waits for.
+/// `recordedHeaders`, which its two middlewares are told to record; the routes of what a test reads or needs done, `/caller`
+/// and `/exit`; and `onServerRunning`, which prints the port that the tests' harness waits for.
 @main
 struct TracedServer {
   static func main() async throws {
@@ -31,20 +31,14 @@ struct TracedServer {
       InstrumentationSystem.bootstrap(vigil.tracer)
       let router = Router(context: RequestOfACaller.self)
       router.add(middleware: TracingMiddleware(recordingHeaders: recordedHeaders))
-      // what a request of this server's would carry on: none until it holds its settings
-      router.get("/tracestate") { _, _ in
-        var tracestate = ""
-        InstrumentationSystem.instrument.inject(
-          ServiceContext.current ?? .topLevel, into: &tracestate, using: Tracestate())
-        return tracestate
-      }
       // the caller as the middleware puts it on the request's span: its address, then its port; and headers of an answer
-      // that a server's sign-in would write. This route's requests alone are logged by Hummingbird too, so that the tests
-      // of the others count the server's own lines
+      // that a server's sign-in would write. This route's requests alone are logged by Hummingbird too, and it warns, as a line that
+      // is no error is sent with one alone
       let logged = router.group().add(
         middleware: LogRequestsMiddleware(.info, includeHeaders: .some(recordedHeaders)))
       logged.get("/caller") { _, context in
         let caller = context.remoteAddress
+        context.logger.warning("caller.asked")
         var headers = HTTPFields()
         headers[.cacheControl] = "no-store"
         headers[values: .setCookie] = ["session=s3cret-answered", "theme=s3cret-answered-too"]
@@ -63,6 +57,7 @@ struct TracedServer {
       }
       router.get("/orders") { _, _ in "[]" }
       router.post("/orders") { _, context in
+        context.logger.info("orders.place shop=7")
         try withSpan("stock.reserve") { _ in
           context.logger.error("orders.place_fail reason=no_stock")
           throw HTTPError(.internalServerError, message: "no stock")
@@ -103,14 +98,5 @@ private struct RequestOfACaller: RemoteAddressRequestContext {
   init(source: Source) {
     coreContext = .init(source: source)
     remoteAddress = source.channel.remoteAddress
-  }
-}
-
-/// The one header of a request.
-private struct Tracestate: Injector {
-  func inject(_ value: String, forKey key: String, into carrier: inout String) {
-    if key == "tracestate" {
-      carrier = value
-    }
   }
 }
