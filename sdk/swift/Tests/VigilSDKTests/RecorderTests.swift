@@ -16,7 +16,7 @@ private struct Recording {
   func recorder(
     dir: URL? = nil, version: String = "2.2", limits: LogQueue.Limits = .app,
     tickInterval: TimeInterval = neverTicks, heldBy held: HeldSender? = nil,
-    elapsedMs: (@Sendable () -> Int64)? = nil, timerIsCancelled: (@Sendable () -> Void)? = nil
+    elapsedMs: (@Sendable () -> Int64)? = nil, whenTimerIsCancelled: (@Sendable () -> Void)? = nil
   ) throws -> Recorder {
     let clock = clock
     let said = said
@@ -26,7 +26,7 @@ private struct Recording {
         dir: try dir ?? temporaryDirectory(), launch: launch(version), sender: held ?? sender,
         now: { clock.now }, elapsedMs: elapsedMs ?? { milliseconds(clock.now) },
         say: { said.append($0) }, kept: nil, budgets: nil, limits: limits,
-        tickInterval: tickInterval, timerIsCancelled: timerIsCancelled))
+        tickInterval: tickInterval, whenTimerIsCancelled: whenTimerIsCancelled))
   }
 
   /// A launch as `Vigil.start` opens it, sampled by the settings the launches before it kept.
@@ -831,7 +831,7 @@ extension String {
   let (timer, end) = AsyncStream.makeStream(of: Void.self)
   weak var gone: Recorder?
   do {
-    let recorder = try recording.recorder(heldBy: sender, timerIsCancelled: { end.finish() })
+    let recorder = try recording.recorder(heldBy: sender, whenTimerIsCancelled: { end.finish() })
     recorder.start()
     // stopped while a send is under way, which `settle` then waits for: no Task holds the recorder after it
     let ask = try await sender.next()
