@@ -2,7 +2,8 @@ public import Foundation
 
 /// Refuses a test's work on what a command built before it, where nothing was built or a source changed since: `stamp` is
 /// a file made as the build began and in its place once the build ended well, and `sources` the files and the folders
-/// that it was built from. A folder changes as a file of it is added or deleted. `how` says what builds it.
+/// that it was built from. A folder changes as a file of it is added or deleted; one that cannot be read, or that holds one, is
+/// refused, as what changed in it is not known. `how` says what builds it.
 public func requireBuilt(_ stamp: URL, from sources: [URL], by how: String) throws {
   let files = FileManager.default
   func changed(_ file: URL) throws -> Date {
@@ -18,9 +19,20 @@ public func requireBuilt(_ stamp: URL, from sources: [URL], by how: String) thro
   }
   let built = try changed(stamp)
   for source in sources {
-    // a file that is no folder has no names under it
-    let within =
-      files.enumerator(atPath: source.path)?.allObjects.compactMap { $0 as? String } ?? []
+    var isAFolder: ObjCBool = false
+    var within: [String] = []
+    if unsafe files.fileExists(atPath: source.path, isDirectory: &isAFolder), isAFolder.boolValue {
+      do {
+        // throws where the folder, or one in it, cannot be read, as an enumerator by path does not
+        within = try files.subpathsOfDirectory(atPath: source.path)
+      } catch {
+        throw HarnessError(
+          description:
+            "cannot read the folder \(source.path), so whether a file in it changed since the build is not known: give this "
+            + "process the right to read it and each folder in it, and build again with \(how). The system says: \(error)"
+        )
+      }
+    }
     for file in [source] + within.map({ source.appending(path: $0) })
     where try changed(file) > built {
       throw HarnessError(
