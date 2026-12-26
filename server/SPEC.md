@@ -739,7 +739,8 @@ with none of its text.
   number, what is wrong there and the line itself, cut: a class's member before any class, or a line that is neither a class, a
   member, a comment nor blank (`BrokenLine`, server/Sources/Retrace/MappingLines.swift). A comment or a JSON header of a form
   that vigil does not know is passed over, as R8's doc/retrace.md has a tool do. The look reads each line as a report does and
-  keeps none, so a mapping that is taken is one that a report reads. What it cannot see is a mapping that was cut in the midst of a line
+  keeps none, so a report finds no broken line in a mapping that was taken; reading it may still take more than its budget
+  (hazard 10), as the look decodes no header and makes no table. What it cannot see is a mapping that was cut in the midst of a line
   whose rest is whole by its form (`    1:1:void m():7:7 -> ab` cut to `-> a`), or cut between two lines: it is stored, and
   the crashes of the classes past the cut keep their obfuscated names. The body goes to its file on the disk as it comes, stands there
   once, under `symbols/<project>/<upload>`, and each id's row names it. An upload of the same kind and id takes that id for
