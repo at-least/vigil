@@ -1466,7 +1466,9 @@ none).
     a `paceSpan`, by the pace that a body gives way by; and last one that was answered and is silent for less than `stillFor`, the
     longest silent first. One whose request is being read or answered gives way to none, as a body has its own rule and a call may be at
     a write; but where its caller sent that request before it had taken the answer before, what it takes of that one counts. So a call finds a place within a few seconds, `/health`'s too, whatever the others do with their answers and however
-    often they ask.
+    often they ask. Between the look and the close one that was chosen as slow is spared by no byte that it takes, by no request
+    that comes and by no answer that begins behind the one it takes, but only by its caller having taken all that was left; any other
+    by each of these (`AnswersUnderWay.doesStill`). Where one ends by itself meanwhile, one fewer is closed.
   - They are looked over every `roundEvery` at the most, whose comment says what a round costs and how many callers have a place in a
     second by it: whoever opens connection after connection has the others wait behind theirs in the system's queue, and has not the
     server at that alone. A caller that the queue has no place for (Hummingbird's `backlog`) is heard as its system tries again, after
@@ -1587,7 +1589,7 @@ none).
   far at the most, so what a report allocates grows with its bytes and no faster. `... N more` stands for the outermost
   frames of the exception before it, so a cause copies only from one whose frames are all here; one that a bound or the SDK cut, one
   whose own `... N more` could not be followed, and one with a line that begins as a frame's and does not read as one, lacks its outermost or is not known to have them, and so does the cause after it that would copy them
-  from it, which is shown and grouped with its own lines alone. The messages count for nothing in it,
+  from it, which is shown and grouped with its own lines alone. A line of the cause's own that does not read keeps it from none of the frames that it shares; `maxFramesPerException` and `copiedBytesPerByte` still bound how many it gets. The messages count for nothing in it,
   as a crash's frames, and so its group, would then turn on the length of what its message says. A build that gives the
   frames names of another length may still move where the copies stop, in a trace past the bound.
 - **A Java frame that may be either of several methods is one frame that says so.** R8 gives one name to several methods of a

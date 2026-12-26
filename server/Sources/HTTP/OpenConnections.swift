@@ -76,14 +76,25 @@ struct AnswersUnderWay {
     -> SeenConnection?
   {
     look(left: left, at: time)
-    return state.map { SeenConnection(number: number, requests: requests, state: $0) }
+    return state.map {
+      SeenConnection(number: number, requests: requests, state: $0)
+    }
   }
 
-  /// Whether the connection does at `time` what it did as it was `seen`.
-  mutating func doesStill(_ seen: SeenConnection, left: Int, at time: ContinuousClock.Instant)
+  /// Whether the connection does at `time` what it was `chosen` for. One that is slow does until its caller has taken all that
+  /// was left, which begins its pace anew: the bytes taken since are what a slow one takes, and they would else spare it, as
+  /// would a request that its caller sends, or an answer that begins, before that. Any other does where nothing came and
+  /// nothing was taken since.
+  mutating func doesStill(_ chosen: GivesWay, left: Int, at time: ContinuousClock.Instant)
     -> Bool
   {
     look(left: left, at: time)
+    let seen = chosen.connection
+    if chosen.isSlow {
+      guard case .answering(_, let pace) = state, case .answering(_, let seenPace) = seen.state
+      else { return false }
+      return pace.began == seenPace.began
+    }
     return requests == seen.requests && state == seen.state
   }
 
@@ -134,9 +145,9 @@ final class AnswerWatch: ChannelDuplexHandler, RemovableChannelHandler {
     return watch.answers.seen(as: number, left: left, at: .now)
   }
 
-  /// Closes the channel where it does still what was `seen`, and answers whether it did.
-  static func close(_ channel: any Channel, asItWas seen: SeenConnection) -> Bool {
-    guard let (watch, left) = now(channel), watch.answers.doesStill(seen, left: left, at: .now)
+  /// Closes the channel where it does still what it was `chosen` for, and answers whether it did.
+  static func close(_ channel: any Channel, chosen: GivesWay) -> Bool {
+    guard let (watch, left) = now(channel), watch.answers.doesStill(chosen, left: left, at: .now)
     else { return false }
     channel.close(promise: nil)
     return true
@@ -170,9 +181,17 @@ final class AnswerWatch: ChannelDuplexHandler, RemovableChannelHandler {
 struct SeenConnection {
   /// Its number among all that were opened, in the order they came.
   let number: Int
-  /// The requests that had come on it: with another's it is not the one that was seen.
+  /// The requests that had come on it: one more spares one that was chosen as nothing happens on it, and none that was chosen
+  /// as slow.
   let requests: Int
   let state: ConnectionState
+}
+
+/// One that `giveWay` chose.
+struct GivesWay {
+  let connection: SeenConnection
+  /// Whether it was chosen by its pace, as the system takes its answer the slowest, and not as nothing happens on it.
+  let isSlow: Bool
 }
 
 /// Those of `seen` that give way, `count` at the most: first those that are silent for `stillFor`, the longest silent first; then
@@ -182,7 +201,7 @@ struct SeenConnection {
 /// place. One that is open for less than that and has sent no request is none of them: its first is on its way.
 func giveWay(
   _ count: Int, of seen: [SeenConnection], at now: ContinuousClock.Instant
-) -> [SeenConnection] {
+) -> [GivesWay] {
   var silent: [(connection: SeenConnection, since: ContinuousClock.Instant)] = []
   var untaken: [(connection: SeenConnection, since: ContinuousClock.Instant)] = []
   var slow: [(connection: SeenConnection, lately: Int)] = []
@@ -208,8 +227,9 @@ func giveWay(
   slow.sort { $0.lately < $1.lately }
   justAnswered.sort { $0.since < $1.since }
   let inTurn =
-    silent.map(\.connection) + untaken.map(\.connection) + slow.map(\.connection)
-    + justAnswered.map(\.connection)
+    (silent + untaken).map { GivesWay(connection: $0.connection, isSlow: false) }
+    + slow.map { GivesWay(connection: $0.connection, isSlow: true) }
+    + justAnswered.map { GivesWay(connection: $0.connection, isSlow: false) }
   return Array(inTurn.prefix(count))
 }
 
@@ -264,9 +284,10 @@ actor OpenConnections {
       while missing > 0, !Task.isCancelled {
         rounds += 1
         let now = ContinuousClock.now
-        for connection in giveWay(missing, of: await seen(), at: now)
-        where await close(connection) {
-          say(connection.state)
+        for chosen in giveWay(missing, of: await seen(), at: now) {
+          // one that ended by itself since the count, or since the close before, freed its place
+          guard missing > 0 else { break }
+          if await close(chosen) { say(chosen.connection.state) }
         }
         // a stop ends the wait, and then the loop
         try? await Task.sleep(for: roundEvery)
@@ -290,12 +311,13 @@ actor OpenConnections {
     return seen
   }
 
-  /// Closes a connection that does still what was seen, and answers whether it did: a request that came since is answered.
-  private func close(_ seen: SeenConnection) async -> Bool {
-    guard let channel = channels[seen.number] else { return false }
-    let isClosed = channel.eventLoop.submit { AnswerWatch.close(channel, asItWas: seen) }
+  /// Closes a connection that does still what it was chosen for, and answers whether it did.
+  private func close(_ chosen: GivesWay) async -> Bool {
+    let number = chosen.connection.number
+    guard let channel = channels[number] else { return false }
+    let isClosed = channel.eventLoop.submit { AnswerWatch.close(channel, chosen: chosen) }
     guard (try? await isClosed.get()) == true else { return false }
-    channels[seen.number] = nil
+    channels[number] = nil
     return true
   }
 
