@@ -1111,7 +1111,6 @@ internal data class AppOperation(
 @Serializable
 internal data class AppError(
     @SerialName("at") @Serializable(with = OneRPCTimeSerializer::class) public val at: kotlin.time.Instant,
-    /** An app sends no `warn`. */
     @SerialName("severity") public val severity: ErrorSeverity,
     @SerialName("message") public val message: String,
     /** What the app gave with the call, by key: its line, which has them too, stays on the phone. */
@@ -1242,12 +1241,11 @@ internal value class Outcome(public val rawValue: String) {
 @Serializable
 internal value class ErrorSeverity(public val rawValue: String) {
     public companion object {
-        public val warn: ErrorSeverity = ErrorSeverity("warn")
         public val error: ErrorSeverity = ErrorSeverity("error")
         public val fatal: ErrorSeverity = ErrorSeverity("fatal")
 
         /** Every constant above, in the schema's order. */
-        public val known: List<ErrorSeverity> = listOf(warn, error, fatal)
+        public val known: List<ErrorSeverity> = listOf(error, fatal)
     }
 }
 

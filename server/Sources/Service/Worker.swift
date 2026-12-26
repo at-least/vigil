@@ -75,19 +75,19 @@ extension Service {
       }
       // the bytes the report's symbol files and their parsing share, and the steps, which symbolicate holds
       let sharing = WorkBudget(bytes: maxBytes, steps: maxSteps)
-      // asked of them all before one is read, as files that pass it together are not to be held to find that out
-      var held = 0
-      for file in stored {
-        held += try readFile(.symbolFile(file.debugID), file.blobKey, blobs.size(of:))
+      let read: SymbolicatedReport
+      if stored.isEmpty {
+        read = try symbolicate(sent, files: [:], budget: &budget, sharing: sharing)
+      } else {
+        do {
+          read = try await readingTurn.taking(waiting: nil) {
+            try await symbolicateByItsFiles(
+              sent, ids: ids, of: waiting.projectID, budget: &budget, sharing: sharing)
+          }
+        } catch NoTurn.stopping {
+          throw CancellationError()
+        }
       }
-      guard held <= sharing.bytesLimit else { throw Unresolved.tooMuchWork }
-      // lookup: a symbol file's bytes, found by its id
-      var files: [DebugID: [UInt8]] = [:]
-      for file in stored {
-        files[file.debugID] = try readFile(
-          .symbolFile(file.debugID), file.blobKey, blobs.readBytes)
-      }
-      let read = try symbolicate(sent, files: files, budget: &budget, sharing: sharing)
       var kept = kept(read.resolved)
       kept.debugIDsLeftOut = sent.debugIDsLeftOut
       step = .symbolicated(waiting.id, read, kept: kept)
@@ -118,6 +118,28 @@ extension Service {
       try? blobs.delete(BlobKey(rawValue: key))
     }
     return written
+  }
+
+  /// Names the frames of `sent` with the stored files of `ids`, which it holds whole until it returns. They are asked for here, once
+  /// the report has its turn: an upload that it waited for may have taken the place of one.
+  private func symbolicateByItsFiles(
+    _ sent: SentReport, ids: [DebugID], of project: ProjectID, budget: inout WorkBudget,
+    sharing: WorkBudget
+  ) async throws -> SymbolicatedReport {
+    let stored = try await store.read { tx in try tx.symbolFiles(project: project, ids: ids) }
+    // asked of them all before one is read, as files that pass it together are not to be held to find that out
+    var held = 0
+    for file in stored {
+      held += try readFile(.symbolFile(file.debugID), file.blobKey, blobs.size(of:))
+    }
+    guard held <= sharing.bytesLimit else { throw Unresolved.tooMuchWork }
+    // lookup: a symbol file's bytes, found by its id
+    var files: [DebugID: [UInt8]] = [:]
+    for file in stored {
+      files[file.debugID] = try readFile(
+        .symbolFile(file.debugID), file.blobKey, blobs.readBytes)
+    }
+    return try symbolicate(sent, files: files, budget: &budget, sharing: sharing)
   }
 
   /// Counts the reading that the vigil before this one began and that ended it, before the worker begins one of its own;

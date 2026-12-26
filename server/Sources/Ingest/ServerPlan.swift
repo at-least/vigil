@@ -162,7 +162,7 @@ public func plan(_ batch: API.SendServerRecords.Input) throws(IngestRefusal) -> 
     -> Line?
   {
     let at = try timestamp(sent.at, parameter: "\(parameter).at")
-    guard let severity = Severity(rawValue: sent.severity.rawValue) else {
+    guard let severity: Severity = known(sent.severity.rawValue) else {
       plan.unreadable += 1
       return nil
     }
@@ -226,7 +226,7 @@ public func plan(_ batch: API.SendServerRecords.Input) throws(IngestRefusal) -> 
       }
       plan.parts.append(
         PlannedPart(
-          traceID: traceID, origin: part.origin,
+          traceID: traceID, origin: originName(part.origin),
           sampledAt: try rate(part.sampledAt, parameter: "\(parameter).sampledAt"), spans: spans,
           lines: lines.enumerated().sorted {
             ($0.element.line.at, $0.offset) < ($1.element.line.at, $1.offset)
@@ -293,7 +293,7 @@ private func planned(_ process: API.ServerProcess) throws(IngestRefusal) -> Plan
     service: process.service,
     release: ReleaseName(
       version: try releaseText(process.version, parameter: "process.version"), build: ""),
-    counts: process.environment == .production,
+    counts: isProduction(process.environment.rawValue),
     instance: try lowercaseUUID(process.instance, parameter: "process.instance"),
     host: try releaseText(process.host, parameter: "process.host"))
 }
@@ -380,10 +380,15 @@ private func planned(_ problems: API.CountedProblems, parameter: String) throws(
     where value.isEmpty {
       throw .empty(parameter: "\(parameter).of.operation.\(field)")
     }
-    subject = .operation(bounded(operation.name, to: maxNameBytes), origin: operation.origin)
+    subject = .operation(
+      bounded(operation.name, to: maxNameBytes), origin: originName(operation.origin))
   }
   return PlannedCount(subject: subject, count: problems.count)
 }
+
+/// The service that sampled a part or a count, as it is looked for among the project's: one with a longer name than a service may
+/// have is none of them, cut or not.
+private func originName(_ sent: String) -> String { bounded(sent, to: maxNameBytes) }
 
 func frame(_ site: API.ServerSite) -> SourceFrame {
   bounded(SourceFrame(fileID: site.fileID, function: site.function, line: site.line))

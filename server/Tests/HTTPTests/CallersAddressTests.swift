@@ -102,108 +102,84 @@ func anAddressGivesNoTextOfItself(text: String) throws {
   }
 }
 
-private let shop = IngestLimiter.Caller(project: ProjectID(rawValue: 1), kind: .app)
+private let shop = CallsASecond.Caller(project: ProjectID(rawValue: 1), kind: .app)
 
-@Test func aCallPastThePartOfItsAddressTakesNothingOfTheProjectsBound() async throws {
-  let limiter = IngestLimiter()
+@Test func aCallPastThePartOfItsAddressTakesNothingOfTheProjectsBound() throws {
+  var calls = CallsASecond()
   let one = try address("203.0.113.1")
   for _ in 0..<callsPerAddressPerSecond {
-    #expect(await limiter.admit(shop, from: one, at: 10) == .admitted)
+    #expect(calls.admit(shop, from: one, at: 10) == .admitted)
   }
-  #expect(await limiter.admit(shop, from: one, at: 10) == .refused(past: .address, isFirst: true))
+  #expect(calls.admit(shop, from: one, at: 10) == .refused(past: .address, isFirst: true))
   for _ in 0..<callsPerProjectPerSecond {
     #expect(
-      await limiter.admit(shop, from: one, at: 10) == .refused(past: .address, isFirst: false))
+      calls.admit(shop, from: one, at: 10) == .refused(past: .address, isFirst: false))
   }
   // nine more addresses bring the project to its bound
   for number in 2...10 {
     let other = try address("203.0.113.\(number)")
     for _ in 0..<callsPerAddressPerSecond {
-      #expect(await limiter.admit(shop, from: other, at: 10) == .admitted)
+      #expect(calls.admit(shop, from: other, at: 10) == .admitted)
     }
   }
   let eleventh = try address("203.0.113.11")
   #expect(
-    await limiter.admit(shop, from: eleventh, at: 10) == .refused(past: .project, isFirst: true))
+    calls.admit(shop, from: eleventh, at: 10) == .refused(past: .project, isFirst: true))
   #expect(
-    await limiter.admit(shop, from: eleventh, at: 10) == .refused(past: .project, isFirst: false))
-  #expect(await limiter.admit(shop, from: one, at: 11) == .admitted)
+    calls.admit(shop, from: eleventh, at: 10) == .refused(past: .project, isFirst: false))
+  #expect(calls.admit(shop, from: one, at: 11) == .admitted)
 }
 
-/// Calls of two seconds that come in turns count together, for both bounds: were each change of the second a new window, none of the last
-/// calls would be refused.
-@Test func callsOfTwoSecondsThatComeInTurnsAreCountedInOneWindow() async throws {
+/// A second after it begins the counts anew, and so does an earlier one of a clock that was set back, by a second or by many.
+@Test func eachChangeOfTheSecondBeginsTheCountsAnew() throws {
   let one = try address("203.0.113.1")
-  for isOfAnAddress in [true, false] {
-    let limiter = IngestLimiter()
-    let (from, most, bound): (CallersAddress?, Int, CallsBound) =
-      isOfAnAddress
-      ? (one, callsPerAddressPerSecond, .address) : (nil, callsPerProjectPerSecond, .project)
-    // the next second's first
-    for number in 0..<most {
-      #expect(
-        await limiter.admit(shop, from: from, at: number.isMultiple(of: 2) ? 11 : 10) == .admitted)
-    }
-    #expect(await limiter.admit(shop, from: from, at: 10) == .refused(past: bound, isFirst: true))
-    #expect(await limiter.admit(shop, from: from, at: 11) == .refused(past: bound, isFirst: false))
-    // the second after them begins anew, and so does one of a clock that was set back, by two seconds or by many
-    for second: Int64 in [12, 10, 3, 1_000, 999] {
-      let isLate = second == 999
-      for _ in 0..<(isLate ? 0 : most) {
-        #expect(await limiter.admit(shop, from: from, at: second) == .admitted)
+  for (from, most, bound): (CallersAddress?, Int, CallsBound) in [
+    (one, callsPerAddressPerSecond, .address), (nil, callsPerProjectPerSecond, .project),
+  ] {
+    var calls = CallsASecond()
+    for second: Int64 in [10, 11, 12, 11, 3, 1_000, 999] {
+      for _ in 0..<most {
+        #expect(calls.admit(shop, from: from, at: second) == .admitted)
       }
       #expect(
-        await limiter.admit(shop, from: from, at: second)
-          == .refused(past: bound, isFirst: !isLate), "\(second)")
+        calls.admit(shop, from: from, at: second) == .refused(past: bound, isFirst: true),
+        "\(second)")
     }
   }
-}
-
-/// The look each second takes the windows of the second before: a call of that one that comes after it counts in the second that began.
-@Test func aCallThatComesAfterItsSecondWasForgottenCountsInTheNext() async throws {
-  let limiter = IngestLimiter()
-  let one = try address("203.0.113.1")
-  await limiter.forget(allBut: 11)
-  for _ in 0..<callsPerAddressPerSecond {
-    #expect(await limiter.admit(shop, from: one, at: 10) == .admitted)
-  }
-  #expect(await limiter.admit(shop, from: one, at: 11) == .refused(past: .address, isFirst: true))
 }
 
 /// The callers whose address is not known are many: they are told so, and their first refusal is said apart from an address's.
-@Test func thePartOfCallersNotNamedIsABoundOfItsOwn() async throws {
-  let limiter = IngestLimiter()
+@Test func thePartOfCallersNotNamedIsABoundOfItsOwn() throws {
+  var calls = CallsASecond()
   let one = try address("203.0.113.1")
   for (from, bound) in [(one, CallsBound.address), (.notNamed, .notNamed)] {
     for _ in 0..<callsPerAddressPerSecond {
-      #expect(await limiter.admit(shop, from: from, at: 10) == .admitted)
+      #expect(calls.admit(shop, from: from, at: 10) == .admitted)
     }
     for isFirst in [true, false] {
       #expect(
-        await limiter.admit(shop, from: from, at: 10) == .refused(past: bound, isFirst: isFirst))
+        calls.admit(shop, from: from, at: 10) == .refused(past: bound, isFirst: isFirst))
     }
   }
 }
 
 /// Each address a call of its own, far more of them than the project's calls a second.
-@Test func noMoreAddressesAreHeldThanAProjectsCallsASecondAndNoneOnceTheSecondHasPassed()
-  async throws
-{
-  let limiter = IngestLimiter()
+@Test func noMoreAddressesAreHeldThanAProjectsCallsASecondAndNoneOnceTheSecondHasPassed() throws {
+  var calls = CallsASecond()
   var admitted = 0
   for number in 0..<10_000 {
     let one = try address("2001:db8:\(String(number, radix: 16))::1")
-    if await limiter.admit(shop, from: one, at: 10) == .admitted { admitted += 1 }
+    if calls.admit(shop, from: one, at: 10) == .admitted { admitted += 1 }
   }
   #expect(admitted == callsPerProjectPerSecond)
-  #expect(await limiter.addressesHeld == callsPerProjectPerSecond)
+  #expect(calls.addressesHeld == callsPerProjectPerSecond)
   // the next second's first call has the last one's gone, and so has the server's own look with no call at all
-  #expect(await limiter.admit(shop, from: try address("203.0.113.1"), at: 11) == .admitted)
-  #expect(await limiter.addressesHeld == 1)
-  await limiter.forget(allBut: 11)
-  #expect(await limiter.addressesHeld == 1)
-  await limiter.forget(allBut: 12)
-  #expect(await limiter.addressesHeld == 0)
+  #expect(calls.admit(shop, from: try address("203.0.113.1"), at: 11) == .admitted)
+  #expect(calls.addressesHeld == 1)
+  calls.forget(allBut: 11)
+  #expect(calls.addressesHeld == 1)
+  calls.forget(allBut: 12)
+  #expect(calls.addressesHeld == 0)
 }
 
 /// By the routes, on a connection from another machine: a header that the caller writes anew with each call makes it no other
@@ -249,6 +225,20 @@ private final class SecondsClock: Sendable {
   func pass() { second.add(1, ordering: .relaxed) }
 }
 
+/// A call that came in a second that is over is counted in the one that runs, as the limiter reads the clock when it has its turn:
+/// it takes away none of that one's counts, and no address of the second before comes back.
+@Test func aCallIsCountedInTheSecondThatRunsAsItHasItsTurn() async throws {
+  let clock = SecondsClock()
+  let limiter = IngestLimiter(clock: { clock.time })
+  let one = try address("203.0.113.1")
+  #expect(await limiter.admit(shop, from: one) == .admitted)
+  clock.pass()
+  for _ in 0..<callsPerAddressPerSecond {
+    #expect(await limiter.admit(shop, from: one) == .admitted)
+  }
+  #expect(await limiter.admit(shop, from: one) == .refused(past: .address, isFirst: true))
+}
+
 /// The server lets go of a second's addresses once it has passed, with no call after it.
 @Test func aServerWithNoCallAfterASecondHoldsNoneOfItsAddresses() async throws {
   try await withFolder { folder in
@@ -267,10 +257,10 @@ private final class SecondsClock: Sendable {
       }
       for await _ in untilItListens {}
       let one = try address("203.0.113.1")
-      #expect(await routes.limiter.admit(shop, from: one, at: 10) == .admitted)
-      #expect(await routes.limiter.addressesHeld == 1)
+      #expect(await routes.limiter.admit(shop, from: one) == .admitted)
+      #expect(await routes.limiter.calls.addressesHeld == 1)
       clock.pass()
-      let isGone = try await becomesTrue { await routes.limiter.addressesHeld == 0 }
+      let isGone = try await becomesTrue { await routes.limiter.calls.addressesHeld == 0 }
       #expect(isGone)
       group.cancelAll()
     }

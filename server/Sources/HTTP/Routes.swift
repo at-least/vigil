@@ -9,7 +9,7 @@ import Tools
 /// response.
 struct Routes: Sendable {
   let service: Service
-  let limiter = IngestLimiter()
+  let limiter: IngestLimiter
   let bodies = Bodies()
   let uploads = Uploads()
   let callersLines: CallersLines
@@ -30,6 +30,7 @@ struct Routes: Sendable {
     self.callerAddressHeader = callerAddressHeader
     self.reportsStored = reportsStored
     self.clock = clock
+    limiter = IngestLimiter(clock: clock)
     callersLines = CallersLines(clock: clock)
   }
 
@@ -177,15 +178,15 @@ struct Routes: Sendable {
     case .tooSlow(let read):
       await callersLines.say(
         BodyNotRead(msg: .tooSlow, path: path, bytes: read), of: .body(.tooSlow))
-    case .gaveWay(let read, let share, let isProjectAtItsHalf):
+    case .gaveWay(let read, let share, let isProjectAtItsPart):
       await callersLines.say(
         BodyGaveWay(
-          path: path, bytes: read, share: share, isProjectAtItsHalf: isProjectAtItsHalf,
+          path: path, bytes: read, share: share, isProjectAtItsPart: isProjectAtItsPart,
           project: project, token: token), of: .gaveWay(share))
-    case .noRoom(let asked, let share, let isProjectAtItsHalf):
+    case .noRoom(let asked, let share, let isProjectAtItsPart):
       await callersLines.say(
         BodyNoRoom(
-          path: path, bytes: asked, share: share, isProjectAtItsHalf: isProjectAtItsHalf,
+          path: path, bytes: asked, share: share, isProjectAtItsPart: isProjectAtItsPart,
           project: project, token: token), of: .noRoom(share))
     }
   }
@@ -203,11 +204,17 @@ struct Routes: Sendable {
     let project = error.project ?? request.parameter("project")
     let ownPath = ownPaths.contains(path) ? path : nil
     if let cause = error.cause {
+      var line = Unexpected(
+        method: request.method.rawValue, path: CallersText(path), error: cause,
+        project: project.map(CallersText.init), token: error.token)
+      // neither its key nor its token was found to be one, so it may be anybody's
+      guard error.project != nil || error.token != nil else {
+        line.calls = 1
+        await callersLines.say(line, of: .strangersFailure(path: ownPath))
+        return
+      }
       await callersLines.say(
-        Unexpected(
-          method: request.method.rawValue, path: CallersText(path), error: cause,
-          project: project.map(CallersText.init),
-          token: error.token),
+        line,
         of: .failure(
           path: ownPath, project: error.project, token: error.token, isOfACount: false))
       return
@@ -283,7 +290,7 @@ struct Unexpected: JournalEvent, CallersLine {
   /// As `Refused`'s: the project the key is of or the request named, and the token's name once it was read.
   var project: CallersText?
   var token: String?
-  /// How many calls the line stands for (`CallersLines`); nil of a call's own.
+  /// As `Refused`'s: of a caller that may be anybody it is said of one call too.
   var calls: Int?
 
   mutating func takeIn(_ earlier: Self) {

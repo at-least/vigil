@@ -38,14 +38,14 @@ func givesWay(among bodies: [HeldBody], at now: ContinuousClock.Instant) -> Held
 /// A bound of the room, and whose bodies count to it.
 enum RoomBound: Equatable {
   case share(BodyShare)
-  /// The half of the apps' share that one project's have.
-  case half(of: ProjectID)
+  /// The part of the apps' share that one project's have.
+  case part(of: ProjectID)
 
-  /// Those that a body of `owner` counts to. Its project's half is first: where that is full, what ends for it is of that project
+  /// Those that a body of `owner` counts to. Its project's part is first: where that is full, what ends for it is of that project
   /// alone, though the share be full too.
   static func all(of owner: BodyOwner) -> [RoomBound] {
     switch owner {
-    case .app(let project): [.half(of: project), .share(.apps)]
+    case .app(let project): [.part(of: project), .share(.apps)]
     case .keyed, .oldFormat: [.share(owner.share)]
     }
   }
@@ -53,28 +53,28 @@ enum RoomBound: Equatable {
   var most: Int {
     switch self {
     case .share(let share): share.most
-    case .half: appBytesHeldOfAProject
+    case .part: appBytesHeldOfAProject
     }
   }
 
   var share: BodyShare {
     switch self {
     case .share(let share): share
-    case .half: .apps
+    case .part: .apps
     }
   }
 
-  var isAProjectsHalf: Bool {
+  var isAProjectsPart: Bool {
     switch self {
     case .share: false
-    case .half: true
+    case .part: true
     }
   }
 
   func counts(_ owner: BodyOwner) -> Bool {
     switch self {
     case .share(let share): owner.share == share
-    case .half(let project): owner == .app(of: project)
+    case .part(let project): owner == .app(of: project)
     }
   }
 }
@@ -188,7 +188,7 @@ actor RoomOfAShare {
       }
       let staying = counted.filter { !mayGiveWay($0) || $0.number == number }
       guard staying.reduce(bytes, { $0 + $1.bytes }) <= bound.most else {
-        throw .noRoom(asked: bytes, bound.share, isProjectAtItsHalf: bound.isAProjectsHalf)
+        throw .noRoom(asked: bytes, bound.share, isProjectAtItsPart: bound.isAProjectsPart)
       }
       while counted.reduce(bytes, { $0 + $1.bytes }) > bound.most,
         let slowest = givesWay(among: counted.filter(mayGiveWay), at: now)
@@ -226,7 +226,7 @@ actor RoomOfAShare {
     leaving[body.number] = Leaving(
       owner: body.owner, bytes: body.bytes,
       end: .gaveWay(
-        read: body.read, bound.share, isProjectAtItsHalf: bound.isAProjectsHalf))
+        read: body.read, bound.share, isProjectAtItsPart: bound.isAProjectsPart))
     connection?.endTheBody()
   }
 

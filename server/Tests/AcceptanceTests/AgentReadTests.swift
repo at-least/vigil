@@ -72,7 +72,7 @@ import VigilWire
   try await withServer { server in
     _ = try await createProject(server, "shop")
     let ci = try await createToken(server, "release-step", scope: "ci")
-    let limit = 500 << 20
+    let limit = 96 << 20
     let status = try server.statusOfPost(
       "/api/v1/symbols?project=shop", declaringBytes: limit + 1,
       headers: [(name: "Authorization", value: "Bearer \(ci)")])

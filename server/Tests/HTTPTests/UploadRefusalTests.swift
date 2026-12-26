@@ -49,7 +49,7 @@ private func refusal(ofMapping lines: String) throws -> APIError? {
 @Test func anUploadTooLargeForTheServerIsWordedApartFromACraftedOne() {
   #expect(
     APIError(UploadRefusal.tooLarge(bytes: 400 << 20, sharing: maxBytes)).detail
-      == "the symbol file is 419430400 bytes, and takes with what is made of it more than the 1610612736 bytes the "
+      == "the symbol file is 419430400 bytes, and takes with what is made of it more than the 536870912 bytes the "
       + "server may hold: uploading it again changes nothing, and only a server whose maxBytes "
       + "(server/Sources/Budget/WorkBudget.swift) is raised takes it")
   let spent = TooMuchWork(resource: .steps, limit: 5)
@@ -57,6 +57,21 @@ private func refusal(ofMapping lines: String) throws -> APIError? {
     APIError(UploadRefusal.tooMuchWork(spent)).detail
       == "the symbol file costs more to read than a symbol file of its size (\(spent)): it is corrupt or crafted; "
       + "upload the file the build wrote")
+}
+
+/// The answer of a file near the limit has both numbers, and that of one below the share has no word of it.
+@Test func anUploadIsToldOfTheLimitPastItsShareAlone() throws {
+  let share = symbolFileLimitBytes / 100 * percentNearLimit
+  #expect(nearLimit(bytes: share) == nil)
+  let told = try #require(nearLimit(bytes: share + 1))
+  #expect(told.contains("\(share + 1) bytes of the \(symbolFileLimitBytes)"), "\(told)")
+  func answer(_ bytes: Int) -> String {
+    String(
+      decoding: encoded(SymbolFileAnswer(symbolFiles: [], nearLimit: nearLimit(bytes: bytes))),
+      as: UTF8.self)
+  }
+  #expect(answer(share) == #"{"symbol_files":[]}"#)
+  #expect(answer(symbolFileLimitBytes).contains(#""near_limit":"the symbol file is stored"#))
 }
 
 /// A mapping's look takes two steps for each byte at the most (`aMappingsLookTakesAtMostTwoStepsForEachByte`), and its id

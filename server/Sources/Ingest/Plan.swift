@@ -213,7 +213,7 @@ public func plan(_ batch: API.SendRecords.Input) throws(IngestRefusal) -> Ingest
   let threshold: Severity = try word(
     launch.threshold.rawValue, of: API.LogSeverity.known.map(\.rawValue),
     parameter: "launch.threshold")
-  let counts = launch.environment == .production
+  let counts = isProduction(launch.environment.rawValue)
   let (service, debugIDs, mapIDLeftOut, appBinaries) = try program(
     launch.platform, parameter: "launch.platform")
   // what became of each record, which a line's `contextOf` names by its place in the batch
@@ -254,7 +254,7 @@ public func plan(_ batch: API.SendRecords.Input) throws(IngestRefusal) -> Ingest
     guard case .line(let log) = record else { continue }
     let parameter = "records[\(place)].line"
     let at = try timestamp(log.at, parameter: "\(parameter).at")
-    guard let severity = Severity(rawValue: log.severity.rawValue) else {
+    guard let severity: Severity = known(log.severity.rawValue) else {
       unreadable += 1
       continue
     }
@@ -390,7 +390,7 @@ public func plan(_ call: API.GetSettings.Input) throws(IngestRefusal) -> Setting
     release: ReleaseName(
       version: try releaseText(call.version, parameter: "version"),
       build: try releaseText(call.build, parameter: "build")),
-    counts: call.environment == .production)
+    counts: isProduction(call.environment.rawValue))
 }
 
 /// The service a platform names, the debug ids of the app's own it says, whether it said an R8 map id that is none, and the
@@ -469,16 +469,6 @@ func lowercaseUUID(_ text: String, parameter: String) throws(IngestRefusal) -> S
   return uuid.uuidString.lowercased()
 }
 
-/// The server's own value of a word of the wire's closed set, refused where the server does not know it.
-func word<Known: RawRepresentable<String>>(
-  _ value: String, of known: [String], parameter: String
-) throws(IngestRefusal) -> Known {
-  guard let word = Known(rawValue: value) else {
-    throw .unknownWord(parameter: parameter, value: value, known: known)
-  }
-  return word
-}
-
 /// A time the wire said, at the millisecond it said, refused past what a `Timestamp` holds.
 func timestamp(_ date: Date, parameter: String) throws(IngestRefusal) -> Timestamp {
   Timestamp(rawValue: try milliseconds(date, parameter: parameter) * 1_000)
@@ -530,7 +520,7 @@ private func stored(_ logged: API.LoggedError, threshold: Severity, parameter: S
     parameter: "\(parameter).severity")
   guard severity >= threshold else {
     throw .underTheThreshold(
-      parameter: "\(parameter).severity", severity: logged.severity.rawValue,
+      parameter: "\(parameter).severity", severity: severity.rawValue,
       threshold: threshold.rawValue)
   }
   guard logged.count >= 1 else {

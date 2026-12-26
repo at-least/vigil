@@ -42,8 +42,7 @@ extension Routes {
   /// The project a batch or a settings call is of, its rate limit taken: read of the key before the body is, so a call
   /// of no project's, or with the key of the other kind, costs no read. The path tells the kind it takes.
   func admitCaller(
-    _ request: Request, on connection: CallersConnection, kind wanted: IngestKeyKind,
-    at time: Timestamp
+    _ request: Request, on connection: CallersConnection, kind wanted: IngestKeyKind
   ) async throws -> Project {
     guard let key = bearer(request) else {
       throw APIError(
@@ -81,8 +80,7 @@ extension Routes {
       }
     let bound: CallsBound
     switch await limiter.admit(
-      IngestLimiter.Caller(project: project.id, kind: kind), from: address,
-      at: time.rawValue / 1_000_000)
+      CallsASecond.Caller(project: project.id, kind: kind), from: address)
     {
     case .admitted: return project
     case .refused(let past, let isFirst):
@@ -116,7 +114,7 @@ extension Routes {
   /// An app's batch or settings call.
   func ingest(_ request: Request, on connection: CallersConnection) async throws -> Response {
     let time = clock()
-    let project = try await admitCaller(request, on: connection, kind: .app, at: time)
+    let project = try await admitCaller(request, on: connection, kind: .app)
     return try await naming(project: project.slug) {
       try await withBatch(of: request, on: connection, owner: .app(of: project.id)) { body in
         let answer = await oneRPCAnswer(

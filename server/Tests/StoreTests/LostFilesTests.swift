@@ -52,20 +52,44 @@ private func whileAnotherWrites<T>(at path: String, _ body: () async throws -> T
   }
 }
 
-/// The writer would go on in a `-shm` that no later connection sees, so the open is refused, and never as one that may do the next
-/// time: vigil's command says then that a file may have gone, and has no start made.
-@Test func anOpenDuringWhichTheSharedMemoryGoesIsNoneThatEndsByItself() async throws {
+/// The writer would go on in a `-shm` that no later connection sees, so the open is refused, as one whose files changed: vigil's
+/// command says then that a file went, and has no start made.
+@Test func anOpenDuringWhichTheSharedMemoryGoesHasNoneAfterIt() async throws {
   try await withFolder { folder in
     let path = folder.appending(path: "vigil.db").path
     try await Store.make(at: path)
     try await losing(.sharedMemory, duringTheOpenOf: path) {
       let error = await #expect(throws: StoreError.self) { _ = try await Store(path: path) }
-      guard case .cannotOpen(path, let why, endsByItself: false)? = error else {
+      guard case .cannotOpen(path, let why, .losesRows)? = error else {
         Issue.record("\(String(describing: error))")
         return
       }
       #expect(why.contains("-shm"), "\(why)")
     }
+  }
+}
+
+/// A lock that another program held, or a want of memory, is met by the same open as a change of the files, and hides it by its code.
+@Test func anOpenWhoseFilesChangedHasNoneAfterItWhateverElseRefusedIt() {
+  #expect(StoreError.NextOpen(filesChanged: true, endsByItself: true) == .losesRows)
+  #expect(StoreError.NextOpen(filesChanged: true, endsByItself: false) == .losesRows)
+  #expect(StoreError.NextOpen(filesChanged: false, endsByItself: true) == .mayDo)
+  #expect(StoreError.NextOpen(filesChanged: false, endsByItself: false) == .isNotKnown)
+}
+
+/// What is at the path by then may be another's, so a making that lost its files deletes none.
+@Test func aMakingDuringWhichItsFilesChangeDeletesNothing() async throws {
+  try await withFolder { folder in
+    let path = folder.appending(path: "vigil.db").path
+    try await losing(.sharedMemory, duringTheOpenOf: path) {
+      let error = await #expect(throws: SQLiteError.self) { try await Store.make(at: path) }
+      guard case .cannotOpen(_, _, let failure)? = error else {
+        Issue.record("\(String(describing: error))")
+        return
+      }
+      #expect(failure.filesChangedDuringTheOpen)
+    }
+    #expect(FileManager.default.fileExists(atPath: path))
   }
 }
 

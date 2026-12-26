@@ -48,7 +48,7 @@ let package = Package(
     // SwiftPM refuses two targets of one name in a graph
     .package(path: "../sdk/swift-server"),
     // the owner's SQLite package, which carries SQLite itself; only Store and its tests import it
-    .package(url: "https://github.com/at-least/one-sqlite.git", exact: "0.26.1"),
+    .package(url: "https://github.com/at-least/one-sqlite.git", exact: "0.27.0"),
     // Swift has no official HTTP server library; Hummingbird 2 on SwiftNIO, which the HTTP target imports, and
     // TracedServer, as a user's server does
     .package(url: "https://github.com/hummingbird-project/hummingbird.git", exact: "2.29.0"),
@@ -83,6 +83,8 @@ let package = Package(
         .define(
           "VIGIL_VERSION", to: "\"\(Context.environment["VIGIL_VERSION"] ?? "dev")\"")
       ]),
+    // glibc's malloc_trim, which Swift's Glibc module lacks; nothing on macOS
+    .target(name: "CFreedMemory"),
     .target(name: "Domain", swiftSettings: strict),
     .testTarget(
       name: "DomainTests",
@@ -131,7 +133,7 @@ let package = Package(
     .testTarget(
       name: "IngestTests",
       dependencies: [
-        "Ingest", "Domain", "Reports", "CraftedInputs",
+        "Ingest", "Domain", "Reports", "CraftedInputs", "VigilHarness",
         .product(name: "VigilWire", package: "swift"),
         .product(name: "VigilServerWire", package: "swift"),
       ],
@@ -139,8 +141,8 @@ let package = Package(
     .target(
       name: "Service",
       dependencies: [
-        "AgentAnswers", "Budget", "Store", "Blobs", "Ingest", "MarkRuns", "Reports", "Symbolicate",
-        "Grouping", "Keep", "Verify",
+        "AgentAnswers", "Budget", "CFreedMemory", "Store", "Blobs", "Ingest", "MarkRuns", "Reports",
+        "Symbolicate", "Grouping", "Keep", "Verify",
         "Findings",
         "Setup", "Brief", "Domain",
         .product(name: "VigilWire", package: "swift"),

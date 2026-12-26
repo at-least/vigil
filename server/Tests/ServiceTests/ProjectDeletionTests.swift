@@ -29,8 +29,7 @@ func mapping(_ id: String, _ text: String = "") -> Data {
 @discardableResult
 func store(_ body: Data, in service: Service) async throws -> [DebugID] {
   try await service.storeSymbolFile(
-    project: shop, now: now, receiving: { append in try append(body) },
-    readingAlone: { read in try read() }
+    project: shop, now: now, receiving: { append in try append(body) }
   ).ids
 }
 
@@ -92,7 +91,7 @@ private func reportBodies(_ service: Service) throws -> [String] {
           try append(mapping("0a").prefix(5))
           _ = try await service.deleteProject(slug: "shop")
           try append(mapping("0a").dropFirst(5))
-        }, readingAlone: { read in try read() })
+        })
     }
     let left = try symbolFiles(service)
     #expect(left == [])

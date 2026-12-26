@@ -8,9 +8,11 @@ import Symbolicate
 /// The project a symbol file was uploaded to was deleted before the file was stored.
 public struct ProjectDeleted: Error {}
 
-/// What an upload stored: the ids read from inside its file, and the files it replaced that could not be deleted.
+/// What an upload stored: the ids read from inside its file, its bytes as they were sent, and the files it replaced that could not
+/// be deleted.
 public struct StoredUpload: Sendable {
   public var ids: [DebugID]
+  public var bytes: Int
   public var replacedLeft: [SymbolFileLeft] = []
 }
 
@@ -55,9 +57,9 @@ extension Service {
   }
 
   /// Stores a symbol file once, for each id read from inside it: `receive` is given what appends a part of the body to the
-  /// file, and `readAlone` runs what it is given while it runs no other's, as the file is whole in memory from when its ids'
-  /// reading begins until that ends, with what the reading makes of it no more than `uploadBytes`. Throws `UploadRefusal` of a
-  /// file that is refused, `ProjectDeleted` where the project was deleted since the caller found it, and what the two threw.
+  /// file. The file is whole in memory from when its ids' reading begins, for which it waits its turn, until that ends, with
+  /// what the reading makes of it no more than `uploadBytes`. Throws `UploadRefusal` of a file that is refused, `NoTurn` of one that
+  /// had no turn, `ProjectDeleted` where the project was deleted since the caller found it, and what `receive` threw.
   ///
   /// Whether a file stays is told by the rows alone. The file is whole before the transaction that has its ids' rows name
   /// it, and one that no row came to name is deleted here. An earlier upload's is deleted once that transaction is
@@ -65,16 +67,19 @@ extension Service {
   /// `deleteInterruptedUploads` finds what a kill leaves of each.
   public func storeSymbolFile(
     project: ProjectID, now: Timestamp,
-    receiving receive: (_ append: (Data) throws -> Void) async throws -> Void,
-    readingAlone readAlone: (_ read: () throws -> [DebugID]) async throws -> [DebugID]
+    receiving receive: (_ append: (Data) throws -> Void) async throws -> Void
   ) async throws -> StoredUpload {
     try await lookForTheDatabasesFiles()
     let file = try blobs.newSymbolFile(of: project)
+    var bytes = 0
     let ids: [DebugID]
     let replaced: [String]
     do {
-      try await receive { part in try file.append(part) }
-      ids = try await readAlone { try readIDs(of: file) }
+      try await receive { part in
+        try file.append(part)
+        bytes += part.count
+      }
+      ids = try await readingTurn.taking(waiting: uploadWaits) { try readIDs(of: file) }
       try file.flushBytes()
       replaced = try await store.write { tx in
         guard try tx.read.hasProject(project) else { throw ProjectDeleted() }
@@ -86,7 +91,7 @@ extension Service {
       file.discard()
       throw error
     }
-    var stored = StoredUpload(ids: ids)
+    var stored = StoredUpload(ids: ids, bytes: bytes)
     for key in replaced.map(BlobKey.init(rawValue:)) {
       do {
         try blobs.delete(key)

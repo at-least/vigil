@@ -570,7 +570,6 @@ public enum API: Sendable {
   /// An error the app logged, sent once a launch for each site.
   public struct AppError: Codable, Hashable, Sendable {
     public var at: Foundation.Date
-    /// An app sends no `warn`.
     public var severity: ErrorSeverity
     public var message: String
     /// What the app gave with the call, by key: its line, which has them too, stays on the phone.
@@ -872,12 +871,11 @@ public enum API: Sendable {
       rawValue = try OneRPCWire.knownValue(from: decoder)
     }
 
-    public static let warn = ErrorSeverity(rawValue: "warn")
     public static let error = ErrorSeverity(rawValue: "error")
     public static let fatal = ErrorSeverity(rawValue: "fatal")
 
     /// Every constant above, in the schema's order.
-    public static let known: [ErrorSeverity] = [.warn, .error, .fatal]
+    public static let known: [ErrorSeverity] = [.error, .fatal]
   }
 
   public struct DroppedKind: RawRepresentable, Codable, Hashable, Sendable {

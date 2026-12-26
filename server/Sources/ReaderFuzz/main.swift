@@ -59,8 +59,8 @@ do {
 let pending = output.appending(path: "input")
 
 #if os(Linux)
-  // an allocation past 4 GiB fails at once, before the watchdog looks; macOS sets no such bound
-  var addressSpace = rlimit(rlim_cur: 4 << 30, rlim_max: 4 << 30)
+  // an allocation past 2 GiB fails at once, before the watchdog looks; macOS sets no such bound
+  var addressSpace = rlimit(rlim_cur: 2 << 30, rlim_max: 2 << 30)
   let addressSpaceLimit = __rlimit_resource_t(RLIMIT_AS.rawValue)
   guard unsafe setrlimit(addressSpaceLimit, &addressSpace) == 0,
     unsafe getrlimit(addressSpaceLimit, &addressSpace) == 0

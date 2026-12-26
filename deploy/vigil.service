@@ -35,6 +35,16 @@ StateDirectoryMode=0750
 UMask=0027
 # the symbol file readers' depth bounds are measured on 8 MiB thread stacks, which a thread takes from this limit
 LimitSTACK=8M
+# vigil serves a small box, beside other programs. At this bound Linux ends vigil and no other program, systemd starts it again,
+# and the journal says so (RUNBOOK.md, Memory). It is past the sum of all that serve holds by its own bounds
+# (server/Sources/Service/MemorySum.swift), so only a fault of vigil's comes to it. MemoryHigh= is not set: without swap it has a
+# process that passes it crawl, where a restart is told of. vigil-admin gives each of its commands this line and the next two
+MemoryMax=1536M
+# the swap is the box's: vigil's pages in it would slow the other programs, and hide from its bound what it holds
+MemorySwapMax=0
+# where the whole box runs out of memory, vigil goes before its other programs: it starts again by itself, and loses nothing it
+# answered for
+OOMScoreAdjust=500
 ExecStart=/opt/vigil/bin/vigil serve
 Restart=always
 RestartSec=2s

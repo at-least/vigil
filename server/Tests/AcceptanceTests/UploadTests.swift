@@ -195,7 +195,7 @@ private func lines(_ server: Server, _ msg: String) throws -> [String] {
 /// The limit of a symbol file (`symbolFileLimitBytes` in HTTP), of one that is sent in chunks and so declares no length: it is
 /// refused where it passes it, and nothing of it stays.
 @Test func aSymbolFileSentInChunksIsRefusedWhereItPassesTheLimit() async throws {
-  let symbolFileLimitBytes = 500 << 20
+  let symbolFileLimitBytes = 96 << 20
   try await withUploads { server, ci in
     let status = try server.statusOfPost(
       symbolsPath, headers: [(name: "Authorization", value: "Bearer \(ci)")],

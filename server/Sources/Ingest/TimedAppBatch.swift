@@ -17,7 +17,7 @@ public func plan(_ batch: API.SendBatch.Input, arrival: Timestamp) throws(Ingest
   let install = try lowercaseUUID(sent.installID, parameter: "launch.installID")
   let (service, debugIDs, mapIDLeftOut, appBinaries) = try program(
     sent.platform, parameter: "launch.platform")
-  let counts = sent.environment == .production
+  let counts = isProduction(sent.environment.rawValue)
   var leftOut = TimedLeftOut()
   let startedAt = try clock.correctedIfTaken(sent.startedAt, parameter: "launch.startedAt")
   if batch.launchStart, startedAt == nil { leftOut.tooOld += 1 }
@@ -112,12 +112,13 @@ private func planned(
   case .loggedError(let sent):
     let parameter = "\(parameter).loggedError"
     let severity: Severity = try word(
-      sent.severity.rawValue, of: [API.ErrorSeverity.error, .fatal].map(\.rawValue),
+      sent.severity.rawValue, of: API.ErrorSeverity.known.map(\.rawValue),
       parameter: "\(parameter).severity")
+    // a word of vigil's own that is none of the wire's here
     guard severity >= .error else {
-      throw .unknownWord(
-        parameter: "\(parameter).severity", value: severity.rawValue,
-        known: [API.ErrorSeverity.error, .fatal].map(\.rawValue))
+      throw unknownWord(
+        severity.rawValue, of: API.ErrorSeverity.known.map(\.rawValue),
+        parameter: "\(parameter).severity")
     }
     let site = try site(sent.site, parameter: "\(parameter).site")
     let count = try atLeast(1, sent.count, parameter: "\(parameter).count")
@@ -188,7 +189,7 @@ private func releaseTooLong(_ parameter: String) -> IngestRefusal {
 private func line(of sent: API.LineBefore, by clock: CorrectedClock)
   -> (line: LineBefore, attributes: Int)?
 {
-  guard let severity = Severity(rawValue: sent.severity.rawValue),
+  guard let severity: Severity = known(sent.severity.rawValue),
     let at = try? clock.corrected(sent.at, parameter: "at")
   else { return nil }
   return (
@@ -214,11 +215,11 @@ extension TimedLeftOut {
   /// Counts what the sender said that it threw away. A word that this build does not know is none of the three.
   mutating func count(_ dropped: String, _ count: Int) {
     let count = min(max(0, count), maxStoredCount)
-    switch dropped {
-    case "batches": droppedBatches += count
-    case "records": droppedRecords += count
-    case "lines": droppedLines += count
-    default: unreadable += 1
+    switch known(dropped) as DroppedKind? {
+    case .batches: droppedBatches += count
+    case .records: droppedRecords += count
+    case .lines: droppedLines += count
+    case nil: unreadable += 1
     }
   }
 }

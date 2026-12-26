@@ -40,9 +40,40 @@ enum CallsBound {
   }
 }
 
-/// One window per project and kind of key: the rate limit `serve` owns. Apart, so a flood sent with the app key any app
-/// binary holds shuts out no server of the project.
+/// The rate limit `serve` owns, which reads its clock itself as a call has its turn: a call may wait for its project's row while the
+/// second in which it came passes, and counted in that second it would take the place of the calls of the one that runs.
+/// `Routes` owns the one value.
 actor IngestLimiter {
+  private let clock: @Sendable () -> Timestamp
+  private(set) var calls = CallsASecond()
+
+  init(clock: @escaping @Sendable () -> Timestamp) {
+    self.clock = clock
+  }
+
+  /// Admits a call that is made now, as `CallsASecond.admit` does.
+  func admit(_ caller: CallsASecond.Caller, from address: CallersAddress?)
+    -> CallsASecond.Admission
+  {
+    calls.admit(caller, from: address, at: second)
+  }
+
+  /// Lets go of what each second held once it has passed, until its task is cancelled: with no call after it the last addresses
+  /// would else stay.
+  func keepForgetting() async {
+    while !Task.isCancelled {
+      // a stop ends the wait, and then the loop
+      try? await Task.sleep(for: .seconds(1))
+      calls.forget(allBut: second)
+    }
+  }
+
+  private var second: Int64 { clock().rawValue / 1_000_000 }
+}
+
+/// One window per project and kind of key, of the second that runs. Apart, so a flood sent with the app key any app
+/// binary holds shuts out no server of the project.
+struct CallsASecond {
   struct Caller: Hashable {
     var project: ProjectID
     var kind: IngestKeyKind
@@ -54,7 +85,7 @@ actor IngestLimiter {
     case refused(past: CallsBound, isFirst: Bool)
   }
 
-  /// The calls of one caller in one second, with those stamped the second before that came after its first.
+  /// The calls of one caller in one second.
   private struct Window {
     var calls: RateWindow
     /// The calls admitted from each address. Only an admitted call has its address held, so they are no more than
@@ -70,20 +101,15 @@ actor IngestLimiter {
   // lookup: a caller's window, found by its project and key's kind
   private var windows: [Caller: Window] = [:]
 
-  /// The second that `forget` was last told of.
-  private var forgotFor: Int64?
-
   /// Admits a call made in `second`, by its address's part first, so that one past it takes nothing of the project's. `address` is
   /// nil of a call that is counted by project alone.
   ///
-  /// A call's second is read before its key is looked up, so at the turn of a second one of the second before may come after one of
-  /// the next: it counts in the window that is there, as each change of the window's second would clear all counts. Any other
-  /// second begins a window anew, an earlier one too, as after a clock that was set back.
-  func admit(_ caller: Caller, from address: CallersAddress?, at second: Int64) -> Admission {
-    let latest = windows[caller]?.calls.second ?? forgotFor
-    let counted = latest == second + 1 ? second + 1 : second
-    var window = windows[caller] ?? Window(second: counted)
-    if window.calls.second != counted { window = Window(second: counted) }
+  /// Any other second than the window's begins it anew, an earlier one too, as after a clock that was set back.
+  mutating func admit(_ caller: Caller, from address: CallersAddress?, at second: Int64)
+    -> Admission
+  {
+    var window = windows[caller] ?? Window(second: second)
+    if window.calls.second != second { window = Window(second: second) }
     defer { windows[caller] = window }
     if let address, window.ofAddresses[address, default: 0] >= callsPerAddressPerSecond {
       if address == .notNamed {
@@ -93,7 +119,7 @@ actor IngestLimiter {
       defer { window.hasRefusedAnAddress = true }
       return .refused(past: .address, isFirst: !window.hasRefusedAnAddress)
     }
-    switch window.calls.admit(at: counted, limit: callsPerProjectPerSecond) {
+    switch window.calls.admit(at: second, limit: callsPerProjectPerSecond) {
     case .admitted:
       if let address { window.ofAddresses[address, default: 0] += 1 }
       return .admitted
@@ -102,18 +128,7 @@ actor IngestLimiter {
     }
   }
 
-  /// Lets go of what each second held once it has passed, until its task is cancelled: with no call after it the last addresses
-  /// would else stay.
-  func keepForgetting(clock: @Sendable () -> Timestamp) async {
-    while !Task.isCancelled {
-      // a stop ends the wait, and then the loop
-      try? await Task.sleep(for: .seconds(1))
-      forget(allBut: clock().rawValue / 1_000_000)
-    }
-  }
-
-  func forget(allBut second: Int64) {
-    forgotFor = second
+  mutating func forget(allBut second: Int64) {
     windows = windows.filter { $0.value.calls.second == second }
   }
 

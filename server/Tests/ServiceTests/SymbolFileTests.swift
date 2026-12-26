@@ -116,8 +116,7 @@ private func deleteInterruptedUploads(_ service: Service) async throws -> Int {
     let ids = try await store(mapping("0a", "# first"), in: service)
     _ = try service.blobs.deleteSymbolFiles(of: shop)
     let stored = try await service.storeSymbolFile(
-      project: shop, now: now, receiving: { append in try append(mapping("0a", "# second")) },
-      readingAlone: { read in try read() })
+      project: shop, now: now, receiving: { append in try append(mapping("0a", "# second")) })
     #expect(stored.replacedLeft == [])
     #expect(try await read(ids, in: service) == [mapping("0a", "# second")])
   }
@@ -146,8 +145,7 @@ private func deleteInterruptedUploads(_ service: Service) async throws -> Int {
       }
     }
     let stored = try await service.storeSymbolFile(
-      project: shop, now: now, receiving: { append in try append(whole) },
-      readingAlone: { read in try read() })
+      project: shop, now: now, receiving: { append in try append(whole) })
     #expect(stored.replacedLeft.map(\.file).sorted() == old.sorted())
     #expect(try await read(stored.ids, in: service) == [whole, whole])
   }
@@ -162,8 +160,7 @@ private func deleteInterruptedUploads(_ service: Service) async throws -> Int {
     }
     let ids = try await service.storeSymbolFile(
       project: shop, now: now,
-      receiving: { append in for byte in body(sent) { try append(Data([byte])) } },
-      readingAlone: { read in try read() }
+      receiving: { append in for byte in body(sent) { try append(Data([byte])) } }
     ).ids
     #expect(try await read(ids, in: service) == [body(kept)])
   }

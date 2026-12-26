@@ -56,6 +56,34 @@ func lever(in folder: URL) -> (file: URL, setting: String) {
   }
 }
 
+/// Where the database fails the look for a call's key, the caller may be anybody: one line a second says such calls of a path, with how
+/// many each line stands for, however right their keys are.
+@Test func callsWhoseKeyTheDatabaseCannotLookForHaveOneLineASecond() async throws {
+  try await withFolder { folder in
+    let lever = lever(in: folder)
+    try await withServer(in: folder, environment: [lever.setting]) { server in
+      let key = try await createProject(server, "shop")
+      try Data().write(to: lever.file)
+      let calls = 12
+      for _ in 0..<calls {
+        #expect(try await sendRecords(server, key: key, makeBatch(start: true)).status == 500)
+      }
+      func said() throws -> [Int?] {
+        struct Line: Decodable { var calls: Int? }
+        return try server.journal().filter {
+          $0.contains(#""msg":"api: unexpected""#) && $0.contains(#""path":"/v1/SendRecords""#)
+        }.map { try JSONDecoder().decode(Line.self, from: Data($0.utf8)).calls }
+      }
+      // the clock stands still, so all came in one second
+      #expect(try said() == [1])
+      try server.clock.advance(seconds: 1)
+      let isTheRestSaid = try await becomesTrue { try said() == [1, calls - 1] }
+      let lines = try said()
+      #expect(isTheRestSaid, "\(lines)")
+    }
+  }
+}
+
 @Test func aToolTheServerCannotReadForIsAnsweredWithoutTheCauseAndThePassesStop() async throws {
   try await withFolder { folder in
     let lever = lever(in: folder)

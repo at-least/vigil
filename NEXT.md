@@ -100,7 +100,7 @@ enum Outcome: String { case ok, refused, failed }
 /// Sent once a launch for each site.
 struct AppError {
   var at: Date
-  var severity: ErrorSeverity   // an app sends no `warn`
+  var severity: ErrorSeverity
   var message: String
   var attributes: [Attribute]
   var count: Int
@@ -120,7 +120,7 @@ struct AppDiagnostic {
   var before: [LineBefore]
 }
 
-enum ErrorSeverity: String { case warn, error, fatal }
+enum ErrorSeverity: String { case error, fatal }
 
 /// A line that counts nothing: it is there for who reads the problem. At most 50 of an app's, 20 of a server's.
 struct LineBefore {
@@ -145,8 +145,8 @@ enum DroppedKind: String { case batches, records, lines }
 ```
 
 ```swift
-// Schema/server-v1, the servers'. Outcome, ErrorSeverity, LineBefore (with this folder's ServerSeverity and ServerAttribute),
-// Dropped and DroppedKind are written there again, as each folder stands alone.
+// Schema/server-v1, the servers'. Outcome, LineBefore (with this folder's ServerSeverity and ServerAttribute), Dropped and
+// DroppedKind are written there again, as each folder stands alone, and ErrorSeverity as `warn, error, fatal`.
 enum SendServerBatch: SignedIn {
   struct Input {
     var batchID: String

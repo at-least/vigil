@@ -62,6 +62,6 @@ public struct SpanRef: Equatable, Sendable {
 }
 
 /// How an operation ended.
-public enum OperationOutcome: String, Equatable, Sendable, Codable {
+public enum OperationOutcome: String, Equatable, Sendable, Codable, CaseIterable {
   case ok, failed
 }

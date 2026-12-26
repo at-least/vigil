@@ -1339,8 +1339,9 @@ an emptied file too, as they may hold a database's last writes: OneSQLite refuse
 delete the journal with a new database, and `leftByADatabase` alone says of both what they are and how they are put back
 or away, and names RUNBOOK.md's "A log without its database"; a log that went while the command opened the database, with what
 became of its writes (`logLostInTheOpen`), as the next open finds nothing amiss; a file that was moved, deleted or replaced so
-(`fileLostInTheOpen`), and with it whatever else SQLite could not open it for, as only the package's words tell these apart, but a
-lock that another program holds and a want of memory or of threads (`endsByItself`), which end by themselves; where a path has no
+(`fileLostInTheOpen`), which the package tells by a value (`filesChangedDuringTheOpen`) that is asked before the error's code, and with it
+whatever else SQLite could not open it for, as an open does not see each such change, but a lock that another program holds and a want
+of memory or of threads, which end by themselves (`StoreError.NextOpen`); where a path has no
 database file, an empty one or a log alone, or the open was refused in one of these two ways, the command ends with `noDatabaseExitStatus`, and with 2 for every other setting: the unit
 names it in `RestartPreventExitStatus=`, so systemd makes no start after it, which could open what is there by then, or without
 what was in the log, as if nothing was lost; where a vigil saved a copy there, it says that in place of the ways back
@@ -1384,7 +1385,8 @@ of every program of the machine for the newest:
 - What a caller with no key or token that vigil knows, or with a project's key of the other kind, is refused has one line a
   second of each kind, and so has a body not read whole. The kind of a refusal is the `msg`, the `status`, the path where it is
   one of vigil's own routes and the project where the key is one's, so a refusal of another route, and a 403 of another project,
-  are never hidden. A 401 names nobody: on one route a stranger's may stand for a release step's or another app's. The kind of
+  are never hidden. So has `api: unexpected` of a call that failed before its key or token was found to be one, as where the
+  database fails that look: its kind is the path. A 401 names nobody: on one route a stranger's may stand for a release step's or another app's. The kind of
   a body not read whole is its `msg` alone, and the share where the room was full.
 - What a caller with a key or a token that vigil knows has written has `linesOfAKindPerSecond` of each kind, as an app's key is
   in every copy of the app. Up to it each call has a line of its own. The kind is the `msg` and the project of what was stored or
@@ -1466,10 +1468,10 @@ none).
   - The bytes held at once are bounded in three shares: `appBytesHeld` for the apps' keys, `keyedBytesHeld` for the calls
     with a server's key or a token, and `oldFormatBytesHeld` for `/v1/batches`, which asks for no key. The apps
     of one project hold `appBytesHeldOfAProject` at the most. vigil bounds its bodies itself, and asks nothing of the proxy for it.
-  - Where a bound is met, a share's or a project's half of the apps', a body that is still being read gives way to the one that asks,
+  - Where a bound is met, a share's or a project's part of the apps', a body that is still being read gives way to the one that asks,
     as many as it takes: the slowest of those that count to that bound (`BodyRoom`, which has the one count of each share's room and of the
     paces; `givesWay`, which says who is the slowest). So no body ends for one of another share, nor for one of a project at its
-    half but that project's own. A pace is what a body brought in the `paceSpan` that runs and the one before it, and the slowest is
+    part but that project's own. A pace is what a body brought in the `paceSpan` that runs and the one before it, and the slowest is
     looked for among those that brought next to nothing and the new ones where these hold half of the room, else among all: new ones give way to each other while they are the greater half, and a batch at its limit that comes evenly within
     `wholeBodyTime` outlasts, once it has gone on for a span, calls that bring nothing, that bring little and that are sent anew as they end. What a body that gave way
     held counts until its reader has let go of it: each that asks for room which only such bodies hold still, the one that they gave
@@ -2904,7 +2906,7 @@ What the server or an SDK needs is taken in this order:
    `tool-calls`, and the first tool, `logs`. Also `VigilHarness` and `AcceptanceTests`. Depends on 8.
    Tests: `aBatchSentAgainIsStoredOnce` (its lines, read with `logs`), `aLineOfAnUnknownSeverityIsLeftOut`,
    `aBurstPastTheRateLimitIsAnswered429`, `anOldSDKsBatchIsAnswered400SoItsBuildDropsIt`,
-   `aBatchPastTheBodyLimitIsRefused`, `aBatchIsStoredAtOnceWhileItsProjectsHalfOfTheRoomIsFull`,
+   `aBatchPastTheBodyLimitIsRefused`, `aBatchIsStoredAtOnceWhileItsProjectsPartOfTheRoomIsFull`,
    `aThirdProjectsBatchIsStoredWhileTwoProjectsBodiesFillTheShare`, `aSteadyUploadOutlastsTheCallsThatFillTheRoom`,
    `wholeBodiesThatWaitForTheWriterGiveWayToNone`,
    `slowBodiesOfTheGreatestDeclaredLengthLeaveABatchItsRoom`, `bodiesOfTheOldFormatInAnyNumberLeaveTheOthersTheirRoom`,

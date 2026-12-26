@@ -72,7 +72,8 @@ extension Service {
     } catch {
       throw DatabaseNotCopied(
         reason:
-          "a whole copy is at \(unfinished), and could not be given its name: \(error)",
+          "a copy is at \(unfinished), and could not be given its name: \(error). It lacks rows where another file was at the "
+          + "database's path meanwhile, if only for a time",
         cause: .other)
     }
   }

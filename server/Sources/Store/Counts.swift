@@ -20,10 +20,8 @@ public enum StoreError: Error, Equatable, Sendable, CustomStringConvertible {
   /// The log beside the database's file was deleted while the open was under way, or another was put in its place: refused
   /// once alone, as the next open finds no loss.
   case logLostInTheOpen(path: String, log: String, writes: LostLogsWrites)
-  /// The database could not be opened otherwise. `endsByItself` is whether the next open may well succeed though nobody does
-  /// anything, as where another program held a lock: every other may be of a file that was moved, deleted or replaced while the
-  /// open was under way.
-  case cannotOpen(path: String, why: String, endsByItself: Bool)
+  /// The database could not be opened otherwise.
+  case cannotOpen(path: String, why: String, nextOpen: NextOpen)
   /// Something is at the path a new database is made at.
   case fileExists(path: String)
   /// The file at the path is not SQLite's.
@@ -36,6 +34,21 @@ public enum StoreError: Error, Equatable, Sendable, CustomStringConvertible {
   case storedTwice(dedupeKey: String)
   /// A column holds no value of the type it stores.
   case unknownValue(column: String, type: String)
+
+  /// What is known of an open that would come after a refused one. Whatever opens again by itself does so after `mayDo` alone.
+  public enum NextOpen: Equatable, Sendable {
+    /// It may well succeed though nobody does anything, as where another program held a lock.
+    case mayDo
+    /// The file, its log or its `-shm` was moved, deleted or replaced while the refused one was under way: it may succeed by another
+    /// file, or without the last writes.
+    case losesRows
+    /// The refused one saw no such change, which does not say that there was none.
+    case isNotKnown
+
+    init(filesChanged: Bool, endsByItself: Bool) {
+      self = filesChanged ? .losesRows : endsByItself ? .mayDo : .isNotKnown
+    }
+  }
 
   /// What became of the writes in a log that was lost while the database was being opened.
   public enum LostLogsWrites: Equatable, Sendable {
@@ -90,13 +103,14 @@ public enum StoreError: Error, Equatable, Sendable, CustomStringConvertible {
     case .logLostInTheOpen(let path, let log, let writes):
       "the log \(log) of the database at \(path) was deleted or replaced by another while it was opened, and \(writes.words): open "
         + "it no more, and end no program that has it open, before RUNBOOK.md's \"A log without its database\" was read"
-    case .cannotOpen(let path, let why, let endsByItself):
-      "the database at \(path) could not be opened, "
-        + (endsByItself
-          ? "which can end by itself: open it again. "
-          : "and the file, or what is beside it, may have been moved, deleted or replaced meanwhile: open it no more, and end no "
-            + "program that has it open, before RUNBOOK.md's \"A log without its database\" was read. ")
-        + why
+    case .cannotOpen(let path, let why, .mayDo):
+      "the database at \(path) could not be opened, which can end by itself: open it again. \(why)"
+    case .cannotOpen(let path, let why, .losesRows):
+      "the file of the database at \(path), or what is beside it, was moved, deleted or replaced while it was opened: "
+        + "\(beforeThePageWasRead). \(why)"
+    case .cannotOpen(let path, let why, .isNotKnown):
+      "the database at \(path) could not be opened, and the file, or what is beside it, may have been moved, deleted or replaced "
+        + "meanwhile: \(beforeThePageWasRead). \(why)"
     case .fileExists(let path):
       "a database was to be made at \(path), and something is there, which is not touched: give another path, or move it away"
     case .notADatabase(let path):
@@ -116,6 +130,9 @@ public enum StoreError: Error, Equatable, Sendable, CustomStringConvertible {
     }
   }
 }
+
+private let beforeThePageWasRead =
+  "open it no more, and end no program that has it open, before RUNBOOK.md's \"A log without its database\" was read"
 
 /// What an upsert sets the count `column` of problems to: the row's with what was to be inserted, `maxStoredCount` at the
 /// most.

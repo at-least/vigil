@@ -643,7 +643,9 @@ Where it is not mounted, the database is whole on it, and what is at the path is
 gone. Where no vigil runs and none has served since, it is mounted, and The way back's last command starts vigil.
 
 **The copy goes back** where the journal's last `database:` line is `database: copied` with no `doubt`, no `serve: listening`
-stands after it, and no other file whose name begins with saved- lies in /var/lib/vigil: it has all that was answered 2xx. It is
+stands after it, no other file whose name begins with saved- lies in /var/lib/vigil, and whoever runs the box, its backups and its
+deploys knows of no other file that was at the database's path since the loss, not for a moment either: a program that opened such a
+file can have taken rows of the log, which vigil sees only while the file is there. The copy has then all that was answered 2xx. It is
 brought to /root, which prints `brought`:
 
 ```
@@ -937,16 +939,16 @@ made, and all else is the newest call's. The lines of the server's own work (`ve
   answered 408 and its connection closed. An SDK sends its batch again; a release step ends with the answer printed and is
   run again, where the file took the whole of `wholeUploadTime`, from a faster line, as the same line ends so again. One line a
   second at most.
-- `body: gave way` (`path`, `bytes`, `share`, `project_at_its_half`, `project`?, `token`?, `calls`): the bodies of that
+- `body: gave way` (`path`, `bytes`, `share`, `project_at_its_part`, `project`?, `token`?, `calls`): the bodies of that
   `share` (`apps`: the apps' keys; `keyed`: a server's key, or a token of an agent's or CI's; `old_format`: `/v1/batches`)
   took all the room there is for them as another came, and this one, the slowest of those that still came, `bytes` of it read, was
-  answered 408 and its connection closed. With `project_at_its_half` true the share has room, and the apps of `project` held as
+  answered 408 and its connection closed. With `project_at_its_part` true the share has room, and the apps of `project` held as
   much of it as one project's may. An SDK sends its batch again; a release step ends with the answer printed and is run
   again. Many of these for long mean many calls whose bodies come slowly: `project` names whose key the newest came with, and
   the proxy, where they came from. The calls that bring their bodies are taken meanwhile. One line a second at most for each
   `share`.
-- `body: no room` (`path`, `bytes`, `share`, `project_at_its_half`, `project`?, `token`?, `calls`): bodies that are whole, whose
-  calls are being answered, took all the room of that `share`, or of `project`'s half of it, as in `body: gave way`, and one that asked for
+- `body: no room` (`path`, `bytes`, `share`, `project_at_its_part`, `project`?, `token`?, `calls`): bodies that are whole, whose
+  calls are being answered, took all the room of that `share`, or of `project`'s part of it, as in `body: gave way`, and one that asked for
   `bytes` more was answered 429; so is a gzipped one, whole itself, that asked for what it inflates to beside bodies that come well. `project` and `token` say whose
   call was refused, not who holds the room. An SDK sends its batch again; a release step ends with
   the answer printed and is run again. Many of these for long, with `ingest: stored` lines beside them, are more than the

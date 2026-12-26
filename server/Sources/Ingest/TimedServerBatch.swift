@@ -23,7 +23,7 @@ public func plan(_ batch: API.SendServerBatch.Input, arrival: Timestamp) throws(
   var leftOut = TimedLeftOut()
   var planned = TimedBatch(
     batchID: batchID, service: sent.service, release: release,
-    counts: sent.environment == .production, instance: instance, sender: .server(process),
+    counts: isProduction(sent.environment.rawValue), instance: instance, sender: .server(process),
     runs: [], reports: [], moreErrors: [], rules: [], leftOut: leftOut)
   for (place, record) in batch.records.enumerated() {
     let parameter = "records[\(place)]"
@@ -81,9 +81,8 @@ private func plannedRun(
     parameter: "\(parameter).kind")
   // `app` is a kind of vigil's own, which an app's key says
   guard kind != .app else {
-    throw .unknownWord(
-      parameter: "\(parameter).kind", value: kind.rawValue,
-      known: API.OperationKind.known.map(\.rawValue))
+    throw unknownWord(
+      kind.rawValue, of: API.OperationKind.known.map(\.rawValue), parameter: "\(parameter).kind")
   }
   let name = try notEmpty(operation.name, parameter: "\(parameter).name")
   let outcome: RunOutcome = try word(
@@ -99,10 +98,9 @@ private func plannedRun(
     duration - database,
     try atLeast(0, operation.outsideMicroseconds, parameter: "\(parameter).outsideMicroseconds"))
   let caller = try operation.caller.map { caller throws(IngestRefusal) in
-    guard API.CallerKind.known.contains(caller.kind) else {
-      throw .unknownWord(
-        parameter: "\(parameter).caller.kind", value: caller.kind.rawValue,
-        known: API.CallerKind.known.map(\.rawValue))
+    let kinds = API.CallerKind.known.map(\.rawValue)
+    guard isOne(caller.kind.rawValue, of: kinds) else {
+      throw unknownWord(caller.kind.rawValue, of: kinds, parameter: "\(parameter).caller.kind")
     }
     return "\(caller.kind.rawValue):" + bounded(caller.id, to: maxNameBytes)
   }
@@ -133,7 +131,7 @@ private func plannedRun(
 
 /// The calls of one name, nil where a number of them is none or their target is not known.
 private func callsMade(_ sent: API.CallsMade) -> CallsMade? {
-  guard let target = CallsMade.Target(rawValue: sent.to.rawValue), sent.count >= 1,
+  guard let target: CallsMade.Target = known(sent.to.rawValue), sent.count >= 1,
     sent.microseconds >= 0
   else { return nil }
   return CallsMade(
@@ -167,7 +165,7 @@ private func plannedReport(
     requestID: sent.requestID.map { bounded($0, to: maxNameBytes) },
     attributes: kept(sent.attributes),
     before: linesBefore(sent.before, most: maxLinesBeforeOfServer, leftOut: &leftOut) { line in
-      guard let severity = Severity(rawValue: line.severity.rawValue),
+      guard let severity: Severity = known(line.severity.rawValue),
         let at = try? clock.corrected(line.at, parameter: "at")
       else { return nil }
       return (

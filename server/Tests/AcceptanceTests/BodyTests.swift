@@ -9,7 +9,7 @@ import VigilWire
 // server/SPEC.md 6.1 says what bounds the bodies of requests, and RUNBOOK.md what each line says.
 
 /// The most bytes of the bodies of one kind of key held at once (`appBytesHeld` and `keyedBytesHeld` in HTTP).
-let bytesHeld = 32 << 20
+let bytesHeld = 16 << 20
 
 func bearer(_ secret: String) -> [(name: String, value: String)] {
   [(name: "Authorization", value: "Bearer \(secret)")]
@@ -22,12 +22,12 @@ struct BodyLine: Decodable, Equatable {
   var bytes: Int
   var share: String?
   var project: String?
-  var isProjectAtItsHalf: Bool?
+  var isProjectAtItsPart: Bool?
   var calls: Int
 
   enum CodingKeys: String, CodingKey {
     case level, msg, path, bytes, share, project, calls
-    case isProjectAtItsHalf = "project_at_its_half"
+    case isProjectAtItsPart = "project_at_its_part"
   }
 }
 
@@ -174,7 +174,7 @@ func serversBatch(textOf bytes: Int, isAnError: Bool = false) throws -> Data {
       #expect(refused.status == 400)
       let others = try bodyLines(server).filter {
         $0.msg != "body: gave way" || $0.path != "/v1/batches" || $0.share != "old_format"
-          || $0.isProjectAtItsHalf != false || $0.project != nil
+          || $0.isProjectAtItsPart != false || $0.project != nil
       }
       #expect(others.isEmpty, "\(others)")
       #expect(try await statusOfALongBody(server, key: key, large) == 200)

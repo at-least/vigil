@@ -248,7 +248,8 @@ private func errors(_ answer: Response) throws -> [API.ErrorEntry] {
     records.append(
       .loggedError(
         API.AppError(
-          at: at(runStartMilliseconds), severity: .warn, message: "m", attributes: [], count: 1,
+          at: at(runStartMilliseconds), severity: API.ErrorSeverity(rawValue: "warn"), message: "m",
+          attributes: [], count: 1,
           site: .swift(API.SwiftSite(fileID: "a/b.swift", function: "f()", line: 1)), before: [])))
     records.append(
       .dropped(API.Dropped(at: at(runStartMilliseconds), what: .records, count: 12)))

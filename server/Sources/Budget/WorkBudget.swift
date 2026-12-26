@@ -120,18 +120,17 @@ public let baseSteps = 16 << 20
 /// 109 of the 1,044 MiB, where the process grew by 67, and 125 million of the 531 million steps it has.
 public let bytesPerByteRead = 16
 public let stepsPerByteRead = 8
-/// The most any input may hold, whatever its size, and a report's symbol files with what is made of them: the server's
-/// worker and upload must fit beside each other in a few GiB. A native file at 6.9 bytes a byte passes it past some
-/// 200 MB, and one as this package's test build past some 320 MB; a mapping at 1.8 past some 570 MB.
-public let maxBytes = 1_536 << 20
+/// The most any input may hold, whatever its size, and a report's symbol files with what is made of them: one of them is read at a
+/// time, and all of vigil fits in the `MemoryMax` of deploy/vigil.service beside it. A native file at 6.9 bytes a byte passes it
+/// past some 68 MB, and one as this package's test build past some 107 MB; a mapping at 1.8 past some 190 MB. The last two are past
+/// what an upload may have (`symbolFileLimitBytes` in HTTP).
+public let maxBytes = 512 << 20
 /// The most steps any input may take, whatever its size, and a report's symbol files together, so that crafted ones
 /// hold the worker half a minute at the most however large they are: in a release build the files crafted to make a
 /// step dear took 1 to 12 ns for each, and 26 ns in a mapping of nothing but short class lines, which passes `maxBytes`
-/// first. So does one file at any rate above, and so do the files of a report together that a release build wrote: four
-/// of 107 MB at 3.3 steps a byte, three of 165 MB at 2.7, and those at 4.1 from some 420 MB together, as each 126 MB of
-/// them leave 249 MiB of table. A file that was read gives back the bytes of its reading and none of its steps, so files
-/// together come to the steps first only where their tables hold little: at 4.1 steps a byte from some 520 MB, at 2.8
-/// from some 760 MB. Three files of 107.5 MB at 4.1, 1,324 million steps, are read in one report, in 10 s.
+/// first. So does one file at any rate above, and so do the files of a report together that a release build wrote: at 4.1 steps a
+/// byte, the most measured, files alone of 523 MB would come to the steps, and `maxBytes` holds 536 MB of files with their tables. A
+/// file that was read gives back the bytes of its reading and none of its steps.
 public let maxSteps = 1 << 31
 
 /// What an array holds for one element: twice its size, as it grows by doubling.

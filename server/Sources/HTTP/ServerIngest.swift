@@ -39,7 +39,7 @@ extension Routes {
   /// A server's batch or settings call.
   func ingestServer(_ request: Request, on connection: CallersConnection) async throws -> Response {
     let time = clock()
-    let project = try await admitCaller(request, on: connection, kind: .server, at: time)
+    let project = try await admitCaller(request, on: connection, kind: .server)
     return try await naming(project: project.slug) {
       try await withBatch(of: request, on: connection, owner: .keyed) { body in
         let answer = await oneRPCAnswer(

@@ -85,8 +85,8 @@ let bodyStretch: TimeAmount = .seconds(15)
 let wholeBodyTime: TimeAmount = .minutes(10)
 
 /// The same of a symbol file, which takes no room of a share but holds one of the `mostUploads` places, which every project's
-/// release steps share: at `leastBodyBytesPerSecond` alone one at `symbolFileLimitBytes` would hold its place for almost six
-/// days. A file at that limit comes within this time at 1.2 Mbit/s, 142 KiB a second. A guess, measured on no build machine.
+/// release steps share: at `leastBodyBytesPerSecond` alone one at `symbolFileLimitBytes` would hold its place for more
+/// than a day. A file at that limit comes within this time at 0.23 Mbit/s, 28 KiB a second. A guess, measured on no build machine.
 let wholeUploadTime: TimeAmount = .hours(1)
 
 /// The time within which a body sent to `path` has to be whole. That of `/v1/batches` has none: a build that sends there takes a

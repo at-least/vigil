@@ -173,7 +173,7 @@ public struct RunDurations: Equatable, Sendable, Codable {
 
 /// The calls of one name that a run made, to the database or to another service.
 public struct CallsMade: Equatable, Sendable, Codable {
-  public enum Target: String, Equatable, Sendable, Codable {
+  public enum Target: String, Equatable, Sendable, Codable, CaseIterable {
     case database, outside
   }
   public var to: Target

@@ -298,7 +298,6 @@ enum Outcome: String {
 /// An error the app logged, sent once a launch for each site.
 struct AppError {
   var at: Date
-  /// An app sends no `warn`.
   var severity: ErrorSeverity
   var message: String
   /// What the app gave with the call, by key: its line, which has them too, stays on the phone.
@@ -324,7 +323,7 @@ struct AppDiagnostic {
 }
 
 enum ErrorSeverity: String {
-  case warn, error, fatal
+  case error, fatal
 }
 
 /// A line that counts nothing: it is there for who reads the problem. At most 50 come with one, the newest.

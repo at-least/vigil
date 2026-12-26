@@ -483,10 +483,13 @@ extension Settings {
           + "\(schemaVersion) alone: run the vigil that made it, or put back the copy taken before the upgrade"
       )
     } catch StoreError.noFile {
-      throw try fileLostInTheOpen(of: path, found: "no file is there")
-    } catch StoreError.cannotOpen(_, let why, endsByItself: false) {
-      throw try fileLostInTheOpen(of: path, found: why)
-    } catch StoreError.cannotOpen(_, let why, endsByItself: true) {
+      // one was there as `refuseWhatIsNoFile` looked
+      throw try fileLostInTheOpen(of: path, isSeen: true, found: "no file is there")
+    } catch StoreError.cannotOpen(_, let why, .losesRows) {
+      throw try fileLostInTheOpen(of: path, isSeen: true, found: why)
+    } catch StoreError.cannotOpen(_, let why, .isNotKnown) {
+      throw try fileLostInTheOpen(of: path, isSeen: false, found: why)
+    } catch StoreError.cannotOpen(_, let why, .mayDo) {
       throw Mistake(
         words:
           "DATABASE_PATH is \(path), which SQLite could not open now, and may the next time: \(why)"
@@ -496,13 +499,15 @@ extension Settings {
     }
   }
 
-  /// What is said of a database that was not opened, where its file, or what is beside it, may have been moved, deleted or replaced
-  /// meanwhile: the package tells that from its other refusals by its words alone.
-  private func fileLostInTheOpen(of path: String, found: String) throws(Mistake) -> Mistake {
+  /// What is said of a database that was not opened, where its file, or what is beside it, was moved, deleted or replaced
+  /// meanwhile, which the open has seen, or may have been.
+  func fileLostInTheOpen(of path: String, isSeen: Bool, found: String) throws(Mistake)
+    -> Mistake
+  {
     Mistake(
       words:
-        "DATABASE_PATH is \(path), and as vigil opened it something may have moved, deleted or replaced the file or what is "
-        + "beside it. \(noStartIsMade)" + (try ofASavedCopy(beside: path) ?? "")
+        "DATABASE_PATH is \(path), and as vigil opened it something \(isSeen ? "" : "may have ")moved, deleted or replaced the "
+        + "file or what is beside it. \(noStartIsMade)" + (try ofASavedCopy(beside: path) ?? "")
         + ". What was found: \(found)",
       exitStatus: noDatabaseExitStatus)
   }
