@@ -266,3 +266,11 @@ internal fun lineOf(message: String, atMs: Long = 1, severity: LogSeverity = Log
         message = message,
         attributes = emptyList(),
     )
+
+/**
+ * An exception that throws as its message is read, by which it can be neither printed nor named.
+ */
+internal class SilentError : RuntimeException() {
+    override val message: String
+        get() = throw this
+}

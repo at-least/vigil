@@ -1,5 +1,8 @@
 package vigil.sdk
 
+import java.util.Collections
+import java.util.IdentityHashMap
+
 /**
  * The most bytes of a kept stack: escaped, it fits beside [MAX_TRACE_BYTES] of trace in base64 in
  * one exit record's batch.
@@ -29,19 +32,27 @@ private class Printed(val head: List<String>, val frames: List<String>)
 /**
  * What `printStackTrace` writes of [throwable]. Where that throws, as an exception of the app's may
  * from its own message and the JVM does with no memory or stack left, it is said on System.err, and
- * the classes of its chain with their frames stand in its place, as many as vigil reads.
+ * the classes of its chain with their frames stand in its place, to the root, which [boundedStack]
+ * keeps.
  */
 internal fun stackOf(throwable: Throwable): String = runCatching {
     throwable.stackTraceToString()
 }
     .getOrElse { why ->
         System.err.println("vigil could not write a crash's stack: ${nameOf(why)}")
-        generateSequence(throwable) { it.cause }
-            .take(MAX_CAUSES)
-            .joinToString(CAUSE) { one ->
-                one.stackTrace.joinToString("", "${one.javaClass.name}\n") { "\tat $it\n" }
-            }
+        chainOf(throwable).joinToString(CAUSE) { one ->
+            one.stackTrace.joinToString("", "${one.javaClass.name}\n") { "\tat $it\n" }
+        }
     }
+
+/**
+ * [throwable] and its causes, the root last. A chain may be a circle, which ends at the first
+ * exception that came before: the same one, as an exception's own `equals` may say it of another.
+ */
+private fun chainOf(throwable: Throwable): List<Throwable> {
+    val seen = Collections.newSetFromMap(IdentityHashMap<Throwable, Boolean>())
+    return generateSequence(throwable) { it.cause }.takeWhile(seen::add).toList()
+}
 
 /** [thrown] as it names itself, or by its class where that throws. */
 internal fun nameOf(thrown: Throwable): String = runCatching {

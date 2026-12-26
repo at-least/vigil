@@ -99,6 +99,42 @@ class JavaStackTest {
     }
 
     /**
+     * A chain whose stack cannot be printed is written by its classes to its root, however long it
+     * is: the cut keeps the root and says how many causes went.
+     */
+    @Test
+    fun aChainThatCannotBePrintedKeepsItsRoot() {
+        val causes =
+            (1..68).fold<Int, Throwable>(IOException("the disk is full")) { cause, place ->
+                IllegalStateException("cause $place", cause)
+            }
+        val crash = SilentError().apply { initCause(causes) }
+        lateinit var stack: String
+        saidOnSystemErr { stack = stackOf(crash) }
+        assertEquals("the exceptions written", 70, stack.heads().size)
+        val cut = boundedStack(stack, MAX_STACK_BYTES)
+        assertEquals("Caused by: java.io.IOException", cut.heads().lastOrNull())
+        assertEquals(
+            listOf("\t... 5 causes left out"),
+            cut.lines().filter { it.endsWith("causes left out") },
+        )
+    }
+
+    /** A chain that is a circle is written once around. */
+    @Test
+    fun aCircleThatCannotBePrintedIsWrittenOnce() {
+        val other = IOException("closed")
+        val crash = SilentError().apply { initCause(other) }
+        other.initCause(crash)
+        lateinit var stack: String
+        saidOnSystemErr { stack = stackOf(crash) }
+        assertEquals(
+            listOf("vigil.sdk.SilentError", "Caused by: java.io.IOException"),
+            stack.heads(),
+        )
+    }
+
+    /**
      * `sdk/testdata/cut-stack.txt` is what this SDK makes of a chain of 70, with long messages and
      * a suppressed exception in it. vigil's own test reads the file by its reader of a Java stack.
      * A stack within its bound is as it was.

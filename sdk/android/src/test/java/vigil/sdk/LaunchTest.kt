@@ -216,11 +216,3 @@ class LaunchTest {
         assertEquals(2, sent.count { it.launchStart })
     }
 }
-
-/**
- * An exception that throws as its message is read, by which it can be neither printed nor named.
- */
-private class SilentError : RuntimeException() {
-    override val message: String
-        get() = throw this
-}
