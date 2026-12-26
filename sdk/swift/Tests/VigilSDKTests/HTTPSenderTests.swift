@@ -205,8 +205,9 @@ private final class StubProtocol: URLProtocol {
   @Test func aReasonIsCutByItsBytes() async throws {
     let marks = String(repeating: "\u{301}", count: 30_000)
     StubProtocol.answer = (400, refusal(400, "e" + marks))
-    guard case .refused(let reason) = try await sender().send(batch) else {
-      Issue.record("a 400 is refused")
+    let sent = try await sender().send(batch)
+    guard case .refused(let reason) = sent else {
+      Issue.record("a 400 of vigil's was to be refused, and its send gave \(sent)")
       return
     }
     // by bytes, as == takes a Character of so many marks long
@@ -215,19 +216,29 @@ private final class StubProtocol: URLProtocol {
   }
 
   /// Whatever answers at vigil's address would be held whole in the app's memory: one past the most that is read stored
-  /// nothing, a 400 too, which is not vigil's then.
-  @Test(arguments: [200, 400, 502]) func anAnswerPastTheMostIsReadNoFurtherAndIsLater(status: Int)
-    async throws
-  {
-    StubProtocol.answer = (status, String(repeating: "x", count: 64 << 10))
-    let kept = try await sender().send(batch)
+  /// nothing, a 400 too, which is not vigil's then. This one promises 1,000,000 bytes and sends one past the most and then
+  /// nothing, so a call that read on would end by its time, of 10 seconds here.
+  @Test(.timeLimit(.minutes(1)), arguments: ["200 OK", "400 Bad Request", "502 Bad Gateway"])
+  func anAnswerPastTheMostIsReadNoFurtherAndIsLater(status: String) async throws {
+    let most = 64 << 10
+    let listener = try Listener([
+      .whole(status, body: String(repeating: "x", count: most)),
+      Listener.Answer(
+        text: "HTTP/1.1 \(status)\r\nContent-Length: 1000000\r\n\r\n"
+          + String(repeating: "x", count: most + 1), after: .isSilent),
+    ])
+    defer { listener.stop() }
+    let sender = HTTPSender(
+      url: try listener.url, key: "key-1", session: HTTPSender.session(timeout: 10))
+    let code = status.prefix(3)
+    // each before its #expect, which shows no value of a call that it awaits
+    let atTheMost = await sender.send(batch)
     #expect(
-      kept != .later("http \(status): not vigil's answer: past 65536 bytes"),
+      atTheMost
+        == .later("http \(code): not vigil's answer: \(String(repeating: "x", count: 200))"),
       "one at the most is read")
-    StubProtocol.answer = (status, String(repeating: "x", count: 1 << 20))
-    #expect(
-      try await sender().send(batch)
-        == .later("http \(status): not vigil's answer: past 65536 bytes"))
+    let pastTheMost = await sender.send(batch)
+    #expect(pastTheMost == .later("http \(code): not vigil's answer: past 65536 bytes"))
   }
 
   /// No later try could write it either, so the recorder drops it, with a line that names the field.
@@ -274,8 +285,10 @@ private final class StubProtocol: URLProtocol {
     defer { listener.stop() }
     let sender = HTTPSender(
       url: try listener.url, key: "key-1", session: HTTPSender.session(timeout: 5))
-    guard case .later = await sender.send(batch) else {
-      Issue.record("a batch whose answer never ends is kept for later")
+    let sent = await sender.send(batch)
+    guard case .later = sent else {
+      Issue.record(
+        "a batch whose answer never ends was to be kept for later, and its send gave \(sent)")
       return
     }
     #expect(listener.headsWritten == 1, "its answer's end was waited for, and not its head")
@@ -286,8 +299,10 @@ private final class StubProtocol: URLProtocol {
 
   @Test func aRequestTheNetworkFailsIsLater() async throws {
     StubProtocol.failure = URLError(.notConnectedToInternet)
-    guard case .later(let reason) = try await sender().send(batch) else {
-      Issue.record("a batch that never reached vigil is kept for later")
+    let sent = try await sender().send(batch)
+    guard case .later(let reason) = sent else {
+      Issue.record(
+        "a batch that never reached vigil was to be kept for later, and its send gave \(sent)")
       return
     }
     #expect(!reason.isEmpty)
