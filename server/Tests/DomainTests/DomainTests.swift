@@ -45,6 +45,96 @@ let at = Timestamp(rawValue: 1_765_400_000_000_000)
     try json(Verdict.inconclusive(reason: .baseline)) == #"{"inconclusive":{"reason":"baseline"}}"#)
 }
 
+/// A Java frame that is known, and one that is one of several, as a report's column holds them. The first has the form that
+/// each Java frame of a report had before there was a second, so such a report is read as it was.
+@Test func aReportsJavaFramesAreStoredAsThisJSON() throws {
+  let mapping = DebugID(kind: .r8Mapping, id: "7d1e")
+  let known = Frame.java(
+    JavaFrame(
+      className: "a.A", method: "b", file: "A.java", line: 7, naming: .named(by: mapping)))
+  let choice = Frame.javaChoice(
+    JavaChoice(
+      methods: [
+        JavaChoice.Method(
+          className: "a.A", method: "b", file: "A.java", lines: [7], linesLeftOut: 0)
+      ], methodsLeftOut: 3, mayBeNone: true, naming: .named(by: mapping)))
+  for (frame, form) in [
+    (
+      known,
+      #"{"java":{"_0":{"className":"a.A","file":"A.java","line":7,"method":"b","naming":{"named":{"by":{"id":"7d1e","kind":"r8Mapping"}}}}}}"#
+    ),
+    (
+      choice,
+      #"{"javaChoice":{"_0":{"mayBeNone":true,"methods":[{"className":"a.A","file":"A.java","lines":[7],"linesLeftOut":0,"method":"b"}],"methodsLeftOut":3,"naming":{"named":{"by":{"id":"7d1e","kind":"r8Mapping"}}}}}}"#
+    ),
+  ] {
+    let report = Symbolication.done(
+      Resolved(
+        outcome: .crash, unreadTrace: nil,
+        exceptions: [Thrown(type: "a.E", message: "x", frames: [frame])]))
+    let stored =
+      #"{"done":{"_0":{"exceptions":[{"causesLeftOut":0,"frames":["# + form
+      + #"],"framesLeftOut":0,"message":"x","type":"a.E"}],"outcome":"crash"}}}"#
+    #expect(try json(report) == stored)
+    #expect(try JSONDecoder().decode(Symbolication.self, from: Data(stored.utf8)) == report)
+  }
+}
+
+/// A frame that is one of several methods, or may be no call, says so before all else, as a long one is cut at its end; one
+/// of a single method names it first, and then its lines.
+@Test func aFrameOfSeveralMethodsSaysThatItIsOneOfThem() {
+  func method(_ name: String, _ lines: [Int], leftOut: Int = 0) -> JavaChoice.Method {
+    JavaChoice.Method(
+      className: "shop.Cart", method: name, file: "Cart.kt", lines: lines, linesLeftOut: leftOut)
+  }
+  func choice(_ methods: [JavaChoice.Method], leftOut: Int = 0, mayBeNone: Bool = false)
+    -> JavaChoice
+  {
+    JavaChoice(
+      methods: methods, methodsLeftOut: leftOut, mayBeNone: mayBeNone, naming: .asSent)
+  }
+  for (choice, words, methods) in [
+    (
+      choice([method("add", [7]), method("save", [9])]),
+      "one of 2 methods: shop.Cart.add (Cart.kt:7) or shop.Cart.save (Cart.kt:9)",
+      "one of 2 methods: shop.Cart.add or shop.Cart.save"
+    ),
+    (
+      choice(["add", "clear", "load", "pay"].map { method($0, []) }, leftOut: 596),
+      "one of 600 methods: shop.Cart.add (Cart.kt), shop.Cart.clear (Cart.kt), shop.Cart.load (Cart.kt), "
+        + "shop.Cart.pay (Cart.kt) or 596 others",
+      "one of 600 methods: shop.Cart.add, shop.Cart.clear, shop.Cart.load, shop.Cart.pay or 596 others"
+    ),
+    (
+      choice([method("add", [1, 2, 3, 4], leftOut: 1)]),
+      "shop.Cart.add (Cart.kt at one of 5 lines: 1, 2, 3, 4 or 1 other)", "shop.Cart.add"
+    ),
+    (
+      choice([method("add", [7, 8, 9]), method("save", [4])]),
+      "one of 2 methods: shop.Cart.add (Cart.kt at one of 3 lines: 7, 8 or 9) or shop.Cart.save (Cart.kt:4)",
+      "one of 2 methods: shop.Cart.add or shop.Cart.save"
+    ),
+    (
+      choice([method("add", [7])], mayBeNone: true),
+      "possibly also called here: shop.Cart.add (Cart.kt:7)",
+      "possibly also called here: shop.Cart.add"
+    ),
+    (
+      choice([method("add", [7]), method("save", [9])], mayBeNone: true),
+      "possibly also called here: one of 2 methods: shop.Cart.add (Cart.kt:7) or shop.Cart.save (Cart.kt:9)",
+      "possibly also called here: one of 2 methods: shop.Cart.add or shop.Cart.save"
+    ),
+    (
+      choice([method("add", [7, 8, 9])], mayBeNone: true),
+      "possibly also called here: shop.Cart.add (Cart.kt at one of 3 lines: 7, 8 or 9)",
+      "possibly also called here: shop.Cart.add"
+    ),
+  ] {
+    #expect(choice.words == words)
+    #expect(choice.wordsOfItsMethods == methods)
+  }
+}
+
 @Test func aStoredStateReadsBackAsItWasWritten() throws {
   let states: [FindingState] = [
     .open, .fixed(commit: sha, declaredAt: at, by: token),

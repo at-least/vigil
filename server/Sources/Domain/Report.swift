@@ -165,6 +165,7 @@ public struct Thrown: Equatable, Sendable, Codable {
 /// A frame as its platform names it, after its symbol file: an inlined call is a frame of its own.
 public enum Frame: Equatable, Sendable, Codable {
   case java(JavaFrame)
+  case javaChoice(JavaChoice)
   case native(NativeFrame)
   /// Where Swift code of the app's logged an error: its names are the source's, and no symbol file is needed.
   case source(SourceFrame)
@@ -172,6 +173,7 @@ public enum Frame: Equatable, Sendable, Codable {
   public var naming: Naming {
     switch self {
     case .java(let java): java.naming
+    case .javaChoice(let choice): choice.naming
     case .native(let native): native.naming
     case .source: .asSent
     }
@@ -207,6 +209,82 @@ public struct JavaFrame: Equatable, Sendable, Codable {
     self.line = line
     self.naming = naming
   }
+}
+
+/// A Java frame of which its mapping leaves open which method it was, or at which line: one call, of one of `methods`. None of
+/// them called another, and the frame after it called whichever it was.
+public struct JavaChoice: Equatable, Sendable, Codable {
+  public struct Method: Equatable, Sendable, Codable {
+    public var className: String
+    public var method: String
+    public var file: String
+    /// It was at one of these or of `linesLeftOut` others; empty where the mapping knows none.
+    public var lines: [Int]
+    public var linesLeftOut: Int
+
+    public init(className: String, method: String, file: String, lines: [Int], linesLeftOut: Int) {
+      self.className = className
+      self.method = method
+      self.file = file
+      self.lines = lines
+      self.linesLeftOut = linesLeftOut
+    }
+  }
+
+  /// Each once, whatever its arguments, in the order that R8's retrace gives them: Retrace's `maxMethodsPerCall` at the most.
+  public var methods: [Method]
+  /// How many others it may have been.
+  public var methodsLeftOut: Int
+  /// Whether there may have been no call here: some of what the frame before it may be was inlined into fewer methods.
+  public var mayBeNone: Bool
+  public var naming: Naming
+
+  public init(methods: [Method], methodsLeftOut: Int, mayBeNone: Bool, naming: Naming) {
+    self.methods = methods
+    self.methodsLeftOut = methodsLeftOut
+    self.mayBeNone = mayBeNone
+    self.naming = naming
+  }
+
+  /// The choice in words. Of several methods they begin with the number of them, and where there may have been no call with
+  /// that, so that a text cut at its end still says it: `one of 2 methods: a.A.b (A.java:7) or a.A.c (A.java:9)`,
+  /// `possibly also called here: a.A.b (A.java:7)`. Where the lines alone differ they begin with the method's own name, and
+  /// the number of lines stands after the file, so that one cut before it names the method and no line: `a.A.b (A.java at one
+  /// of 3 lines: 1, 2 or 3)`.
+  public var words: String {
+    inWords(
+      methods.map { method in
+        let count = method.lines.count + method.linesLeftOut
+        let place =
+          switch count {
+          case 0: method.file
+          case 1: "\(method.file):\(method.lines[0])"
+          default:
+            "\(method.file) at one of \(count) lines: "
+              + alternatives(method.lines.map(String.init), leftOut: method.linesLeftOut)
+          }
+        return "\(method.className).\(method.method) (\(place))"
+      })
+  }
+
+  /// The same without files and lines, as a group's title names a frame: `one of 2 methods: a.A.b or a.A.c`.
+  public var wordsOfItsMethods: String {
+    inWords(methods.map { "\($0.className).\($0.method)" })
+  }
+
+  private func inWords(_ methods: [String]) -> String {
+    let count = methods.count + methodsLeftOut
+    return (mayBeNone ? "possibly also called here: " : "")
+      + (count > 1 ? "one of \(count) methods: " : "")
+      + alternatives(methods, leftOut: methodsLeftOut)
+  }
+}
+
+/// `a`, `a or b`, `a, b or c`, `a, b or 5 others`.
+private func alternatives(_ named: [String], leftOut: Int) -> String {
+  let all = named + (leftOut > 0 ? ["\(leftOut) other\(leftOut == 1 ? "" : "s")"] : [])
+  let last = all.suffix(1).joined()
+  return all.count > 1 ? all.dropLast().joined(separator: ", ") + " or " + last : last
 }
 
 public struct NativeFrame: Equatable, Sendable, Codable {

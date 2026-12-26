@@ -110,28 +110,28 @@ public struct TooMuchWork: Error, Equatable, Sendable, CustomStringConvertible {
 public let baseBytes = 64 << 20
 public let baseSteps = 16 << 20
 /// What each byte read may spend beyond the base. The native fixtures under server/testdata hold at most 6.1 bytes and
-/// take 2.8 steps a byte (a dSYM of a small Swift app); this package's own test build, 156 MB with its debug info,
-/// takes 1.4 steps a byte, 211 of the 1,272 million it has, and draws 644 MiB at its most, 4.3 bytes a byte, where the
-/// process grew by as much, and the table it leaves 151. A release build of the same tests, 107.5 MB of debug sections
-/// and symbols without the code and the sections that are not read, takes 4.1 steps a byte for its inlined calls, 441
-/// million, and leaves a table of 239 MiB. An R8 mapping of 65 MB, synthesized as R8 writes one and no real app's, was
-/// read once: its 32,540 classes and 390,480 methods, with their names, arguments, lines and headers, spend 3.1 bytes
-/// and 1.8 steps a byte, 191 of the 1,062 MiB, where the process grew by 130, and 119 million of the 540 million steps
-/// it has.
+/// take 2.8 steps a byte (a dSYM of a small Swift app); this package's own test build, 231 MB with its debug info,
+/// takes 1.3 steps a byte, 297 of the 1,867 million it has, and draws 880 MiB at its most, 4.0 bytes a byte, where the
+/// process grew by 670, and the table it leaves 198, of which it holds 197. A release build of the same tests, 126 MB of
+/// debug sections and symbols without the code and the sections that are not read, takes 4.1 steps a byte for its inlined
+/// calls, 514 million, draws 824 MiB at its most, 6.9 bytes a byte, and leaves a table of 249 MiB, of which it holds 238.
+/// An R8 mapping of 64 MB, synthesized as R8 writes one and no real app's: its
+/// 32,540 classes and 390,480 methods, with their names, types, lines and headers, spend 1.8 bytes and 1.9 steps a byte,
+/// 109 of the 1,044 MiB, where the process grew by 67, and 125 million of the 531 million steps it has.
 public let bytesPerByteRead = 16
 public let stepsPerByteRead = 8
 /// The most any input may hold, whatever its size, and a report's symbol files with what is made of them: the server's
-/// worker and upload must fit beside each other in a few GiB. A native file at 6.1 bytes a byte passes it past some
-/// 225 MB, and one as this package's past some 300 MB; a mapping at 3.1 past some 390 MB.
+/// worker and upload must fit beside each other in a few GiB. A native file at 6.9 bytes a byte passes it past some
+/// 200 MB, and one as this package's test build past some 320 MB; a mapping at 1.8 past some 570 MB.
 public let maxBytes = 1_536 << 20
 /// The most steps any input may take, whatever its size, and a report's symbol files together, so that crafted ones
 /// hold the worker half a minute at the most however large they are: in a release build the files crafted to make a
 /// step dear took 1 to 12 ns for each, and 26 ns in a mapping of nothing but short class lines, which passes `maxBytes`
 /// first. So does one file at any rate above, and so do the files of a report together that a release build wrote: four
-/// of 107 MB at 3.3 steps a byte, three of 165 MB at 2.7, and those at 4.1 from some 480 MB together, as each 107.5 MB of
-/// them leave 239 MiB of table. A file that was read gives back the bytes of its reading and none of its steps, so files
+/// of 107 MB at 3.3 steps a byte, three of 165 MB at 2.7, and those at 4.1 from some 420 MB together, as each 126 MB of
+/// them leave 249 MiB of table. A file that was read gives back the bytes of its reading and none of its steps, so files
 /// together come to the steps first only where their tables hold little: at 4.1 steps a byte from some 520 MB, at 2.8
-/// from some 760 MB. Three of the release build at 4.1, 1,324 million steps, are read in one report, in 10 s.
+/// from some 760 MB. Three files of 107.5 MB at 4.1, 1,324 million steps, are read in one report, in 10 s.
 public let maxSteps = 1 << 31
 
 /// What an array holds for one element: twice its size, as it grows by doubling.

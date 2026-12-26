@@ -249,15 +249,15 @@ private func oneLine(_ words: String) -> String {
 
 /// `text` as a quoted string: its quote and backslash behind a backslash, a line feed as `\n`, so it ends no field and
 /// begins no line. Past `maxBytes` its first ones stand, whole characters, and after the closing quote how many bytes
-/// were left out. Read by scalar: a quote followed by a combining mark, and a line feed after a carriage return, are one
-/// Character that equals neither.
-public func quoted(_ text: String, atMost maxBytes: Int) -> String {
+/// were left out, with the `leftOut` that its caller had left out already. Read by scalar: a quote followed by a
+/// combining mark, and a line feed after a carriage return, are one Character that equals neither.
+public func quoted(_ text: String, atMost maxBytes: Int, leftOut: Int = 0) -> String {
   var written = "\""
   var bytes = 0
   for scalar in text.unicodeScalars {
     let width = scalar.utf8.count
     guard bytes + width <= maxBytes else {
-      return written + "\"+\(text.utf8.count - bytes)_bytes"
+      return written + "\"+\(text.utf8.count - bytes + leftOut)_bytes"
     }
     bytes += width
     switch scalar {
@@ -267,5 +267,5 @@ public func quoted(_ text: String, atMost maxBytes: Int) -> String {
     default: written.unicodeScalars.append(scalar)
     }
   }
-  return written + "\""
+  return written + (leftOut == 0 ? "\"" : "\"+\(leftOut)_bytes")
 }

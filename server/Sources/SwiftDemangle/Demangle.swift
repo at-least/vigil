@@ -1,4 +1,5 @@
 // Copyright (c) 2014 - 2017 Apple Inc. and the Swift project authors; Apache License 2.0 with Runtime Library Exception (THIRD_PARTY_NOTICES.md).
+// Guards from getsentry/symbolic: Copyright (c) 2017 Sentry (https://sentry.io) and individual contributors; MIT (THIRD_PARTY_NOTICES.md).
 
 // A port of swiftlang/swift's lib/Demangling: Demangler.cpp, NodePrinter.cpp, Punycode.cpp and Context.cpp. Not
 // ported: OldDemangler.cpp (a name mangled before Swift 4, "_T" not "_T0", does not demangle) and Remangler.cpp (an

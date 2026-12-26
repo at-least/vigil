@@ -132,9 +132,15 @@ public struct NoSize: BlobError {
 }
 
 /// A file could not be made.
-public struct NotMade: Error {
+public struct NotMade: BlobError {
   public var path: String
   public var errno: Int32
+
+  public var description: String {
+    "the file \(path) could not be made (open): \(errorWords(errno)). Look at the room of the disk that holds its folder, in "
+      + "bytes and in files (df -h and df -i), at whether the user vigil runs as may write in the folder, and at the filesystem "
+      + "(dmesg has its errors)"
+  }
 }
 
 /// A folder that nothing was left in could not be deleted.

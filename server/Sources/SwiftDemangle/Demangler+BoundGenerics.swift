@@ -1,4 +1,5 @@
 // Copyright (c) 2014 - 2017 Apple Inc. and the Swift project authors; Apache License 2.0 with Runtime Library Exception (THIRD_PARTY_NOTICES.md).
+// Guards from getsentry/symbolic: Copyright (c) 2017 Sentry (https://sentry.io) and individual contributors; MIT (THIRD_PARTY_NOTICES.md).
 
 extension Demangler {
   /// The generic arguments of each level of a nesting, innermost first, each level's closed by `_` and the last by

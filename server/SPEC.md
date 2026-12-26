@@ -466,7 +466,7 @@ one tag for both platforms). `start` never fails the app: a disk failure stops r
 (Android `System.err`, iOS `os.Logger`), but for the settings of an install id before a new one, which a launch takes
 none of whether or not they could be deleted, said in that line alone; a line logged before `start` is dropped with one line; a failed send is
 reported once per failure streak. A null where an app's Java gives one for a text is written as `null`, and one for the attributes is none, as an exception's message is often null in the app's own `catch` block. What the device does never fails the app; a mistake in the app's own code or build
-does, at its first run: `installID` before `start`, a release that vigil refuses (below), and a second `start` end the app (Android throws IllegalStateException, iOS traps), the last since a second
+does, at its first run: `installID` before `start`, a release that vigil refuses (below), on Android 11 and later a Context with no ActivityManager, and a second `start` end the app (Android throws IllegalStateException, iOS traps), the last since a second
 recorder on the queue would seal the first's lines and count a second session. Only a disk that fails stops recording: one that cannot be written, a file of the SDK's it cannot delete, as one left would be
 sent again, a folder it cannot list, as it is no empty queue (what `java.io.File` answers by a false or a null, the Android SDK's Files.kt throws), or an `install_id` that is there and
 does not read now (a disk's error, or iOS before the first unlock after a restart, which keeps an app's files closed): that
@@ -527,7 +527,7 @@ alone deletes it, but its bytes count. The apps' SDKs read an answer up to `maxA
 `maxReasonBytes` of its words. An answer that comes slowly or never ends fails its send, as it would hold up every other of the launch, and so does a
 body that the network does not take. Both give a whole call `callTimeout` (`CALL_TIMEOUT_MS`), URLSession's own limit in Swift, and on Android a
 `disconnect()` from a thread beside the call, as HttpURLConnection has a limit of each read alone. Each SDK waits a failure's backoff out by a monotonic clock, so a device's date set
-back holds no send up, and awaits vigil's answer beside the queue or the thread that writes, one call at a time: a line,
+back holds no send up, and makes no further call in the turn that took the failure, so a device that slept through the wait sends no later batch first, and awaits vigil's answer beside the queue or the thread that writes, one call at a time: a line,
 an operation's begin and end and a platform's report that come while a send is under way are on the disk before its
 answer (hazard 17), and a batch sealed meanwhile goes after it without waiting for the next tick. The SDKs' limit of a batch and
 ingest's body limit are one number (`batchLimitBytes` in VigilWire), on the body as sent and as inflated; a
@@ -536,8 +536,12 @@ before they pass half the limit, so long lines make more batches instead of one 
 it (one line or one MetricKit payload past the limit) is never written, and a `warn` line of its own says what went.
 Batches are oldest first by a number that only grows, which a launch counts on from the largest in the folder: a device's
 clock set right after it was ahead sends none early and has no trim delete the newer. A launch killed after it wrote a batch and before it
-emptied the current files leaves the same records in both: the next launch seals none that the newest batch begins with, as under
-another batchID vigil would store them twice.
+emptied the current files leaves the same records in both, and under another batchID vigil would store them twice. So each SDK keeps
+the id of the next batch of lines in `current.batch`, a file of the id alone and no batch itself, and a seal gives its batch that id. A seal writes in this
+order: the ring, the batch, the current files emptied, a new id in `current.batch`, and only then is anything
+appended. What a killed launch left had been sealed where a batch of the id kept is in the folder, and the next launch empties it; else it seals
+it, under that id. A line equal in every field to one just sealed is so another line, and sent. A folder with no
+`current.batch`, an older SDK's, is sealed under a new id, and so is, on Android, one whose file holds no UUID, said in one line.
 A trim on either platform deletes log batches before starts and crash reports, oldest first within each, and says
 what it deleted in one `warn` line of the same words on both, so one query reads both platforms' trims:
 `vigil.queue status=full dropped_lines=N dropped_payloads=M dropped_starts=K`, a payload being a MetricKit
@@ -738,7 +742,14 @@ with none of its text.
   reads the id from the file (the R8 mapping's `# pg_map_id`, each Mach-O slice's LC_UUID in lower case, an ELF's
   whole GNU build id in lower-case hex, as a tombstone's frame names it), so a release step needs bash and curl and no
   vigil command, and answers the ids it read. A mapping without `pg_map_id` is refused: nothing in the app would
-  name it; so is a stripped binary, which names no line. The body goes to its file on the disk as it comes, stands there
+  name it; so is a stripped binary, which names no line. So is a mapping with a broken line, the answer saying the line's
+  number, what is wrong there and the line itself, cut: a class's member before any class, or a line that is neither a class, a
+  member, a comment nor blank (`BrokenLine`, server/Sources/Retrace/MappingLines.swift). A comment or a JSON header of a form
+  that vigil does not know is passed over, as R8's doc/retrace.md has a tool do. The look reads each line as a report does and
+  keeps none, so a report finds no broken line in a mapping that was taken; reading it may still take more than its budget
+  (hazard 10), as the look decodes no header and makes no table. What it cannot see is a mapping that was cut in the midst of a line
+  whose rest is whole by its form (`    1:1:void m():7:7 -> ab` cut to `-> a`), or cut between two lines: it is stored, and
+  the crashes of the classes past the cut keep their obfuscated names. The body goes to its file on the disk as it comes, stands there
   once, under `symbols/<project>/<upload>`, and each id's row names it. An upload of the same kind and id takes that id for
   its own file, and the other ids of the earlier one are read from there as before (section 4 has when a file is deleted).
   An upload whose rows are refused replaces nothing; one whose project was deleted meanwhile leaves no file and is
@@ -1471,7 +1482,9 @@ none).
     a `paceSpan`, by the pace that a body gives way by; and last one that was answered and is silent for less than `stillFor`, the
     longest silent first. One whose request is being read or answered gives way to none, as a body has its own rule and a call may be at
     a write; but where its caller sent that request before it had taken the answer before, what it takes of that one counts. So a call finds a place within a few seconds, `/health`'s too, whatever the others do with their answers and however
-    often they ask.
+    often they ask. Between the look and the close one that was chosen as slow is spared by no byte that it takes, by no request
+    that comes and by no answer that begins behind the one it takes, but only by its caller having taken all that was left; any other
+    by each of these (`AnswersUnderWay.doesStill`). Where one ends by itself meanwhile, one fewer is closed.
   - They are looked over every `roundEvery` at the most, whose comment says what a round costs and how many callers have a place in a
     second by it: whoever opens connection after connection has the others wait behind theirs in the system's queue, and has not the
     server at that alone. A caller that the queue has no place for (Hummingbird's `backlog`) is heard as its system tries again, after
@@ -1592,9 +1605,27 @@ none).
   far at the most, so what a report allocates grows with its bytes and no faster. `... N more` stands for the outermost
   frames of the exception before it, so a cause copies only from one whose frames are all here; one that a bound or the SDK cut, one
   whose own `... N more` could not be followed, and one with a line that begins as a frame's and does not read as one, lacks its outermost or is not known to have them, and so does the cause after it that would copy them
-  from it, which is shown and grouped with its own lines alone. The messages count for nothing in it,
+  from it, which is shown and grouped with its own lines alone. A line of the cause's own that does not read keeps it from none of the frames that it shares; `maxFramesPerException` and `copiedBytesPerByte` still bound how many it gets. The messages count for nothing in it,
   as a crash's frames, and so its group, would then turn on the length of what its message says. A build that gives the
   frames names of another length may still move where the copies stop, in a trace past the bound.
+- **A Java frame that may be either of several methods is one frame that says so.** R8 gives one name to several methods of a
+  class, and a frame with no line, or whose line no entry of the mapping holds, may be any of them; one entry may stand for many
+  lines of a method. Retrace answers as R8's `retrace` does (`Remapped`, server/Sources/Retrace/Retrace.swift), whose `<OR>` lines are the measure and
+  whose order is kept: the calls that the frame was, each inlined into the next, and of each call the methods, or the lines
+  of one, of which it is one. Where the choices are themselves inlined calls there is a choice at each place of the chain,
+  and where one chain is shorter the call says that there may have been none. Of these two retrace marks each call of the longer chain as
+  one choice of a single frame, which would lose who called whom, so vigil answers otherwise there
+  (server/testdata/retrace/cases/choices-of-chains). The stored frame (`JavaChoice`, server/Sources/Domain/Report.swift) holds
+  the first `maxMethodsPerCall` methods, the first `maxLinesPerMethod` lines of each and the number of the rest, so however many
+  they are they push no true caller out of the report. Its words are made there alone, for `report`, a brief and a group's title.
+  Of several methods they begin with `one of <n> methods:`, and of a call that there may not have been with
+  `possibly also called here:`, so that a text cut at its end still says it. Where the lines alone differ they begin with the
+  method's own name, and the number of the lines stands after the file (`a.A.b (A.java at one of 3 lines: 1, 2 or 3)`): a text
+  cut before it names the method and no line.
+- **A Java frame with no line may be told as certain and be another.** Where the methods of its name have the same argument and
+  return types and each has lines of its own (`1:1:void foo():1:1 -> a`, then `2:2:void other():9:9 -> a`), a frame that says no
+  line may be either, and R8's `retrace` answers the first alone. So does vigil, as R8's answer is the measure
+  (`Entries.choices`, server/Sources/Retrace/Remap.swift).
 - The worker reads the symbol files of the app's own binaries alone (a Java frame's mapping; a native frame's
   binary the app ships, as grouping tells it): a file uploaded under the id of a platform's binary names no frame, so
   a platform's frame is its binary and offset, or the unwinder's name, in every report.
@@ -1617,6 +1648,8 @@ none).
 - A report is symbolicated once. A symbol file that arrives later does not touch stored reports: re-symbolicating would
   regroup a report after its counts were taken, and the first batch of the release already named the missing file.
   Errors that arrive after it are named and grouped as usual.
+  A version of vigil that names a frame otherwise does not touch them either: a stored report keeps its frames and its group, and the next error
+  of the kind may open a group of its own, as after one that tells a frame of several methods as one and not as calls of one another.
 - **An unsymbolicated error makes no group.** A fingerprint is its frames' names, and a frame's name changes when its
   symbol file arrives (a library's offset becomes a function, an obfuscated class its original): grouped before the
   file and after it, one crash would be two groups, and a fix of the first would be verified while the second went on.
@@ -1636,7 +1669,9 @@ none).
   the tombstone's crashing thread (its frames in the app's own libraries, under `/data/app/`, when it has any); an ANR
   by its dump's main thread; a logged error by its site alone: a Swift site, an app's or a server's, by `fileID` and `function` (no
   line, so an edit above it keeps the group), a JVM site by its frames as a crash's are, past the Kotlin SDK's own (a retrace names
-  `vigil.sdk` first where R8 inlined the SDK's `log` into its caller). A logged error's message is in its title,
+  `vigil.sdk` first where R8 inlined the SDK's `log` into its caller). A frame that may be either of several methods is
+  one of the frames that decide, told by all its methods, sorted, each once, and by the number of those that are not kept; at
+  one of several lines of one method it is that method's; and it is the SDK's own where every choice is. A logged error's message is in its title,
   `<site>: <message's first line>`, never in its fingerprint: it carries ids, addresses and the device's language,
   which would make one bug many groups. A group's `outcome` (crash, hang, loggedError) is its errors'; it is in the
   fingerprint, so a crash and a logged error at one site are two groups. A kill opens no group. A report of a launch
@@ -2234,7 +2269,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     are smaller, they are measured again there or the work moves to a thread of a set stack size.
     What a reader allocates or loops over grows with its input's bytes and no faster, so a crafted input is refused
     rather than aborting or stalling the worker or the upload. Every reader entry they call (`SymbolTable(reading:)`,
-    a table's `locations`, `SymbolFile.slices`, `Mapping(parsing:)`, `MapID(mapping:)`, `readTombstone`, `keptTombstone`, `Reports.read`, `Reports.kept`,
+    a table's `locations`, `SymbolFile.slices`, `Mapping(parsing:)`, `look(atMapping:)`, `MapID(mapping:)`, `readTombstone`, `keptTombstone`, `Reports.read`, `Reports.kept`,
     `symbolicate`, and `Remapper`, a mapping's lookups) takes a `WorkBudget` (the `Budget` target) of the
     bytes it holds of what it reads and makes of it (a section's copy, a decoded name, a row of a table; what it holds no
     longer it gives back, `letGo`) and the steps of its
@@ -2248,7 +2283,8 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     and tells a file that passed the bound its size gives (`UploadRefusal.tooMuchWork`) from one too large for what the
     server may hold (`tooLarge`), which uploading it again does not mend; a symbol file the
     worker parses, within a budget of its own size, names no frame (`unreadable`), and one that parsed names none from
-    the frame on whose lookup passes the budget that the lookups of the report share, of the steps of the body's size and `baseBytes`; a report whose body costs more than
+    the frame on whose lookup passes the budget that the lookups of the report share, of the steps of the body's size and `baseBytes`, of which a Java frame's
+    lookup gives back what it only works with and keeps what its answer holds; a report whose body costs more than
     such a budget is `raw(tooMuchWork)`. Either way the report is stored, so no later pass reads it again, each
     frame with which kind of reason left it unread (`Unreadable`), and the journal says what was found. A report's symbol files and their
     parsing share `maxBytes`, and the steps of one file as large as all of them, `maxSteps` at the most
@@ -2257,22 +2293,24 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     past `maxBytes` together leave the report `raw(tooMuchWork)`, by their sizes and before one is read, and a file parsed once the
     others spent the rest names no frame, so a report naming many large files costs no more than one budget. A file
     that was read holds of it what its table or its mapping does, all that was made to read it being let go
-    (`SymbolTable(reading:)`), and one that was refused holds nothing; the steps of either are spent. An upload
+    (`SymbolTable(reading:)`; each name and path that its table keeps is counted once, however many functions share it),
+    and one that was refused holds nothing; the steps of either are spent. An upload
     is held once, read from its file once it is whole, and it and what its reading makes of it hold `maxBytes` at the most, of
     one upload at a time. Work is shared rather than
     repeated: an ELF or Mach-O string table's string (a symbol's or a section's name) is decoded once however many names
     point at it, the symbols' sort ranks each name's string once, a section name longer than any DWARF section's is not
     copied, and an entry of the DWARF is drawn for what it holds at each decode, its list of attributes and its strings,
-    three bytes for each of one that is not UTF-8, as repairing it makes them, and no entry is held while another it names is
-    read; units that share a line program read it once, and a
+    and while one that is not UTF-8 is repaired for the room that this takes, and no entry is held while another it names is
+    read; units that share a line program read it once, and each of its files' paths is cleaned in one buffer however many segments it
+    has (`cleanPath`); a
     function's sequence is found by a binary search; an ELF's relocation symbols are read once, and of debug sections of
     one name only the last is read; a tombstone's mappings are indexed once; a mapping is parsed once a report, each of
     its names is kept and hashed once and stands in a key as its number (`NameID`), so a class's long name costs the
     same however many its methods are, and its frames are remapped one at a time until an exception's frames are kept,
-    each drawn with its names' bytes before they are made and the file guessed of a class made once for its frames. A number from outside is checked before
+    one asked for again by the answer that was made then (`Remapper`), each drawn with its names' bytes before they are made and the file guessed of a class made once for its frames. A number from outside is checked before
     arithmetic or a subscript uses it: a universal Mach-O's slices are at most `maxUniversalSlices` and apart, an ELF's compressed
     sections inflate to `maxInflatedSectionBytes` together, units read `.debug_abbrev` once, a LEB128 is at most `maxLEB128Bytes`, CxxDemangle
-    prints at most `maxOutputBytes`, a GNU build id is at most `maxBuildIDBytes`, one obfuscated frame retraces to at most `maxFramesPerFrame` and an exception keeps at most
+    prints at most `maxOutputBytes`, a GNU build id is at most `maxBuildIDBytes`, one obfuscated frame retraces to at most `maxFramesPerFrame` calls inlined into one another, each of at most `maxMethodsPerCall` methods, and an exception keeps at most
     `maxFramesPerException` frames. Held by a test of each bound; by the inputs once crafted to abort or
     hang a reader (`CraftedInputs`), each read by a test, or by `ReaderFuzz` alone, which holds its time and its memory and not what it draws; and by the gate: a swift-syntax check refuses a
     `for`, `while` or `repeat` loop in DebugInfo, Retrace, Reports, Symbolicate or the Tombstone reader whose body does
@@ -2312,10 +2350,10 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
 11. **A refusal worded in an internal term.** Errors are typed (`throws(IngestRefusal)`, `throws(UploadRefusal)`,
     `throws(Refusal)`, `throws(QueryRefusal)`, `throws(AdminRefusal)`, a storage failure a case of the last two), and
     for each type one switch maps each case to its words. It is the surface's `words`, beside the status where the surface
-    is HTTP, but for three: an `IngestRefusal`'s is `APIError.init`, with the status too; a `Refusal`'s `words` gives the
-    words alone, as its one status stands in the switch over the `VerbRefusal` that holds it; an upload's words are
-    `UploadRefusal`'s own `description`, which a test asks without a server, and each of its refusals is a 400. Held by
-    the compiler's exhaustiveness.
+    is HTTP, but for two: an `IngestRefusal`'s and an `UploadRefusal`'s is `APIError.init`, with the status too; a
+    `Refusal`'s `words` gives the words alone, as its one status stands in the switch over the `VerbRefusal` that holds it.
+    What is wrong with a mapping's line has its words at `BrokenLine`, as an upload's answer and the journal both say it.
+    Held by the compiler's exhaustiveness.
 12. **Untyped text in the journal.** A line whose keys no compiler checks cannot be queried by the runbook. Held by a
     swift-syntax check refusing `import Logging` and `Logger(` outside Journal, HTTP, the executable's entry and
     TracedServer, which logs as a user's server does, and by an acceptance test that every line serve writes parses as
@@ -2771,7 +2809,7 @@ What the server or an SDK needs is taken in this order:
    `aVerdictHasItsLineWhileAFloodWaits`, `aStopSaysTheCallsThatNoLineHasSaid`,
    `aStopIsNoFailureInTheJournal`, `theTestLeversSetAreAWarningAtStart`, `aLogLevelThatIsNoLevelIsRefused`,
    `serveGoesOnWhenItsJournalsReaderIsGone`, `serveGoesOnWhenItsJournalCannotBeWritten`.
-10. **Symbol files.** `POST /api/v1/symbols`, reading each kind's id, refusing a mapping without `pg_map_id`.
+10. **Symbol files.** `POST /api/v1/symbols`, reading each kind's id, refusing a mapping without `pg_map_id` or with a broken line.
     Depends on 1, 9. Tests: `eachKindOfSymbolFileIsFoundByItsId`, `aMappingWithoutAMapIdIsRefused`,
     `aSymbolFileDeclaredPastTheLimitIsRefusedUnread`, `aSymbolFileSentInChunksIsRefusedWhereItPassesTheLimit`,
     `aUniversalFileStandsOnceAndGoesWithItsLastId`, `aStartDeletesTheFilesThatNoRowNames`,

@@ -66,7 +66,7 @@ public func grouped(_ resolved: Resolved, appBinaries: AppBinaries, symbolless: 
     .first.map(String.init)
   let named =
     resolved.outcome == .loggedError
-    ? sitesFrames(first.frames).first.map(signature) ?? first.type : first.type
+    ? sitesFrames(first.frames).first.map(titleText) ?? first.type : first.type
   let title = message.map { "\(named): \($0)" } ?? named
   return .group(
     GroupKey(
@@ -75,10 +75,17 @@ public func grouped(_ resolved: Resolved, appBinaries: AppBinaries, symbolless: 
 }
 
 /// A logged error's frames from the app's call of the SDK's `log`: the SDK's own frames before it go, all of them
-/// when nothing follows (a site made of the SDK alone is still the SDK's).
+/// when nothing follows (a site made of the SDK alone is still the SDK's). One that may be either of several methods is the
+/// SDK's where each of them is.
 private func sitesFrames(_ frames: [Frame]) -> [Frame] {
   let past = frames.drop {
-    if case .java(let java) = $0 { java.className.hasPrefix(kotlinSDKPackage) } else { false }
+    switch $0 {
+    case .java(let java): java.className.hasPrefix(kotlinSDKPackage)
+    case .javaChoice(let choice):
+      choice.methodsLeftOut == 0
+        && choice.methods.allSatisfy { $0.className.hasPrefix(kotlinSDKPackage) }
+    case .native, .source: false
+    }
   }
   return past.isEmpty ? frames : Array(past)
 }
@@ -101,8 +108,10 @@ private func lackedFile(of frame: Frame, appBinaries: AppBinaries, symbolless: [
 }
 
 private func lackedMapping(_ frame: Frame) -> NamedDebugID? {
-  guard case .java(let java) = frame else { return nil }
-  return java.naming.lacked.map { NamedDebugID($0, binary: nil) }
+  switch frame {
+  case .java, .javaChoice: frame.naming.lacked.map { NamedDebugID($0, binary: nil) }
+  case .native, .source: nil
+  }
 }
 
 extension Naming {
@@ -117,7 +126,7 @@ extension Naming {
 /// A Java frame is never told apart: R8 moves an app's classes out of its package. A Swift site is the app's.
 func isAppOwn(_ frame: Frame, appBinaries: AppBinaries) -> Bool {
   switch frame {
-  case .java: false
+  case .java, .javaChoice: false
   case .native(let native): isAppOwn(binary: native.binary, appBinaries: appBinaries)
   case .source: true
   }
@@ -128,14 +137,26 @@ public func isAppOwn(binary: String, appBinaries: AppBinaries) -> Bool {
   appBinaries.contains(binary) || binary.hasPrefix("/data/app/")
 }
 
-/// A frame its symbol file names nothing at, or a platform's the unwinder gave no name, is its binary and offset.
+/// A frame its symbol file names nothing at, or a platform's the unwinder gave no name, is its binary and offset. One that may be
+/// either of several methods is all of them, sorted, as they may be the same at another line, where the mapping gives them
+/// in another order; and the number of those that it does not name. One of a single method, whatever its lines, is the
+/// frame of that method.
 private func signature(_ frame: Frame) -> String {
   switch frame {
   case .java(let java): "\(java.className).\(java.method)"
+  case .javaChoice(let choice):
+    (choice.methods.map { "\($0.className).\($0.method)" }.sorted()
+      + (choice.methodsLeftOut > 0 ? ["\(choice.methodsLeftOut) others"] : []))
+      .joined(separator: "\t")
   case .native(let native):
     native.function ?? "\(binaryName(native.binary))+\(native.offset)"
   case .source(let source): "\(source.fileID) \(source.function)"
   }
+}
+
+/// A frame as a group's title names it.
+private func titleText(_ frame: Frame) -> String {
+  if case .javaChoice(let choice) = frame { choice.wordsOfItsMethods } else { signature(frame) }
 }
 
 /// The debug ids of the app's own its frames named, sorted: an R8 mapping's, and a native frame's binary when the app
@@ -147,8 +168,8 @@ public func appDebugIDs(of resolved: Resolved, appBinaries: AppBinaries, symboll
   Set(
     resolved.exceptions.flatMap(\.frames).compactMap { frame -> NamedDebugID? in
       switch frame {
-      case .java(let java):
-        return java.naming.debugID.map { NamedDebugID($0, binary: nil) }
+      case .java, .javaChoice:
+        return frame.naming.debugID.map { NamedDebugID($0, binary: nil) }
       case .native(let native):
         let name = binaryName(native.binary)
         guard isAppOwn(frame, appBinaries: appBinaries), !symbolless.contains(name) else {

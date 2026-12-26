@@ -1,2 +1,0 @@
-	at some.Class.select(Class.java)
-	at some.Class.cancel(Class.java)

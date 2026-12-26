@@ -78,6 +78,65 @@ struct Uploaded: Decodable, Equatable {
   }
 }
 
+private func isRegistration(_ line: String) -> Bool {
+  line.contains(#""msg":"releases: registered""#)
+}
+
+/// The Android release step itself (e2e/android/release.sh), with a build's mapping cut in the midst of a line: it ends at
+/// the upload, with the answer printed, so its release is not registered, and the mapping uploaded before stands. With the
+/// whole one it goes on to the end.
+@Test func theReleaseStepStopsAtABrokenMapping() async throws {
+  let checkout = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+    .deletingLastPathComponent().deletingLastPathComponent()
+  try await withServer { server in
+    _ = try await createProject(server, "shop")
+    let ci = try await createToken(server, "release-step", scope: "ci")
+    // an Android SDK of one program, which says what aapt2 reads in the APK
+    let sdk = server.folder.appending(path: "sdk")
+    let tools = sdk.appending(path: "build-tools/36.0.0")
+    try FileManager.default.createDirectory(at: tools, withIntermediateDirectories: true)
+    let aapt2 = tools.appending(path: "aapt2")
+    try Data(
+      "#!/bin/sh\necho \"package: name='app.shop' versionCode='212' versionName='2.0'\"\n".utf8
+    ).write(to: aapt2)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: aapt2.path)
+    let libraries = server.folder.appending(path: "libraries")
+    try FileManager.default.createDirectory(at: libraries, withIntermediateDirectories: true)
+    let mapping = server.folder.appending(path: "mapping.txt")
+    func releaseStep(_ body: Data) throws -> (end: ChildEnd, text: String) {
+      try body.write(to: mapping)
+      return try run(
+        "/bin/bash", ["e2e/android/release.sh", "app.apk", mapping.path, libraries.path, "shop"],
+        environment: [
+          "PATH=\(ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin")",
+          "ANDROID_HOME=\(sdk.path)", "VIGIL_URL=\(server.url.absoluteString)",
+          "VIGIL_TOKEN=\(ci)",
+        ], in: checkout)
+    }
+    let whole = mappingNamed(anrMapID, "a.b -> c:\n    1:1:void load():42:42 -> a\n")
+    #expect(try await uploadSymbolFile(server, ci: ci, project: "shop", whole).status == 200)
+    let stored = try blobFiles(server)
+
+    let refused = try releaseStep(Data(whole.dropLast(6)))
+    // curl's, whose --fail-with-body ends so at a status past 400
+    #expect(refused.end == .exited(22), "\(refused.text)")
+    #expect(
+      refused.text.contains(
+        #"the R8 mapping is broken: line 4 is indented, and is neither a field nor a method of a class: "#
+      ),
+      "\(refused.text)")
+    #expect(refused.text.contains("upload the mapping.txt that the build wrote, whole"))
+    #expect(try blobFiles(server) == stored)
+    let isRegistered = try server.journal().contains(where: isRegistration)
+    #expect(!isRegistered)
+
+    let taken = try releaseStep(whole)
+    #expect(taken.end == .exited(0), "\(taken.text)")
+    let registered = try server.journal().contains(where: isRegistration)
+    #expect(registered)
+  }
+}
+
 /// How many rows the tables of the server's database hold.
 private func rowsInAll(_ server: Server) throws -> Int {
   func answer(_ sql: String) throws -> String {

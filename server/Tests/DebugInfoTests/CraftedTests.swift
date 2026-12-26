@@ -238,7 +238,7 @@ func whatIsMadeOfAFileIsDrawnAsBytesHeld(_ dense: Dense) {
   var budget = WorkBudget(reading: unit.count)
   var spent: [Int] = []
   var trees = 0
-  _ = try dwarfFunctions(
+  try dwarfFunctions(
     DWARF(sections, budget: &budget), symbols: [], loadAddress: 0, isRelocatable: true,
     budget: &budget
   ) { function, budget in
@@ -292,6 +292,31 @@ func anEntryIsDrawnForItsStringsAndItsListAsTheyAreHeld(_ heavy: Heavy) throws {
   #expect(most >= 900_000)
 }
 
+/// A string that is no UTF-8 is repaired in a string with room for four bytes for each of its own, made again without the
+/// room, and may be copied twice more as its runs of marks are cut: all are drawn while they are held, and what the last
+/// one holds stays drawn.
+@Test func aRepairIsDrawnForAllThatItHolds() throws {
+  let count = 100_000
+  for (bytes, repaired) in [
+    ([UInt8](repeating: 0xff, count: count), 3 * count),
+    // a byte in ten, which is three once repaired
+    ((0..<count).map { $0 % 10 == 0 ? 0xff : 0x61 }, count / 10 * 12),
+  ] {
+    let held = 7 * count
+    var small = WorkBudget(bytes: held, steps: .max)
+    do {
+      _ = try string(decoding: bytes[...], budget: &small)
+      Issue.record("a repair that holds more than \(held) bytes was made within them")
+    } catch {
+      guard case .tooMuchWork(let spent) = error else { throw error }
+      #expect(spent == TooMuchWork(resource: .bytes, limit: held))
+    }
+    var budget = WorkBudget(bytes: 10 * count, steps: .max)
+    #expect(try string(decoding: bytes[...], budget: &budget).utf8.count == repaired)
+    #expect(budget.bytesSpent == inString(repaired))
+  }
+}
+
 /// Where a function lies is kept for the functions made of symbols, and nothing is of those: as each of 1,000 is taken, no
 /// more is held than as the first was.
 @Test func aFunctionMadeOfASymbolLeavesNothingHeld() throws {
@@ -299,7 +324,7 @@ func anEntryIsDrawnForItsStringsAndItsListAsTheyAreHeld(_ heavy: Heavy) throws {
   var budget = WorkBudget(reading: bytes.count)
   let object = try SymbolFile(bytes, debugID: "", budget: &budget).object
   var spent: [Int] = []
-  _ = try object.functions(budget: &budget) { _, budget in spent.append(budget.bytesSpent) }
+  try object.functions(budget: &budget) { _, budget in spent.append(budget.bytesSpent) }
   #expect(spent.count == 1_000)
   #expect(try #require(spent.max()) == #require(spent.first))
 }
@@ -315,7 +340,7 @@ func anEntryIsDrawnForItsStringsAndItsListAsTheyAreHeld(_ heavy: Heavy) throws {
   let unit = [4, 0, 0, 0, 0, 0, 8] + [1] + types + [0]
   sections.info = littleEndian(UInt32(unit.count)) + unit
   var budget = WorkBudget(reading: unit.count)
-  _ = try dwarfFunctions(
+  try dwarfFunctions(
     DWARF(sections, budget: &budget), symbols: [], loadAddress: 0, isRelocatable: true,
     budget: &budget
   ) { _, _ in }
@@ -335,10 +360,36 @@ func anEntryIsDrawnForItsStringsAndItsListAsTheyAreHeld(_ heavy: Heavy) throws {
   try #require(locations.compactMap(\.function.name?.utf8.count) == [length, length])
   let path = try #require(locations.last?.file?.utf8.count)
   #expect(path > length)
-  #expect(table.map.held > 0)
-  #expect(budget.bytesSpent >= 2 * length + path + table.map.held)
+  #expect(budget.bytesSpent == table.map.held)
+  #expect(table.map.held >= 2 * length + path)
   // and little else: not the sections, nor what was made of them
   #expect(budget.bytesSpent < 4 * length)
+}
+
+/// 5,000 functions of one name of 20,000 bytes, which is one string of the file and of its table, in a file of 140 KB.
+@Test func aNameThatManyFunctionsShareIsCountedOnce() throws {
+  let name = String(repeating: "f", count: 20_000)
+  let bytes = Crafted.elfFunctionsOfSymbolsAlone(count: 5_000) { _ in name }
+  var budget = WorkBudget(reading: bytes.count)
+  let table = try SymbolTable(reading: bytes, debugID: "", budget: &budget)
+  var lookups = WorkBudget(reading: 0)
+  #expect(
+    try table.map.locations(at: 0x1000 + 4 * 4_999, budget: &lookups).map(\.function.name) == [name]
+  )
+  #expect(budget.bytesSpent == table.map.held)
+  // its name, and beside it less than 512 bytes a function
+  #expect((name.utf8.count...name.utf8.count + 512 * 5_000).contains(table.map.held))
+}
+
+/// Two symbols at one address, of which the table names the one whose name is least: the other's name goes with the file.
+@Test func aNameThatATableDoesNotKeepIsNotCounted() throws {
+  let long = String(repeating: "g", count: 100_000)
+  let bytes = Crafted.elfFunctions(named: ["f", long], at: { _ in 0x10 })
+  var budget = WorkBudget(reading: bytes.count)
+  let table = try SymbolTable(reading: bytes, debugID: "", budget: &budget)
+  var lookups = WorkBudget(reading: 0)
+  #expect(try table.map.locations(at: 0x10, budget: &lookups).map(\.function.name) == ["f"])
+  #expect(budget.bytesSpent < long.utf8.count)
 }
 
 /// Each of the 4 rows of each of 10 calls inlined into a function has its call site looked for by its whole location, the
@@ -368,14 +419,15 @@ func anEntryIsDrawnForItsStringsAndItsListAsTheyAreHeld(_ heavy: Heavy) throws {
 /// shown in the one it is in.
 @Test func callSitesOfNamesOfOtherBytesStayApart() throws {
   var budget = WorkBudget(reading: 1 << 20)
-  var function = FunctionBuilder(name: "f", language: .c, address: 0, size: 0x20)
+  var function = FunctionBuilder(name: "f", language: .unmangled, address: 0, size: 0x20)
   let names = ["\u{e9}", "e\u{301}"]
   for (i, name) in names.enumerated() {
     let start = UInt64(0x10 * i)
     for (depth, name, address) in [(0, name, start), (1, "inner", start + 4)] {
       try function.addInlinee(
         Inlinee(
-          depth: depth, name: name, language: .c, address: address, size: depth == 0 ? 0x10 : 4,
+          depth: depth, name: name, language: .unmangled, address: address,
+          size: depth == 0 ? 0x10 : 4,
           callFile: "/src/a.c", callLine: 7), budget: &budget)
     }
     try function.addLine(
@@ -413,7 +465,7 @@ func anEntryIsDrawnForItsStringsAndItsListAsTheyAreHeld(_ heavy: Heavy) throws {
   sections.line = littleEndian(UInt32(line.count)) + line
   var budget = WorkBudget(reading: 1 << 10)
   var files: [[UInt8]?] = []
-  _ = try dwarfFunctions(
+  try dwarfFunctions(
     DWARF(sections, budget: &budget), symbols: [], loadAddress: 0, isRelocatable: true,
     budget: &budget
   ) { function, _ in
@@ -458,22 +510,20 @@ func symbolsSharingANameAreSortedWithoutComparingItForEach() throws {
   #expect(symbols.last?.name.utf8.count == 99_999)
 }
 
-/// 1,024 calls inlined one after another: what a push or a pop moves in the heap that orders them is its depth, 10 at
-/// its fullest.
+/// 1,024 calls inlined one after another: each is sorted, and moves by a pop and a push at most, as far as the heap that
+/// orders them is deep, 10 at its fullest.
 @Test func anInlinedCallIsDrawnForTheDepthItMovesInTheHeap() throws {
-  var builder = FunctionBuilder(name: "f", language: .c, address: 0, size: 4_096)
+  var builder = FunctionBuilder(name: "f", language: .unmangled, address: 0, size: 4_096)
   var budget = WorkBudget(reading: 1 << 20)
   var depths = 0
   for i in 0..<1_024 {
     depths += Int.bitWidth - i.leadingZeroBitCount
     try builder.addInlinee(
-      Inlinee(depth: 0, name: nil, language: .c, address: UInt64(4 * i), size: 4),
+      Inlinee(depth: 0, name: nil, language: .unmangled, address: UInt64(4 * i), size: 4),
       budget: &budget)
   }
-  #expect(budget.stepsSpent >= depths)
-  let added = budget.stepsSpent
   #expect(try builder.build(budget: &budget).nodes.count == 1_025)
-  #expect(budget.stepsSpent - added >= 2 * depths)
+  #expect(budget.stepsSpent >= 3 * depths)
 }
 
 /// Each of 1,000 calls of two attributes walks a chain of 32 entries for its language and again for its name.
@@ -496,7 +546,7 @@ func symbolsSharingANameAreSortedWithoutComparingItForEach() throws {
   let unit = [4, 0, 0, 0, 0, 0, 8] + [1] + variables + [0]
   sections.info = littleEndian(UInt32(unit.count)) + unit
   var budget = WorkBudget(reading: unit.count)
-  _ = try dwarfFunctions(
+  try dwarfFunctions(
     DWARF(sections, budget: &budget), symbols: [], loadAddress: 0, isRelocatable: true,
     budget: &budget
   ) { _, _ in }
@@ -514,19 +564,24 @@ func symbolsSharingANameAreSortedWithoutComparingItForEach() throws {
   #expect(budget.stepsSpent >= 2 * symbols.reduce(0) { $0 + $1.name.utf8.count })
 }
 
-/// A path is put together through copies of its bytes: they are drawn while it is made, and given back.
-@Test func aPathIsDrawnForTheCopiesItIsMadeThrough() throws {
-  let length = 1_000_000
-  let bytes = Crafted.elfFileOfALongDirectory(length: length)
-  // the section, the directory's name in it and the file's path are held together
-  let limit = 7 * length / 2
-  var small = WorkBudget(bytes: limit, steps: .max)
-  #expect(throws: SymbolFileError.tooMuchWork(TooMuchWork(resource: .bytes, limit: limit))) {
-    try readTable(bytes, budget: &small)
+/// A path is cleaned in one buffer, however many segments it has: the buffer is drawn before it is made and given back, and
+/// so much stays drawn as a new string holds, nothing where the path is clean already.
+@Test func aPathIsCleanedInOneBufferThatIsDrawn() throws {
+  let clean = String(repeating: "/a", count: 1_000)
+  for (path, cleaned) in [
+    (clean, clean), (clean + "/../b/./", clean.dropLast(2) + "/b"),
+    ("\(clean)\(String(repeating: "/..", count: 1_001))/b", "/b"),
+  ] {
+    let buffer = path.utf8.count + bytesPerObject
+    let new = path == cleaned ? 0 : inString(cleaned.utf8.count)
+    var budget = WorkBudget(bytes: buffer + new, steps: 0)
+    let got = try cleanPath(path, budget: &budget)
+    #expect(got == cleaned)
+    #expect(budget.bytesSpent == new)
+    unsafe #expect((storage(got) == storage(path)) == (path == cleaned))
+    var small = WorkBudget(bytes: buffer + new - 1, steps: 0)
+    #expect(throws: ParseError.self) { try cleanPath(path, budget: &small) }
   }
-  var budget = WorkBudget(reading: bytes.count)
-  try readTable(bytes, budget: &budget)
-  #expect(budget.bytesSpent < limit)
 }
 
 /// An id is kept as text, each byte of it once a string of its own.

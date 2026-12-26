@@ -37,6 +37,19 @@ import vigil.sdk.api.Settings
  */
 internal fun File.names(): List<String> = checkNotNull(list()) { "$this is no folder" }.toList()
 
+/** The names in a queue's folder that are a batch's: `current.batch` holds the next one's id. */
+internal fun File.batchNames(): List<String> =
+    names().filter {
+        it.endsWith(".batch") && it != "current.batch"
+    }
+
+/**
+ * The line after the first that is [line], or null where this text has no such line or none after
+ * it.
+ */
+internal fun String.lineAfter(line: String): String? =
+    lines().zipWithNext().firstOrNull { it.first == line }?.second
+
 /** What is written on System.err while [body] runs, by any thread. */
 internal fun saidOnSystemErr(body: () -> Unit): String {
     val said = ByteArrayOutputStream()
@@ -253,3 +266,11 @@ internal fun lineOf(message: String, atMs: Long = 1, severity: LogSeverity = Log
         message = message,
         attributes = emptyList(),
     )
+
+/**
+ * An exception that throws as its message is read, by which it can be neither printed nor named.
+ */
+internal class SilentError : RuntimeException() {
+    override val message: String
+        get() = throw this
+}

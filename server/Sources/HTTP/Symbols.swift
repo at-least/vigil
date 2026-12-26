@@ -1,8 +1,10 @@
+import AgentAnswers
 import Domain
 import Foundation
 import Hummingbird
 import Journal
 import NIOCore
+import Retrace
 import Service
 import Symbolicate
 
@@ -133,7 +135,7 @@ extension Routes {
         }
       }
     } catch let refusal as UploadRefusal {
-      throw APIError(status: .badRequest, code: .invalid, detail: refusal.description)
+      throw APIError(refusal)
     } catch is ProjectDeleted {
       throw APIError(
         status: .notFound, code: .notFound,
@@ -157,6 +159,42 @@ extension Routes {
 }
 
 extension APIError {
+  /// What a refused symbol file is answered: what was found, and what to do.
+  init(_ refusal: UploadRefusal) {
+    let words =
+      switch refusal {
+      case .noMapID:
+        "the body is neither Mach-O nor ELF, and as an R8 mapping its header names no # pg_map_id, so "
+          + "nothing in an app would name it: upload the mapping.txt R8 writes (ProGuard's has no id), a "
+          + "dSYM's DWARF file or an unstripped ELF library"
+      case .brokenMapping(let line):
+        "the R8 mapping is broken: \(line.words); the line is "
+          + quoted(line.start, atMost: maxFieldBytes, leftOut: line.bytesLeftOut)
+          + ". R8 writes no such line, so the file was cut or changed after the build: upload the mapping.txt that the "
+          + "build wrote, whole"
+      case .noUUID:
+        "the Mach-O file has no LC_UUID: upload the DWARF file inside the build's dSYM"
+      case .noBuildID:
+        "the ELF file has no GNU build id: link it with --build-id, as the NDK does by default"
+      case .strippedMachO(let uuid):
+        "the Mach-O file \(uuid) holds no debug info: upload the DWARF file inside the build's dSYM, not "
+          + "the binary"
+      case .strippedELF(let buildID):
+        "the ELF file \(buildID) is stripped, so it names no source line: upload the unstripped library "
+          + "the NDK build leaves beside it"
+      case .malformed(let reason):
+        "the symbol file does not read: \(reason)"
+      case .tooMuchWork(let spent):
+        "the symbol file costs more to read than a symbol file of its size (\(spent)): it is corrupt or crafted; "
+          + "upload the file the build wrote"
+      case .tooLarge(let bytes, let sharing):
+        "the symbol file is \(bytes) bytes, and takes with what is made of it more than the \(sharing) bytes the "
+          + "server may hold: uploading it again changes nothing, and only a server whose maxBytes "
+          + "(server/Sources/Budget/WorkBudget.swift) is raised takes it"
+      }
+    self.init(status: .badRequest, code: .invalid, detail: words)
+  }
+
   /// A release step's curl sends none again: it ends with these words printed.
   init(_ notTaken: UploadNotTaken) {
     let why =

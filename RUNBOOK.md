@@ -920,7 +920,9 @@ made, and all else is the newest call's. The lines of the server's own work (`ve
   still coming, and the others came whole. An upload that still comes ends at `wholeUploadTime` at the latest
   (`body: too slow`), and `systemctl restart vigil` ends them within a `bodyStretch`: nothing of them is kept, and what sent them has to stop,
   or it takes the places again. MCP answers a body that it refuses 200 with a JSON-RPC error, and writes this
-  line with `status` 400 and the error's words. A release step's missing part
+  line with `status` 400 and the error's words. A 400 of `/api/v1/symbols` whose `detail` says that the R8 mapping is broken, and at which line, is a
+  file that was cut or changed between the build and the upload, as a full disk or a step that copies it may: the release
+  step ended there and registered no release, and is run again with the build's whole mapping.txt. A release step's missing part
   that vigil refused is one of these lines, a `body:` one, or an `api: unexpected` one where the server failed. Where a line of that
   second or the two after it with `calls`, whatever it counts, has the step's path or is a `body:` one, it may be another's: the step's call may be counted in it,
   and the step's own output says what it was answered. Only
@@ -980,8 +982,10 @@ made, and all else is the newest call's. The lines of the server's own work (`ve
   colon and why, cut with `…` where it is long. The report is stored and not read again, so what is done of it is for the
   reports after it; `report` and a brief say of each such file `does_not_parse`, `has_no_slice_of_its_id` or
   `past_its_budget`, which are these three in their order:
-  - `malformed symbol file`, with what was found: the file is not what the build made. Upload the build's own again, from
-    the release step (DESIGN.md).
+  - `malformed symbol file`, with what was found, of a mapping the number of its first broken line, what is wrong there and
+    how the line begins: the file is not what the build made. Upload the build's own again, from the release step
+    (DESIGN.md). An upload refuses a mapping with a broken line, so one said here was changed on the disk since, or is older than
+    that refusal.
   - `no slice with the debug id`: a universal file that holds no architecture of that id. Upload the file whose
     id it is.
   - `past its budget`: uploading the file again changes nothing. What passed is one of these:

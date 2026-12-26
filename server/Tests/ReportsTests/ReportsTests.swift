@@ -295,6 +295,20 @@ func aCauseCopiesNoFrameOfAnExceptionWithAFrameLineThatDoesNotRead(place: Int) t
   #expect(try read[1] == framesRead(one, causes: [])[0])
 }
 
+/// Whether a cause copies turns on the exception before it alone, which has all its frames here: a line of the cause's own that
+/// does not read is counted, and keeps the cause after it from copying of this one.
+@Test func aCauseWithAFrameLineThatDoesNotReadHasTheFramesThatItShares() throws {
+  let trace =
+    "java.lang.Error\n" + frameLines(0..<3)
+    + "Caused by: java.lang.Error\n\tat a frame of no kind\n\t... 2 more\n"
+    + "Caused by: java.lang.Error\n" + frameLines(10..<11) + "\t... 1 more\n"
+  var budget = WorkBudget(reading: trace.utf8.count)
+  let read = try readStackTrace(trace, budget: &budget)
+  #expect(try read[1].frames == framesRead(frameLines(1..<3), causes: [])[0])
+  #expect(try read[2].frames == framesRead(frameLines(10..<11), causes: [])[0])
+  #expect(read.map(\.framesLeftOut) == [0, 1, 1])
+}
+
 /// A line that begins as a frame's and does not read as one is a frame of its exception, or of the main thread, all the same.
 @Test func aFrameLineThatDoesNotReadIsCounted() throws {
   var budget = WorkBudget(reading: 1 << 20)
@@ -385,6 +399,25 @@ func aCauseCopiesNoFrameOfAnExceptionWithAFrameLineThatDoesNotRead(place: Int) t
   )
   #expect(cut.exceptions == lost.exceptions)
   #expect(cut.unreadTrace == .notATombstone)
+}
+
+/// No symbol file answers an id that no build gives: the frame stands as that of a binary without one, and the id is counted.
+@Test func aTombstonesBuildIDThatIsNoHexDigitsIsLeftOutAndCounted() throws {
+  func readFrames(buildID: String) throws -> (ids: [DebugID?], leftOut: Int) {
+    let trace = Data(Crafted.tombstone(at: [0x10, 0x20], buildID: buildID))
+    let read = try readReport(.androidExit, body: body(exit(reason: 5, trace: trace)))
+    let ids = try #require(read.exceptions.first).frames.map { frame -> DebugID? in
+      guard case .native(let native) = frame else { return nil }
+      return native.debugID
+    }
+    return (ids, read.debugIDsLeftOut)
+  }
+  let sound = try readFrames(buildID: "0a1b")
+  #expect(sound.ids == Array(repeating: DebugID(kind: .elf, id: "0a1b"), count: 2))
+  #expect(sound.leftOut == 0)
+  let crafted = try readFrames(buildID: "not hex")
+  #expect(crafted.ids == [nil, nil])
+  #expect(crafted.leftOut == 2)
 }
 
 /// A native crash's trace that is no tombstone is not stored, as it may hold the process's logs and memory, which a

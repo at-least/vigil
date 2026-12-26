@@ -33,7 +33,7 @@ let r8Header = """
   #expect(try mapID(of: Array(afterTheFirstClass.utf8)) == nil)
   #expect(try mapID(of: Array("# pg_map_id: 5CB7\n".utf8)) == nil)
   #expect(try mapID(of: Array("# pg_map_id:\n".utf8)) == nil)
-  #expect(try mapID(of: Array(try read("cases/rp-basic-method-matches/mapping.txt"))) == nil)
+  #expect(try mapID(of: read("cases/rp-basic-method-matches/mapping.txt")) == nil)
 }
 
 @Test func aFrameCarriesItsMappingsIDAsItsFileName() {
