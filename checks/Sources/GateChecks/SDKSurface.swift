@@ -83,6 +83,7 @@ func sdkSurfaces(_ files: [RepositoryFile], alone: NamesOfOneSDK) -> [Finding] {
 /// says it conforms to: `Codable` alone gives a server an `encode(to:)` that writes the configuration's key.
 let serverSDKDeclarations = [
   "Vigil", "Vigil.run", "Vigil.stopTimeout", "Vigil.tracer", "Vigil.logHandler", "Vigil.database",
+  "Vigil.flow", "Vigil.request", "Vigil.request", "Vigil.sendingNothing",
   "Vigil.Configuration", "Vigil.Configuration.init", "Vigil.Configuration.url",
   "Vigil.Configuration.key", "Vigil.Configuration.service", "Vigil.Configuration.version",
   "Vigil.Configuration.environment", "Vigil.Configuration.host",
@@ -97,7 +98,19 @@ let serverSDKDeclarations = [
   "SetUpRefusal.description",
   "SetUpRefusal.Setting", "SetUpRefusal.Setting.key", "SetUpRefusal.Setting.version",
   "SetUpRefusal.Setting.host",
-  "Vigil: Sendable",
+  "Flow", "Flow.name", "Flow.faults", "Flow.repeatedAfter", "Flow.longestSilence",
+  "Flow.followedBy", "Flow.word",
+  // each default
+  "Flow.faults", "Flow.repeatedAfter", "Flow.longestSilence", "Flow.followedBy", "Flow.word",
+  "Word", "Word.word", "Word.word", "Never.word", "NoWord", "NoWord.none", "NoWord.word",
+  "Ended", "Ended.ok", "Ended.ok", "Ended.ok.detail", "Ended.ok.subject",
+  "Ended.refused", "Ended.refused.detail", "Ended.refused.subject",
+  "Ended.failed", "Ended.failed.detail", "Ended.failed.subject",
+  "Thrown", "Thrown.refused", "Thrown.refused.detail", "Thrown.refused.subject",
+  "Thrown.failed", "Thrown.failed.detail", "Thrown.failed.subject", "Followed", "Followed.init",
+  "Caller", "Caller.device", "Caller.browser", "Caller.hash",
+  "Vigil: Sendable", "Flow: Sendable", "Word: Sendable", "NoWord: Word", "Ended: Sendable",
+  "Thrown: Sendable", "Followed: Sendable", "Caller: Sendable",
   "Vigil.Configuration: Sendable", "Vigil.Configuration: CustomStringConvertible",
   "Vigil.Configuration: CustomDebugStringConvertible", "Vigil.Configuration: CustomReflectable",
   "Vigil.Configuration.Environment: Sendable",

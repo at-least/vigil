@@ -1190,6 +1190,20 @@ of an error a minute had, that the process stopped as it was told to, and how mu
   type of its error as its `detail`, by its short name, as the long one of a private type holds an address of the build.
 - **Work** is any other span that is no call to somewhere else: a job's, a consumer's, a `withSpan` of the server's own. It is `ok`, or `failed` with the word
   `unnamed` and its error's type. A span of kind `client` or `producer` is such a call, which has no row: a line written in it is of the operation it is made in, and so is the parent that a request made in it names.
+- **A flow** is a run of a piece of the server's business by `Vigil.flow`, the one call by which its end is said: `ok`, `refused` or `failed`, with a word. A person
+  refused again and again is a fault with no error, which no count of errors shows. The words are cases of the flow's own enums, so the compiler knows each, and the body returns
+  its end with what its caller gets, so a path that names none does not build (the gate's `flow-path-without-an-end`); a flow
+  that nothing refuses has no word to say it by (`Never`). The value goes with the end and not beside it, as a transaction's
+  closure hands both on. A thrown error ends the run by the word that the flow has for it, and is thrown on as it came; with none it is `failed`, `unnamed`, with the error's type as `detail`, and a cancelled
+  task's `CancellationError` is `failed`, `cancelled`, as it is a stop, or a caller who left. The call writes the server's own log line of the same values, `error` where the run failed
+  and `info` else, so the two never tell different things; vigil's log handler takes it for no error, as the row counts it already, and holds it as a line that an error may bring.
+  A flow has a trace's place as any work has, and its own split of time. Its caller is on its own row alone, and the request's by `Vigil.request(by:)` on the request's.
+  `Vigil.sendingNothing` writes the log lines and records nothing, for a server's tests.
+- **What the code says of a flow** (`FlowRule`: which refusals are faults, how often one caller is refused, how long there may be no `ok`, what follows one) goes before the flow's
+  first run in the process, and again with a later run where the batch that held it was thrown away, so vigil knows a rule from the first run on, and no rule is set
+  anywhere but in the code.
+- **A request's id** in the server's own log (`Vigil.request(id:)`) goes on every record of the request as its batch is made, so what was recorded before the id was known has it too, but for what a batch
+  took before. A lookup in that log is how an agent gets the lines that are not sent.
 - **An operation's time** is told in three: that in which at least one database call ran, that in which a call to another service ran and no database call,
   and the rest, which is the process's own. Calls side by side are so never added up, and the three make the whole. A
   statement is a call by `Vigil.database`, which a server writes in the one place that sends its statements, with the
@@ -2579,7 +2593,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
   decided from values (FindingsTests). No page is served, so no test opens a browser, and every test of the server is
   Swift.
 - **The servers' SDK**: what it records, holds, masks and sends as unit tests of its package, and its batches against
-  the harness server as acceptance tests, which run `TracedServer`: a server as a user's is, with Hummingbird and
+  the harness server as acceptance tests (a flow's by `aFlowIsStoredWithItsEndItsCallerItsRequestAndItsRule`), which run `TracedServer`: a server as a user's is, with Hummingbird and
   the SDK, a target of server/Package.swift that is no part of vigil. What came of a batch is asked of the tables that
   the method fills, as no agent's answer reads them yet.
 - **A trace end to end** on Linux, AcceptanceTests' `anAppsFailedRequestAndTheServersErrorAreOneTrace`, run when
@@ -2696,7 +2710,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     declarations' keywords) has the same name on both, letter case apart, but for those that `namesOfOneSDK` lists as offered by one alone, and both have the severities info, warn,
     error and fatal; and the Swift SDK's queues hold a batch to VigilWire's limit unless a test gives another: each
     argument `batch:` in that SDK is `batchLimitBytes`.
-  - The servers' SDK shows a server the declarations of its set-up alone, a type's members and what an extension adds to
+  - The servers' SDK shows a server the declarations of its set-up and of its flows alone, a type's members and what an extension adds to
     another package's type among them, and what each type it declares public conforms to (`serverSDKDeclarations`): its spans
     and its handler are given as swift-distributed-tracing's and swift-log's.
   - An admin command is named `vigil-admin`, as it is run on the box (5.5), in the documents and in what the Swift, the
@@ -3056,7 +3070,7 @@ What the server or an SDK needs is taken in this order:
     `aPercentileIsReadFromTheHistogram`.
 25. **The servers' SDK.** `VigilServer` in sdk/swift-server, which takes
     `serverSDKPackages` alone (the gate's dependency check holding it to that list, and its gate part on Linux and on macOS) and which a
-    server takes by this repository's git URL with the trait `Server`, an app pinning none of those packages: its `LogHandler`, `Tracer` and `Instrument`, the
+    server takes by this repository's git URL with the trait `Server`, an app pinning none of those packages: its `LogHandler`, `Tracer` and `Instrument`, a flow's call, the
     bounded in-memory queue and the lines held for an error, the mask, and sends that make no record of their own (5.4). The servers' API. Ingest of
     server batches, whose key's kind the path tells before the body is read: services of kind `server`, their instances'
     hosts, a release a deploy at its first production record or settings call, the registration's `service=`, root

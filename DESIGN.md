@@ -115,6 +115,48 @@ server/Sources/TracedServer/Main.swift is a whole one, with Hummingbird, which v
   time in the database from the rest and names the statements that took most: the name is a fixed word for the statement, and never
   holds a value of it. A server with statements in many places gets one such place first. A call to another
   service by AsyncHTTPClient is counted by itself, by the host it asks.
+- **A flow** is a piece of the server's business whose end somebody waits for, or a job: signing in, linking a phone, placing an order,
+  taking a payment, the night's sweep. It is what a person would say went wrong, where a request is how they asked: one that only reads is none, as its request says all of it. Each is
+  declared once and its every run goes through `vigil.flow`, which counts how it ended and writes the server's own log line of it:
+
+  ```swift
+  enum LinkPhone: Flow {
+    static let name = "link_phone"
+    static let faults: [Refusal] = [.codeUsed]
+    enum Result: String, Word { case linked, mergeOffered = "merge_offered" }
+    enum Refusal: String, Word { case codeWrong = "code_wrong", codeUsed = "code_used", throttled }
+    enum Failure: String, Word { case database }
+
+    // the end of an error that a helper throws
+    static func word(of error: any Error) -> Thrown<Self>? {
+      error is Throttled ? .refused(.throttled) : nil
+    }
+  }
+
+  return try await vigil.flow(LinkPhone.self, by: .device(deviceID), logger: logger) {
+    try await enforceThrottle(phone)
+    guard let account = try await take(code) else { return .refused(.codeWrong, response) }
+    return .ok(.linked, linked(account))
+  }
+  ```
+
+  - **How it ended.** `ok`: who asked got what they asked for. `refused`: a rule said no, as a wrong code or a sold-out shelf is; it is no
+    error, and one caller refused again and again is a problem all the same. `failed`: the server, or a service it needs, could not.
+    A mistake of the server's own that a rule answers (a code used before it was sent) is `refused` with a word among the flow's `faults`.
+  - **A word** is a case of an enum and says which rule or which part: one for each thing that would be mended by itself, a few and not tens. It
+    never holds a value. An error with no word is a failure told by its type, so `word(of:)` names the refusals that helpers throw, and a failure where which one it was decides what is done.
+  - **`part`** is the kind of the flow that is worth its own count, an enum too: a way to sign in, a way to pay. **`detail`** is a short text that no
+    count needs: a country, another service's code. **`subject`** is what the run is about, an order's or a job's number, the same text
+    in each flow of it: by it `followedBy` joins an order that was paid to one that was sent.
+  - **`by`** is who asked: `.device` with the id an app keeps for its install, `.browser` with a site's mark, `.hash` with a keyed hash of an account's
+    number. It is never a phone number, a mail address or a name, nor a hash of one that has no key, which is found by trying each. A job has `by: nil`.
+  - **`longestSilence`** is for a flow that never rests that long while all is well, a nightly job's a little over a day. Its type is written,
+    `static let longestSilence: Duration? = .seconds(90_000)`: without it Swift takes it for a member of the flow's own, says nothing and leaves the default.
+  - A flow's log line is not logged again beside it: a failed run's error that is to have its lines before it is an `error` of the logger where it is caught.
+- `vigil.request(id: …)` puts the id that the server's own log has of a request on all that vigil has of it, so an agent finds the rest of its lines there: a
+  middleware behind `TracingMiddleware` calls it, with Hummingbird's `context.id`. `vigil.request(by: …)` puts who asked on the request's row, where it is known, by the same rules as a flow's `by`.
+- A server's own tests, and one started without a vigil, have `Vigil.sendingNothing` in the place of the value that `Vigil.run` gives: its flows run
+  and write their log lines, and nothing is sent.
 - The process ends by a graceful stop: `runService()` returns at a SIGTERM, and `Vigil.run` then sends what is left. One
   that calls `exit` loses the last seconds, and so does one that is killed first: the deploy step or the service manager
   waits longer than the server's own stop and `Vigil.stopTimeout` together.

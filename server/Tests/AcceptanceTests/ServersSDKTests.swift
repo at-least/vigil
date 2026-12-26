@@ -332,6 +332,44 @@ private func storedOfTheCallersRequest(_ server: Server) throws -> String {
   }
 }
 
+/// Each way that a run of a flow ends, with the request it is part of, and what its code says of the flow.
+@Test func aFlowIsStoredWithItsEndItsCallerItsRequestAndItsRule() async throws {
+  try await withServerOnTheMachinesClock { server in
+    _ = try await createProject(server, "shop")
+    let key = try await createServerKey(server, "shop")
+    try await server.withTracedServer(service: "shop-api", key: key) { address in
+      for (code, status) in [("right", 200), ("used", 200), ("wrong", 400), ("lost", 500)] {
+        let answer = try await request(
+          .post, "/phone/\(code)", of: address, headers: [(name: "X-Device", value: "d-\(code)")])
+        #expect(answer.status == status, "\(code)")
+      }
+    }
+    try requireRows(
+      server,
+      """
+      SELECT run_names.name, part, outcome, word, detail, subject, caller, calls ->> '$.rows[0].name',
+      (SELECT above.name || ' ' || (request.caller = runs.caller) || (request.request_id = runs.request_id) FROM runs AS request
+        JOIN run_ends ON run_ends.id = request.end_id JOIN run_names AS above ON above.id = name_id
+        WHERE request.span_id = runs.parent_span_id)
+      FROM runs JOIN run_ends ON run_ends.id = end_id JOIN run_names ON run_names.id = name_id
+      WHERE run_names.kind = 'flow' ORDER BY caller
+      """,
+      is: [
+        "link_phone|sms|failed|unnamed|NoCodes|account 7|device:d-lost|codes.take|POST /phone/{code} 11",
+        "link_phone|sms|ok|||account 7|device:d-right|codes.take|POST /phone/{code} 11",
+        "link_phone|sms|refused|code_used|of today|account 7|device:d-used|codes.take|POST /phone/{code} 11",
+        "link_phone|sms|refused|code_wrong||account 7|device:d-wrong|codes.take|POST /phone/{code} 11",
+      ])
+    try requireRows(
+      server, "SELECT rule FROM run_names WHERE rule IS NOT NULL",
+      is: [
+        #"{"faults":["code_used"],"followedBy":[{"flow":"greet_phone","withinSeconds":600}],"longestSilenceSeconds":86400,"repeatedAfter":5}"#
+      ])
+    // the failed run is counted by its row alone
+    try requireRows(server, "SELECT count(*) FROM reports", is: ["0"])
+  }
+}
+
 #if os(Linux)
   /// Standard error is where the SDK says what vigil cannot be told, at a failed send and at a stop that loses a problem:
   /// one that takes no line stops neither the server nor its stop.

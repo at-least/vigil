@@ -41,6 +41,9 @@ struct Recording: Sendable {
   /// What the server asked its `Vigil` for, by the call it is for.
   // lookup: each call is asked for by itself
   private(set) var given: Set<Bootstrap> = []
+  /// The flows whose rule waits, is on its way or was stored.
+  // lookup: each is asked for by its name
+  private var saidRules: Set<String> = []
   private var nextRequest = 0
   /// Nothing is recorded any more: the last send is over, as `Vigil.run` is about to return, or none ever comes, as of
   /// `Vigil.sendingNothing`. A record would else wait for a send that never comes.
@@ -66,6 +69,16 @@ struct Recording: Sendable {
 
   mutating func forget(request: Int) {
     held.forget(request)
+  }
+
+  /// Whether a run of the flow is to say its rule first.
+  func lacksRule(of flow: String) -> Bool { !isClosed && !saidRules.contains(flow) }
+
+  /// Before the run that is about to begin: once, however many runs of the flow begin at a time.
+  mutating func say(_ rule: API.FlowRule) {
+    guard lacksRule(of: rule.name) else { return }
+    saidRules.insert(rule.name)
+    append(.flow(rule))
   }
 
   /// An operation ended. That a span did is `hasRecorded`'s.
@@ -100,7 +113,16 @@ struct Recording: Sendable {
   private mutating func append(_ record: API.ServerSent, of request: RequestNames? = nil) {
     if isClosed { return }
     queue.append(record, of: request)
-    while queue.bytes > queue.limit, queue.dropOldest() != nil {}
+    while queue.bytes > queue.limit, let dropped = queue.dropOldest() {
+      forgetRules(in: [dropped])
+    }
+  }
+
+  /// What was thrown away was not stored: the flow's next run says its rule again.
+  private mutating func forgetRules(in records: [API.ServerSent]) {
+    for case .flow(let rule) in records {
+      saidRules.remove(rule.name)
+    }
   }
 
   // MARK: The sender's calls
@@ -155,6 +177,7 @@ struct Recording: Sendable {
 
   mutating func throwAwayBatch(_ records: [API.ServerSent]) {
     queue.throwAwayBatch(records)
+    forgetRules(in: records)
   }
 
   /// Lets go of all it holds, and answers what of it would have been sent.

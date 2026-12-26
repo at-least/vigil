@@ -65,6 +65,21 @@ struct TracedServer {
         }
         return ""
       }
+      router.post("/phone/{code}") { request, context in
+        vigil.request(id: context.id)
+        // the id that an app keeps for its install
+        let device = request.headers.first { $0.name.canonicalName == "x-device" }
+          .map { Caller.device($0.value) }
+        if let device { vigil.request(by: device) }
+        let code = try context.parameters.require("code")
+        return try await vigil.flow(
+          LinkPhone.self, part: .sms, by: device, subject: "account 7", logger: context.logger
+        ) {
+          let left = try await vigil.database("codes.take") { try take(code) }
+          if left == 0 { return .refused(.codeUsed, "it was used", detail: "of today") }
+          return .ok("linked")
+        }
+      }
       let app = Application(
         router: router, configuration: .init(address: .hostname("127.0.0.1", port: 0)),
         onServerRunning: { channel in
@@ -76,6 +91,47 @@ struct TracedServer {
       // a SIGTERM ends it, and the run around it sends what is left
       try await app.runService()
     }
+  }
+}
+
+/// The user's business that a run of `POST /phone/{code}` is.
+private enum LinkPhone: Flow {
+  static let name = "link_phone"
+  static let faults: [Refusal] = [.codeUsed]
+  static let longestSilence: Duration? = .seconds(86_400)
+  static let followedBy = [Followed<Self>(by: GreetPhone.self, within: .seconds(600))]
+  enum Part: String, Word { case sms, call }
+  enum Refusal: String, Word {
+    case codeWrong = "code_wrong"
+    case codeUsed = "code_used"
+  }
+
+  static func word(of error: any Error) -> Thrown<Self>? {
+    error is WrongCode ? .refused(.codeWrong) : nil
+  }
+}
+
+private enum GreetPhone: Flow {
+  static let name = "greet_phone"
+}
+
+private struct WrongCode: Error, HTTPResponseError {
+  var status: HTTPResponse.Status { .badRequest }
+
+  func response(from request: Request, context: some RequestContext) throws -> Response {
+    Response(status: status)
+  }
+}
+
+private struct NoCodes: Error {}
+
+/// How often a code may still be used: as a server's database would answer, by the code alone.
+private func take(_ code: String) throws -> Int {
+  switch code {
+  case "wrong": throw WrongCode()
+  case "lost": throw NoCodes()
+  case "used": 0
+  default: 1
   }
 }
 

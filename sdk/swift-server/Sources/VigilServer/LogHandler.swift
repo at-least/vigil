@@ -45,7 +45,7 @@ struct VigilLogHandler: LogHandler {
           of: pairs.compactMap { key, value in
             sentValue(ofMetadata: value, under: key).map { (key, $0) }
           })),
-      severity: errorSeverity,
+      severity: event.file == flowLinesFile ? nil : errorSeverity,
       site: API.ServerSite(
         fileID: event.file, function: event.function, line: Int(clamping: event.line)),
       place: ServiceContext.current?.localSpan.map(LinePlace.init))
