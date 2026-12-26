@@ -902,6 +902,11 @@ func whole<Row>(_ rows: [Row]) -> Listed<Row> {
   #expect(
     least.contains(
       "- files a release's unread errors lacked: 10 shown of at least 11\n"), "\(least)")
+  // the list of that one is shown whole, and says so beside itself, so the count of the others is exact
+  brief.group?.unreadBefore.rows[10].lacked = LackedFiles([lacked[0]], of: 1, isAtLeast: true)
+  let exact = render(brief)
+  #expect(
+    exact.contains("- files a release's unread errors lacked: 10 shown of up to 11\n"), "\(exact)")
 }
 
 /// The deploy's commits stay its suspects where earlier errors may be of the group, as most often one of them brought it.

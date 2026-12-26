@@ -320,9 +320,12 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
         "releases before the group's with errors whose day had no room for their group: the newest \(shown) of \(count) shown"
       )
     }
-    let lacked = group.unreadBefore.rows.suffix(trim.rows).map(\.lacked)
-    if let most = lacked.map(\.count).max(), most > trim.rows {
-      let isAtLeast = lacked.contains(where: \.isAtLeast)
+    // a list that is shown whole says beside itself that the release may have lacked more
+    let cut = group.unreadBefore.rows.suffix(trim.rows).map(\.lacked).filter {
+      $0.count > trim.rows
+    }
+    if let most = cut.map(\.count).max() {
+      let isAtLeast = cut.contains(where: \.isAtLeast)
       cuts.append(
         "files a release's unread errors lacked: \(trim.rows) shown of "
           + "\(isAtLeast ? "at least" : "up to") \(most)")
