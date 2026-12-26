@@ -17,7 +17,7 @@ let copiedBytesPerByte = 8
 /// full. A suppressed exception, indented under the one it was suppressed by, is no part of the chain.
 /// Draws a step for each line's bytes, which its patterns read, and for each frame copied.
 /// `... N more` stands for the last N frames of the exception before it, so a cause copies only from one that has all its
-/// frames here, whatever its own lines are: whether it has all of its own decides for the cause after it. One lacks its outermost where its lines or its copies pass `maxFramesPerException`, where the next copy would
+/// frames here, also where a line of its own does not read: whether it has all of its own decides for the cause after it. One lacks its outermost where its lines or its copies pass `maxFramesPerException`, where the next copy would
 /// pass `copiedBytesPerByte` times the frame lines read so far, or where its own `... N more` was not followed, as N is more
 /// than there are or as the exception before it lacks its own, or where one of its lines begins as a frame's and is none that
 /// the pattern reads, as the last N of those left may then be others. It has the frames of its lines and those copied until

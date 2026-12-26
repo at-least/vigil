@@ -1578,7 +1578,7 @@ none).
   far at the most, so what a report allocates grows with its bytes and no faster. `... N more` stands for the outermost
   frames of the exception before it, so a cause copies only from one whose frames are all here; one that a bound or the SDK cut, one
   whose own `... N more` could not be followed, and one with a line that begins as a frame's and does not read as one, lacks its outermost or is not known to have them, and so does the cause after it that would copy them
-  from it, which is shown and grouped with its own lines alone. What a cause lacks of its own keeps it from none that it shares. The messages count for nothing in it,
+  from it, which is shown and grouped with its own lines alone. A line of the cause's own that does not read keeps it from none of the frames that it shares; `maxFramesPerException` and `copiedBytesPerByte` still bound how many it gets. The messages count for nothing in it,
   as a crash's frames, and so its group, would then turn on the length of what its message says. A build that gives the
   frames names of another length may still move where the copies stop, in a trace past the bound.
 - The worker reads the symbol files of the app's own binaries alone (a Java frame's mapping; a native frame's
