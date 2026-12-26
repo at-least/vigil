@@ -36,8 +36,8 @@ import VigilHarness
     let queries = try runbookQueries()
     // the key's INSERT, the deploy check's read and the fifteen of Diagnosis
     #expect(queries.count == 17)
-    // those that answer no row here: no deploy check was sent, no report waits or failed, an INSERT prints none, and a
-    // trace has rows in anAppsFailedRequestAndTheServersLinesAreOneTrace
+    // those that answer no row here: no deploy check was sent, no report waits or failed, an INSERT prints none, and the
+    // query of a trace runs with `<trace id>` as it stands there, which is no trace's
     let emptyHere = [
       "dec0de00-0000-4000-8000-000000000001", "next_try_at IS NOT NULL", "INSERT INTO",
       "o.trace_id = ",

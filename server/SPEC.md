@@ -21,18 +21,20 @@ nothing, runs no agent, serves no page and tells no person anything by itself.
 
 A project is one codebase: its iOS and Android apps and its servers are its **services**, and every instance of each
 (an install of an app, a process of a server, however many machines a cluster runs) reports to the one vigil.
-Apps send through vigil's own SDKs: their platform's crash, hang and exit reports, their log lines, an error they
-log with where it was logged, and **operations**, a named piece of work (a purchase, a sign-in, a sync) with its
-outcome and duration. Servers send through the servers' SDK, by an API of their own (5.4): each request, with how it ended, each
-piece of work that a span is made of, and each error they log with the lines before it. An app's request carries a W3C `traceparent`, so a failure the app saw and the server's errors of that
-request are one trace.
+Apps send through vigil's own SDKs: their platform's crash, hang and exit reports, an error they log with where it was
+logged, the log lines before a problem, and **operations**, a named piece of work (a purchase, a sign-in, a sync) with
+its outcome and duration. Servers send through the servers' SDK, by an API of their own (5.4): each request, with how it
+ended, each piece of work that a span is made of, and each error they log with the lines before it. An app's request
+carries a W3C `traceparent`, so a failure the app saw and the server's errors of that request are one trace.
 
-The aim is enough to judge, never every record. Normal traffic is sampled at its source, by install for an app and by
-trace for a server, at a rate vigil sets; a **problem** (a crash, a hang, a kill the user saw, a log line at or
-above the threshold, a failed operation, an operation past its time budget) is always sent, with the lines that led
-to it. Each record carries its sampling weight, so counts and rates are estimated from what was sampled, and one SQLite file
-on one machine holds a cluster's traffic: what is written grows with the rate, up to what a project stores in a day
-(6.3), and what is kept with problems and days.
+Today's SDKs, the apps' and the servers', send every operation, request and error, and all of it is counted whole (6.7);
+a line goes only with a problem that it led to, or with what a person writes to support. By the methods of before, which
+no SDK sends by and on which the answers still stand (NEXT.md), normal traffic is sampled at its source, by install for
+an app and by trace for a server, at a rate vigil sets; a **problem** (a crash, a hang, a kill the user saw, a log line
+at or above the threshold, a failed operation, an operation past its time budget) is always sent, with the lines that
+led to it, and each record carries its sampling weight, so counts and rates are estimated from what was sampled. One
+SQLite file on one machine holds a cluster's traffic either way: what is written has a bound for each day (6.3, 6.7),
+and what is kept grows with problems and days.
 
 CI and a server's deploy step register each release with its commits, and an app's release step uploads its symbol
 files. A release becomes a **deploy** once it runs in production, an app's only where its release step registered it, and
@@ -216,19 +218,20 @@ ends, whatever comes back to the path, as that lacks what was written since. Fro
 - The process goes on, and `Store.close` closes nothing: a close would write the log into a file that was emptied, and delete
   the log at the path, which may be another's.
 
-SQLite is enough because what is written is bounded: by sampling, a service's rows a day grow with its rate and its
-problems, not with its traffic, and whatever comes, a project stores `rowsPerProjectDay` rows and `bytesPerProjectDay`
-bytes a day at the most (6.3), as an app's key is in every copy of the app. The status's `dayFull` says of a day that did
-not store everything who sent the most of it, and what lowers that. The reads of the agents' queries, of a deploy's
-look and of the daily pass each seek what grows with a service's days in an index by what they ask (a service, a group,
-a name, a trace, a time), so their cost is those rows and never the table's. The store's tests hold it of every statement of
-vigil's that runs in them (`refusingWholeReads`, by OneSQLite's `statementsWithPlans`): one whose plan can read all of a table,
-or all that one owner has of a table that grows with what is sent, is refused, but for the lines that server/Tests/StoreTests/WholeReads.swift
-excuses, each with its reason. The findings, of which a fault has a few and
-an event none, are gone through whole where a read asks of many groups or names: once for all the groups of a look, once
+SQLite is enough because what is written is bounded, whatever comes, as an app's key is in every copy of the app: by the
+methods that sample, a project stores `rowsPerProjectDay` rows and `bytesPerProjectDay` bytes a day at the most (6.3),
+and by those of today's SDKs its apps `rowsPerSenderDay` rows and `bytesPerSenderDay` bytes, its servers as many, and
+the counts' rows, which have a bound of their own (6.7). The status's `dayFull` says of a day that did not store
+everything who sent the most of it, and what lowers that. The reads of the agents' queries, of a deploy's look and of
+the daily pass each seek what grows with a service's days in an index by what they ask (a service, a group, a name, a
+trace, a time), so their cost is those rows and never the table's. The store's tests hold it of every statement of
+vigil's that runs in them (`refusingWholeReads`, by OneSQLite's `statementsWithPlans`): one whose plan can read all of a
+table, or all that one owner has of a table that grows with what is sent, is refused, but for the lines that
+server/Tests/StoreTests/WholeReads.swift excuses, each with its reason. The findings, of which a fault has a few and an
+event none, are gone through whole where a read asks of many groups or names: once for all the groups of a look, once
 for the operations of a verdict that found one of them worse, and once for the operations of each project in the daily
-pass and for each operation it is to open. A look then asks for the newest finding of each subject it settles, of which a rule
-has few: a group's it seeks in an index, and for an operation's or a crash rate's it goes through them all again.
+pass and for each operation it is to open. A look then asks for the newest finding of each subject it settles, of which
+a rule has few: a group's it seeks in an index, and for an operation's or a crash rate's it goes through them all again.
 
 A foreign key makes SQLite look in the table that holds it for each row deleted of the one it names, and where no index
 begins with its column that look reads the whole table, though no row be left to find. So each has one, but for those that
@@ -326,7 +329,7 @@ has the reasons.
   read or group is a fault of vigil's (`ServerErrorNotGrouped`), which no record a server may send meets: the batch is
   answered 500, the journal names the site, and the batch is stored whole once vigil is mended, where its process still
   lives. The cost, stated: that process sends the one unanswered batch until it is stored, so all it records meanwhile
-  waits behind it, the oldest of it dropped past `maxRecorderBytes`, and a stop or a deploy of the server loses the batch
+  waits behind it, the oldest of it dropped past `maxQueueBytes`, and a stop or a deploy of the server loses the batch
   and what waited.
 - `groups(id, service_id, fingerprint, title, outcome, first_release_id, first_release_is_swept, made_at, seen_day,
   UNIQUE(service_id, fingerprint))`, `seen_day` the last on which an event of it was counted (written once a day), by which it
@@ -1503,7 +1506,7 @@ none).
   disagree with its rate: `1/rate` for a sampled record that is no problem, at the rate it was sampled at (its origin's,
   5.4); 1 for a problem, which on an app is every operation an install outside the sample sends, as it sends problems
   alone, judged by the budget it held, and on a server a failed span or one its process says passed the budget it held;
-  1 for a line that a servers' SDK says of itself (5.4); 0 for a line, or a server's operation, sent only as a problem's context.
+  1 for a line that a server's batch says is its SDK's own (5.4); 0 for a line, or a server's operation, sent only as a problem's context.
   Each count adds the weight to its `Estimated` and 1 to its `Sampled`, so a later change of rate changes no stored
   count. Beside its weight a record keeps whether its install or trace was sampled (`sampled`), a problem's too: an
   operation's rate rules count the sampled records alone, so the problems that an install or a trace outside the sample
@@ -2572,7 +2575,8 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
   `ANDROID_HOME` is set: the Kotlin SDK runs on the JVM, its sources and those of e2e/trace built and run as a module
   of e2e/android's Gradle build, and opens a launch as `Vigil.start` does, but for Android's `Context`, which no JVM
   has. Two operations each make a request to a `TracedServer`, which answers one and fails the other: the app's
-  operation, the server's spans under it and the server's lines are read back as one trace by the `trace` tool, of each.
+  operation, the server's request under it, the work inside that and the error it logged, with the line before it, are read back from the
+  tables as one trace, of each, as no answer shows them yet.
 - **Android end to end** on Linux, on an emulator of the run's own (API 34, e2e/android/emulator.sh), AndroidEndToEndTests'
   `anAndroidAppsRunsAndCrashesAreStoredWithTheirFramesAndLines`, run when `ANDROID_HOME` is set. VigilHarness's `withEmulator` starts
   the emulator and an adb server for the run alone, ends both when the test passed or failed, and fails the test where a
