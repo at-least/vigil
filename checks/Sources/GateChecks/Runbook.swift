@@ -427,7 +427,11 @@ func environmentNames(_ runbook: RepositoryFile, _ files: [RepositoryFile]) -> [
   }
   var findings: [Finding] = []
   var named: Set<String> = []
-  let codes = files.first { $0.path == errorCodesPath }?.text ?? ""
+  guard let codes = files.first(where: { $0.path == errorCodesPath })?.text else {
+    return [
+      unread(errorCodesPath, "the error codes \(runbookPath) names, written as settings are,")
+    ]
+  }
   let name = #/\b[A-Z]+(?:_[A-Z]+)+\b/#
   for line in numberedLines(runbook.text) {
     for match in line.text.matches(of: name) {

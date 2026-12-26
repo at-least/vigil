@@ -364,4 +364,7 @@ private func changed(_ text: String, _ old: String, _ new: String) -> String {
   #expect(
     runbook(files().filter { $0.path != "deploy/vigil.service" }).map(\.place)
       == ["deploy/vigil.service"])
+  let withNoCodes = runbook(files().filter { $0.path != "server/Sources/HTTP/Errors.swift" })
+  #expect(withNoCodes.map(\.place) == ["server/Sources/HTTP/Errors.swift"], "\(withNoCodes)")
+  #expect(withNoCodes.first?.message.hasPrefix("is not among the files read") == true)
 }
