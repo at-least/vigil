@@ -1218,8 +1218,10 @@ of an error a minute had, that the process stopped as it was told to, and how mu
   their names, as swift-log's own words for it have them in another order in each process.
 - **The mask.** What is plainly a mail address, or plainly a phone number (`+` and the 8 to 15 digits of one, the first no 0, as no country's code begins with one and `+0000` is a time's, or a Taiwanese mobile's, with single spaces or hyphens between),
   is `[mail]` or `[phone]` in a message, in an attribute's value and in a `detail` before it leaves the process: a person's data
-  there is a mistake of the server's code, and this keeps the plainest of it at home. It is one pass over the bytes, and reads no more of a text than its bound and
-  the longest address past it (`maxMaskedBytes`), as a line of any length is masked on a request's path: what begins before the bound is masked whole, so no part of it stands at the end.
+  there is a mistake of the server's code, and this keeps the plainest of it at home. An address is `[mail]` whole, whatever its name
+  holds, as a person's number is often in it, and of a number with spaces whose last digits are an address's name the others are `[phone]` before it.
+  It is one pass over the bytes, and reads no more of a text than its bound and
+  the longest number and address past it (`maxMaskedBytes`), as a line of any length is masked on a request's path: what begins before the bound is masked whole, so no part of it stands at the end.
   A text inside a list or a dictionary is masked before it is quoted, as a line's end before a number is a letter by then, and once more with all around it. A number
   that is part of a word, of a longer number or of one with hyphens stays, as an order's and an id are. An id, a caller, a
   subject, a name and a word are never masked, but the name of a call that its span gives: the code says what goes there, and one masked would name nothing.
