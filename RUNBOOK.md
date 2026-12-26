@@ -261,7 +261,7 @@ CALLER_ADDRESS_HEADER=Vigil-Caller
      network's header is taken from anybody.
 - A proxy in front of vigil may take smaller bodies than vigil does, and then answers a large symbol file with a 413
   before vigil has seen it: curl prints the proxy's page, and the journal says nothing. Cloudflare's limit is 100 MB on
-  its Free and Pro plans, 200 MB on Business
+  its Free and Pro plans, a little less than vigil's `symbolFileLimitBytes` (server/Sources/HTTP/Symbols.swift), and more on the others
   (https://developers.cloudflare.com/support/troubleshooting/http-status-codes/4xx-client-error/error-413/). vigil's own
   refusal is a 400 that names its limit. A machine that has ssh to the box sends the file past the proxy: while `ssh -N
   -o ExitOnForwardFailure=yes -L 9003:127.0.0.1:9003 root@vigil.example.com` runs there, the call that `project create`

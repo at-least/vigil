@@ -1397,8 +1397,8 @@ none).
   named. A server's release is not counted, as an app's key names none.
 - 429 (`BUSY`) past `callsPerProjectPerSecond` requests a second per project and kind of key (a flood with the key any
   app binary holds shuts out no server), from an actor `serve` owns; the first refusal of a second past each bound is logged: the project's,
-  an address's part, and the part of the callers whose address is not known (below). A call's second is read before its key is looked
-  up, so one of the second before that comes after one of the next counts in the next's window; any other second begins anew.
+  an address's part, and the part of the callers whose address is not known (below). A call counts in the second
+  that runs as it has its turn there, by the clock that the actor reads itself, and each other second begins the counts anew.
   - Of an app's key's calls one address takes `callsPerAddressPerSecond` of these at the most, so one machine with a key taken out
     of an app does not use up the calls of the project's phones. A call past the part is answered 429 as one past the bound is, in
     words that say which it was, and takes nothing of the bound. A server's key has no such part.
@@ -2900,6 +2900,8 @@ What the server or an SDK needs is taken in this order:
     `readingsHaveTheirTurnOneAtATimeInTheOrderTheyAsked`, `aQueueOfReportsAndUploadsAreReadInTurns`,
     `aReportOfNoStoredFileWaitsForNoTurnAndAnotherReadsTheFileThatStandsAtItsTurn`,
     `anUploadWaitsNoLongerThanItsBoundAndLeavesNoFile`, `anUploadIsToldOfTheLimitPastItsShareAlone`,
+    `anUploadThatWaitedToItsBoundIsToldToComeAgainAndLeavesNothing`,
+    `anUploadNearTheLimitIsToldSoInItsAnswerAndInTheJournalAndOneBelowItIsNot`,
     `eachUploadThatFindsNoPlaceHasItsOwnLineUpToTheBound`,
     `anUploadPastTheMostIsToldToComeAgainAndThoseWhoseCallersGoLeaveTheirPlaces`,
     `aStopEndsTheWaitsOfTheUploadsAndStoresTheOneThatIsRead`,

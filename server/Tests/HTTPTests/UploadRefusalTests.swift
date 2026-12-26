@@ -63,8 +63,8 @@ private func refusal(ofMapping lines: [UInt8]) throws -> APIError? {
 
 @Test func anUploadTooLargeForTheServerIsWordedApartFromACraftedOne() {
   #expect(
-    APIError(UploadRefusal.tooLarge(bytes: 400 << 20, sharing: maxBytes)).detail
-      == "the symbol file is 419430400 bytes, and takes with what is made of it more than the 536870912 bytes the "
+    APIError(UploadRefusal.tooLarge(bytes: symbolFileLimitBytes, sharing: maxBytes)).detail
+      == "the symbol file is 100663296 bytes, and takes with what is made of it more than the 536870912 bytes the "
       + "server may hold: uploading it again changes nothing, and only a server whose maxBytes "
       + "(server/Sources/Budget/WorkBudget.swift) is raised takes it")
   let spent = TooMuchWork(resource: .steps, limit: 5)

@@ -192,6 +192,38 @@ private func lines(_ server: Server, _ msg: String) throws -> [String] {
   }
 }
 
+/// Past the share of the limit from which an upload is told of it (`percentNearLimit` of `symbolFileLimitBytes` in HTTP) the release
+/// step's answer and the journal's line say how large the file is, and at the share neither has the field.
+@Test func anUploadNearTheLimitIsToldSoInItsAnswerAndInTheJournalAndOneBelowItIsNot() async throws {
+  struct Told: Decodable {
+    var nearLimit: String?
+
+    enum CodingKeys: String, CodingKey { case nearLimit = "near_limit" }
+  }
+  let limit = 96 << 20
+  let share = limit / 100 * 80
+  try await withUploads { server, ci in
+    for (id, size) in [("0a", share), ("0b", share + 1)] {
+      let beginning = mapping(id, "# ")
+      let body = beginning + Data(repeating: UInt8(ascii: "a"), count: size - beginning.count)
+      let answer = try await uploadSymbolFile(server, ci: ci, project: "shop", body)
+      #expect(answer.status == 200)
+      let line = try #require(try lines(server, "symbols: stored").last)
+      #expect(line.contains(id), "\(line)")
+      let words =
+        size == share
+        ? nil
+        : "the symbol file is stored, and is \(size) bytes of the \(limit) that one may have at the most: a larger one is "
+          + "refused, and the crashes of its build then have no names"
+      for said in [answer.body, Data(line.utf8)] {
+        #expect(try JSONDecoder().decode(Told.self, from: said).nearLimit == words)
+        // no field with nothing in it either
+        #expect(String(decoding: said, as: UTF8.self).contains("near_limit") == (words != nil))
+      }
+    }
+  }
+}
+
 /// The limit of a symbol file (`symbolFileLimitBytes` in HTTP), of one that is sent in chunks and so declares no length: it is
 /// refused where it passes it, and nothing of it stays.
 @Test func aSymbolFileSentInChunksIsRefusedWhereItPassesTheLimit() async throws {

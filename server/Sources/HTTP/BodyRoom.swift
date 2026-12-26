@@ -171,9 +171,11 @@ actor RoomOfAShare {
   /// Has the body hold `bytes` more. Where a bound that it counts to is met, as many bodies as it takes give way, by
   /// `givesWay`, the body that asks among them. None does where those that give way to none leave no room even so: that is said to
   /// the one that asks. Those are the bodies that are whole and, where the one that asks is whole itself, each that goes on: it asks
-  /// for the size that its gzip says, which cost its caller nothing to say. With every place of a share taken, which
-  /// for the largest is 256 bodies, it takes 0.03 ms to choose one that gives way, and 1.1 ms to choose 40 for one that asks for 5 MiB;
-  /// among the 32 of `/v1/batches`, which asks for no key, 0.004 ms: measured on the processor of a desktop, the code optimized.
+  /// for the size that its gzip says, which cost its caller nothing to say. With every place of the calls with a key taken, which is
+  /// `keyedBytesHeld / leastBytesHeld` bodies, as many as the apps' share has and the most of any, it takes 0.02 ms to choose one that gives
+  /// way, and 0.35 ms to choose the `batchLimitBytes / leastBytesHeld` that do for one that asks for a batch at its limit; among the
+  /// `oldFormatBytesHeld / leastBytesHeld` of `/v1/batches`, which asks for no key, 0.005 ms to choose one: measured on the processor of a
+  /// desktop, the code optimized.
   fileprivate func take(_ bytes: Int, for number: Int) async throws(BodyEnd) {
     guard let asking = bodies[number]?.held else { throw end(of: number) }
     let now = now()
