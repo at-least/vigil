@@ -156,9 +156,9 @@ private func whyPastItsBudget(_ line: ReadLine) throws -> Substring {
   #expect(came.readsSinceTheRestart == ["worker: symbolicated 3"])
 }
 
-/// Files that together are past what a report's may hold leave it unread by their sizes: none is read, which the size of
-/// this one, of 1 TiB, would not let end.
-@Test func symbolFilesPastWhatAReportsMayHoldAreNotRead() async throws {
+/// A file that is past what a report's may hold leaves it unread by its size: it is not read, which the size of this one, of
+/// 1 TiB, would not let end.
+@Test func aSymbolFilePastWhatAReportsMayHoldIsNotRead() async throws {
   try await withServer { server in
     let shop = try await createProject(server, "shop")
     let ci = try await createToken(server, "release-step", scope: "ci")
@@ -175,5 +175,40 @@ private func whyPastItsBudget(_ line: ReadLine) throws -> Substring {
     let reads = try await reads(server, 2)
     #expect(said(reads) == ["worker: not read 1", "worker: symbolicated 2"])
     #expect(reads.first?.reason == "tooMuchWork")
+  }
+}
+
+/// The sizes of a report's symbol files count together: two of 1 GiB, each under what they may hold (`maxBytes` in Budget) and
+/// past it with the other, leave it unread, and neither is read to find that out, which the server's memory would show.
+@Test func symbolFilesPastWhatAReportsMayHoldTogetherAreNotRead() async throws {
+  let size = 1 << 30
+  try await withServer { server in
+    let shop = try await createProject(server, "shop")
+    let ci = try await createToken(server, "release-step", scope: "ci")
+    let ids = ["ab", "cd"].map { String(repeating: $0, count: 32) }
+    for id in ids {
+      let upload = try await uploadSymbolFile(
+        server, ci: ci, project: "shop", mappingNamed(id, "A -> a:\n    void m() -> a\n"))
+      try #require(upload.status == 200)
+    }
+    let files = try blobFiles(server).filter { $0.hasPrefix("symbols/") }
+    try #require(files.count == ids.count, "\(files)")
+    for file in files {
+      // the disk holds none of the bytes the file is made longer by
+      let stored = try FileHandle(
+        forWritingTo: server.folder.appending(path: "blobs/\(file)"))
+      try stored.truncate(atOffset: UInt64(size))
+      try stored.close()
+    }
+    let frames = ids.map { "\tat a.a(r8-map-id-\($0):1)\n" }.joined()
+    try await send(
+      server, key: shop,
+      [exitRecord(reason: 4, pid: 1, javaStackTrace: "java.lang.Error: x\n\(frames)")])
+    let reads = try await reads(server, 1)
+    #expect(said(reads) == ["worker: not read 1"])
+    #expect(reads.first?.reason == "tooMuchWork")
+    #if os(Linux)
+      #expect(try server.peakMemory() < size)
+    #endif
   }
 }
