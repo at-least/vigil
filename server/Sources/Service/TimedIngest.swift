@@ -24,12 +24,12 @@ public struct StoredTimedBatch: Equatable, Sendable {
   /// Whether it counted its launch.
   public var isLaunchCounted = false
   /// The runs and reports that the day of the project's apps, or of its servers, has no room for: not stored, and counted
-  /// but for what a debug build sends.
+  /// but for what a debug build sends and a phone's kept lines, which count nowhere.
   public var pastDay = 0
   /// Why each app's report that came past the day could not be read: it is counted nowhere.
   public var pastDayUnread: [Unresolved] = []
-  /// The errors counted in no group, as the day had made `maxNewGroupsPerDay`, or as they came past the day and lack a symbol
-  /// file: they stand in no count but the launch's that one ended.
+  /// The errors counted in no group, as the day had made `maxNewGroupsPerDay` or `maxNewCountsPerDay`, or as they came past the
+  /// day and lack a symbol file: they stand in no count but the launch's that one ended.
   public var inNoGroup = 0
   /// Reports of a new release past the day's `maxNewReleasesPerDay`.
   public var newReleasesLeftOut = 0
@@ -37,11 +37,14 @@ public struct StoredTimedBatch: Equatable, Sendable {
   public var debugIDsLeftOut = 0
   /// A phone's kept lines that came too soon after its last, or past the day's.
   public var keptLinesLeftOut = 0
-  /// The names, the parts and the words past their bounds, each once, counted as `otherRuns`, and the first of them.
-  public var names = 0
-  public var parts = 0
-  public var words = 0
-  public var firstOther: String?
+  /// What was past the bounds of the names, the parts and the words, and is counted as `otherRuns`: none of a batch that
+  /// counts in nothing.
+  public var others = PastTheBounds()
+  /// The runs that are counted as `otherRuns` by their outcome alone, as their hour would have been one row of counts more
+  /// than the day makes (`maxNewRunCountsPerDay`).
+  public var runsPastTheCounts = 0
+  /// Whether the day has made those rows, and this batch is the first to find it so.
+  public var isFirstPastTheCounts = false
   /// What the day stores from this batch on, for each of its bounds that this batch reached.
   public var dayReached: [DayRoom] = []
 }
@@ -68,6 +71,7 @@ extension Service {
   {
     let sender = batch.sender.kind
     var ready: [ReadyReport] = []
+    let moreErrors: [ReadyMoreErrors]
     let roomBefore: DayRoom
     do {
       try await lookForTheDatabasesFiles()
@@ -79,6 +83,10 @@ extension Service {
           try await ReadyReport(
             report, of: batch, storesReports: roomBefore.stores(isOfAProblem: true),
             body: .report(project: project, at: now), decodingBy: payloads))
+      }
+      // a debug process's count toward nothing
+      moreErrors = try (batch.counts ? batch.moreErrors : []).map {
+        ReadyMoreErrors(at: $0.at, count: $0.count, key: try readServerError($0.error).key)
       }
       try await blobs.write(unnamed: ready.compactMap(\.file), by: sender)
     } catch {
@@ -105,10 +113,13 @@ extension Service {
         try write.addRuns()
         for rule in batch.rules { try write.keep(rule) }
         for report in reports { try write.store(report) }
-        for more in batch.moreErrors { try write.count(more) }
-        write.stored.dayReached = try tx.addToDay(
+        for more in moreErrors { try write.count(more) }
+        var stored = write.whatWasStored
+        stored.dayReached = try tx.addToDay(
           rows: write.rows, bytes: write.bytes, of: project, sender: sender, day, at: now)
-        return (.stored(write.stored), write.named)
+        stored.isFirstPastTheCounts = try tx.findsTheCountsFull(
+          of: project, sender: sender, at: now)
+        return (.stored(stored), write.named)
       }
       // lookup: asked of each file that was written
       let isNamed = Set(named)
@@ -181,6 +192,14 @@ private struct ReadyReport {
   }
 }
 
+/// Errors that came past those which a minute sends whole, with the group that they are of, read before the transaction as that
+/// of one sent whole is.
+private struct ReadyMoreErrors {
+  var at: Timestamp
+  var count: Int
+  var key: GroupKey
+}
+
 /// What a report says with no symbol file, or why nothing could be read of it.
 func readWithNoSymbolFile(_ kind: ReportKind, _ body: Data, decodingBy payloads: PayloadDecoder)
   async -> Result<Resolved, Unresolved>
@@ -207,7 +226,9 @@ private struct TimedWrite {
   /// What the day stores of the batch.
   let room: DayRoom
   let now: Timestamp
-  var stored = StoredTimedBatch()
+  /// Whose places the new rows of what is counted take.
+  private let day: ArrivalDay
+  private var stored = StoredTimedBatch()
   private(set) var rows = 0
   private(set) var bytes = 0
   /// The files that a row names.
@@ -215,32 +236,19 @@ private struct TimedWrite {
   /// The batch's launch, stored with its first report.
   private var launch: BatchLaunchID?
 
-  private struct Name: Hashable {
-    var kind: RunKind
-    var name: String
-  }
-  private struct End: Hashable {
-    var name: RunNameID
-    var part: String
-    var outcome: RunOutcome
-    var word: String
-  }
   private struct HourOfAnEnd: Hashable {
     var end: RunEndID
     var hour: Int64
   }
-  // lookup: the rows of the names and of the ends met so far, found by what the runs say
-  private var names: [Name: RunNameID] = [:]
-  // lookup: as of the names
-  private var ends: [End: RunEndID] = [:]
+  private struct HourOfOthers: Hashable {
+    var outcome: RunOutcome
+    var hour: Int64
+  }
+  private var ends: RunEnds
   // lookup: what is added to an hour's row, found by its key
-  private var hours: [HourOfAnEnd: RunDurations] = [:]
+  private var hours: [HourOfAnEnd: (outcome: RunOutcome, durations: RunDurations)] = [:]
   // lookup: a name's newest `ok`, found by the name
   private var newestOK: [RunNameID: Timestamp] = [:]
-  // lookup: the parts and the words past their bounds, to count each once
-  private var otherParts: Set<String> = []
-  // lookup: as of the parts
-  private var otherWords: Set<String> = []
 
   init(
     tx: WriteTx, batch: TimedBatch, project: ProjectID, service: ServiceID, release: ReleaseID,
@@ -253,6 +261,15 @@ private struct TimedWrite {
     self.release = release
     self.room = room
     self.now = now
+    day = ArrivalDay(service: service, sender: batch.sender.kind, at: now)
+    ends = RunEnds(of: service, sender: batch.sender.kind, counts: batch.counts)
+  }
+
+  /// What storing it came to so far.
+  var whatWasStored: StoredTimedBatch {
+    var stored = stored
+    if batch.counts { stored.others = ends.others }
+    return stored
   }
 
   private mutating func addRow(_ bytes: Int) {
@@ -273,7 +290,7 @@ private struct TimedWrite {
       stored.debugIDsLeftOut += try tx.addDebugIDs(
         launch.debugIDs.map { NamedDebugID($0, binary: nil) }, to: release)
       if let began = launch.began {
-        try tx.countLaunch(of: release, at: began, isCrashed: false)
+        try tx.countLaunch(of: release, at: began, isCrashed: false, on: day)
         stored.isLaunchCounted = true
       }
     case .server(let process):
@@ -289,8 +306,9 @@ private struct TimedWrite {
     if !hasRoom { stored.pastDay += 1 }
     // nothing of a debug build's is counted, so past the day it leaves no name either
     guard hasRoom || batch.counts else { return }
-    let name = try name(run.kind, run.name)
-    let end = try end(of: name, run)
+    let name = try ends.name(run.name, kind: run.kind, in: tx)
+    let end = try ends.end(
+      of: name, part: run.part, outcome: run.outcome, word: run.word, in: tx)
     if hasRoom {
       addRow(
         try tx.insertRun(
@@ -304,61 +322,40 @@ private struct TimedWrite {
       stored.runs += 1
     }
     guard batch.counts else { return }
-    hours[HourOfAnEnd(end: end, hour: run.at.hour), default: RunDurations()].add(
-      microseconds: run.durationMicroseconds, databaseMicroseconds: run.databaseMicroseconds,
-      outsideMicroseconds: run.outsideMicroseconds)
+    hours[HourOfAnEnd(end: end, hour: run.at.hour), default: (run.outcome, RunDurations())]
+      .durations.add(
+        microseconds: run.durationMicroseconds, databaseMicroseconds: run.databaseMicroseconds,
+        outsideMicroseconds: run.outsideMicroseconds)
     if run.outcome == .ok {
       newestOK[name] = max(run.at, newestOK[name] ?? run.at)
     }
   }
 
-  /// Adds the runs taken to their hours, a row of each once.
+  /// Adds the runs taken to their hours, a row of each once. Those of an hour that would be a row more than the day makes are
+  /// added to that of `otherRuns`, by their outcome, which is made whatever the day made.
   mutating func addRuns() throws {
-    for (key, durations) in hours {
-      try tx.addRuns(durations, of: key.end, release: release, hour: key.hour)
+    // lookup: what is added to an hour's row of `otherRuns`, found by its key
+    var others: [HourOfOthers: RunDurations] = [:]
+    for (key, (outcome, durations)) in hours
+    where
+      try !tx.countRuns(durations, of: key.end, release: release, hour: key.hour, on: day)
+    {
+      stored.runsPastTheCounts += durations.runs
+      others[HourOfOthers(outcome: outcome, hour: key.hour), default: RunDurations()] += durations
+    }
+    for (key, durations) in others {
+      try tx.addRuns(
+        durations, of: try ends.endOfOthers(key.outcome, in: tx), release: release, hour: key.hour)
     }
     for (name, time) in newestOK { try tx.sawOK(of: name, at: time) }
   }
 
-  private mutating func name(_ kind: RunKind, _ name: String) throws -> RunNameID {
-    let key = Name(kind: kind, name: name)
-    if let held = names[key] { return held }
-    let made = try tx.runName(name, kind: kind, of: service)
-    if made.isOther {
-      stored.names += 1
-      stored.firstOther = stored.firstOther ?? name
-    }
-    names[key] = made.id
-    return made.id
-  }
-
-  private mutating func end(of name: RunNameID, _ run: PlannedRun) throws -> RunEndID {
-    let key = End(name: name, part: run.part, outcome: run.outcome, word: run.word)
-    if let held = ends[key] { return held }
-    let made = try tx.runEnd(of: name, part: run.part, outcome: run.outcome, word: run.word)
-    if made.isOtherPart, otherParts.insert("\(name.rawValue):\(run.part)").inserted {
-      stored.parts += 1
-      stored.firstOther = stored.firstOther ?? run.part
-    }
-    if made.isOtherWord, otherWords.insert("\(name.rawValue):\(run.word)").inserted {
-      stored.words += 1
-      stored.firstOther = stored.firstOther ?? run.word
-    }
-    ends[key] = made.id
-    return made.id
-  }
-
-  /// Keeps what the code says of a flow. A debug process's says nothing of what runs in production, and `otherRuns` is no flow
-  /// that a rule could be of.
+  /// Keeps what the code says of a flow. A debug process's says nothing of what runs in production.
   mutating func keep(_ planned: PlannedRule) throws {
-    guard batch.counts, case .server(let process) = batch.sender else { return }
-    let name = try tx.runName(planned.flow, kind: .flow, of: service)
-    guard !name.isOther else {
-      stored.names += 1
-      stored.firstOther = stored.firstOther ?? planned.flow
-      return
-    }
-    try tx.setRule(planned.rule, of: name.id, saidByAProcessFrom: process.startedAt)
+    guard batch.counts, case .server(let process) = batch.sender,
+      let name = try ends.flow(planned.flow, in: tx)
+    else { return }
+    try tx.setRule(planned.rule, of: name, saidByAProcessFrom: process.startedAt)
   }
 
   mutating func store(_ ready: ReadyReport) throws {
@@ -391,8 +388,7 @@ private struct TimedWrite {
       return
     case .serverError(let read, let key):
       if batch.counts {
-        group = try self.group(of: key, release: reportRelease)
-        try count(1, in: group, release: reportRelease, at: report.at)
+        group = try count(1, of: key, release: reportRelease, at: report.at)
       }
       guard room.stores(isOfAProblem: true) else {
         stored.pastDay += 1
@@ -453,62 +449,60 @@ private struct TimedWrite {
         of: resolved, appBinaries: AppBinaries(launch.appBinaries), symbolless: symbolless
       ).map(\.withItsNameBounded), to: release)
     let counted = try tx.countTimed(
-      resolved, of: service, release: release, appBinaries: launch.appBinaries,
-      symbolless: symbolless, at: report.at, now: now)
+      resolved, release: release, appBinaries: launch.appBinaries,
+      symbolless: symbolless, at: report.at, on: day)
     if case .inNoGroup = counted { stored.inNoGroup += 1 }
   }
 
-  /// Counts the errors past those that a minute sends whole. A debug process's count toward nothing.
-  mutating func count(_ more: MoreErrors) throws {
-    guard batch.counts else { return }
-    let group = try group(of: readServerError(more.error).key, release: release)
-    try count(more.count, in: group, release: release, at: more.at)
+  /// Counts the errors past those that a minute sends whole.
+  mutating func count(_ more: ReadyMoreErrors) throws {
+    _ = try count(more.count, of: more.key, release: release, at: more.at)
   }
 
-  private func group(of key: GroupKey, release: ReleaseID) throws -> GroupID? {
-    try tx.group(
-      service: service, fingerprint: key.fingerprint, title: key.title, outcome: key.outcome,
-      release: release, sender: batch.sender.kind, at: now)
-  }
-
+  /// Counts a server's errors in their group, and answers it: nil where the day has no place for the group or its hour.
   private mutating func count(
-    _ errors: Int, in group: GroupID?, release: ReleaseID, at time: Timestamp
-  ) throws {
-    guard let group else {
+    _ errors: Int, of key: GroupKey, release: ReleaseID, at time: Timestamp
+  ) throws -> GroupID? {
+    let group = try tx.group(
+      fingerprint: key.fingerprint, title: key.title, outcome: key.outcome, release: release,
+      on: day)
+    guard let group, try tx.countEvents(errors, in: group, release: release, at: time, on: day)
+    else {
       stored.inNoGroup += errors
-      return
+      return nil
     }
-    try tx.countEvents(errors, in: group, release: release, at: time, now: now)
+    return group
   }
 }
 
 /// Under what an app's report of a timed batch was counted.
 enum CountedTimed {
   case noError
-  /// An error whose deciding frames lack a symbol file, or whose group would be one more than its day makes.
+  /// An error whose deciding frames lack a symbol file, or whose group or hour would be one more than its day makes.
   case inNoGroup
   case group(GroupID)
 }
 
 extension WriteTx {
   /// Counts a production report of an app that a timed batch brought, by the hour of `time`: the launch that it ended, and its
-  /// group's event.
+  /// group's event. `day` is the one on which it arrived.
   func countTimed(
-    _ read: Resolved, of service: ServiceID, release: ReleaseID, appBinaries: [String],
-    symbolless: [String], at time: Timestamp, now: Timestamp
+    _ read: Resolved, release: ReleaseID, appBinaries: [String],
+    symbolless: [String], at time: Timestamp, on day: ArrivalDay
   ) throws -> CountedTimed {
     if read.outcome.crashesItsSession {
-      try countLaunch(of: release, at: time, isCrashed: true)
+      try countLaunch(of: release, at: time, isCrashed: true, on: day)
     }
     switch grouped(read, appBinaries: AppBinaries(appBinaries), symbolless: symbolless) {
     case .noError: return .noError
     case .unsymbolicated: return .inNoGroup
     case .group(let key):
       let group = try group(
-        service: service, fingerprint: key.fingerprint, title: key.title, outcome: key.outcome,
-        release: release, sender: .app, at: now)
-      guard let group else { return .inNoGroup }
-      try countEvents(1, in: group, release: release, at: time, now: now)
+        fingerprint: key.fingerprint, title: key.title, outcome: key.outcome, release: release,
+        on: day)
+      guard let group, try countEvents(1, in: group, release: release, at: time, on: day) else {
+        return .inNoGroup
+      }
       return .group(group)
     }
   }

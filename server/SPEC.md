@@ -2208,20 +2208,39 @@ those of today's methods alone, so a group that the two methods alone met has no
   and no reader meets a run that is not counted. The counts are never added up from the rows, of which a day may store few. An error that a symbol file has to name is the
   one thing counted later: the worker counts it with the write that settles it, by the hour in which it happened.
 - **Counted is production alone.** A debug build's rows are kept, to be looked at while one writes the app, and counted in nothing, and its rule for a flow is
-  not taken: a test's setting would else judge what people do.
+  not taken: a test's setting would else judge what people do. A name and an end that debug builds alone ran are marked so (`counts`). They
+  take none of the places that production has and have as many to themselves, or a word that a developer tries would be one
+  that production cannot have. The first run in production makes one production's, where production has a place.
 - **A count is by the end of a run**: its name, its part, its outcome and its word, each once in `run_ends`, so a run's row holds one number
   for the four. A name, a part or a word that holds an id would grow the tables with the traffic, so each has a bound of its own
   (`maxRunNames` of a service, `maxPartsPerName` and `maxWordsPerName` of a name), and what is past it is `otherRuns` in that place
   alone: a flow whose parts are too many still says how it ended. The first come keep their places, and one that nothing is
-  counted of any more gives its place back in the sweep. An hour's row holds how long the runs took by the buckets of `durationBuckets`,
+  counted of any more gives its place back in the sweep. The kind of `otherRuns` is the sender's, an app's or a server's work, and no
+  run's: as a flow it would keep each `ok` run of all that is past the bound for `keptDays`. A rule makes no row of it. What a
+  service and a name have is read once a batch, and each new one is decided from that, as a batch may bring thousands while the
+  writer is held. Two texts are one where their bytes are, as SQLite has them. An hour's row holds how long the runs took by the buckets of `durationBuckets`,
   with the time in the database and outside for each: it is by bucket, as what is asked is why the slow ones are slow. An operation's
   time in the database and outside is held to its duration, as the three parts are to make the whole.
 - **A sender's day.** The apps of a project and its servers have a day each (`rowsPerSenderDay`, `bytesPerSenderDay`), half of what the two
-  together have today: what one project can take of the disk is as before, and an app's key cannot spend what the servers' rows
-  need. The new groups of a day (`maxNewGroupsPerDay`) are each sender's own by the same reason. Once `shareForEverything` is used,
+  together have today. So a project can take twice the disk of today's methods while both stand, and as much as before once the
+  former are gone, but for the rows of its counts, which have a bound of their own (below). An app's key cannot spend what the servers'
+  rows need. The new groups of a day (`maxNewGroupsPerDay`) are each sender's own by the same reason. Once `shareForEverything` is used,
   the rest is for problems: a run that is not `ok`, an error, an exit, a diagnostic. Past the day everything is still counted and nothing
   stored. An app's error is then read as it arrives, with no symbol file. Where one is needed to name it, it
   is counted in no group, as a wrong one would be worse, and its launch has crashed all the same.
+- **A sender's day makes so many new rows of counts** (`maxNewCountsPerDay`), of `run_hours`, `group_hours` and `launch_hours` together, on a
+  full day as on any other. The key of such a row is an end or a group, a release and an hour, and the sender chooses each: by the
+  bounds of the names and the releases alone, any copy of an app could make some 70 GB of them a day. No count is lost
+  to it, and what is counted in a row that is there is counted there whatever the day made. Of what would want a new one:
+  - a run, once the runs' part of them is made (`maxNewRunCountsPerDay`), is counted under `otherRuns` by its outcome, in its release and hour.
+    That row is made whatever the day made;
+  - an error, once all of them are made, is counted in no group (`in_no_group`), and a new group is not made. The rest after the runs' part
+    is the errors', which an id in a word would else take from them. A row of all groups together would say of none that
+    it rose. The error is still a row of `reports` where the day has room, and its launch has crashed;
+  - a launch, or one that crashed, is counted always, as a release has one row an hour.
+  So a day makes those rows and, past them, four at the most for each release and hour that is named: three of runs, by
+  their outcomes, and one of launches. That is 676 for a release whose seven days all arrive at once, and 96 a day after. The first batch that finds the runs'
+  part made says so in the journal, once a day (`ingest: sender's counts full`).
 - **An error is a row of `reports`**, a server's too, with its request's id, its texts and the lines before it. A server's needs no
   symbol file, so ingest groups it in the batch's transaction, by what today's are grouped by (6.2), while an app's waits for the worker. What the platform wrote is
   a file as today; the few texts of a logged error are not, as a file each would cost more than they hold. Errors past those that a minute sends whole come as
@@ -2237,10 +2256,12 @@ those of today's methods alone, so a group that the two methods alone met has no
   says all that is asked of it, and a week is what a person who looks into a trace needs. Every other run and every report stays
   `keptDays`. The hours of a day are then added into that day's first hour, one row where there were up to 24, and stay `countedDays`: one
   table and one way to read it, by day for what is old. A page of it takes the hours' rows away in the transaction that adds them, so a stop
-  between two pages neither loses nor doubles a count. A row of counts goes `oldestRecordTaken` and a day later than `countedDays`, as a batch may still
-  have counted in an hour that long before the last day on which its group or release was named (`seen_day`), and that group must not
-  go while a row of it stands. A group and a release with counts by the hour (`has_hours`) stay as long as those, today's others
-  the `keptDays` (6.3). A flow's name with a rule said within `countedDays` stays though nothing ran: that it does not run is what its rule is to tell.
+  between two pages neither loses nor doubles a count. A release that nobody registered goes `keptDays` after a call last named it, as today
+  (6.3), with its rows of counts by the hour, in pages: any copy of an app can name releases, and a year holds the counts of those alone that
+  are registered or a server's. A group goes once no row of `group_hours` is of it (`has_hours`) and nothing met it for the `keptDays`,
+  or with the last release that it was met in. One whose first release goes is from then on of the first of its others,
+  by either way of counting. A daily pass takes the rows of counts first, and then the groups and the releases, so what a
+  row's end leaves with nothing goes in the same pass. A flow's name with a rule said within `countedDays` stays though nothing ran: that it does not run is what its rule is to tell.
 - **A project's deletion** takes the new tables among its others (`tablesOfAProject`), and `runs.release_id` is no foreign key: it would want an index on
   the largest table for the deletion alone, which goes by the run's end.
 

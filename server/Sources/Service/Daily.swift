@@ -69,24 +69,24 @@ extension Service {
         did(.swept(sweep))
       }
     }
-    while true {
-      let page = try await store.write { tx in
+    let keeping = TimedKeeping(at: now)
+    // the runs go before the releases that they are of, and the hours of a group before the group
+    let sweeps: [@Sendable (borrowing WriteTx) throws -> Swept?] = [
+      { tx in try tx.sweepTimedPage(keeping, rows: rowsAPage) },
+      { tx in
         try tx.sweepPage(
           eventsBefore: eventsBefore, aggregatesBefore: aggregatesBefore, rows: rowsAPage)
+      },
+    ]
+    for sweepPage in sweeps {
+      while true {
+        let page = try await store.write { tx in try sweepPage(tx) }
+        isBegun = true
+        guard let page else { break }
+        sweep.rows += page
+        sweep.pages += 1
+        stepped()
       }
-      isBegun = true
-      guard let page else { break }
-      sweep.rows += page
-      sweep.pages += 1
-      stepped()
-    }
-    let keeping = TimedKeeping(at: now)
-    while let page = try await store.write({ tx in
-      try tx.sweepTimedPage(keeping, rows: rowsAPage)
-    }) {
-      sweep.rows += page
-      sweep.pages += 1
-      stepped()
     }
     try blobs.deleteDays(before: eventsBefore.day) {
       sweep.days += 1

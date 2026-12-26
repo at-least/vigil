@@ -176,8 +176,8 @@ private struct NotStored: Error {}
       let release = try tx.ensureRelease(service: server, version: "c1", build: "", at: now)
       func made(_ name: String, _ service: ServiceID, _ sender: IngestKeyKind) throws -> Bool {
         try tx.group(
-          service: service, fingerprint: name, title: name, outcome: .loggedError,
-          release: release, sender: sender, at: now) != nil
+          fingerprint: name, title: name, outcome: .loggedError, release: release,
+          on: ArrivalDay(service: service, sender: sender, at: now)) != nil
       }
       for number in 1..<maxNewGroupsPerDay { #expect(try made("\(number)", app, .app)) }
       #expect(try !made("one more", app, .app))

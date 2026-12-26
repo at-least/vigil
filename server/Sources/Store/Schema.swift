@@ -88,14 +88,12 @@ let schema: [SQL] = [
     "debug_ids" INTEGER NOT NULL DEFAULT 0,
     "made_day" INTEGER NOT NULL,
     "seen_day" INTEGER NOT NULL,
-    "has_hours" INTEGER NOT NULL DEFAULT 0,
     UNIQUE ("service_id", "version", "build")
   )
   """,
-  // the sweep asks for those that no call named for the kept days, beside every one that did; one of which something is counted
-  // by the hour (`has_hours`) stays as long as such counts do
+  // the sweep asks for those that no call named for the kept days, beside every one that did
   """
-  CREATE INDEX "releases_unregistered" ON "releases"("has_hours", "seen_day") WHERE \(sql: isUnregistered)
+  CREATE INDEX "releases_unregistered" ON "releases"("seen_day") WHERE \(sql: isUnregistered)
   """,
   // a call that names a new one asks how many were new that day, and `status` of the last two days
   """
@@ -203,7 +201,8 @@ let schema: [SQL] = [
   CREATE INDEX "batch_launches_by_release" ON "batch_launches"("release_id")
   """,
   // `first_release_id` is the first of the kept releases that met it, and `first_release_is_swept` whether the one that met it
-  // first is no longer kept, so that it is new in no release; `seen_day` is the last day on which an event of it was counted
+  // first is no longer kept, so that it is new in no release; `seen_day` is the last day on which an event of it was counted,
+  // and `has_hours` whether a row of `group_hours` is of it
   """
   CREATE TABLE "groups" (
     "id" INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -222,8 +221,8 @@ let schema: [SQL] = [
   """
   CREATE INDEX "groups_by_first_release" ON "groups"("first_release_id")
   """,
-  // the sweep asks for those that no event was counted of for the kept days, beside every one that had some; one whose events
-  // are counted by the hour (`has_hours`) stays as long as such counts do
+  // the sweep asks for those that no event was counted of for the kept days, beside every one that had some; one with counts by
+  // the hour stays as long as those, and there may be a year's of these, which the sweep then does not go through
   """
   CREATE INDEX "groups_by_day" ON "groups"("has_hours", "seen_day")
   """,
@@ -578,8 +577,9 @@ let schema: [SQL] = [
     PRIMARY KEY ("project_id", "name")
   )
   """,
-  // the names of a service's operations that the timed batches bring, at most `maxRunNames` and `otherRuns`. `rule` is what the
-  // code of the process that started at `rule_from` says of a flow
+  // the names of a service's operations that the timed batches bring: at most `maxRunNames` that production ran or gave a rule
+  // (`counts`), as many that debug builds alone did, and `otherRuns`. `rule` is what the code of the process that started at
+  // `rule_from` says of a flow
   """
   CREATE TABLE "run_names" (
     "id" INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -589,11 +589,12 @@ let schema: [SQL] = [
     "rule" JSONTEXT,
     "rule_from" INTEGER,
     "last_ok_at" INTEGER,
+    "counts" INTEGER NOT NULL,
     UNIQUE ("service_id", "name")
   )
   """,
   // each way in which a name ended: its part and its word are empty where it has none, as a unique key takes each NULL for
-  // another
+  // another. `counts` is as a name's
   """
   CREATE TABLE "run_ends" (
     "id" INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -601,11 +602,13 @@ let schema: [SQL] = [
     "part" TEXT NOT NULL,
     "outcome" TEXT NOT NULL,
     "word" TEXT NOT NULL,
+    "counts" INTEGER NOT NULL,
     UNIQUE ("name_id", "part", "outcome", "word")
   )
   """,
   // `release_id` refers to a release without a foreign key, which would want an index of its own on the largest table: a run
-  // is swept long before its release, whose hours are kept for `countedDays`, and a project's deletion takes the runs first
+  // is swept before its release, which stays until no call has named it for the days that a run is kept, and a project's deletion
+  // takes the runs first
   """
   CREATE TABLE "runs" (
     "id" INTEGER PRIMARY KEY,
@@ -700,7 +703,8 @@ let schema: [SQL] = [
   """
   CREATE INDEX "launch_hours_of_a_day" ON "launch_hours"("hour") WHERE \(sql: isADays)
   """,
-  // what a project's apps, or its servers, stored in a day by timed batches (`SenderDay`), and how many groups they made
+  // what a project's apps, or its servers, stored in a day by timed batches (`SenderDay`), how many groups they made and how many
+  // rows of counts by the hour (`maxNewCountsPerDay`), and when a batch first found those that the runs may make made
   """
   CREATE TABLE "sender_days" (
     "project_id" INTEGER NOT NULL REFERENCES "projects"("id") ON DELETE CASCADE,
@@ -711,6 +715,8 @@ let schema: [SQL] = [
     "problems_alone_since" INTEGER,
     "counts_alone_since" INTEGER,
     "new_groups" INTEGER NOT NULL DEFAULT 0,
+    "new_counts" INTEGER NOT NULL DEFAULT 0,
+    "counts_full_since" INTEGER,
     PRIMARY KEY ("project_id", "day", "sender")
   )
   """,

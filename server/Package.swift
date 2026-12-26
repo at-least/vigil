@@ -91,7 +91,7 @@ let package = Package(
     .target(
       name: "Store",
       dependencies: [
-        "Domain", .product(name: "VigilWire", package: "swift"),
+        "Domain", "MarkRuns", .product(name: "VigilWire", package: "swift"),
         .product(name: "OneSQLite", package: "one-sqlite"),
       ],
       swiftSettings: strict),

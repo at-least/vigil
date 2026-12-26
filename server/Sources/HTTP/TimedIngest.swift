@@ -45,17 +45,25 @@ extension CallersLines {
       return
     }
     say(TimedBatchStored(stored, of: batch, project: project.slug), of: .ofProject(project.slug))
-    if let first = stored.firstOther {
+    let others = stored.others
+    if let first = others.first {
       say(
         CountedAsOther(
-          project: project.slug, service: batch.service, names: stored.names, parts: stored.parts,
-          words: stored.words, first: CallersText(first)), of: .ofProject(project.slug))
+          project: project.slug, service: batch.service, names: others.names, parts: others.parts,
+          words: others.words, first: CallersText(first)), of: .ofProject(project.slug))
     }
+    let sender = batch.sender.kind
     for room in stored.dayReached {
       journal(
         SenderDayFull(
-          project: project.slug, sender: batch.sender.kind.rawValue, service: batch.service,
-          batch: batch.batchID, stores: room))
+          project: project.slug, sender: sender.rawValue, service: batch.service,
+          batch: batch.batchID, stores: room, detail: whatADayStores(from: sender, room)))
+    }
+    if stored.isFirstPastTheCounts {
+      journal(
+        SenderCountsFull(
+          project: project.slug, sender: sender.rawValue, service: batch.service,
+          batch: batch.batchID))
     }
   }
 }
@@ -78,6 +86,8 @@ struct TimedBatchStored: JournalEvent, CallersLine {
   /// Why, each reason once; nil of none.
   var pastDayUnreadWhy: [String]?
   var inNoGroup: Int
+  /// Runs counted as `otherRuns` as the day had made its rows of counts.
+  var pastCounts: Int
   var unreadable: Int
   var tooOld: Int
   var keptLinesLeftOut: Int
@@ -105,6 +115,7 @@ struct TimedBatchStored: JournalEvent, CallersLine {
     pastDayUnreadWhy =
       stored.pastDayUnread.isEmpty ? nil : Set(stored.pastDayUnread.map(\.rawValue)).sorted()
     inNoGroup = stored.inNoGroup
+    pastCounts = stored.runsPastTheCounts
     unreadable = batch.leftOut.unreadable + stored.newReleasesLeftOut
     tooOld = batch.leftOut.tooOld
     keptLinesLeftOut = stored.keptLinesLeftOut
@@ -128,6 +139,7 @@ struct TimedBatchStored: JournalEvent, CallersLine {
     let whys = (pastDayUnreadWhy ?? []) + (earlier.pastDayUnreadWhy ?? [])
     pastDayUnreadWhy = whys.isEmpty ? nil : Set(whys).sorted()
     inNoGroup += earlier.inNoGroup
+    pastCounts += earlier.pastCounts
     unreadable += earlier.unreadable
     tooOld += earlier.tooOld
     keptLinesLeftOut += earlier.keptLinesLeftOut
@@ -147,6 +159,7 @@ struct TimedBatchStored: JournalEvent, CallersLine {
     case pastDayUnread = "past_day_unread"
     case pastDayUnreadWhy = "past_day_unread_why"
     case inNoGroup = "in_no_group"
+    case pastCounts = "past_counts"
     case tooOld = "too_old"
     case keptLinesLeftOut = "kept_lines_left_out"
     case linesBeforeLeftOut = "lines_before_left_out"
@@ -198,7 +211,45 @@ struct SenderDayFull: JournalEvent {
   var batch: String
   /// What the day stores from the next batch on, until it is over (UTC).
   var stores: DayRoom
+  /// `whatADayStores`.
+  var detail: String
+}
+
+/// What becomes of what a project's apps, or its servers, send on a day that stores `room`, and what to look at.
+func whatADayStores(from sender: IngestKeyKind, _ room: DayRoom) -> String {
+  let what =
+    switch (room, sender) {
+    case (.everything, _): "all that comes is stored and counted"
+    case (.problemsAlone, _):
+      "a run that ended ok is counted and gets no row; all else is stored and counted as before"
+    case (.countsAlone, .app):
+      "what comes is counted all the same, but for two: of an app's error whose group a symbol file would tell, the launch that "
+        + "it ended is counted alone, and a phone's kept lines are left out"
+    case (.countsAlone, .server): "everything that comes is counted, and nothing of it is stored"
+    }
+  let whose =
+    switch sender {
+    case .app: "app"
+    case .server: "server"
+    }
+  return what
+    + ". The day ends at midnight UTC. Look at which \(whose) sends the most, and what: `runs` and `reports` of the lines "
+    + "`ingest: batch stored`, by their `service`"
+}
+
+/// The day of a project's apps, or of its servers, has made the new rows of counts that its runs may: one line a day.
+struct SenderCountsFull: JournalEvent {
+  var level: JournalLevel { .notice }
+  var msg = "ingest: sender's counts full"
+  var project: String
+  /// As of `SenderDayFull`, and so are the next two.
+  var sender: String
+  var service: String
+  var batch: String
   var detail =
-    "what comes is counted all the same, but for two: of an app's error whose group a symbol file would tell, the launch that it "
-    + "ended is counted alone, and a phone's kept lines are left out"
+    "today's batches made \(maxNewRunCountsPerDay) new rows of counts, one for each name, part, outcome and word of a run in a "
+    + "release and an hour. Until midnight UTC a run that would want one more is counted as \(otherRuns), by its outcome, in its "
+    + "release and hour, and one of an error, past \(maxNewCountsPerDay) of all, is counted in no group. No run and no launch is left "
+    + "out of the counts. Look for an id or a path in a name, a part or a word, of which `ingest: counted as other` names the "
+    + "first that was past its bound, and for versions that nobody released"
 }

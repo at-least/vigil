@@ -17,9 +17,9 @@ public struct Swept: Equatable, Sendable {
   public var hoursFolded = 0
   /// The rows of a whole day's counts, past `countedDays`.
   public var countedDays = 0
-  /// Those nobody registered and no call named for the kept days.
+  /// Those nobody registered and no call named for the kept days, whose counts by the hour go with them.
   public var releases = 0
-  /// Those that no event was counted of for the kept days and that no finding names.
+  /// Those that no event was counted of for the kept days, with no count by the hour left, and that no finding names.
   public var groups = 0
 
   public init() {}
@@ -206,7 +206,8 @@ extension WriteTx {
   /// Deletes the next page of what is past its keeping: the reports, their launches, operations, lines and batches that
   /// arrived before `eventsBefore`, and after the last of them the counts of the minutes before `aggregatesBefore`
   /// (installs by its hour), and then the groups that no event was counted of since both times (`sweepGroups`), and the releases
-  /// that nobody registered and no call named since (`sweepReleases`). Nil once no such row is left: that call deletes the tool calls and what the projects and the
+  /// that nobody registered and no call named since (`sweepReleases`), which both hold what timed batches brought too: a pass
+  /// of `sweepTimedPage` comes before. Nil once no such row is left: that call deletes the tool calls and what the projects and the
   /// services stored of the days before its day, and the operations' names that no count is left of. A body's file is left for its day's
   /// directory to take.
   public func sweepPage(eventsBefore: Timestamp, aggregatesBefore: Timestamp, rows: Int) throws
@@ -218,10 +219,8 @@ extension WriteTx {
     let counts = try sweepCounts(before: aggregatesBefore, rows: rows)
     if counts != Swept() { return counts }
     let named = min(eventsBefore, aggregatesBefore).day
-    if let groups = try sweepGroups(before: named, haveHours: false, rows: rows) { return groups }
-    if let releases = try sweepReleases(before: named, haveHours: false, rows: rows) {
-      return releases
-    }
+    if let groups = try sweepGroups(before: named, rows: rows) { return groups }
+    if let releases = try sweepReleases(before: named, rows: rows) { return releases }
     for statement in lastSwept(before: aggregatesBefore) { try db.execute(statement) }
     return nil
   }

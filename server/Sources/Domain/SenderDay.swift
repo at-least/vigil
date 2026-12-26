@@ -1,6 +1,8 @@
 /// The most rows that a project's apps store in a day (UTC), and as many its servers: half each of what a project's day has by
-/// today's methods (`rowsPerProjectDay`), so the disk that one project can take is the same, and an app's key, which is in every
-/// copy of the app, takes none of its servers' half. A row is a run, a report or the launch of a batch that sent reports. What
+/// today's methods (`rowsPerProjectDay`), as an app's key, which is in every copy of the app, is to take none of what the
+/// servers' rows need. While today's methods stand beside the timed ones a project has that day too, so it can take twice the
+/// disk that it could; once they are gone, its rows and bytes are bounded as before, and the counts by the hour come on top
+/// (`maxNewCountsPerDay`). A row is a run, a report or the launch of a batch that sent reports. What
 /// comes past the bound is counted and nothing of it stored (`DayRoom`); the batch that reaches it is stored whole.
 public let rowsPerSenderDay = rowsPerProjectDay / 2
 

@@ -18,6 +18,22 @@ func run(of end: RunEndID, at time: Timestamp) -> RunInput {
 }
 
 extension WriteTx {
+  /// The name, or its end, as a batch of its own meets it.
+  func runName(
+    _ name: String, kind: RunKind, of service: ServiceID, counts: Bool = true
+  ) throws -> RunNameID {
+    var ends = RunEnds(of: service, sender: .server, counts: counts)
+    return try ends.name(name, kind: kind, in: self)
+  }
+
+  func runEnd(
+    of name: RunNameID, part: String, outcome: RunOutcome, word: String, counts: Bool = true
+  ) throws -> RunEndID {
+    // an end that is there or is within the bounds asks nothing of the service
+    var ends = RunEnds(of: ServiceID(rawValue: 0), sender: .server, counts: counts)
+    return try ends.end(of: name, part: part, outcome: outcome, word: word, in: self)
+  }
+
   /// Sweeps in pages of so few rows that a test's fill many of them.
   func sweepAll(eventsBefore: Timestamp, aggregatesBefore: Timestamp) throws {
     while try sweepPage(eventsBefore: eventsBefore, aggregatesBefore: aggregatesBefore, rows: 2)
@@ -56,8 +72,8 @@ extension WriteTx {
       "i", host: "web-1", of: api, release: ofServer, startedAt: start, stoppedAt: nil,
       counts: true,
       at: start)
-    let name = try runName("pay", kind: .flow, of: api).id
-    let end = try runEnd(of: name, part: "", outcome: .failed, word: "noAnswer").id
+    let name = try runName("pay", kind: .flow, of: api)
+    let end = try runEnd(of: name, part: "", outcome: .failed, word: "noAnswer")
     try db.execute("INSERT INTO symbol_files VALUES (\(project.rawValue), '0a', 'elf', 'k', 1)")
     try db.execute("INSERT INTO symbolless_binaries VALUES (\(project.rawValue), 'x', 'y', 1)")
     let finding = try db.insert(
@@ -95,8 +111,9 @@ extension WriteTx {
         let hour = at.hour + Int64(batch)
         try addRuns(durations, of: end, release: ofServer, hour: hour)
         let then = Timestamp(rawValue: hour * 3_600_000_000)
-        try countLaunch(of: release, at: then, isCrashed: false)
-        try countEvents(1, in: group, release: release, at: then, now: at)
+        let day = ArrivalDay(service: app, sender: .app, at: at)
+        try countLaunch(of: release, at: then, isCrashed: false, on: day)
+        _ = try countEvents(1, in: group, release: release, at: then, on: day)
         _ = try addToDay(
           rows: 1, bytes: 1, of: project, sender: .server,
           read.senderDay(at.day + Int64(batch), of: project, sender: .server), at: at)

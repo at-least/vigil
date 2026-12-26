@@ -187,21 +187,22 @@ extension Service {
     _ report: WaitingReport, at time: Timestamp, _ resolved: Resolved, symbolless: [String],
     tx: WriteTx
   ) throws -> Bool {
+    let day = ArrivalDay(service: report.serviceID, sender: .app, at: report.receivedAt)
     guard resolved.outcome.isError else {
       if report.counts {
         _ = try tx.countTimed(
-          resolved, of: report.serviceID, release: report.releaseID,
+          resolved, release: report.releaseID,
           appBinaries: report.launch.appBinaries, symbolless: symbolless, at: time,
-          now: report.receivedAt)
+          on: day)
       }
       try tx.dropBodyAndContext(of: report.id)
       return true
     }
     guard report.counts else { return false }
     let counted = try tx.countTimed(
-      resolved, of: report.serviceID, release: report.releaseID,
+      resolved, release: report.releaseID,
       appBinaries: report.launch.appBinaries, symbolless: symbolless, at: time,
-      now: report.receivedAt)
+      on: day)
     if case .group(let group) = counted { try tx.setGroup(group, of: report.id) }
     return false
   }

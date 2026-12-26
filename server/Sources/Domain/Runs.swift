@@ -32,17 +32,29 @@ public enum RunOutcome: String, Equatable, Sendable, Codable, CaseIterable {
 }
 
 /// The most operation names a service has, in the order in which they came: a run of another is counted under `otherRuns`, as a
-/// name that holds an id or a path would grow the tables with the traffic. A guess, measured on no app.
+/// name that holds an id or a path would grow the tables with the traffic. Production has as many, and what debug builds alone ran
+/// as many beside them, so that nobody who tries something out takes production's places. A guess, measured on no app.
 public let maxRunNames = 200
 
 /// The most parts that a name has, and the most words, each by itself: both are an enum's cases in its code. A run past either
-/// is counted under `otherRuns` in its place. So a name has 3,213 ends at the most, by three outcomes. Guesses, measured on no
-/// app.
+/// is counted under `otherRuns` in its place. So production makes 3,213 ends of a name at the most, by three outcomes; debug
+/// builds have as many parts and words to themselves, as of the names. Guesses, measured on no app.
 public let maxPartsPerName = 20
 public let maxWordsPerName = 50
 
 /// The name, the part and the word of what is past its bound. No enum's case is written so.
 public let otherRuns = "(other)"
+
+/// What a batch brought that was past a bound and is counted under `otherRuns` in its place: how many names, parts of a name and
+/// words of one, each once, and the first of them.
+public struct PastTheBounds: Equatable, Sendable {
+  public var names = 0
+  public var parts = 0
+  public var words = 0
+  public var first: String?
+
+  public init() {}
+}
 
 /// The longest run that is kept, as long as the oldest record that is: no clock says more of one that is counted.
 public let maxRunMicroseconds = oldestRecordTaken
@@ -54,16 +66,32 @@ public let maxCallsNamed = 3
 /// from before that is left out, as nobody would know any more whether its batch was counted once before.
 public let oldestRecordTaken: Int64 = 7 * 86_400_000_000
 
-/// How long the id of a batch whose records are held to `oldestRecordTaken` is kept, in days: a day more than those, so a
-/// batch sent again is either known by its id or has nothing left that is counted.
+/// How long the id of a batch whose records are held to `oldestRecordTaken` is kept, in days: a day more than those, so of a
+/// batch sent again after its id has gone the records are too old to be counted. But for one of a time ahead of its batch's own
+/// `sentAt`, which no SDK writes: that one is of the arrival, of the second one too, and counts again.
 public let timedBatchDays = 8
 
 /// How long an `ok` run of what is no flow keeps its row, in days. Every other run is kept for `keptDays`, and each is counted
 /// by its hour for longer.
 public let soundRunDays = 7
 
-/// How long the counts of a day are kept, in days: by the hour for `keptDays`, and then in one row.
+/// How long the counts of a day are kept, in days: by the hour for `keptDays`, and then in one row. Those of a release that
+/// nobody registered go with it, `keptDays` after it was last named.
 public let countedDays = 365
+
+/// The most new rows of counts by the hour that a project's apps make in a day (UTC), and as many its servers, of runs, errors
+/// and launches together. An app with 30 ends in ten releases makes 7,200 a day. The key of a row is an end, a release and an
+/// hour, and its sender chooses all three: by the bounds of the names and the releases alone, any copy of an app could make
+/// some 70 GB of them a day, on a day that stores nothing else too. No count is refused for it: what is counted in a row
+/// that is there is counted there whatever the day made, and what would want a new one is as `maxNewRunCountsPerDay` and
+/// `WriteTx.countEvents` say. A guess, measured on no app.
+public let maxNewCountsPerDay = 50_000
+
+/// How many of those the runs may take: the last quarter is for the errors, as `shareForEverything` is of a day's rows, which an
+/// id in a word would else take from them. Past it a run that would want a new row is counted under `otherRuns`, by its
+/// outcome, in its release and hour. So a day makes, past `maxNewCountsPerDay`, four rows at the most for each release and
+/// hour that is named in it: three of runs, by their outcomes, and one of launches.
+public let maxNewRunCountsPerDay = maxNewCountsPerDay / 4 * 3
 
 /// The most that a row of counts holds of a time added up, in microseconds: 285 years, which JSON says to the last digit.
 public let maxStoredMicroseconds: Int64 = 1 << 53

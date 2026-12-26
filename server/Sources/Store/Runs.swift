@@ -45,88 +45,7 @@ public struct RunInput: Equatable, Sendable {
   }
 }
 
-/// A row of a table of names, and whether it is `otherRuns`' in place of the one asked for, which was past its bound.
-public struct Named<ID: Equatable & Sendable>: Equatable, Sendable {
-  public var id: ID
-  public var isOther: Bool
-}
-
 extension WriteTx {
-  /// The service's name of its operations, made while it has fewer than `maxRunNames` others, else `otherRuns`.
-  public func runName(_ name: String, kind: RunKind, of service: ServiceID) throws
-    -> Named<RunNameID>
-  {
-    let held = try db.row(
-      "SELECT id, kind FROM run_names WHERE service_id = \(service.rawValue) AND name = \(name)")
-    if let held {
-      let id: RunNameID = try held.raw("id")
-      let was: RunKind = try held.raw("kind")
-      if kind == .flow, was != .flow {
-        try db.execute(
-          "UPDATE run_names SET kind = \(kind.rawValue) WHERE id = \(id.rawValue)")
-      }
-      return Named(id: id, isOther: false)
-    }
-    let others: Int =
-      try db.value(
-        """
-        SELECT COUNT(*) FROM run_names WHERE service_id = \(service.rawValue) AND name <> \(otherRuns)
-        """) ?? 0
-    guard name == otherRuns || others < maxRunNames else {
-      return Named(id: try runName(otherRuns, kind: kind, of: service).id, isOther: true)
-    }
-    return Named(
-      id: RunNameID(
-        rawValue: try db.insert(
-          """
-          INSERT INTO run_names (service_id, name, kind)
-          VALUES (\(service.rawValue), \(name), \(kind.rawValue))
-          """)), isOther: false)
-  }
-
-  /// The name's end, made where it has none so. A part or a word that is one more than the name may have is `otherRuns`.
-  public func runEnd(
-    of name: RunNameID, part: String, outcome: RunOutcome, word: String
-  ) throws -> (id: RunEndID, isOtherPart: Bool, isOtherWord: Bool) {
-    if let held = try heldEnd(of: name, part: part, outcome: outcome, word: word) {
-      return (held, false, false)
-    }
-    let takesPart = try hasRoom(for: part, in: "part", of: name, most: maxPartsPerName)
-    let takesWord = try hasRoom(for: word, in: "word", of: name, most: maxWordsPerName)
-    let (part, word) = (takesPart ? part : otherRuns, takesWord ? word : otherRuns)
-    let end =
-      try heldEnd(of: name, part: part, outcome: outcome, word: word)
-      ?? RunEndID(
-        rawValue: try db.insert(
-          """
-          INSERT INTO run_ends (name_id, part, outcome, word)
-          VALUES (\(name.rawValue), \(part), \(outcome.rawValue), \(word))
-          """))
-    return (end, !takesPart, !takesWord)
-  }
-
-  private func heldEnd(of name: RunNameID, part: String, outcome: RunOutcome, word: String) throws
-    -> RunEndID?
-  {
-    try db.row(
-      """
-      SELECT id FROM run_ends WHERE name_id = \(name.rawValue) AND part = \(part)
-      AND outcome = \(outcome.rawValue) AND word = \(word)
-      """)?.raw("id")
-  }
-
-  /// Whether the name has the part or the word, or may have one more: one with none, and `otherRuns`, take no place.
-  private func hasRoom(for text: String, in column: SQL, of name: RunNameID, most: Int) throws
-    -> Bool
-  {
-    guard text != "", text != otherRuns else { return true }
-    return try db.value(
-      """
-      SELECT MAX(\(sql: column) = \(text)) OR COUNT(DISTINCT \(sql: column)) < \(most) FROM run_ends
-      WHERE name_id = \(name.rawValue) AND \(sql: column) NOT IN ('', \(otherRuns))
-      """) ?? true
-  }
-
   /// Stores a run, and answers the bytes of its texts (`bytesPerSenderDay`).
   public func insertRun(_ run: RunInput, release: ReleaseID, instance: String) throws -> Int {
     let calls = run.calls.count > 0 ? try storedJSON(run.calls) : nil
@@ -145,17 +64,39 @@ extension WriteTx {
     }
   }
 
-  /// Adds runs of the end to their hour's.
+  /// Adds runs of the end to their hour's, which is made where there is none, whatever the day made.
   public func addRuns(_ durations: RunDurations, of end: RunEndID, release: ReleaseID, hour: Int64)
     throws
   {
-    try keepForItsHours(release)
-    var sum: RunDurations =
-      try db.row(
-        """
-        SELECT durations FROM run_hours WHERE end_id = \(end.rawValue) AND release_id = \(release.rawValue)
-        AND hour = \(hour)
-        """)?.json("durations") ?? RunDurations()
+    try set(
+      durations, addedTo: try heldRuns(of: end, release: release, hour: hour), of: end,
+      release: release, hour: hour)
+  }
+
+  /// The same, where the hour is there or the day of its sender has a place for one more: answers whether it did.
+  public func countRuns(
+    _ durations: RunDurations, of end: RunEndID, release: ReleaseID, hour: Int64,
+    on day: ArrivalDay
+  ) throws -> Bool {
+    let held = try heldRuns(of: end, release: release, hour: hour)
+    guard try held != nil || takesAPlace(on: day, most: maxNewRunCountsPerDay) else { return false }
+    try set(durations, addedTo: held, of: end, release: release, hour: hour)
+    return true
+  }
+
+  private func heldRuns(of end: RunEndID, release: ReleaseID, hour: Int64) throws -> RunDurations? {
+    try db.row(
+      """
+      SELECT durations FROM run_hours WHERE end_id = \(end.rawValue) AND release_id = \(release.rawValue)
+      AND hour = \(hour)
+      """)?.json("durations")
+  }
+
+  private func set(
+    _ durations: RunDurations, addedTo held: RunDurations?, of end: RunEndID, release: ReleaseID,
+    hour: Int64
+  ) throws {
+    var sum = held ?? RunDurations()
     sum += durations
     try db.execute(
       """
@@ -163,6 +104,17 @@ extension WriteTx {
       VALUES (\(end.rawValue), \(release.rawValue), \(hour), \(sum.runs), \(try storedJSON(sum)))
       ON CONFLICT DO UPDATE SET runs = excluded.runs, durations = excluded.durations
       """)
+  }
+
+  /// Takes one of the places that a day has for new rows of counts by the hour, and answers whether one of the first `most` was
+  /// left.
+  private func takesAPlace(on day: ArrivalDay, most: Int) throws -> Bool {
+    try db.execute(
+      """
+      INSERT INTO sender_days (project_id, day, sender, rows, bytes, new_counts)
+      SELECT project_id, \(day.at.day), \(day.sender.rawValue), 0, 0, 1 FROM services WHERE id = \(day.service.rawValue)
+      ON CONFLICT DO UPDATE SET new_counts = new_counts + 1 WHERE new_counts < \(most)
+      """) == 1
   }
 
   /// Says when the name last had an `ok`.
@@ -186,39 +138,53 @@ extension WriteTx {
       """)
   }
 
-  /// Counts a launch in its hour, or one that crashed.
-  public func countLaunch(of release: ReleaseID, at time: Timestamp, isCrashed: Bool) throws {
-    try keepForItsHours(release)
+  /// Counts a launch in its hour, or one that crashed. The hour is made whatever the day made, as a release has one alone: it
+  /// takes a place where one is left.
+  public func countLaunch(
+    of release: ReleaseID, at time: Timestamp, isCrashed: Bool, on day: ArrivalDay
+  )
+    throws
+  {
+    let (launches, crashed) = isCrashed ? (0, 1) : (1, 0)
+    let held = try db.execute(
+      """
+      UPDATE launch_hours SET launches = launches + \(launches), crashed = crashed + \(crashed)
+      WHERE release_id = \(release.rawValue) AND hour = \(time.hour)
+      """)
+    guard held == 0 else { return }
+    _ = try takesAPlace(on: day, most: maxNewCountsPerDay)
     try db.execute(
       """
       INSERT INTO launch_hours (release_id, hour, launches, crashed)
-      VALUES (\(release.rawValue), \(time.hour), \(isCrashed ? 0 : 1), \(isCrashed ? 1 : 0))
-      ON CONFLICT DO UPDATE SET launches = launches + excluded.launches, crashed = crashed + excluded.crashed
+      VALUES (\(release.rawValue), \(time.hour), \(launches), \(crashed))
       """)
   }
 
-  /// Counts `count` errors of a group in the hour in which they happened, which came at `now`.
+  /// Counts `count` errors of a group in the hour of `time`, in which they happened, and answers whether it did: not where the
+  /// hour is a new one of the group and the release and the day has made `maxNewCountsPerDay`. An hour of all groups together
+  /// would say of none that it rose, and another hour or release than theirs would say it of the wrong one.
   public func countEvents(
-    _ count: Int, in group: GroupID, release: ReleaseID, at time: Timestamp, now: Timestamp
-  ) throws {
-    try keepForItsHours(release)
+    _ count: Int, in group: GroupID, release: ReleaseID, at time: Timestamp, on day: ArrivalDay
+  ) throws -> Bool {
+    let held = try db.execute(
+      """
+      UPDATE group_hours SET events = MIN(events + \(count), \(maxStoredCount)) WHERE group_id = \(group.rawValue)
+      AND release_id = \(release.rawValue) AND hour = \(time.hour)
+      """)
+    if held == 0 {
+      guard try takesAPlace(on: day, most: maxNewCountsPerDay) else { return false }
+      try db.execute(
+        """
+        INSERT INTO group_hours (group_id, release_id, hour, events)
+        VALUES (\(group.rawValue), \(release.rawValue), \(time.hour), \(count))
+        """)
+    }
     try db.execute(
       """
-      UPDATE groups SET has_hours = 1, seen_day = MAX(seen_day, \(now.day)) WHERE id = \(group.rawValue)
-      AND (NOT has_hours OR seen_day < \(now.day))
+      UPDATE groups SET has_hours = 1, seen_day = MAX(seen_day, \(day.at.day)) WHERE id = \(group.rawValue)
+      AND (NOT has_hours OR seen_day < \(day.at.day))
       """)
-    try db.execute(
-      """
-      INSERT INTO group_hours (group_id, release_id, hour, events)
-      VALUES (\(group.rawValue), \(release.rawValue), \(time.hour), \(count))
-      ON CONFLICT DO UPDATE SET \(sql: added(to: "events"))
-      """)
-  }
-
-  /// Marks a release that counts by the hour name, which keeps it as long as those.
-  private func keepForItsHours(_ release: ReleaseID) throws {
-    try db.execute(
-      "UPDATE releases SET has_hours = 1 WHERE id = \(release.rawValue) AND NOT has_hours")
+    return true
   }
 
   /// A sign of life of a server's process at `now`, with what its batch said of it. That it stopped stands, whatever comes
@@ -236,6 +202,20 @@ extension WriteTx {
       last_at = MAX(COALESCE(last_at, 0), excluded.last_at), stopped_at = COALESCE(excluded.stopped_at, stopped_at),
       counts = excluded.counts
       """)
+  }
+}
+
+/// The day of a project's apps, or of its servers, on which something arrived `at` a time: it has the places for the new rows of
+/// what is counted by the hour, whatever hour that is.
+public struct ArrivalDay: Equatable, Sendable {
+  public var service: ServiceID
+  public var sender: IngestKeyKind
+  public var at: Timestamp
+
+  public init(service: ServiceID, sender: IngestKeyKind, at: Timestamp) {
+    self.service = service
+    self.sender = sender
+    self.at = at
   }
 }
 
@@ -395,21 +375,34 @@ extension WriteTx {
       """)
   }
 
+  /// Whether the day of `now` has made the new rows of counts that its runs may, and no batch found it so before: said once.
+  public func findsTheCountsFull(of project: ProjectID, sender: IngestKeyKind, at now: Timestamp)
+    throws -> Bool
+  {
+    try db.execute(
+      """
+      UPDATE sender_days SET counts_full_since = \(now.rawValue) WHERE project_id = \(project.rawValue)
+      AND day = \(now.day) AND sender = \(sender.rawValue) AND counts_full_since IS NULL
+      AND new_counts >= \(maxNewRunCountsPerDay)
+      """) == 1
+  }
+
   /// The group of the fingerprint, as `group(service:fingerprint:title:outcome:release:at:)`, but that one that is added takes
-  /// its place among those which the project's apps, or its servers, make in a day.
+  /// its place among those which the project's apps, or its servers, make in a day, and is made where the day also has a place
+  /// for the hour of its first event.
   public func group(
-    service: ServiceID, fingerprint: String, title: String, outcome: Outcome, release: ReleaseID,
-    sender: IngestKeyKind, at now: Timestamp
+    fingerprint: String, title: String, outcome: Outcome, release: ReleaseID, on day: ArrivalDay
   ) throws -> GroupID? {
     try group(
-      service: service, fingerprint: fingerprint, title: title, outcome: outcome, release: release,
-      at: now
+      service: day.service, fingerprint: fingerprint, title: title, outcome: outcome,
+      release: release, at: day.at
     ) {
       try db.execute(
         """
         INSERT INTO sender_days (project_id, day, sender, rows, bytes, new_groups)
-        SELECT project_id, \(now.day), \(sender.rawValue), 0, 0, 1 FROM services WHERE id = \(service.rawValue)
+        SELECT project_id, \(day.at.day), \(day.sender.rawValue), 0, 0, 1 FROM services WHERE id = \(day.service.rawValue)
         ON CONFLICT DO UPDATE SET new_groups = new_groups + 1 WHERE new_groups < \(maxNewGroupsPerDay)
+        AND new_counts < \(maxNewCountsPerDay)
         """) == 1
     }
   }

@@ -351,6 +351,87 @@ private func error(
   }
 }
 
+/// A day's journal says for each bound that a project's apps or its servers reach what becomes of what they send from then on,
+/// when the day ends and what to look at, and once a day.
+@Test(arguments: [
+  (
+    375_000, "problemsAlone",
+    "a run that ended ok is counted and gets no row; all else is stored and counted as before"
+  ), (500_000, "countsAlone", "everything that comes is counted, and nothing of it is stored"),
+])
+func aServersFullDaySaysWhatBecomesOfWhatComes(rows: Int, stores: String, what: String)
+  async throws
+{
+  try await withServer { server in
+    _ = try await createProject(server, "shop")
+    let key = try await createServerKey(server, "shop")
+    func sent() throws -> Data {
+      try body([
+        .operation(operation()), .operation(operation(.flow, "signIn", .failed)), error("e"),
+      ])
+    }
+    try await store(server, key: key, try sent())
+    let isOfProblems = stores == "problemsAlone"
+    // the batch that reaches the bound is stored as the room before it says: whole, or without the run that ended ok
+    try change(
+      server,
+      isOfProblems
+        ? "UPDATE sender_days SET rows = \(rows - 3)"
+        : "UPDATE sender_days SET rows = \(rows - 2), problems_alone_since = \(runStartMilliseconds)000"
+    )
+    for _ in 1...3 { try await store(server, key: key, try sent()) }
+    let line = try await lastLine(server, "ingest: sender's day full")
+    #expect(line.contains(#""sender":"server""#), "\(line)")
+    #expect(line.contains(#""stores":"\#(stores)""#), "\(line)")
+    let detail =
+      what
+      + ". The day ends at midnight UTC. Look at which server sends the most, and what: `runs` and `reports` of the lines "
+      + "`ingest: batch stored`, by their `service`"
+    #expect(line.contains(#""detail":"\#(detail)""#), "\(line)")
+    let said = try server.journal().count { $0.contains("ingest: sender's day full") }
+    #expect(said == 1)
+    try requireRows(
+      server,
+      """
+      SELECT (SELECT count(*) FROM runs JOIN run_ends ON run_ends.id = end_id WHERE outcome = 'ok'),
+      (SELECT count(*) FROM runs), (SELECT count(*) FROM reports), (SELECT sum(runs) FROM run_hours),
+      (SELECT sum(events) FROM group_hours)
+      """, is: [isOfProblems ? "2|6|4|8|4" : "1|3|2|8|4"])
+    let past = try await lastLine(server, "ingest: batch stored")
+    #expect(past.contains(#""past_day":\#(isOfProblems ? 1 : 3),"#), "\(past)")
+  }
+}
+
+/// The day's new rows of counts that its runs may make are said to be made once a day, with what to look at, and a batch's line
+/// says how many of its runs were counted under `(other)` for it.
+@Test func aDayThatMadeItsCountsSaysSoOnce() async throws {
+  try await withServer { server in
+    _ = try await createProject(server, "shop")
+    let key = try await createServerKey(server, "shop")
+    try await store(server, key: key, try body([.operation(operation())]))
+    try change(server, "UPDATE sender_days SET new_counts = 37499")
+    for number in 1...3 {
+      try await store(
+        server, key: key, try body([.operation(operation(.request, "GET /\(number)"))]))
+    }
+    let line = try await lastLine(server, "ingest: sender's counts full")
+    for words in [
+      #""sender":"server""#, #""level":"notice""#, "made 37500 new rows of counts",
+      "Until midnight UTC",
+      "is counted as (other), by its outcome, in its release and hour",
+    ] { #expect(line.contains(words), "\(words): \(line)") }
+    let said = try server.journal().count { $0.contains("ingest: sender's counts full") }
+    #expect(said == 1)
+    #expect(try await lastLine(server, "ingest: batch stored").contains(#""past_counts":1,"#))
+    try requireRows(
+      server,
+      """
+      SELECT name, runs FROM run_hours JOIN run_ends ON run_ends.id = end_id JOIN run_names ON run_names.id = name_id
+      ORDER BY 1
+      """, is: ["(other)|2", "GET /1|1", "signIn|1"])
+  }
+}
+
 /// An agent that reads a report which a timed batch brought days after it happened is told both times, and what the report's row
 /// holds of what was sent: by the report's id, among its group's and among what a trace has.
 @Test func aReportThatLayIsShownByItsOwnTimeWithWhatItsRowHolds() async throws {
@@ -485,13 +566,14 @@ private func error(
           """, is: ["app|\(batches / atOnce)", "request|\(batches * runsEach)"])
         try requireRows(server, "SELECT count(*) FROM runs", is: ["\(all)"])
       }
-      // a run that ended ok is kept for a week, and each other for 30 days
+      // a run that ended ok is kept for a week, and each other for 30 days; the app's counts go with its release, which nobody
+      // registered
       try await withServer(in: folder, clockOffsetSeconds: 41 * daySeconds) { server in
         try await waitForTheStartPasses(server)
         let sweep = try await lastLine(server, "sweep")
         #expect(sweep.contains(#""runs":\#(all),"#), "\(sweep)")
         try requireRows(server, "SELECT count(*) FROM runs", is: ["0"])
-        try requireRows(server, "SELECT sum(runs) FROM run_hours", is: ["\(all)"])
+        try requireRows(server, "SELECT sum(runs) FROM run_hours", is: ["\(batches * runsEach)"])
         let peak = try server.peakMemory()
         #expect(peak < 3 * most, "\(peak)")
       }
