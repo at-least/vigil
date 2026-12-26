@@ -225,6 +225,31 @@ private func offlineWithAFullQueue(_ device: Device, _ dir: URL) async throws ->
   #expect(counts(device.sent) == [.batches: 21], "all the others and the start")
 }
 
+/// A process may stand still for days, its app suspended, with an operation that no tick has sealed yet: that one is too old
+/// for vigil, and takes with it no operation, no error and no count that comes after it.
+@Test(.ownFolder) func whatStoodStillForDaysTakesNothingNewWithIt() async throws {
+  let device = Device()
+  let recorder = try device.recorder()
+  recorder.start()
+  await recorder.settle()
+  recorder.begin("before").end()
+  await recorder.settle()
+  device.clock.now += 8 * 24 * 60 * 60
+  recorder.whileHeld {
+    for _ in 0..<10_000 { recorder.log(.info, String(repeating: "x", count: 1_024), site: site) }
+  }
+  // a send's trim records what was thrown away, behind what waits for the tick
+  recorder.report(diagnostics: [])
+  recorder.begin("after").end()
+  recorder.log(.error, "card declined", site: site)
+  for _ in 0..<2 { await recorder.tickNow() }
+  #expect(device.sent.operations.map(\.name) == ["after"])
+  #expect(device.sent.errors.map(\.message) == ["card declined"])
+  let gone = counts(device.sent)
+  #expect(gone[.batches] == 1, "the one of before")
+  #expect((gone[.lines] ?? 0) > 0)
+}
+
 /// Launches with no network at the queue's limit each push out what their own start takes the place of and no batch for
 /// their counts, at their ticks and as they stop. All that came is told once vigil answers.
 @Test(.ownFolder) func launchesWithNoNetworkSealNoCountsAlone() async throws {

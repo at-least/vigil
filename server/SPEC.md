@@ -507,6 +507,8 @@ MetricKit payload past a batch's limit and an operation never ended that began l
 In both apps' SDKs such records alone seal no batch at a launch, nor at a tick or in the Android SDK's drain of a crash while the last call failed or the queue has no room for one, as it would push out a batch that is counted
 in turn: they wait on the disk, one of each kind (`writeCounts`), and go with the next record, which dates them, or once vigil answers. Those that a launch left alone are the next one's, under its release. A batch that held them
 alone and is thrown away is not itself counted, and what it said is.
+The apps' SDKs write no record behind others that vigil is not sent, as they do not read or began too long ago (a launch left them, or the process stood still
+for days, its device asleep or its app suspended): it would be deleted with them, so those are sealed first, by themselves (`append`).
 
 **What `SendRecords` and `GetSettings` say.** An install is sampled or not, at its service's rate. A sampled one's launch is a session, and it sends its lines, its operations and its
 problems. Any other sends its problems alone: a platform's report, a logged error, a failed operation and one

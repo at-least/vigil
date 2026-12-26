@@ -406,7 +406,7 @@ private actor Recording {
     error.traceID = running.last?.traceID
     error.spanID = running.last?.spanID
     error.before = try ring.last()
-    try batches.append(.loggedError(error), at: error.at)
+    try batches.append(.loggedError(error), at: error.at, now: now())
     try batches.sealIfFull()
   }
 
@@ -452,7 +452,7 @@ private actor Recording {
         .operation(
           begun.record(
             end, durationMs: durationMs, before: end.outcome == .failed ? try ring.last() : [])),
-        at: date(ofMilliseconds: begun.startMs + durationMs))
+        at: date(ofMilliseconds: begun.startMs + durationMs), now: now())
     }
     try batches.ended(stillRunning: running)
     try batches.sealIfFull()
@@ -476,7 +476,7 @@ private actor Recording {
     let at = now()
     for what in API.DroppedKind.known {
       guard let count = thrownAway[what], count > 0 else { continue }
-      try batches.append(.dropped(API.Dropped(at: at, what: what, count: count)), at: at)
+      try batches.append(.dropped(API.Dropped(at: at, what: what, count: count)), at: at, now: at)
       try batches.sealIfFull()
     }
     thrownAway = [:]
