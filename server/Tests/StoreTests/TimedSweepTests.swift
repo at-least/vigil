@@ -516,6 +516,7 @@ func aGroupMetByBothWaysOutlivesItsFirstRelease(rows: Int, byTheHour: [Bool]) as
     }
     let left: SQL = "SELECT COUNT(*) AS what FROM run_ends"
     var places: [TimedSweepPlace] = []
+    var endsTaken: [Int] = []
     var counts: [String] = []
     var place = TimedSweepPlace.start
     while let page = try await store.write({ [place] tx in
@@ -523,6 +524,7 @@ func aGroupMetByBothWaysOutlivesItsFirstRelease(rows: Int, byTheHour: [Bool]) as
     }) {
       place = page.next
       places.append(place)
+      endsTaken.append(page.swept.runEnds)
       counts += try await store.texts(left)
     }
     // the first page of runs is full, so the next one passes its ends again
@@ -533,6 +535,7 @@ func aGroupMetByBothWaysOutlivesItsFirstRelease(rows: Int, byTheHour: [Bool]) as
         .ends(after: ends[3]), .ends(after: ends[5]), .ends(after: ends[6]),
       ])
     #expect(counts == ["7", "7", "7", "7", "7", "5", "3", "1", "1"])
+    #expect(endsTaken == [0, 0, 0, 0, 0, 2, 2, 2, 0])
     #expect(try await store.texts("SELECT end_id AS what FROM runs") == ["\(ends[6].rawValue)"])
   }
 }

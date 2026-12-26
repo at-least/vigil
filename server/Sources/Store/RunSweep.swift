@@ -85,8 +85,9 @@ extension WriteTx {
       for statement in lastOfTimedSwept(keeping) { try db.execute(statement) }
       return nil
     }
-    try db.execute(endsSwept(among: page))
-    return (Swept(), .ends(after: RunEndID(rawValue: page.upperBound)))
+    var swept = Swept()
+    swept.runEnds = try db.execute(endsSwept(among: page))
+    return (swept, .ends(after: RunEndID(rawValue: page.upperBound)))
   }
 
   /// Nil once none is left.

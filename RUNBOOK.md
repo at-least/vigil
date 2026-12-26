@@ -301,7 +301,7 @@ words, and `init` refuses any path that holds a file. Nothing is changed, and th
 a vigil still runs, "A log without its database" comes first. The journal of a first start, each line one JSON object:
 
 ```
-{"batches":0,"counted_days":0,"days":0,"duration_ms":0,"groups":0,"hours_folded":0,"installs":0,"level":"info","lines":0,"longest_step_ms":0,"minutes":0,"msg":"sweep","operations":0,"pages":0,"releases":0,"reports":0,"runs":0,"time":"2026-12-11T10:18:29.172Z"}
+{"batches":0,"counted_days":0,"days":0,"duration_ms":0,"groups":0,"hours_folded":0,"installs":0,"level":"info","lines":0,"longest_step_ms":0,"minutes":0,"msg":"sweep","operations":0,"pages":0,"releases":0,"reports":0,"run_ends":0,"runs":0,"time":"2026-12-11T10:18:29.172Z"}
 {"level":"info","msg":"serve: caught up","time":"2026-12-11T10:18:29.173Z"}
 {"host":"127.0.0.1","level":"info","msg":"serve: listening","port":9003,"time":"2026-12-11T10:18:29.220Z","version":"03fc2c40"}
 ```
@@ -1099,11 +1099,11 @@ made, and all else is the newest call's. The lines of the server's own work (`ve
 - `verify: pass` (`looked`): the looks a tick made, `looksPerPass` at the most: the next tick makes the rest of those due.
 - `untracked` (`project`, `finding`, `group`?, `operation`?): one for each finding the daily pass opened, of a group or
   of an operation's name.
-- `sweep` (`reports`, `operations`, `lines`, `batches`, `minutes`, `installs`, `runs`, `hours_folded`, `counted_days`, `releases`, `groups`, `pages`, `days`, `duration_ms`,
+- `sweep` (`reports`, `operations`, `lines`, `batches`, `minutes`, `installs`, `runs`, `hours_folded`, `counted_days`, `releases`, `groups`, `run_ends`, `pages`, `days`, `duration_ms`,
   `longest_step_ms`): what the daily pass deleted, once a day: rows (`releases` are apps' that nobody
   registered and no call named for the kept days, which go with their counts by the hour, `groups` those that no event was counted of for as
   long, of which no count by the hour is left and that no finding names, and those that were met in none but such releases; `hours_folded` rows of an hour's counts, which were
-  added to their day's and are lost to nobody, and `counted_days` those of a day past `countedDays`), in how many transactions (`pages`), and `days`, how
+  added to their day's and are lost to nobody, `counted_days` those of a day past `countedDays`, and `run_ends` the ends of runs, each a name with a part, an outcome and a word, that no run and no count by the hour is left of), in how many transactions (`pages`), and `days`, how
   many days' folders of bodies; and how long it took. The watchdog is fed after each page and folder, so it is
   `longest_step_ms`, the longest of them with its wait for the writer, that must stay far under `WatchdogSec`
   (deploy/vigil.service). One that a stop or a failure ended after its first page says what it came to, one that ended before that writes no line,

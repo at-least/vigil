@@ -205,6 +205,29 @@ private func batches(_ service: Service) async throws -> [String] {
   }
 }
 
+/// The ends of runs that nothing is left of are told with the pages that they went in, as every row that goes is.
+@Test func aSweepSaysHowManyEndsOfRunsItTook() async throws {
+  try await withService { service, app, _ in
+    try await service.store.write { tx in
+      var ends = RunEnds(of: app, sender: .app, counts: true)
+      // more names than one, as a name has a bounded number of ends
+      for end in 0...rowsAPage {
+        let name = try ends.name("operation \(end / 20)", kind: .app, in: tx)
+        _ = try ends.end(
+          of: name, part: "", outcome: .failed, word: "word \(end % 20)", in: tx)
+      }
+    }
+    var sweep: Sweep?
+    try await service.dailyPass(
+      now: now,
+      did: { deed in
+        if case .swept(let done) = deed { sweep = done }
+      }, wentOn: {})
+    #expect(sweep?.rows.runEnds == rowsAPage + 1)
+    #expect(sweep?.pages == 2)
+  }
+}
+
 /// A stop is heard between two pages: what was deleted is told, the bodies' folders stay for the pass that deletes the rest
 /// of the rows, and that one leaves nothing of either.
 @Test func aSweepThatAStopEndsIsEndedByTheNextPass() async throws {
