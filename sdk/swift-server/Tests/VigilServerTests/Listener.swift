@@ -17,7 +17,7 @@ struct ListenerError: Error {
 ///
 /// The tests of the apps' Swift SDK compile this file too, by a link in sdk/swift/Tests/VigilSDKTests.
 final class Listener: Sendable {
-  /// What a connection is sent once its request was read, and what comes of it then.
+  /// What a connection is sent, and what comes of it then.
   struct Answer: Sendable {
     enum After: Sendable {
       case closes
@@ -28,6 +28,9 @@ final class Listener: Sendable {
     }
     var text: String
     var after = After.closes
+    /// Whether it is written as the request's head was read, with nothing read of the body then or later, as a proxy does
+    /// that refuses at once. A connection that then closes is reset, as bytes of the request are left in it.
+    var isBeforeTheBody = false
 
     /// A whole answer.
     static func whole(_ status: String, headers: [String] = [], body: String = "") -> Answer {
@@ -132,11 +135,13 @@ final class Listener: Sendable {
   }
 
   private func answer(_ connection: Int32) {
-    let (head, body) = readRequest(connection)
-    let answer = state.withLock {
+    var received = Data()
+    let head = readHead(connection, &received)
+    let answer = state.withLock { $0.answers.isEmpty ? nil : $0.answers.removeFirst() }
+    if answer?.isBeforeTheBody != true { readBody(connection, &received, to: bodyLength(head)) }
+    state.withLock {
       $0.requests.append(head)
-      $0.bodies.append(body)
-      return $0.answers.isEmpty ? nil : $0.answers.removeFirst()
+      $0.bodies.append(String(decoding: received, as: UTF8.self))
     }
     guard let answer, write(answer.text, to: connection) else { return }
     state.withLock { $0.headsWritten += 1 }
@@ -146,23 +151,38 @@ final class Listener: Sendable {
     }
   }
 
-  private func readRequest(_ connection: Int32) -> (head: String, body: String) {
-    var received = Data()
-    var buffer = [UInt8](repeating: 0, count: 65_536)
+  /// Answers the request's head, and leaves in `received` what came of the body with it: what came at all is the head where
+  /// the connection ended before the head did.
+  private func readHead(_ connection: Int32, _ received: inout Data) -> String {
     while true {
       if let end = received.firstRange(of: Data("\r\n\r\n".utf8)) {
         let head = String(decoding: received[..<end.lowerBound], as: UTF8.self)
-        let length = head.lowercased().split(separator: "\r\n")
-          .first { $0.hasPrefix("content-length:") }
-          .flatMap { Int($0.dropFirst(15).trimmingCharacters(in: .whitespaces)) }
-        if received.count - end.upperBound >= length ?? 0 {
-          return (head, String(decoding: received[end.upperBound...], as: UTF8.self))
-        }
+        received = Data(received[end.upperBound...])
+        return head
       }
-      let count = unsafe recv(connection, &buffer, buffer.count, 0)
-      guard count > 0 else { return (String(decoding: received, as: UTF8.self), "") }
-      received += buffer[..<count]
+      guard receive(connection, &received) else {
+        defer { received = Data() }
+        return String(decoding: received, as: UTF8.self)
+      }
     }
+  }
+
+  /// Reads until `received` has `length` bytes, or the connection ends.
+  private func readBody(_ connection: Int32, _ received: inout Data, to length: Int) {
+    while received.count < length, receive(connection, &received) {}
+  }
+
+  private func receive(_ connection: Int32, _ received: inout Data) -> Bool {
+    var buffer = [UInt8](repeating: 0, count: 65_536)
+    let count = unsafe recv(connection, &buffer, buffer.count, 0)
+    guard count > 0 else { return false }
+    received += buffer[..<count]
+    return true
+  }
+
+  private func bodyLength(_ head: String) -> Int {
+    head.lowercased().split(separator: "\r\n").first { $0.hasPrefix("content-length:") }
+      .flatMap { Int($0.dropFirst(15).trimmingCharacters(in: .whitespaces)) } ?? 0
   }
 
   private func write(_ text: String, to connection: Int32) -> Bool {

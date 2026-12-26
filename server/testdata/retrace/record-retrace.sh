@@ -2,17 +2,19 @@
 # Records what R8's retrace (the Android SDK's cmdline-tools) answers for each
 # case of cases/: its stack.txt, an obfuscated stack trace, retraced with its
 # mapping.txt into retraced.txt. stacksRetraceAsR8RetraceDoes compares
-# Retrace with them. Run it again when a case is added or changed.
+# Retrace with them. Run it again when a case is added or changed. The files are
+# replaced once every case is asked: where a step fails, they stay as they were.
 set -euo pipefail
 cd "$(dirname "$0")"
 retrace=${ANDROID_HOME:?the Android SDK}/cmdline-tools/latest/bin/retrace
 version=$("$retrace" --version | sed 's/ (.*//')
-echo "$version" >retrace-version.txt
-given=$(mktemp)
-errors=$(mktemp)
-trap 'rm -f "$given" "$errors"' EXIT
+[ -n "$version" ] || { echo "record-retrace.sh: no version read from $retrace --version: sdkmanager --install \"cmdline-tools;latest\"" >&2; exit 1; }
+work=$(mktemp -d ./recording.XXXXXX)
+trap 'rm -rf "$work"' EXIT
+given=$work/given errors=$work/errors
 recorded=0 refused=0
 for dir in cases/*/; do
+  answer=$work/$(basename "$dir").txt
   # retrace reads what R8 says of outlines, synthesized methods and frames to
   # rewrite only from a mapping that declares its version, as every mapping R8
   # writes does; a case's mapping that declares none is given one
@@ -22,13 +24,19 @@ for dir in cases/*/; do
     { printf '# {"id":"com.android.tools.r8.mapping","version":"2.2"}\n'; cat "$dir/mapping.txt"; } >"$given"
   fi
   # retrace refuses a mapping file its parser does not take: no answer then, and the test leaves the case out
-  if "$retrace" --quiet "$given" "$dir/stack.txt" >"$dir/retraced.txt" 2>"$errors"; then
+  if "$retrace" --quiet "$given" "$dir/stack.txt" >"$answer" 2>"$errors"; then
     recorded=$((recorded + 1))
   else
-    rm "$dir/retraced.txt"
+    rm "$answer"
     refused=$((refused + 1))
     echo "retrace refused ${dir%/}, which keeps no retraced.txt:" >&2
     cat "$errors" >&2
   fi
 done
-echo "$(cat retrace-version.txt): $recorded cases recorded, $refused refused"
+[ "$recorded" -gt 0 ] || { echo "record-retrace.sh: retrace refused every case, so none is written: mend what it says above" >&2; exit 1; }
+for dir in cases/*/; do
+  answer=$work/$(basename "$dir").txt
+  if [ -e "$answer" ]; then mv "$answer" "$dir/retraced.txt"; else rm -f "$dir/retraced.txt"; fi
+done
+echo "$version" >retrace-version.txt
+echo "wrote retrace-version.txt and cases/*/retraced.txt by $version: $recorded cases recorded, $refused refused"

@@ -70,6 +70,15 @@ private func checkLibraries(of binary: String, packages: [String]) throws {
   }
 }
 
+/// An end as whoever runs the smoke is told it. A stop's own description also says which argument of ProcessRunner's gives the
+/// program longer, and whoever runs the smoke writes no call of it.
+private func whatHappened(by end: End) -> String {
+  switch end {
+  case .stoppedByThisProcess(let stop): stop.whatHappened
+  case .exited, .signaled: "\(end)"
+  }
+}
+
 /// Where the binary runs: this machine, or a container.
 struct Box {
   /// The binary's path and its data folder's, as a shell in the box names them.
@@ -86,9 +95,13 @@ struct Box {
   /// does either within a few seconds, a loaded machine's too. After a closed terminal nobody sends the second signal
   /// that would end a cleanup, so this bound alone does.
   private let timeToAnswer: Duration
+  /// How long any other command in the box may take, its packages' install and the server's `init` among them.
+  private let timeToRun: Duration
 
   /// `unit` is the text of deploy/vigil.service.
-  init(here binary: String, data: String, unit: String) throws {
+  init(here binary: String, data: String, unit: String, timeToRun: Duration = programTimeBound)
+    throws
+  {
     program = binary
     self.data = data
     listen = "127.0.0.1:0"
@@ -96,9 +109,13 @@ struct Box {
     shell = ["sh", "-c"]
     container = nil
     timeToAnswer = .seconds(60)
+    self.timeToRun = timeToRun
   }
 
-  init(container binary: String, packages: [String], timeToAnswer: Duration = .seconds(60)) throws {
+  init(
+    container binary: String, packages: [String], timeToAnswer: Duration = .seconds(60),
+    timeToRun: Duration = programTimeBound
+  ) throws {
     let name = "vigil-release-smoke-\(getpid())"
     program = "/vigil"
     data = "/data"
@@ -108,20 +125,22 @@ struct Box {
     shell = ["docker", "exec", "-i", "-u", "65534:65534", name, "sh", "-c"]
     container = name
     self.timeToAnswer = timeToAnswer
+    self.timeToRun = timeToRun
     do {
       // a stop during it may leave the container made
       _ = try answer([
         "docker", "run", "-d", "--rm", "--name", name, "-p", "127.0.0.1::9003", "-v",
         "\(binary):/vigil:ro", "debian:trixie", "sleep", "600",
       ])
-      let (end, log) = try attemptInOneLog([
-        "docker", "exec", name, "sh", "-c",
-        "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "
-          + packages.joined(separator: " ") + " && mkdir /data && chown 65534:65534 /data",
-      ])
+      let (end, log) = try attemptInOneLog(
+        [
+          "docker", "exec", name, "sh", "-c",
+          "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "
+            + packages.joined(separator: " ") + " && mkdir /data && chown 65534:65534 /data",
+        ], stoppingAfter: timeToRun)
       guard end == .exited(0) else {
         throw Refused(
-          "\(log)\nthe run section's packages did not install in debian:trixie: docker exec ended with \(end)"
+          "\(log)\nthe run section's packages did not install in debian:trixie: docker exec ended with \(whatHappened(by: end))"
         )
       }
     } catch {
@@ -178,15 +197,6 @@ struct Box {
   /// What a program printed, before how it ended: that comes last, as the words of a stop are several sentences.
   private func whatItSaid(_ log: String) -> String { log.isEmpty ? "" : "said: \(log), and " }
 
-  /// An end as whoever runs the smoke is told it. A stop's own description also says which argument of ProcessRunner's gives the
-  /// program longer, and whoever runs the smoke writes no call of it.
-  private func whatHappened(by end: End) -> String {
-    switch end {
-    case .stoppedByThisProcess(let stop): stop.whatHappened
-    case .exited, .signaled: "\(end)"
-    }
-  }
-
   /// `script` as the command a shell in the box runs.
   private func words(_ script: String) -> [String] { shell + [script] }
 
@@ -200,12 +210,13 @@ struct Box {
     end: End, output: String, errors: String
   ) {
     let given = command(words(script), given: line, in: environment)
-    return try attempt(given.words, environment: given.environment)
+    return try attempt(
+      given.words, environment: given.environment, stoppingAfter: timeToRun)
   }
 
   /// How a shell in the box ends `script`, and all it prints, to be shown.
   func outcome(of script: String) throws -> (end: End, log: String) {
-    try attemptInOneLog(words(script), environment: environment)
+    try attemptInOneLog(words(script), environment: environment, stoppingAfter: timeToRun)
   }
 
   /// A shell in the box that runs `script` on.
@@ -276,7 +287,7 @@ func smoke(_ box: Box, version: String, journal: Journal, errors: String) throws
   }
   let (end, log) = try box.outcome(of: "\(settings) \(box.program) init")
   guard end == .exited(0) else {
-    throw Refused("\(log)\ninit did not make the database: it ended with \(end)")
+    throw Refused("\(log)\ninit did not make the database: it ended with \(whatHappened(by: end))")
   }
 
   let server = try box.start(
@@ -351,7 +362,8 @@ func stop(
     // looked for before the signal: one that ended here takes the signal all the same until its end is taken
     if let end = try server.howItEnded() {
       throw Refused(
-        "serve ended by itself with \(end), before it was sent SIGTERM\n\(theErrors(at: errors))")
+        "serve ended by itself with \(whatHappened(by: end)), before it was sent SIGTERM\n\(theErrors(at: errors))"
+      )
     }
     try box.askTheServerToEnd(errors: errors)
   } catch {
@@ -361,7 +373,8 @@ func stop(
   switch try server.wait(upTo: timeToEnd) {
   case .ended(let end):
     guard end == .exited(0) else {
-      throw Refused("serve ended with \(end) after SIGTERM, not 0\n\(theErrors(at: errors))")
+      throw Refused(
+        "serve ended with \(whatHappened(by: end)) after SIGTERM, not 0\n\(theErrors(at: errors))")
     }
   case .running(let still):
     endHere(still)
@@ -434,7 +447,7 @@ private func askEverything(
       vigil status, the binary's own HTTP client, is to end with exit status 0 and an answer whose first line is status.
       Its errors: \(saidOnErrors)
       Its answer: \(output)
-      It ended with \(end)
+      It ended with \(whatHappened(by: end))
       """)
   }
   let stored = try journal.line(upTo: .seconds(5)) { $0.msg == "ingest: stored" && $0.reports == 1 }

@@ -86,7 +86,7 @@ public func showsAFall<Population: Exposed>(
 
 /// How many runs the level before a fall must predict of a window for an operation back at it to be told from the
 /// `opened` of `predicted` it had fallen to, though it runs a standard deviation under what is predicted: a fall found
-/// on few runs needs more of them. At least the count whose half is still `fellMinExpected`, so that a window which
+/// on few runs needs more of them. At least the count of which `fellShare` is still `fellMinExpected`, so that a window which
 /// shows no return can show the fall.
 public func predictedRunsThatShowAReturn(from opened: Int, of predicted: Double) -> Double {
   var runs = fellMinExpected / fellShare

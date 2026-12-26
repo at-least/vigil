@@ -215,14 +215,13 @@ private func shared(_ what: String, _ files: [String: String]) throws -> [Findin
 /// One query reads both platforms' lines of the SDK's own, so their words are one.
 @Test func aLineOneSDKWordsOtherwiseIsRefused() {
   func said(
-    _ kotlin: String, _ swift: String,
-    alone: LinesOfOneSDK = LinesOfOneSDK()
+    _ kotlin: String, _ swift: String
   ) -> [String] {
     sdkLines(
       [
         RepositoryFile(path: "sdk/android/src/main/java/vigil/sdk/Recorder.kt", text: kotlin),
         RepositoryFile(path: "sdk/swift/Sources/VigilSDK/Recorder.swift", text: swift),
-      ], alone: alone
+      ]
     ).map(\.place)
   }
   let kotlin = #"""
@@ -246,14 +245,6 @@ private func shared(_ what: String, _ files: [String: String]) throws -> [Findin
     """#
   #expect(said(kotlin + long, swift + called) == [])
   #expect(said(kotlin + long, swift + called.replacing("retry", with: "again")) == ["sdk"])
-  // a line said to be one SDK's is refused once it is not
-  let refused = LinesOfOneSDK(ios: ["vigil.send status=refused reason=*"])
-  let swiftRefuses = swift + "\n\"vigil.send status=refused reason=\\(reason)\""
-  #expect(said(kotlin, swiftRefuses, alone: refused) == [])
-  #expect(said(kotlin, swift, alone: refused) == ["sdk"])
-  #expect(
-    said(kotlin + "\n\"vigil.send status=refused reason=$reason\"", swiftRefuses, alone: refused)
-      == ["sdk"])
 }
 
 /// A number beside a constant's name is a second place for its value.

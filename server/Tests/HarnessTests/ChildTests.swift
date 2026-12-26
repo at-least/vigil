@@ -132,6 +132,27 @@ func stopping<T>(_ child: Child, after body: () async throws -> T) async throws 
   }
 }
 
+/// The task that asks for the stop may be a test's that was cancelled: its cleanup is a cleanup all the same. This child takes a
+/// second to end after SIGTERM.
+@Test func aStopByACancelledTaskWaitsUntilTheChildHasEnded() async throws {
+  try await withFolder { folder in
+    let output = folder.appending(path: "slow").path
+    let child = try Child(
+      "/bin/sh", ["-c", "trap 'kill $!; sleep 1; exit 0' TERM; echo ready; sleep 3600 & wait"],
+      environment: [], output: output + ".out", errorOutput: output + ".err")
+    try await stopping(child) {
+      try #require(try await says("ready", output + ".out"), "the child did not start")
+      let hasEnded = await Task {
+        unsafe withUnsafeCurrentTask { task in unsafe task?.cancel() }
+        await child.stop()
+        return !child.isRunning
+      }.value
+      #expect(hasEnded)
+    }
+    #expect(await child.end == .exited(0))
+  }
+}
+
 /// A child that says `ready` and heeds no SIGTERM, and ends by itself only after ten minutes, past any wait of a test for its
 /// kill.
 private func deafChild(in folder: URL) async throws -> Child {

@@ -8,7 +8,7 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 python3 -I - "$here/cuts.json" <<'PY'
-import json, sys
+import json, os, sys
 
 def size(text):
     return len(text.encode("utf-8"))
@@ -39,12 +39,14 @@ cases = [
     # cut before: within the bound it is not cut again
     (cut("購" * 100, 30), 30),
 ]
-with open(sys.argv[1], "w") as out:
+with open(f"{sys.argv[1]}.tmp", "w") as out:
     json.dump({
         "made": "sdk/testdata/record-cuts.sh: the beginning of a text past its bound and how many bytes were left out, "
                 "all within the bound, in bytes of UTF-8",
         "cases": [{"text": text, "limit": limit, "cut": cut(text, limit)} for text, limit in cases],
     }, out, indent=2)
     out.write("\n")
+# the former file stays as it was where a step before this failed
+os.replace(f"{sys.argv[1]}.tmp", sys.argv[1])
 print(f"wrote {sys.argv[1]}: {len(cases)} texts")
 PY

@@ -48,8 +48,9 @@ private let buildingTheApp = """
 /// The iOS app as a person ships it: built with the SDK from the repository's root package, which one-gate.json's checks
 /// `ios-app-begun`, `ios-app` and `ios-app-built` do before a simulator is made, as other repositories wait for the Mac's one turn for one; then its release
 /// step run (its dSYM's DWARF uploaded, its release registered with the commits), and launched in a simulator twice: the
-/// first launch takes its settings, and the second, sampled by them, sends its launch, lines and operation, which
-/// reach the server and count as production's; the project then has no setup gap.
+/// first is ended before its first tick, and the second sends what it left. Every operation that ended is counted once, and each
+/// launch, as production's; the logged error is a group of its site with the lines before it; and the lines on the device
+/// come as the app sends them.
 @Test func theIOSAppsReleaseStepAndLaunchReachTheServer() async throws {
   let device = try simulator()
   let app = checkout.appending(path: "e2e/ios")
@@ -64,7 +65,6 @@ private let buildingTheApp = """
   try await withServerOnTheMachinesClock { server in
     let key = try await createProject(server, "ios")
     let ci = try await createToken(server, "release-step", scope: "ci")
-    let agent = try await createToken(server, "daily-agent")
     let products = app.appending(path: "build/Build/Products/Release-iphonesimulator")
     let bundle = products.appending(path: "VigilE2E.app")
     try await stage("the release step") {
@@ -78,53 +78,71 @@ private let buildingTheApp = """
     try await stage("the install") {
       try command(["xcrun", "simctl", "install", device, bundle.path])
     }
-    func launchApp() throws {
+    func launchApp(sendsLines: Bool = false) throws {
       try command(
         ["xcrun", "simctl", "launch", device, "app.vigil.e2e"],
         environment: [
           "SIMCTL_CHILD_VIGIL_URL": server.url.absoluteString,
           "SIMCTL_CHILD_VIGIL_KEY": key,
+          "SIMCTL_CHILD_VIGIL_LINES": sendsLines ? "yes" : "no",
         ])
     }
-    // the install's first launch has no settings: it asks for them, counts no session, and its logged error goes
-    // alone with its lines; the launch after it is sampled at the rate 1 vigil answers
-    try await stage("the first launch, until its settings are kept,") {
+    /// How often each end of an operation was counted.
+    func ended() throws -> [String] {
+      try stored(
+        server,
+        """
+        SELECT name, outcome, word, sum(runs) FROM run_hours JOIN run_ends ON run_ends.id = end_id
+        JOIN run_names ON run_names.id = name_id GROUP BY end_id ORDER BY name
+        """)
+    }
+    // ended by the test long before its first tick: what it recorded is on the disk, and the launch after it sends it
+    try await stage("the first launch, until its operations are kept,") {
       try launchApp()
-      try await waitForJournal(server, #""msg":"settings: answered""#)
       let container = try command([
         "xcrun", "simctl", "get_app_container", device, "app.vigil.e2e", "data",
       ]).trimmingCharacters(in: .whitespacesAndNewlines)
       let kept = URL(filePath: container).appending(
-        path: "Library/Application Support/vigil/settings")
-      // the app keeps the answer once it has read it, a moment after the server wrote its line
-      let isKept = try await becomesTrue { FileManager.default.fileExists(atPath: kept.path) }
-      #expect(isKept, "the first launch kept no settings")
+        path: "Library/Application Support/vigil/current.records")
+      let isKept = try await becomesTrue {
+        // on a machine so slow that the tick came first, the server has them
+        try !ended().isEmpty
+          || (try? String(contentsOf: kept, encoding: .utf8))?.contains(#""e2e.open""#) == true
+      }
+      #expect(isKept, "the first launch kept no operation at \(kept.path)")
+      try command(["xcrun", "simctl", "terminate", device, "app.vigil.e2e"])
     }
-    try command(["xcrun", "simctl", "terminate", device, "app.vigil.e2e"])
-    let operationStored = #""operations":1"#
-    try await stage("the second launch, until its operation is stored,") {
-      try launchApp()
-      // the SDK sends the sampled launch's lines and its operation on its 30 s tick
-      try await waitForJournal(server, operationStored)
+    try await stage("the second launch, until its operations and the lines are stored,") {
+      try launchApp(sendsLines: true)
+      // the launch before's and the lines come at once, and its own operations with its tick
+      let runs = ["e2e.open|ok||2", "e2e.save|failed|offline|2"]
+      let areThere = try await becomesTrue {
+        try ended() == runs
+          && stored(server, "SELECT count(*) FROM reports WHERE kind = 'lines'") == ["1"]
+      }
+      let ends = try ended()
+      let journal = try areThere ? "" : server.journal().joined(separator: "\n")
+      #expect(areThere, "\(ends)\n\(journal)")
     }
     try await stage("the reads after it") {
       try command(["xcrun", "simctl", "terminate", device, "app.vigil.e2e"])
-      let messages = try await messages(server, token: agent, "ios", service: "ios")
-      #expect(messages.contains("e2e cart.load_fail reason=offline"), "\(messages)")
-      let launched = messages.filter { $0.hasPrefix("e2e launched install=") }
-      #expect(!launched.isEmpty, "\(messages)")
       try await waitForTheWorker(server)
-      let counted = try sessions(server, "ios")
-      #expect(counted == (1, 0), "a Release build's launch is production's")
-      // the error it logged is a group of its site, and crashed no session
-      let groups = try await groups(server, token: agent, "ios", service: "ios")
+      let counted = try stored(server, "SELECT sum(launches), sum(crashed) FROM launch_hours")
+      #expect(counted == ["2|0"], "a Release build's launches are production's")
+      // the error it logged is a group of its site, and crashed no launch
+      let groups = try stored(
+        server,
+        """
+        SELECT outcome, title, sum(events) FROM group_hours JOIN groups ON groups.id = group_id GROUP BY group_id
+        """)
       #expect(
-        groups.map(\.title) == [
-          "VigilE2E/E2EApp.swift init(): e2e cart.load_fail reason=offline"
-        ], "\(groups)")
-      #expect(groups.map(\.outcome) == ["loggedError"])
-      let gaps = try await work(server, token: agent)
-      #expect(gaps.isEmpty, "the release step left no setup gap: \(gaps)")
+        groups == ["loggedError|VigilE2E/E2EApp.swift init(): e2e cart.save_fail reason=offline|2"])
+      let before = try stored(
+        server,
+        "SELECT before ->> '$[#-1].message' FROM reports WHERE kind = 'loggedError' ORDER BY id")
+      let launched = before.count { $0.hasPrefix("e2e launched install=") }
+      #expect(before.count == 2, "\(before)")
+      #expect(launched == 2, "\(before)")
     }
   }
 }

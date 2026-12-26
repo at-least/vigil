@@ -8,15 +8,14 @@ import VigilWire
 /// What the stub answers and what it was sent, behind one lock: URLSession calls the stub on its own queue.
 private struct Stubbed {
   var answer: (status: Int, body: String) = (200, storedAnswer)
+  var headers: [String: String]?
   var failure: URLError?
   var request: URLRequest?
   var body = Data()
 }
 
-/// vigil's answer to a stored batch: its id and the service's settings.
-private let storedAnswer =
-  #"{"batchID":"0b6f3a5e-6c1d-4e5f-9a7b-2c3d4e5f6a7b","#
-  + #""settings":{"rate":1,"threshold":"error","budgets":[]}}"#
+/// vigil's answer to a stored batch: its id.
+private let storedAnswer = #"{"batchID":"0b6f3a5e-6c1d-4e5f-9a7b-2c3d4e5f6a7b"}"#
 
 private let stubbed = Mutex(Stubbed())
 
@@ -24,6 +23,10 @@ private final class StubProtocol: URLProtocol {
   static var answer: (status: Int, body: String) {
     get { stubbed.withLock { $0.answer } }
     set { stubbed.withLock { $0.answer = newValue } }
+  }
+  static var headers: [String: String]? {
+    get { stubbed.withLock { $0.headers } }
+    set { stubbed.withLock { $0.headers = newValue } }
   }
   static var failure: URLError? {
     get { stubbed.withLock { $0.failure } }
@@ -60,7 +63,8 @@ private final class StubProtocol: URLProtocol {
     }
     guard let url = request.url,
       let response = HTTPURLResponse(
-        url: url, statusCode: Self.answer.status, httpVersion: nil, headerFields: nil)
+        url: url, statusCode: Self.answer.status, httpVersion: nil,
+        headerFields: Self.headers)
     else {
       client?.urlProtocol(self, didFailWithError: URLError(.badURL))
       return
@@ -76,6 +80,7 @@ private final class StubProtocol: URLProtocol {
   init() {
     StubProtocol.answer = (200, storedAnswer)
     StubProtocol.failure = nil
+    StubProtocol.headers = nil
   }
 
   private func sender() throws -> HTTPSender {
@@ -86,9 +91,9 @@ private final class StubProtocol: URLProtocol {
       session: URLSession(configuration: configuration))
   }
 
-  private let batch = API.SendRecords.Input(
-    batchID: "0b6f3a5e-6c1d-4e5f-9a7b-2c3d4e5f6a7b", launch: launch("2.2"), launchStart: true,
-    records: [.line(line("nav login"))])
+  private let batch = API.SendBatch.Input(
+    batchID: "0b6f3a5e-6c1d-4e5f-9a7b-2c3d4e5f6a7b", sentAt: Date(timeIntervalSince1970: 1_000),
+    launch: launch("2.2"), launchStart: true, records: [error("cart.load_fail path=/a")])
 
   /// vigil's error body, every field the API says it always has.
   private func refusal(_ status: Int, _ detail: String) -> String {
@@ -97,38 +102,14 @@ private final class StubProtocol: URLProtocol {
 
   /// The API's batch method as ingest reads it: plain JSON, the ingest key as a bearer.
   @Test func aStoredBatchIsPostedWholeAsPlainJSONWithTheBearerKey() async throws {
-    #expect(try await sender().send(batch) == storedAtOne)
+    #expect(try await sender().send(batch) == .stored)
     let request = try #require(StubProtocol.request)
-    #expect(request.url?.absoluteString == "https://vigil.example.com/v1/SendRecords")
+    #expect(request.url?.absoluteString == "https://vigil.example.com/v1/SendBatch")
     #expect(request.httpMethod == "POST")
     #expect(request.value(forHTTPHeaderField: "Content-Type") == "application/json")
     #expect(request.value(forHTTPHeaderField: "Content-Encoding") == nil)
     #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer key-1")
-    #expect(try JSONDecoder().decode(API.SendRecords.Input.self, from: StubProtocol.body) == batch)
-  }
-
-  /// A settings call names the install's release and is answered with the service's settings, which the next launch
-  /// samples by.
-  @Test func aSettingsCallIsAnsweredWithTheServicesSettings() async throws {
-    StubProtocol.answer = (
-      200,
-      #"{"settings":{"rate":0.25,"threshold":"warn","budgets":[{"operation":"checkout","milliseconds":800}]}}"#
-    )
-    let named = launch("2.2")
-    let call = API.GetSettings.Input(
-      installID: named.installID, version: named.version, build: named.build,
-      environment: named.environment, platform: named.platform)
-    #expect(
-      try await sender().ask(call)
-        == .stored(
-          settings(
-            rate: 0.25, threshold: .warn,
-            budgets: [API.OperationBudget(operation: "checkout", milliseconds: 800)])))
-    let request = try #require(StubProtocol.request)
-    #expect(request.url?.absoluteString == "https://vigil.example.com/v1/GetSettings")
-    #expect(try JSONDecoder().decode(API.GetSettings.Input.self, from: StubProtocol.body) == call)
-    StubProtocol.answer = (400, refusal(400, "no such release"))
-    #expect(try await sender().ask(call) == .refused("no such release"))
+    #expect(try JSONDecoder().decode(API.SendBatch.Input.self, from: StubProtocol.body) == batch)
   }
 
   @Test func a400IsRefusedWithVigilsDetail() async throws {
@@ -146,41 +127,58 @@ private final class StubProtocol: URLProtocol {
     #expect(try await sender().send(batch) == .later("http 401: unknown ingest key"))
   }
 
-  /// `sendRecords` encodes a sealed batch again: its bytes must be the file's, or a batch its limit let through could
-  /// pass it as sent, and the queue measures a batch by the client's encoding (keys sorted, a `/` written bare, which a
-  /// line with a path shows).
-  @Test(.ownFolder) func aSealedBatchIsSentAsTheBytesItWasSealedAs() async throws {
-    let queue = LogQueue(dir: try temporaryDirectory())
-    _ = try queue.open(launch: launch("2.2"))
-    _ = try queue.append(line("player.select path=/music/a"))
-    _ = try queue.seal()
-    let file = try #require(try queue.batches().first)
-    #expect(try await sender().send(#require(try queue.read(file))) == storedAtOne)
-    #expect(StubProtocol.body == (try Data(contentsOf: file)))
+  /// A 429 and a 503 may name the time to wait: by the header, a proxy's too, or by vigil's own field. No other status
+  /// does, and what is no number of seconds is none.
+  @Test func theTimeToWaitIsTheAnswers() async throws {
+    let detail = { (status: Int, seconds: String) in
+      #"{"errors":[{"code":"CODE","detail":"wait","status":"\#(status)","title":"Title","#
+        + #""meta":{"retry_after_seconds":\#(seconds)}}]}"#
+    }
+    let cases: [(status: Int, header: String?, body: String, wait: Duration?)] = [
+      (429, "7", refusal(429, "wait"), .seconds(7)),
+      (503, " 7 ", refusal(503, "wait"), .seconds(7)),
+      (429, nil, detail(429, "9"), .seconds(9)),
+      (429, "7", detail(429, "9"), .seconds(7)),
+      (429, "7", "<html>Too many</html>", .seconds(7)),
+      (429, String(Int.max), refusal(429, "wait"), .seconds(Int.max)),
+      (429, nil, refusal(429, "wait"), nil),
+      (429, "0", refusal(429, "wait"), nil),
+      (429, "-7", refusal(429, "wait"), nil),
+      (429, "Wed, 21 Oct 2026 07:28:00 GMT", refusal(429, "wait"), nil),
+      (401, "7", refusal(401, "wait"), nil),
+      (502, "7", "<html>Bad Gateway</html>", nil),
+    ]
+    for one in cases {
+      StubProtocol.answer = (one.status, one.body)
+      StubProtocol.headers = one.header.map { ["Retry-After": $0] }
+      let sent = try await sender().send(batch)
+      guard case .later(_, let after) = sent else {
+        Issue.record("\(one) is later, and its send gave \(sent)")
+        continue
+      }
+      #expect(after == one.wait, "\(one)")
+    }
   }
 
   /// A 200 of something in front of vigil (Caddy's empty one where no route matches) stored nothing: the batch
   /// stays on the device.
   @Test func a200ThatIsNotVigilsAnswerIsLater() async throws {
     let long = String(repeating: "x", count: 300)
-    // a batchID alone is no answer of a vigil this SDK speaks to, which answers settings too
-    let noSettings = #"{"batchID":"0b6f3a5e-6c1d-4e5f-9a7b-2c3d4e5f6a7b"}"#
     for (body, said) in [
       ("", "an empty body"), ("{}", "{}"), (long, String(long.prefix(200))),
-      (noSettings, noSettings),
     ] {
       StubProtocol.answer = (200, body)
       #expect(try await sender().send(batch) == .later("http 200: not vigil's answer: \(said)"))
     }
+    StubProtocol.answer = (200, #"{"batchID":"\#(installA)"}"#)
+    #expect(
+      try await sender().send(batch)
+        == .later("http 200: not vigil's answer: it names another batch"))
   }
 
   /// A 400 that does not read as vigil's error body is another's (a captive portal's page, a proxy's whose TLS or Host is
-  /// set up wrong), which would empty the queue in one tick: the batch stays, and a settings call is no more refused by it.
+  /// set up wrong), which would empty the queue in one tick: the batch stays.
   @Test func a400ThatIsNotVigilsIsLater() async throws {
-    let named = launch("2.2")
-    let call = API.GetSettings.Input(
-      installID: named.installID, version: named.version, build: named.build,
-      environment: named.environment, platform: named.platform)
     for (body, said) in [
       ("<html>Bad Request</html>", "<html>Bad Request</html>"), ("", "an empty body"),
       (#"{"error":"bad request"}"#, #"{"error":"bad request"}"#),
@@ -191,7 +189,6 @@ private final class StubProtocol: URLProtocol {
       StubProtocol.answer = (400, body)
       let later = Sent.later("http 400: not vigil's answer: \(said)")
       #expect(try await sender().send(batch) == later)
-      #expect(try await sender().ask(call) == later)
     }
   }
 
@@ -218,13 +215,13 @@ private final class StubProtocol: URLProtocol {
   /// Whatever answers at vigil's address would be held whole in the app's memory: one past the most that is read stored
   /// nothing, a 400 too, which is not vigil's then. This one promises 1,000,000 bytes and sends one past the most and then
   /// nothing, so a call that read on would end by its time, of 10 seconds here.
-  @Test(.timeLimit(.minutes(1)), arguments: ["200 OK", "400 Bad Request", "502 Bad Gateway"])
+  @Test(.timeLimit(.minutes(1)), arguments: ["200 OK", "400 Bad Request", "429 Too Many Requests"])
   func anAnswerPastTheMostIsReadNoFurtherAndIsLater(status: String) async throws {
     let most = 64 << 10
     let listener = try Listener([
       .whole(status, body: String(repeating: "x", count: most)),
       Listener.Answer(
-        text: "HTTP/1.1 \(status)\r\nContent-Length: 1000000\r\n\r\n"
+        text: "HTTP/1.1 \(status)\r\nContent-Length: 1000000\r\nRetry-After: 40\r\n\r\n"
           + String(repeating: "x", count: most + 1), after: .isSilent),
     ])
     defer { listener.stop() }
@@ -238,16 +235,21 @@ private final class StubProtocol: URLProtocol {
         == .later("http \(code): not vigil's answer: \(String(repeating: "x", count: 200))"),
       "one at the most is read")
     let pastTheMost = await sender.send(batch)
-    #expect(pastTheMost == .later("http \(code): not vigil's answer: past 65536 bytes"))
+    #expect(
+      pastTheMost
+        == .later(
+          "http \(code): not vigil's answer: \(String(repeating: "x", count: 200))",
+          after: code == "429" ? .seconds(40) : nil),
+      "what its head says is taken")
   }
 
   /// No later try could write it either, so the recorder drops it, with a line that names the field.
   @Test func aBatchJSONCannotHoldIsRefusedWithItsFieldAndWhy() async throws {
     var unwritable = batch
-    unwritable.records = [.line(line("nav login", at: Date(timeIntervalSince1970: .infinity)))]
+    unwritable.records = [error("nav login", at: Date(timeIntervalSince1970: .infinity))]
     #expect(
       try await sender().send(unwritable)
-        == .refused("the body: records[0].line.at: a time outside the years -9999 to 9999"))
+        == .refused("the body: records[0].loggedError.at: a time outside the years -9999 to 9999"))
   }
 
   @Test func aProxysErrorPageIsLaterAndSaidAsItIs() async throws {
@@ -297,10 +299,36 @@ private final class StubProtocol: URLProtocol {
       "the session an app sends by")
   }
 
+  /// What refuses at once, as a proxy may, answers a batch of 5 MB with none of its body read, and closes, which resets the
+  /// connection. URLSession gives the answer in some calls and loses it in others, so what is held is what follows of each: an
+  /// answer that was read is acted on, and one that was lost is a failed send, which names no time and so waits by the backoff.
+  @Test(.timeLimit(.minutes(1)), arguments: ["400 Bad Request", "429 Too Many Requests"])
+  func anAnswerBeforeALargeBodyIsReadIsTakenOrAFailedSend(status: String) async throws {
+    let code = try #require(Int(status.prefix(3)))
+    let text = Listener.Answer.whole(
+      status, headers: ["Retry-After: 40"], body: refusal(code, "not now")
+    ).text
+    let listener = try Listener([Listener.Answer(text: text, isBeforeTheBody: true)])
+    defer { listener.stop() }
+    let sender = HTTPSender(
+      url: try listener.url, key: "key-1", session: HTTPSender.session(timeout: 30))
+    var large = batch
+    let message = String(repeating: "x", count: 1_000_000)
+    large.records = (0..<5).map { error(message, at: Date(timeIntervalSince1970: Double($0))) }
+    let sent = await sender.send(large)
+    if case .later(let reason, let after) = sent, !reason.hasPrefix("http ") {
+      #expect(after == nil, "\(reason)")
+      return
+    }
+    #expect(
+      sent
+        == (code == 400 ? .refused("not now") : .later("http 429: not now", after: .seconds(40))))
+  }
+
   @Test func aRequestTheNetworkFailsIsLater() async throws {
     StubProtocol.failure = URLError(.notConnectedToInternet)
     let sent = try await sender().send(batch)
-    guard case .later(let reason) = sent else {
+    guard case .later(let reason, _) = sent else {
       Issue.record(
         "a batch that never reached vigil was to be kept for later, and its send gave \(sent)")
       return

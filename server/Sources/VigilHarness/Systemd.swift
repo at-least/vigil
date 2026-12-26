@@ -58,14 +58,17 @@ public final class FakeNotifySocket: Sendable {
   }
 
   /// Keeps each state sent until `stop`, polling 50 ms at a time: a stop is seen without a wake-up of a blocked
-  /// `recv`, which shutdown gives on Linux and not on macOS.
+  /// `recv`, which shutdown gives on Linux and not on macOS. A `recv` that a signal interrupted has taken no state.
   func receive() {
     defer { receiverEnded.signal() }
     var buffer = [UInt8](repeating: 0, count: 4_096)
     while !isStopping.withLock({ $0 }) {
       guard isReadable(descriptor, withinMilliseconds: 50) else { continue }
       let count = unsafe recv(descriptor, &buffer, buffer.count, 0)
-      guard count >= 0 else { return }
+      guard count >= 0 else {
+        if errno == EINTR { continue }
+        return
+      }
       if count > 0 {
         let state = String(decoding: buffer[..<count], as: UTF8.self)
         states.withLock { $0.append(state) }
@@ -73,9 +76,14 @@ public final class FakeNotifySocket: Sendable {
     }
   }
 
-  /// Ends `receive`, waits until it has returned, and only then closes the socket.
+  /// Ends `receive`, waits until it has returned, and only then closes the socket. A stop after the first returns at once:
+  /// the socket is the first's to close, and `receive` signals its end once.
   func stop() {
-    isStopping.withLock { $0 = true }
+    let wasStopping = isStopping.withLock { stopping in
+      defer { stopping = true }
+      return stopping
+    }
+    guard !wasStopping else { return }
     receiverEnded.wait()
     close(descriptor)
   }

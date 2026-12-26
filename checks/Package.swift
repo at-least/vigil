@@ -33,13 +33,20 @@ let package = Package(
     .target(name: "ReleaseCheck", dependencies: [processRunner], swiftSettings: strict),
     .executableTarget(
       name: "ReleaseSmoke", dependencies: [processRunner, "ReleaseCheck"], swiftSettings: strict),
+    // the one list of the checkout's files, which RunGateChecks and ShellCheckTestdata read
+    .target(name: "ListedFiles", dependencies: [processRunner], swiftSettings: strict),
     // the one way a test here comes to a folder, and to a git that writes in it
     .target(name: "TestFolder", dependencies: [processRunner], swiftSettings: strict),
     .executableTarget(
-      name: "ShellCheckTestdata", dependencies: [processRunner], swiftSettings: strict),
+      name: "ShellCheckTestdata", dependencies: ["ListedFiles", processRunner],
+      swiftSettings: strict),
     .testTarget(
       name: "ShellCheckTestdataTests",
       dependencies: [processRunner, "ShellCheckTestdata", "TestFolder"],
+      swiftSettings: strict),
+    // the scripts of server/testdata that write a recording, with stand-ins for the tools they ask
+    .testTarget(
+      name: "RecordingScriptsTests", dependencies: [processRunner, "TestFolder"],
       swiftSettings: strict),
     .testTarget(
       name: "ReleaseSmokeTests", dependencies: [processRunner, "ReleaseSmoke", "TestFolder"],
@@ -58,7 +65,8 @@ let package = Package(
       ],
       swiftSettings: strict),
     .executableTarget(
-      name: "RunGateChecks", dependencies: ["GateChecks", processRunner], swiftSettings: strict),
+      name: "RunGateChecks", dependencies: ["GateChecks", "ListedFiles", processRunner],
+      swiftSettings: strict),
     .testTarget(
       name: "RunGateChecksTests",
       dependencies: ["GateChecks", processRunner, "RunGateChecks", "TestFolder"],

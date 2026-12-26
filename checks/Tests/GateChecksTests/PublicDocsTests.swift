@@ -41,11 +41,54 @@ import Testing
   for right in [
     "  /// Built by Xcode\n  /// 27.2, sent as `00-<trace\n  /// id>-01`, W3C's.\n  public static func begin() {}",
     "  /// At most 128 bytes.\n  static func begin() {}",
-    "  /// At most 128 bytes.\n\n  public static func begin() {}",
   ] {
     #expect(said(swift: right) == [], "\(right)")
   }
   #expect(said(kotlin: annotated.replacing("public", with: "internal")) == [])
+  // Swift gives a declaration the comment above its blank line, and the one above an attribute of many lines
+  #expect(
+    said(swift: "  /// At most 128 bytes.\n\n  public static func begin() {}") == ["\(swift):3"])
+  let deprecated = """
+      /// Begins one, its name cut
+      /// at 1,024 bytes.
+      @available(
+        *, deprecated,
+        message: "gone"
+      )
+      public static func begin() {}
+    """
+  #expect(said(swift: deprecated) == ["\(swift):4"])
+  // one comment of two names is told once
+  #expect(
+    said(swift: "  /// At most 8.\n  public static let a = 1,\n    b = 2") == ["\(swift):3"])
+  // a line of code that ends in a comment ends no doc comment, though one stands above it
+  #expect(
+    said(
+      swift:
+        "  /** Takes 5. */\n  static let a = 1\n  static let b = 1 /* one */\n  public static func begin() {}"
+    )
+      == [])
+  #expect(
+    said(
+      kotlin:
+        "  /** Takes 5. */\n  internal val a = 1\n  internal val b = 1 /* one */\n  public fun begin() {}"
+    )
+      == [])
+  // a property of a constructor has a doc comment of its own, on the lines above it or on its own
+  let constructor = """
+      /** Begun. */
+      public class Operation(
+        /**
+         * At most
+         * 32 bytes.
+         */
+        public val name: String,
+        /** At most 8. */ public val kind: String,
+        /** Takes 5. */
+        private val last: String,
+      )
+    """
+  #expect(said(kotlin: constructor) == ["\(kotlin):7", "\(kotlin):10"])
   let folders = numbersInPublicDocs([]).map(\.place)
   #expect(
     folders == [

@@ -1,3 +1,6 @@
+import Foundation
+import SwiftSyntax
+
 private let thisFile = "checks/Sources/GateChecks/PublicDocs.swift"
 
 /// What a number after it is the version of, and no value of the code's.
@@ -12,12 +15,10 @@ func numbersInPublicDocs(_ files: [RepositoryFile]) -> [Finding] {
   ] {
     var read = 0
     for file in files where file.path.hasPrefix(sdk) && file.fileExtension == end {
-      let lines = file.text.split(separator: "\n", omittingEmptySubsequences: false)
-      let names = end == ".kt" ? kotlinDeclarations(file.text) : swiftDeclarations(file.text).names
-      // one line may declare two names, as a class with its constructor's properties does
-      for (line, declared) in Dictionary(grouping: names, by: \.line).sorted(by: { $0.key < $1.key }
-      ) {
-        guard let doc = docComment(above: line, in: lines) else { continue }
+      let docs = end == ".kt" ? kotlinDocs(file.text) : swiftDeclarations(file.text).docs
+      // one comment may be of two names, as a class's is with a property of its constructor on the same line
+      for (_, ofOne) in Dictionary(grouping: docs, by: \.line).sorted(by: { $0.key < $1.key }) {
+        let doc = ofOne[0]
         read += 1
         let prose = doc.text.replacing(#/`[^`]*`/#) { code in
           String(code.output.filter { $0 == "\n" })
@@ -27,7 +28,7 @@ func numbersInPublicDocs(_ files: [RepositoryFile]) -> [Finding] {
           findings.append(
             finding(
               file.path, doc.line + prose[..<match.output.2.startIndex].count { $0 == "\n" },
-              "gives the number \(match.output.2) in the doc comment of the public \(declared[0].name): say what happens, "
+              "gives the number \(match.output.2) in the doc comment of the public \(doc.name): say what happens, "
                 + "as past what vigil takes, and no number, which the code's constant has and may change. A version of a "
                 + "system or a tool goes after its name, one of versioned in \(thisFile), and a format's text in backticks"
             ))
@@ -46,21 +47,65 @@ func numbersInPublicDocs(_ files: [RepositoryFile]) -> [Finding] {
   return findings
 }
 
-/// The text of the doc comment that ends above `line`, with the attributes and remarks between passed over, and the
-/// line it begins on: `///` lines, or one `/** … */`. nil where there is none.
-private func docComment(above line: Int, in lines: [Substring]) -> (text: String, line: Int)? {
-  let texts = lines[..<(line - 1)].map { $0.drop { $0 == " " } }
-  var end = texts.count
-  while end > 0, ["@", "// "].contains(where: texts[end - 1].hasPrefix) { end -= 1 }
-  guard end > 0 else { return nil }
-  var start = end
-  if texts[end - 1].hasPrefix("///") {
-    while start > 0, texts[start - 1].hasPrefix("///") { start -= 1 }
-  } else if texts[end - 1].hasSuffix("*/") {
-    repeat { start -= 1 } while start > 0 && !texts[start].hasPrefix("/*")
-    guard texts[start].hasPrefix("/**") else { return nil }
+/// The doc comment of each declaration of Kotlin's `source` an app can name that has one: its text, and the line it begins
+/// on.
+private func kotlinDocs(_ source: String) -> [(name: String, text: String, line: Int)] {
+  let lines = numberedLines(source).map { $0.text.trimmingCharacters(in: .whitespaces) }
+  let isCode = numberedLines(kotlinCodeOf(source)).map { !$0.text.allSatisfy(\.isWhitespace) }
+  return kotlinDeclarations(source).compactMap { name, line in
+    kotlinDoc(of: line, in: lines, isCode: isCode).map { (name, $0.text, $0.line) }
   }
-  guard start < end else { return nil }
-  let prose = texts[start..<end].map { $0.drop { "/* ".contains($0) } }
-  return (prose.joined(separator: "\n"), start + 1)
+}
+
+/// The text of the one `/** … */` that begins `line`, or that ends above it with the annotations and remarks between passed
+/// over, and the line it begins on. nil where there is none; one behind other code of `line`, as in `class A(/** … */ val b`,
+/// is not looked for. `isCode` says of each line whether it holds more than comments and literals.
+private func kotlinDoc(of line: Int, in lines: [String], isCode: [Bool]) -> (
+  text: String, line: Int
+)? {
+  let own = lines[line - 1]
+  if own.hasPrefix("/**"), let close = own.firstRange(of: "*/") {
+    return (prose(ofDocLines: [own[..<close.lowerBound]]), line)
+  }
+  var end = line - 1
+  while end > 0, ["@", "// "].contains(where: lines[end - 1].hasPrefix) { end -= 1 }
+  guard end > 0, lines[end - 1].hasSuffix("*/") else { return nil }
+  var start = end - 1
+  while start > 0, !isCode[start], !lines[start].hasPrefix("/*") { start -= 1 }
+  // code before the comment on its first line, or on its one line, makes it no declaration's
+  guard !isCode[start], lines[start].hasPrefix("/**") else { return nil }
+  return (prose(ofDocLines: lines[start..<end].map { $0[...] }), start + 1)
+}
+
+/// The doc comment that Swift gives `declaration`, and the line it begins on: of the comments above the whole of it, its
+/// attributes too, the `///` lines and `/** … */` after the last blank line between two of them. One after an attribute is
+/// none to Swift.
+func swiftDoc(of declaration: DeclSyntax, by converter: SourceLocationConverter) -> (
+  text: String, line: Int
+)? {
+  var lines: [Substring] = []
+  var first = 0
+  var newlines = 0
+  var position = declaration.position
+  for piece in declaration.leadingTrivia {
+    switch piece {
+    case .newlines(let count): newlines += count
+    case .docLineComment(let text), .docBlockComment(let text):
+      let line = converter.location(for: position).line
+      if lines.isEmpty || newlines > 1 { (lines, first) = ([], line) }
+      // a remark between two parts keeps its line, so that each line stands at its own number
+      lines += [Substring](repeating: "", count: max(line - first - lines.count, 0))
+      lines += text.split(separator: "\n", omittingEmptySubsequences: false)
+      newlines = 0
+    case .lineComment, .blockComment: newlines = 0
+    default: break
+    }
+    position += piece.sourceLength
+  }
+  return lines.isEmpty ? nil : (prose(ofDocLines: lines), first)
+}
+
+/// The lines of a doc comment without the marks that each begins with.
+private func prose(ofDocLines lines: [Substring]) -> String {
+  lines.map { $0.drop { "/* ".contains($0) } }.joined(separator: "\n")
 }
