@@ -72,27 +72,53 @@ import VigilWire
       == "vigil dropped an operation begun before Vigil.start")
 }
 
-/// An Info.plist's version or build that vigil refuses every batch of a launch for, by 400, is none: an empty one, and one
-/// past 1,024 bytes. `start` ends the app at once, as it does for one with none.
-@Test func aVersionOrBuildThatVigilRefusesIsNone() {
-  #expect(Vigil.release("CFBundleVersion", in: ["CFBundleVersion": "219"]) == "219")
-  #expect(Vigil.release("CFBundleVersion", in: ["CFBundleVersion": ""]) == nil)
-  #expect(Vigil.release("CFBundleShortVersionString", in: ["CFBundleVersion": "219"]) == nil)
-  #expect(Vigil.release("CFBundleVersion", in: nil) == nil)
+/// An Info.plist's version or build that vigil refuses every batch of a launch for, by 400, is refused in the words that
+/// `start` ends the app with: which was found, and the setting that mends it.
+@Test func aVersionOrBuildThatVigilRefusesIsSaidWithItsFix() throws {
   // 341 characters of three bytes, and one of one
   let longest = String(repeating: "購", count: 341) + "1"
-  #expect(Vigil.release("CFBundleVersion", in: ["CFBundleVersion": longest]) == longest)
-  #expect(Vigil.release("CFBundleVersion", in: ["CFBundleVersion": longest + "1"]) == nil)
+  for taken in ["219", longest] {
+    #expect(try Vigil.release(.build, in: ["CFBundleVersion": taken]) == taken)
+  }
+  let version =
+    ", and vigil refuses every batch of such a release: set CFBundleShortVersionString to a text of 1 to 1024 bytes, "
+    + "by MARKETING_VERSION in the target's build settings"
+  let build =
+    ", and vigil refuses every batch of such a release: set CFBundleVersion to a text of 1 to 1024 bytes, "
+    + "by CURRENT_PROJECT_VERSION in the target's build settings"
+  let cases: [(Vigil.ReleaseKey, [String: Any]?, String)] = [
+    (.build, nil, "the app's Info.plist has no CFBundleVersion" + build),
+    (
+      .version, ["CFBundleVersion": "219"],
+      "the app's Info.plist has no CFBundleShortVersionString" + version
+    ),
+    (
+      .build, ["CFBundleVersion": 219],
+      "the CFBundleVersion of the app's Info.plist is no text" + build
+    ),
+    (
+      .version, ["CFBundleShortVersionString": ""],
+      "the CFBundleShortVersionString of the app's Info.plist is empty" + version
+    ),
+    (
+      .build, ["CFBundleVersion": longest + "1"],
+      "the CFBundleVersion of the app's Info.plist takes 1025 bytes" + build
+    ),
+  ]
+  for (key, info, said) in cases {
+    let refusal = #expect(throws: Vigil.ReleaseRefusal.self) { try Vigil.release(key, in: info) }
+    #expect(refusal?.description == "Vigil.start: " + said)
+  }
 }
 
 /// `start` ends an app that vigil would refuse every batch of, and one whose crashes no dSYM would be found for: it says
 /// so on the developer's machine, where nothing else would before the app ships.
 @Test func aStartOfAnAppWithNoReleaseOrNoUUIDEndsIt() async {
   await #expect(processExitsWith: .failure) {
-    _ = Vigil.requiredRelease("CFBundleShortVersionString", in: ["CFBundleVersion": "219"])
+    _ = Vigil.requiredRelease(.version, in: ["CFBundleVersion": "219"])
   }
   await #expect(processExitsWith: .failure) {
-    _ = Vigil.requiredRelease("CFBundleVersion", in: ["CFBundleShortVersionString": "2.2"])
+    _ = Vigil.requiredRelease(.build, in: ["CFBundleShortVersionString": "2.2"])
   }
   await #expect(processExitsWith: .failure) {
     _ = Vigil.uuid(of: nil)

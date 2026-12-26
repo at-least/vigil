@@ -26,8 +26,14 @@ import VigilWire
 }
 
 /// A launch killed after it wrote a batch and before it emptied the current files leaves the same lines in both: the next
-/// launch seals them no second time, as vigil would store both batches. So it is where the kill came between the two files.
-@Test(.ownFolder, arguments: [["current.items", "current.operations"], ["current.items"]])
+/// launch seals them no second time, as vigil would store both batches. So it is where the kill came between two of the
+/// files: `current.batch`, written last, names the batch in the folder until then.
+@Test(
+  .ownFolder,
+  arguments: [
+    ["current.batch", "current.operations", "current.items"], ["current.batch", "current.items"],
+    ["current.batch"],
+  ])
 func linesThatAKilledLaunchHadSealedAreSealedNoSecondTime(left: [String]) throws {
   let dir = try temporaryDirectory()
   let first = LogQueue(dir: dir)
@@ -54,6 +60,79 @@ func linesThatAKilledLaunchHadSealedAreSealedNoSecondTime(left: [String]) throws
   _ = try second.append(line("b"))
   _ = try second.seal()
   #expect(try sealed(second).map(\.messages) == [["a", "b"], ["b"]])
+}
+
+/// A line equal in every field to one just sealed is another line: what a killed launch left had been sealed where the
+/// batch that `current.batch` names is in the folder, whatever the lines say.
+@Test(.ownFolder) func aLineEqualToOneJustSealedIsSealedByTheNextLaunch() throws {
+  let dir = try temporaryDirectory()
+  let killed = LogQueue(dir: dir)
+  _ = try killed.open(launch: launch("2.1"))
+  _ = try killed.append(line("a"))
+  _ = try killed.seal()
+  _ = try killed.append(line("a"))
+
+  let next = LogQueue(dir: dir)
+  _ = try next.open(launch: launch("2.1"))
+  let batches = try sealed(next)
+  #expect(batches.map(\.logs) == [[line("a")], [line("a")]])
+  #expect(Set(batches.map(\.batchID)).count == 2, "each batch its own id")
+}
+
+/// A seal keeps the next batch's id last: until it is written the lines are gone and the id is the sealed batch's, so a
+/// kill at any point leaves nothing that is sealed again.
+@Test(.ownFolder) func aSealKeepsTheNextIDOnceTheLinesAreEmptied() throws {
+  let dir = try temporaryDirectory()
+  let queue = LogQueue(dir: dir)
+  _ = try queue.open(launch: launch("2.1"))
+  _ = try queue.append(line("a"))
+  let file = dir.appending(path: "current.batch")
+  let sealedAs = try String(contentsOf: file, encoding: .utf8)
+  // a file that is locked refuses the write that would replace it
+  try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: file.path)
+  defer { try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: file.path) }
+  #expect(throws: CocoaError.self) { try queue.seal() }
+  #expect(try Data(contentsOf: dir.appending(path: "current.items")).isEmpty, "the lines left")
+  #expect(try String(contentsOf: file, encoding: .utf8) == sealedAs)
+  #expect(try sealed(queue).map(\.batchID) == [sealedAs])
+}
+
+/// A batch of lines has the id that `current.batch` held while they were appended.
+@Test(.ownFolder) func aSealNamesItsBatchByTheIDKeptBeforeItsFirstLine() throws {
+  let dir = try temporaryDirectory()
+  let queue = LogQueue(dir: dir)
+  _ = try queue.open(launch: launch("2.1"))
+  let kept = try ["a", "b"].map {
+    let id = try String(contentsOf: dir.appending(path: "current.batch"), encoding: .utf8)
+    _ = try queue.append(line($0))
+    _ = try queue.seal()
+    return id
+  }
+  #expect(try sealed(queue).map(\.batchID) == kept)
+}
+
+/// What an older SDK left, which kept no id, is sealed. So is what is beside a `current.batch` that holds none, which the
+/// recorder says: vigil refuses a batch whose id is no lowercase UUID.
+@Test(.ownFolder, arguments: [nil, "", "batch-1", installA.uppercased()])
+func linesLeftWithNoBatchIDAreSealed(kept: String?) throws {
+  let dir = try temporaryDirectory()
+  let before = LogQueue(dir: dir)
+  _ = try before.open(launch: launch("2.1"))
+  _ = try before.append(line("a"))
+  let file = dir.appending(path: "current.batch")
+  if let kept {
+    try Data(kept.utf8).write(to: file)
+  } else {
+    try FileManager.default.removeItem(at: file)
+  }
+
+  let next = LogQueue(dir: dir)
+  #expect(try next.open(launch: launch("2.2")).isBatchIDUnreadable == (kept != nil))
+  let batches = try sealed(next)
+  #expect(batches.map(\.messages) == [["a"]])
+  for id in batches.map(\.batchID) {
+    #expect(UUID(uuidString: id)?.uuidString.lowercased() == id)
+  }
 }
 
 /// An operation that a killed launch began and whose line cannot be read is left out, and counted with the lines that cannot
@@ -263,7 +342,7 @@ func linesThatAKilledLaunchHadSealedAreSealedNoSecondTime(left: [String]) throws
   }
   let queue = LogQueue(dir: dir)
   #expect(try queue.trim(beingSent: nil) == LogQueue.Dropped(lines: 1, payloads: 0, starts: 0))
-  #expect(try files(in: dir, endingIn: ".batch") == Array(names.dropFirst()))
+  #expect(try batchNames(in: dir) == Array(names.dropFirst()))
 }
 
 /// A batch file this queue did not name (an older SDK's) is trimmed as a log batch of nothing, never trapping the app.

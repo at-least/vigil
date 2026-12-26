@@ -246,16 +246,28 @@ private struct HeldStandardError {
     reader = ends[0]
   }
 
-  /// Waits until `words` were written, then gives the process its standard error back with all that was held.
-  func letGo(onceItHas words: String) async throws {
+  /// `words` were not written in time. What was held is on the standard error, which whoever reads this looks at.
+  struct NotWritten: Error, CustomStringConvertible {
+    let words: String
+    let limit: Duration
+    var description: String {
+      "in \(limit) nothing that holds \"\(words)\" was written on the standard error; what was written instead is there now"
+    }
+  }
+
+  /// Waits until `words` were written, then gives the process its standard error back with all that was held. Past `limit`
+  /// it gives it back all the same, and throws.
+  func letGo(onceItHas words: String, within limit: Duration = .seconds(60)) async throws {
+    let end = ContinuousClock.now + limit
     var held = Data()
-    while !held.contains(Data(words.utf8)) {
+    while !held.contains(Data(words.utf8)), ContinuousClock.now < end {
       if try read(into: &held) == .nothingYet { try await Task.sleep(for: .milliseconds(5)) }
     }
     guard dup2(before, STDERR_FILENO) == STDERR_FILENO else { throw ListenerError(call: "dup2") }
     // the pipe has no writer left, so it ends
     while try read(into: &held) != .end {}
     try FileHandle.standardError.write(contentsOf: held)
+    guard held.contains(Data(words.utf8)) else { throw NotWritten(words: words, limit: limit) }
   }
 
   private enum Read { case some, nothingYet, end }
@@ -280,6 +292,25 @@ private func readDescriptor(_ file: Int32, _ buffer: UnsafeMutableRawPointer, _ 
 /// Writes a line on the standard error of an exit test's process.
 private func say(_ line: String) {
   FileHandle.standardError.write(Data("\(line)\n".utf8))
+}
+
+/// Words that never come would else hold the test for good, and what the process said instead with it.
+@Test func aStandardErrorHeldForWordsThatNeverComeIsGivenBack() async {
+  let result = await #expect(
+    processExitsWith: .success, observing: [\.standardErrorContent]
+  ) {
+    let held = try HeldStandardError()
+    say("held")
+    let error = await #expect(throws: HeldStandardError.NotWritten.self) {
+      try await held.letGo(onceItHas: "never said", within: .milliseconds(50))
+    }
+    #expect(
+      error?.description
+        == "in 0.05 seconds nothing that holds \"never said\" was written on the standard error; what was written instead is there now"
+    )
+    say("given back")
+  }
+  #expect(said(result) == "held\ngiven back\n")
 }
 
 /// It made no Logger, at which alone `LoggingSystem` asks for the handler it was given.

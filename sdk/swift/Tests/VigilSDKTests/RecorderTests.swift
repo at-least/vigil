@@ -16,18 +16,17 @@ private struct Recording {
   func recorder(
     dir: URL? = nil, version: String = "2.2", limits: LogQueue.Limits = .app,
     tickInterval: TimeInterval = neverTicks, heldBy held: HeldSender? = nil,
-    uptime: Clock? = nil, timerIsCancelled: (@Sendable () -> Void)? = nil
+    elapsedMs: (@Sendable () -> Int64)? = nil, whenTimerIsCancelled: (@Sendable () -> Void)? = nil
   ) throws -> Recorder {
     let clock = clock
-    let uptime = uptime ?? clock
     let said = said
     // a sampled launch at the rate 1 that has no settings kept: it asks for them first
     return endedBeforeItsFolderGoes(
       Recorder(
         dir: try dir ?? temporaryDirectory(), launch: launch(version), sender: held ?? sender,
-        now: { clock.now }, elapsedMs: { milliseconds(uptime.now) },
+        now: { clock.now }, elapsedMs: elapsedMs ?? { milliseconds(clock.now) },
         say: { said.append($0) }, kept: nil, budgets: nil, limits: limits,
-        tickInterval: tickInterval, timerIsCancelled: timerIsCancelled))
+        tickInterval: tickInterval, whenTimerIsCancelled: whenTimerIsCancelled))
   }
 
   /// A launch as `Vigil.start` opens it, sampled by the settings the launches before it kept.
@@ -153,7 +152,7 @@ extension String {
   #expect(payload.batch?.payloads == [crash])
   payload.answer(storedAtOne)
   await recorder.settle()
-  #expect(try files(in: dir, endingIn: ".batch") == [])
+  #expect(try batchNames(in: dir) == [])
 }
 
 /// One send at a time: a tick while one is under way makes its batch and leaves the sending to it, so no batch is sent
@@ -178,7 +177,7 @@ extension String {
   }
   await recorder.settle()
   #expect(sender.count == 4, "the settings, the start and the two lines, once each")
-  #expect(try files(in: dir, endingIn: ".batch") == [])
+  #expect(try batchNames(in: dir) == [])
 }
 
 /// While a send is under way each tick still holds the queue to its limit: the oldest batches go but the one being sent,
@@ -199,7 +198,7 @@ extension String {
   recorder.log(.info, "line 1 \(filler)", site: site)
   await recorder.tickWrites()
   let first = try await sender.next()
-  let file = try #require(try files(in: dir, endingIn: ".batch").first)
+  let file = try #require(try batchNames(in: dir).first)
   for n in 2...5 {
     recorder.log(.info, "line \(n) \(filler)", site: site)
     await recorder.tickWrites()
@@ -209,12 +208,12 @@ extension String {
   await recorder.tickWrites()
   let full = "vigil.queue status=full dropped_lines=1 dropped_payloads=0 dropped_starts=0"
   #expect(try left() == [["line 1"], ["line 4"], ["line 5"], [full, "line 6"]])
-  #expect(try files(in: dir, endingIn: ".batch").first == file)
+  #expect(try batchNames(in: dir).first == file)
   first.answer(storedAtOne)
   for messages in [["line 4"], ["line 5"], [full, "line 6"]] {
     let sent = try await sender.next()
     #expect(sent.batch?.messages.map(\.shortened) == messages)
-    #expect(try !files(in: dir, endingIn: ".batch").contains(file), "deleted by its answer")
+    #expect(try !batchNames(in: dir).contains(file), "deleted by its answer")
     sent.answer(storedAtOne)
   }
   await recorder.settle()
@@ -378,6 +377,30 @@ extension String {
   recorder.log(.info, "the room is given back", site: site)
   await recorder.tickNow()
   #expect(recording.sender.sent.last?.messages == ["the room is given back"])
+}
+
+/// An operation ends once: called again and again while the disk is slow, `end` gives the writing thread one piece of work,
+/// as an end is outside the bound of the calls that wait. Each piece reads the monotonic clock once as it is made, and
+/// nothing else does while that thread is held, so the readings count them.
+@Test(.ownFolder) func anOperationEndedManyTimesGivesTheWritingThreadOnePieceOfWork() async throws {
+  let recording = Recording()
+  let readings = Mutex(0)
+  let recorder = try recording.recorder(elapsedMs: {
+    readings.withLock { $0 += 1 }
+    return 0
+  })
+  recorder.start()
+  let operation = recorder.begin("checkout", attributes: [:])
+  await recorder.settle()
+  var pieces = 0
+  recorder.whileHeld {
+    let before = readings.withLock { $0 }
+    for n in 0..<1_000 { operation.end(.failed(reason: "end \(n)")) }
+    pieces = readings.withLock { $0 } - before
+  }
+  #expect(pieces == 1, "the pieces of work that 1,000 ends gave")
+  await recorder.tickNow()
+  #expect(recording.sender.sent.flatMap(\.operations).map(\.reason) == ["end 0"])
 }
 
 /// What the app asks of the recorder reaches its actor in the order it was asked, however much is asked at once: the lines
@@ -600,6 +623,24 @@ extension String {
   #expect(sent.last?.logs.map(\.severity) == [.warn])
 }
 
+/// A `current.batch` that holds no id is said in one line, and the launch records on.
+@Test(.ownFolder) func aBatchIDThatCannotBeReadIsSaidInOneLine() async throws {
+  let dir = try temporaryDirectory()
+  let killed = LogQueue(dir: dir)
+  _ = try killed.open(launch: launch("2.1"))
+  _ = try killed.append(line("nav login"))
+  try Data("batch-1".utf8).write(to: dir.appending(path: "current.batch"))
+  let recording = Recording()
+  let recorder = try recording.recorder(dir: dir)
+  recorder.start()
+  await recorder.settle()
+  #expect(recording.sender.sent.map(\.messages) == [["nav login"], []])
+  #expect(
+    recording.said.lines == [
+      "vigil read no batch id in current.batch: what the launch before left is sealed under a new one"
+    ])
+}
+
 /// Lines past the queue's limit, logged while vigil cannot take them: once it can, the launch's start and the newest lines
 /// arrive, and a line says how many went.
 @Test(.ownFolder) func aDeviceKeepsItsNewestLinesAndSaysHowManyItDropped() async throws {
@@ -649,7 +690,7 @@ extension String {
   for step in [-day, day] {
     let recording = Recording()
     let uptime = Clock()
-    let recorder = try recording.recorder(uptime: uptime)
+    let recorder = try recording.recorder(elapsedMs: { milliseconds(uptime.now) })
     recording.sender.answer = .later("unavailable")
     recorder.start()
     await recorder.settle()
@@ -661,6 +702,38 @@ extension String {
     await recorder.tickNow()
     #expect(recording.sender.sent.count == 2, "30 s after the failure, the date \(step) s off")
   }
+}
+
+/// A device that sleeps through the whole wait as a send fails sends no later batch before the one that failed: the next
+/// call is the next tick's, and is the first batch's.
+@Test(.ownFolder) func aSendThatFailedIsFollowedByNoCallUntilTheNextTick() async throws {
+  let dir = try temporaryDirectory()
+  let before = LogQueue(dir: dir)
+  _ = try before.open(launch: launch("2.1"))
+  for message in ["first", "second"] {
+    _ = try before.append(line(message))
+    _ = try before.seal()
+  }
+  let recording = Recording()
+  let uptimeMs = Mutex<Int64>(0)
+  // 30 s pass between two readings, the whole of the first wait
+  let recorder = try recording.recorder(
+    dir: dir,
+    elapsedMs: {
+      uptimeMs.withLock {
+        $0 += 30_000
+        return $0
+      }
+    })
+  recording.sender.answer = .later("offline")
+  recorder.start()
+  await recorder.settle()
+  #expect(recording.sender.sent.map(\.messages) == [["first"]], "the calls before the next tick")
+  recording.sender.answer = storedAtOne
+  await recorder.tickNow()
+  #expect(
+    recording.sender.sent.map(\.messages) == [["first"], ["first"], ["second"], []],
+    "with the start's batch, the last")
 }
 
 @Test(.ownFolder) func aBatchVigilCannotTakeNowWaitsItsBackoffAndIsSentAgainWhole() async throws {
@@ -758,7 +831,7 @@ extension String {
   let (timer, end) = AsyncStream.makeStream(of: Void.self)
   weak var gone: Recorder?
   do {
-    let recorder = try recording.recorder(heldBy: sender, timerIsCancelled: { end.finish() })
+    let recorder = try recording.recorder(heldBy: sender, whenTimerIsCancelled: { end.finish() })
     recorder.start()
     // stopped while a send is under way, which `settle` then waits for: no Task holds the recorder after it
     let ask = try await sender.next()
@@ -897,6 +970,25 @@ extension String {
     #expect(recording.said.lines == [], "\(written)")
     #expect(recording.open(dir, version: "2.3").installID == started.installID, "\(written)")
   }
+}
+
+/// An `install_id` longer than an id holds none, which its size says: it is replaced and not read, as one of any length would
+/// be held whole in the app's memory. This one lets nobody read it, so a launch that tried would record nothing.
+@Test(.ownFolder) func anInstallIDFileLongerThanAnIDIsReplacedUnread() async throws {
+  let dir = try temporaryDirectory()
+  let file = dir.appending(path: "install_id")
+  try Data((installA + "\n").utf8).write(to: file)
+  try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
+  let recording = Recording()
+  let started = recording.open(dir, version: "2.2")
+  started.log(.error, "cart.load_fail", site: site)
+  await started.tickNow()
+  #expect(recording.said.lines == [])
+  #expect(
+    recording.sender.sent.map(\.messages) == [
+      ["vigil.install status=unreadable_id action=new_install", "cart.load_fail"]
+    ])
+  #expect(try String(contentsOf: file, encoding: .utf8) == started.installID)
 }
 
 /// An `install_id` that holds a good id and does not read now (iOS keeps a file closed until the first unlock after a

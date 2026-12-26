@@ -31,7 +31,7 @@ final class Recorder: Sendable {
   private let tickInterval: TimeInterval
   /// Called once the timer is cancelled and holds its handler, and by that this recorder, no more, for tests: libdispatch
   /// lets a handler go some time after `cancel()` returned, by when the queue may have done other work.
-  private let timerIsCancelled: (@Sendable () -> Void)?
+  private let whenTimerIsCancelled: (@Sendable () -> Void)?
   private let now: @Sendable () -> Date
   private let elapsedMs: @Sendable () -> Int64
   /// `recording`'s executor, given the app's calls itself: tasks begun one for each would reach the actor in any order.
@@ -55,14 +55,14 @@ final class Recorder: Sendable {
     elapsedMs: @escaping @Sendable () -> Int64, say: @escaping @Sendable (String) -> Void,
     kept: KeptSettings?, budgets: [String: Int64]?,
     limits: LogQueue.Limits = .app, tickInterval: TimeInterval = Recorder.tickInterval,
-    timerIsCancelled: (@Sendable () -> Void)? = nil
+    whenTimerIsCancelled: (@Sendable () -> Void)? = nil
   ) {
     installID = launch.installID
     self.launch = launch
     self.sender = sender
     self.budgets = budgets
     self.tickInterval = tickInterval
-    self.timerIsCancelled = timerIsCancelled
+    self.whenTimerIsCancelled = whenTimerIsCancelled
     self.now = now
     self.elapsedMs = elapsedMs
     queue = DispatchSerialQueue(label: "vigil")
@@ -84,18 +84,23 @@ final class Recorder: Sendable {
         timer.schedule(
           deadline: .now() + self.tickInterval, repeating: self.tickInterval)
         timer.setEventHandler { self.run { try self.tick($0) } }
-        timer.setCancelHandler(handler: self.timerIsCancelled)
+        timer.setCancelHandler(handler: self.whenTimerIsCancelled)
         timer.resume()
         $0.timer = timer
-        let (unreadable, tooLarge) = try $0.items.open(launch: $0.launch)
+        let before = try $0.items.open(launch: $0.launch)
         $0.opened = true
-        try $0.sayTooLarge(tooLarge)
+        if before.isBatchIDUnreadable {
+          $0.say(
+            "vigil read no batch id in current.batch: what the launch before left is sealed under a new one"
+          )
+        }
+        try $0.sayTooLarge(before.tooLarge)
         if $0.launch.sampled {
           try $0.items.sealStart()
         }
-        if unreadable > 0 {
+        if before.unreadable > 0 {
           try $0.append(
-            .warn, "vigil.queue status=unreadable dropped_lines=\(unreadable)", at: at)
+            .warn, "vigil.queue status=unreadable dropped_lines=\(before.unreadable)", at: at)
         }
         try self.tick($0)
       }
@@ -193,7 +198,7 @@ final class Recorder: Sendable {
       tracestate: budgets.map { _ in tracestate(rate: launch.rate) }
     ) { outcome in
       // the end of one that waits or runs is dropped by no bound: it would stay running, and there are no more of them
-      // than of those
+      // than of those, as each ends once
       guard isGiven else { return }
       let record = begun.record(outcome, durationMs: self.elapsedMs() - startElapsedMs, count: 1)
       self.queue.async { self.run { try $0.ended(begun, record) } }
@@ -268,7 +273,7 @@ final class Recorder: Sendable {
       var next: Call? = first
       while let call = next {
         let answer = await call.answer(of: self.sender)
-        next = recording.next(after: answer, to: call)
+        next = recording.takeAnswerThenNextCall(answer, to: call)
       }
     }
   }
@@ -330,8 +335,8 @@ private actor Recording {
   var opened = false
   /// The send under way, nil while there is none. One the recorder stopped under stays, and ends with its answer.
   var sending: Task<Void, Never>?
-  /// The batch of the call `nextCall` answered last, which no trim deletes: nil for a settings call, while a failure's
-  /// backoff waits, and once nothing is left to send.
+  /// The batch of the call `nextCall` answered last, which no trim deletes: nil for a settings call, and from a call's
+  /// answer to the next call.
   var beingSent: URL?
   var failures = 0
   /// When a failure's backoff ends, by `elapsedMs`: waited out by `now`, a device's date set back a day would hold every
@@ -416,7 +421,7 @@ private actor Recording {
   /// problems alone, the first of each name a launch, held until the tick with the times its name was a problem
   /// meanwhile, as a logged error is.
   func ended(_ begun: Begun, _ record: API.Operation) throws {
-    // one refused never ran, and a second end finds it gone
+    // one refused never ran
     guard let index = running.firstIndex(where: { $0.spanID == begun.spanID }) else { return }
     running.remove(at: index)
     if launch.sampled {
@@ -472,7 +477,6 @@ private actor Recording {
   /// sealed while a send was under way among them. nil while a failure's backoff waits, and once nothing is left, which
   /// ends the streak of failures.
   func nextCall() throws -> Call? {
-    beingSent = nil
     guard !backsOff else { return nil }
     if settingsDue {
       return .ask(
@@ -495,12 +499,15 @@ private actor Recording {
     return nil
   }
 
-  /// Takes vigil's `answer` to `call`, and answers the call to make after it: nil once nothing is left to send, a
-  /// failure's backoff waits or the recorder stopped.
-  func next(after answer: Sent, to call: Call) -> Call? {
+  /// Takes vigil's `answer` to `call`, and answers the call to make after it: nil after a failure, once nothing is left to
+  /// send, and where the recorder stopped.
+  func takeAnswerThenNextCall(_ answer: Sent, to call: Call) -> Call? {
     let next = run { recording -> Call? in
       try recording.take(answer, to: call)
-      let next = try recording.nextCall()
+      // after a failure the next call is the next tick's, which lists the queue anew: read again here, the clock of a
+      // device that slept may be past the wait, and the batch that failed is no longer among those listed
+      let isFailed = if case .later = answer { true } else { false }
+      let next = isFailed ? nil : try recording.nextCall()
       if next == nil {
         recording.sending = nil
       }
@@ -513,6 +520,7 @@ private actor Recording {
   /// running launch's release: kept under an older release (a batch a launch before left), they would have the next
   /// launch ask again. A batch vigil refuses is said once a launch for each reason.
   func take(_ answer: Sent, to call: Call) throws {
+    beingSent = nil
     switch (call, answer) {
     case (.ask, .stored(let settings)):
       try keep(settings)

@@ -100,8 +100,8 @@ public enum Vigil: Sendable {
     let executableUUID = uuid(of: executable())
     let binaries = appBinaries(
       executable: Bundle.main.executableURL, frameworks: Bundle.main.privateFrameworksURL)
-    let version = requiredRelease("CFBundleShortVersionString", in: Bundle.main.infoDictionary)
-    let build = requiredRelease("CFBundleVersion", in: Bundle.main.infoDictionary)
+    let version = requiredRelease(.version, in: Bundle.main.infoDictionary)
+    let build = requiredRelease(.build, in: Bundle.main.infoDictionary)
     begin(in: state) {
       let opened = open(
         dir: URL.applicationSupportDirectory.appendingPathComponent("vigil"),
@@ -182,10 +182,11 @@ public enum Vigil: Sendable {
     return recorder
   }
 
-  /// The install's id from `install_id`, written first when absent. A file that holds no lowercase UUID, or a directory
-  /// in its place, is replaced by a new id, as the Android SDK does, and `replaced` says so: stopping instead would stop every
-  /// later launch. A disk that cannot be written throws, and so does a file that cannot be read now, which stays:
-  /// replaced, a good id would be lost to an error that a later launch does not meet, and the install be another.
+  /// The install's id from `install_id`, written first when absent. A file that holds no lowercase UUID, which one
+  /// longer than an id is known by unread, or a directory in its place, is replaced by a new id, as the Android SDK does,
+  /// and `replaced` says so: stopping instead would stop every later launch. A disk that cannot be written throws, and so
+  /// does a file of an id's length that cannot be read now, which stays: replaced, a good id would be lost to an error
+  /// that a later launch does not meet, and the install be another.
   private static func storedInstallID(in dir: URL) throws -> (String, replaced: Bool) {
     var dir = dir
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -194,9 +195,10 @@ public enum Vigil: Sendable {
     try dir.setResourceValues(values)
     let idFile = dir.appendingPathComponent("install_id")
     let exists = FileManager.default.fileExists(atPath: idFile.path)
-    if exists, try idFile.resourceValues(forKeys: [.isDirectoryKey]).isDirectory != true {
+    let found = exists ? try idFile.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey]) : nil
+    if let found, found.isDirectory != true, (found.fileSize ?? 0) <= uuidBytes {
       let text = String(decoding: try Data(contentsOf: idFile), as: UTF8.self)
-      if UUID(uuidString: text)?.uuidString.lowercased() == text {
+      if isLowercaseUUID(text) {
         return (text, false)
       }
     }
@@ -278,6 +280,9 @@ public enum Vigil: Sendable {
     public let traceparent: String
     public let tracestate: String?
     private let ended: @Sendable (Outcome) -> Void
+    /// An atomic, as `end` is called on any thread and cannot wait for the recorder's actor: asked there, each further
+    /// call would give the recorder's queue a piece of work, which no bound holds.
+    private let hasEnded = Atomic(false)
 
     init(
       traceparent: String, tracestate: String?,
@@ -288,10 +293,9 @@ public enum Vigil: Sendable {
       self.ended = ended
     }
 
-    /// Records the operation with `outcome` and its duration; a second call records nothing, as the recorder keeps
-    /// the operation until its first.
+    /// Records the operation with `outcome` and its duration; a second call does nothing.
     public func end(_ outcome: Outcome = .ok) {
-      ended(outcome)
+      if !hasEnded.exchange(true, ordering: .relaxed) { ended(outcome) }
     }
 
     /// An operation no launch records: its trace is unsampled, as nothing will send it.
@@ -334,23 +338,69 @@ public enum Vigil: Sendable {
     }
   }
 
-  /// `key`'s value in the Info.plist `info`, or the app's end where `release(_:in:)` takes none.
-  static func requiredRelease(_ key: String, in info: [String: Any]?) -> String {
-    guard let value = release(key, in: info) else {
-      fatalError(
-        "Info.plist has no \(key), or an empty one, or one of more than \(maxReleaseTextBytes) bytes, which vigil refuses"
-      )
+  /// What names the app's release in its Info.plist.
+  enum ReleaseKey: String {
+    case version = "CFBundleShortVersionString"
+    case build = "CFBundleVersion"
+
+    /// The setting of an app's target that Xcode writes the key by.
+    var buildSetting: String {
+      switch self {
+      case .version: "MARKETING_VERSION"
+      case .build: "CURRENT_PROJECT_VERSION"
+      }
     }
-    return value
   }
 
-  /// `key`'s value in the Info.plist `info`: nil where it has none, or an empty one or one past `maxReleaseTextBytes`,
-  /// with which vigil refuses every batch by 400. It is not cut, as a cut one names another release.
-  static func release(_ key: String, in info: [String: Any]?) -> String? {
-    guard let value = info?[key] as? String, !value.isEmpty,
-      value.utf8.count <= maxReleaseTextBytes
-    else { return nil }
-    return value
+  /// Why `release(_:in:)` takes no value: what the Info.plist holds for `key`, in the words `start` ends the app with.
+  struct ReleaseRefusal: Error, Equatable, CustomStringConvertible {
+    enum Found: Equatable {
+      case nothing
+      /// A number, a date or another value that is no string.
+      case noText
+      case empty
+      case tooLong(bytes: Int)
+    }
+
+    let key: ReleaseKey
+    let found: Found
+
+    var description: String {
+      let said =
+        switch found {
+        case .nothing: "the app's Info.plist has no \(key.rawValue)"
+        case .noText: "the \(key.rawValue) of the app's Info.plist is no text"
+        case .empty: "the \(key.rawValue) of the app's Info.plist is empty"
+        case .tooLong(let bytes): "the \(key.rawValue) of the app's Info.plist takes \(bytes) bytes"
+        }
+      return "Vigil.start: \(said), and vigil refuses every batch of such a release: "
+        + "set \(key.rawValue) to a text of 1 to \(maxReleaseTextBytes) bytes, "
+        + "by \(key.buildSetting) in the target's build settings"
+    }
+  }
+
+  /// `key`'s value in the Info.plist `info`, or the app's end where `release(_:in:)` takes none.
+  static func requiredRelease(_ key: ReleaseKey, in info: [String: Any]?) -> String {
+    do {
+      return try release(key, in: info)
+    } catch {
+      fatalError(error.description)
+    }
+  }
+
+  /// `key`'s value in the Info.plist `info`: refused where it has none that is a text, or an empty one or one past
+  /// `maxReleaseTextBytes`, with which vigil refuses every batch by 400. It is not cut, as a cut one names another release.
+  static func release(_ key: ReleaseKey, in info: [String: Any]?) throws(ReleaseRefusal) -> String {
+    guard let value = info?[key.rawValue] else {
+      throw ReleaseRefusal(key: key, found: .nothing)
+    }
+    guard let text = value as? String else { throw ReleaseRefusal(key: key, found: .noText) }
+    guard !text.isEmpty else { throw ReleaseRefusal(key: key, found: .empty) }
+    let bytes = text.utf8.count
+    guard bytes <= maxReleaseTextBytes else {
+      throw ReleaseRefusal(key: key, found: .tooLong(bytes: bytes))
+    }
+    return text
   }
 
   static var environment: API.Environment {
