@@ -891,8 +891,8 @@ func words(_ failure: ListenFailure, listenAddress: String) -> Mistake {
   }
 }
 
-/// Each second, in this order: the sweep at start and every 24 hours, and the worker woken for a failed read come due; then the
-/// watchdog is fed, as it is after each step of the sweep, which may take longer than its time. What is due is read from the domain rows,
+/// Each second, in this order: the minute's look at start and every minute, and the hour's; the sweep at start and every 24 hours, and the worker woken for a failed read come due; then the
+/// watchdog is fed, as it is after each step of a look and of the sweep, which may take longer than its time. What is due is read from the domain rows,
 /// so a start's sweep is the ordinary one. What a start alone does is done outside these passes: `serve` deletes the
 /// uploads that were cut off before it listens, and the worker, before its first pass, counts the reading that the vigil
 /// before this one did not end (`countUnendedReading`).
@@ -901,6 +901,7 @@ func runPasses(
   wake: AsyncStream<Void>.Continuation
 ) async throws {
   var nextSweep = now()
+  var looks = LookTimes(at: now())
   var isCaughtUp = false
   var declared: [DeclaredBinary]?
   while !Task.isCancelled {
@@ -910,6 +911,8 @@ func runPasses(
       try await Task.sleep(for: .seconds(1))
       continue
     }
+    await looks.look(service) { notify("WATCHDOG=1", by: notifier) }
+    try Task.checkCancellation()
     if now() >= nextSweep {
       // one the database or the disk stopped is run again within the hour, not a day on
       let isDone = await watched { await sweep(service) { notify("WATCHDOG=1", by: notifier) } }

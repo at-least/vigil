@@ -1,0 +1,97 @@
+/// A share, by the releases in the order in which they were first named, that rose since one of them.
+public struct Risen: Equatable, Sendable {
+  public var since: Share
+  public var before: Share
+  public var release: ReleaseID
+  /// How often an unchanged rate would have it so.
+  public var chance: Double
+
+  public init(since: Share, before: Share, release: ReleaseID, chance: Double) {
+    self.since = since
+    self.before = before
+    self.release = release
+    self.chance = chance
+  }
+}
+
+/// The least likely rise of the share: each release is asked whether it and all after it have more than all before it. So a fault
+/// that a release brought is told by every run since, though releases came after it, and of the release that brought it. Nil where
+/// no one look would tell any.
+public func risen(_ shares: [(release: ReleaseID, share: Share)]) -> Risen? {
+  var before = Share(0, of: 0)
+  var since = shares.reduce(Share(0, of: 0)) { $0 + $1.share }
+  var least: Risen?
+  for (release, share) in shares {
+    if let chance = since.chanceOfRise(over: before), chance < min(riseChance, least?.chance ?? 1) {
+      least = Risen(since: since, before: before, release: release, chance: chance)
+    }
+    before = before + share
+    since = Share(since.count - share.count, of: since.of - share.of)
+  }
+  return least
+}
+
+/// A name that became slower since a release.
+public struct Slowed: Equatable, Sendable {
+  public var facts: ProblemFacts.Slowdown
+  public var release: ReleaseID
+  public var chance: Double
+}
+
+extension RunDurations {
+  /// The bucket that holds the 95th of a hundred runs, nil of none.
+  public var p95: Int? {
+    let runs = buckets.reduce(0) { $0 + $1.runs }
+    var passed = 0
+    for bucket in buckets {
+      passed += bucket.runs
+      if passed * 100 >= runs * 95 { return bucket.place }
+    }
+    return nil
+  }
+
+  /// How many of the runs took longer than those of the bucket.
+  public func longer(than place: Int) -> Share {
+    var (longer, runs) = (0, 0)
+    for bucket in buckets {
+      runs += bucket.runs
+      if bucket.place > place { longer += bucket.runs }
+    }
+    return Share(longer, of: runs)
+  }
+}
+
+/// The least a duration of the bucket may be past which a p95 is slower: that of the one past them all is the last bound.
+private func bound(of place: Int) -> Double {
+  Double(durationBuckets[min(place, durationBuckets.count - 1)])
+}
+
+/// The least likely slowdown of a name, asked as `risen` asks: of more runs than before longer than the p95 of before, and a p95
+/// that is `leastRise` times that one. The share says that it is no chance, and the p95 that it is worth a look.
+public func slowed(_ durations: [(release: ReleaseID, durations: RunDurations)]) -> Slowed? {
+  var least: Slowed?
+  var before = RunDurations()
+  var suffixes: [RunDurations] = []
+  for (_, durations) in durations.reversed() {
+    var sum = durations
+    if let last = suffixes.last { sum += last }
+    suffixes.append(sum)
+  }
+  for ((release, durations), since) in zip(durations, suffixes.reversed()) {
+    if let p95Before = before.p95, let p95 = since.p95,
+      bound(of: p95) >= leastRise * bound(of: p95Before)
+    {
+      let (longer, longerBefore) = (since.longer(than: p95Before), before.longer(than: p95Before))
+      if let chance = longer.chanceOfRise(over: longerBefore),
+        chance < min(riseChance, least?.chance ?? 1)
+      {
+        least = Slowed(
+          facts: ProblemFacts.Slowdown(
+            longer: longer, longerBefore: longerBefore, p95: p95, p95Before: p95Before),
+          release: release, chance: chance)
+      }
+    }
+    before += durations
+  }
+  return least
+}

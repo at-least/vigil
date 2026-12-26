@@ -94,7 +94,8 @@ let schema: [SQL] = [
   ) WITHOUT ROWID
   """,
   // a server's processes alone, each once: the host its SDK named. Never swept, as a process may outlive the kept days,
-  // and its row is one a start. `last_at` is its last sign of life by the server's clock
+  // and its row is one a start. `last_at` is its last sign of life by the server's clock, and `is_judged` whether a look has told
+  // what became of it since
   """
   CREATE TABLE "instances" (
     "service_id" INTEGER NOT NULL REFERENCES "services"("id") ON DELETE CASCADE,
@@ -105,8 +106,21 @@ let schema: [SQL] = [
     "last_at" INTEGER NOT NULL,
     "stopped_at" INTEGER,
     "counts" INTEGER NOT NULL,
+    "is_judged" INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY ("service_id", "instance")
   )
+  """,
+  // the looks ask for the processes that live, or that fell silent since: every other one was stopped or was told of
+  """
+  CREATE INDEX "instances_living" ON "instances"("service_id", "host") WHERE \(sql: isLiving)
+  """,
+  // what started on a host after a process that fell silent
+  """
+  CREATE INDEX "instances_by_start" ON "instances"("service_id", "host", "started_at")
+  """,
+  // how long of a time a process of the service lived
+  """
+  CREATE INDEX "instances_by_life" ON "instances"("service_id", "last_at")
   """,
   """
   CREATE INDEX "instances_by_release" ON "instances"("release_id")
@@ -147,7 +161,7 @@ let schema: [SQL] = [
   """,
   // `first_release_id` is the first of the kept releases that met it, and `first_release_is_swept` whether the one that met it
   // first is no longer kept, so that no answer says of the later one that it began there; `seen_day` is the last day on which an event of it was counted,
-  // and `has_hours` whether a row of `group_hours` is of it
+  // `has_hours` whether a row of `group_hours` is of it, and `is_warning` whether it opens a problem only as its share rises
   """
   CREATE TABLE "groups" (
     "id" INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -155,6 +169,7 @@ let schema: [SQL] = [
     "fingerprint" TEXT NOT NULL,
     "title" TEXT NOT NULL,
     "outcome" TEXT NOT NULL,
+    "is_warning" INTEGER NOT NULL,
     "first_release_id" INTEGER NOT NULL REFERENCES "releases"("id") ON DELETE CASCADE,
     "first_release_is_swept" INTEGER NOT NULL DEFAULT 0,
     "seen_day" INTEGER NOT NULL,
@@ -273,7 +288,7 @@ let schema: [SQL] = [
   """,
   // the names of a service's operations that the batches bring: at most `maxRunNames` that production ran or gave a rule
   // (`counts`), as many that debug builds alone did, and `otherRuns`. `rule` is what the code of the process that started at
-  // `rule_from` says of a flow
+  // `rule_from` says of a flow, and `silent_from` since when a rule says how long it may be silent
   """
   CREATE TABLE "run_names" (
     "id" INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -283,6 +298,7 @@ let schema: [SQL] = [
     "rule" JSONTEXT,
     "rule_from" INTEGER,
     "last_ok_at" INTEGER,
+    "silent_from" INTEGER,
     "counts" INTEGER NOT NULL,
     UNIQUE ("service_id", "name")
   )
@@ -300,12 +316,13 @@ let schema: [SQL] = [
     UNIQUE ("name_id", "part", "outcome", "word")
   )
   """,
+  // an id is never given again, as the minute's look goes on after the last that it looked at (`looks`).
   // `release_id` refers to a release without a foreign key, which would want an index of its own on the largest table: a run
   // is swept before its release, which stays until no call has named it for the days that a run is kept, and a project's deletion
   // takes the runs first
   """
   CREATE TABLE "runs" (
-    "id" INTEGER PRIMARY KEY,
+    "id" INTEGER PRIMARY KEY AUTOINCREMENT,
     "end_id" INTEGER NOT NULL REFERENCES "run_ends"("id") ON DELETE CASCADE,
     "release_id" INTEGER NOT NULL,
     "instance" TEXT NOT NULL,
@@ -333,6 +350,14 @@ let schema: [SQL] = [
   """,
   """
   CREATE INDEX "runs_by_trace" ON "runs"("trace_id")
+  """,
+  // a refusal asks how often its caller had it lately
+  """
+  CREATE INDEX "runs_refused_by_caller" ON "runs"("caller", "end_id", "at") WHERE \(sql: hasACaller)
+  """,
+  // a flow that is to be followed asks for a run of its subject
+  """
+  CREATE INDEX "runs_by_subject" ON "runs"("subject", "at") WHERE \(sql: hasASubject)
   """,
   // counts by the hour in which a thing happened. Once a day is older than `keptDays` its first hour's row holds the whole of it
   """
@@ -389,7 +414,8 @@ let schema: [SQL] = [
   CREATE INDEX "launch_hours_of_a_day" ON "launch_hours"("hour") WHERE \(sql: isADays)
   """,
   // what a project's apps, or its servers, stored in a day by batches (`SenderDay`), how many groups they made and how many
-  // rows of counts by the hour (`maxNewCountsPerDay`), and when a batch first found those that the runs may make made
+  // rows of counts by the hour (`maxNewCountsPerDay`), and when a batch first found those that the runs may make made; and how many
+  // problems the apps opened, and when one more was first left out (`maxNewAppProblemsPerDay`)
   """
   CREATE TABLE "sender_days" (
     "project_id" INTEGER NOT NULL REFERENCES "projects"("id") ON DELETE CASCADE,
@@ -400,9 +426,130 @@ let schema: [SQL] = [
     "problems_alone_since" INTEGER,
     "counts_alone_since" INTEGER,
     "new_groups" INTEGER NOT NULL DEFAULT 0,
+    "new_problems" INTEGER NOT NULL DEFAULT 0,
+    "problems_full_since" INTEGER,
     "new_counts" INTEGER NOT NULL DEFAULT 0,
     "counts_full_since" INTEGER,
     PRIMARY KEY ("project_id", "day", "sender")
   )
   """,
+  // a cause has one row for good (server/SPEC.md 6.8). `title` tells what it is of where the group or the name is gone. `rules` are
+  // those that found it since it was opened last, the one that opened it first, `found` how often a rule did that counts what it finds, since `found_from`,
+  // and `found_at` when one did last
+  """
+  CREATE TABLE "problems" (
+    "id" INTEGER PRIMARY KEY AUTOINCREMENT,
+    "project_id" INTEGER NOT NULL REFERENCES "projects"("id") ON DELETE CASCADE,
+    "cause" JSONTEXT NOT NULL,
+    "service_id" INTEGER NOT NULL REFERENCES "services"("id") ON DELETE CASCADE,
+    "release_id" INTEGER REFERENCES "releases"("id") ON DELETE SET NULL,
+    "group_id" INTEGER REFERENCES "groups"("id") ON DELETE SET NULL,
+    "name_id" INTEGER REFERENCES "run_names"("id") ON DELETE SET NULL,
+    "title" TEXT NOT NULL,
+    "rules" JSONTEXT NOT NULL,
+    "facts" JSONTEXT NOT NULL,
+    "opened_at" INTEGER NOT NULL,
+    "state" TEXT NOT NULL,
+    "state_since" INTEGER NOT NULL,
+    "mark" JSONTEXT,
+    "found" INTEGER NOT NULL,
+    "found_from" INTEGER NOT NULL,
+    "found_at" INTEGER NOT NULL,
+    UNIQUE ("project_id", "cause")
+  )
+  """,
+  """
+  CREATE INDEX "problems_by_service" ON "problems"("service_id")
+  """,
+  """
+  CREATE INDEX "problems_by_release" ON "problems"("release_id")
+  """,
+  // an error asks of each group of its trace whether it has a problem, and the sweep of each group and name that would go
+  """
+  CREATE INDEX "problems_by_group" ON "problems"("group_id")
+  """,
+  """
+  CREATE INDEX "problems_by_name" ON "problems"("name_id")
+  """,
+  // the hourly look and each registration ask for those that somebody marked, beside every one there ever was
+  """
+  CREATE INDEX "problems_marked" ON "problems"("service_id", "id") WHERE "mark" IS NOT NULL
+  """,
+  // each change of a problem, written with it. `who` is NULL of vigil's own
+  """
+  CREATE TABLE "problem_log" (
+    "id" INTEGER PRIMARY KEY AUTOINCREMENT,
+    "problem_id" INTEGER NOT NULL REFERENCES "problems"("id") ON DELETE CASCADE,
+    "at" INTEGER NOT NULL,
+    "who" TEXT,
+    "change" JSONTEXT NOT NULL
+  )
+  """,
+  """
+  CREATE INDEX "problem_log_by_problem" ON "problem_log"("problem_id", "id")
+  """,
+  // the releases that hold the commit of a problem's fix: written as it is marked and as a release is registered, so that no look
+  // reads the commits of any
+  """
+  CREATE TABLE "problem_fix_releases" (
+    "problem_id" INTEGER NOT NULL REFERENCES "problems"("id") ON DELETE CASCADE,
+    "release_id" INTEGER NOT NULL REFERENCES "releases"("id") ON DELETE CASCADE,
+    PRIMARY KEY ("problem_id", "release_id")
+  ) WITHOUT ROWID
+  """,
+  """
+  CREATE INDEX "problem_fix_releases_by_release" ON "problem_fix_releases"("release_id")
+  """,
+  // the one row of what the looks have done: up to which run the minute's has looked, up to which it does next and since when it
+  // knows that one, and when each was made last
+  """
+  CREATE TABLE "looks" (
+    "id" INTEGER PRIMARY KEY CHECK ("id" = 1),
+    "minute_at" INTEGER NOT NULL,
+    "runs_through" INTEGER NOT NULL,
+    "runs_next" INTEGER NOT NULL,
+    "runs_next_at" INTEGER NOT NULL,
+    "hour_at" INTEGER
+  )
+  """,
+  // when vigil could not hear a server
+  """
+  CREATE TABLE "absences" (
+    "id" INTEGER PRIMARY KEY AUTOINCREMENT,
+    "from_at" INTEGER NOT NULL,
+    "to_at" INTEGER NOT NULL
+  )
+  """,
+  """
+  CREATE INDEX "absences_by_end" ON "absences"("to_at")
+  """,
+  // an `ok` run whose flow's rule wants an `ok` of another flow after it, until it is known whether that came
+  """
+  CREATE TABLE "awaited" (
+    "id" INTEGER PRIMARY KEY AUTOINCREMENT,
+    "name_id" INTEGER NOT NULL REFERENCES "run_names"("id") ON DELETE CASCADE,
+    "release_id" INTEGER NOT NULL REFERENCES "releases"("id") ON DELETE CASCADE,
+    "flow" TEXT NOT NULL,
+    "subject" TEXT NOT NULL,
+    "at" INTEGER NOT NULL,
+    "within_seconds" INTEGER NOT NULL,
+    "due_at" INTEGER NOT NULL
+  )
+  """,
+  """
+  CREATE INDEX "awaited_by_name" ON "awaited"("name_id")
+  """,
+  """
+  CREATE INDEX "awaited_by_release" ON "awaited"("release_id")
+  """,
+  """
+  CREATE INDEX "awaited_by_time" ON "awaited"("due_at")
+  """,
 ]
+
+/// A process that lives as far as is known, or that fell silent and no look has told of yet. The partial index
+/// `instances_living` says it in the same words, and so do the two after it theirs.
+let isLiving: SQL = "stopped_at IS NULL AND counts AND NOT is_judged"
+
+let hasACaller: SQL = "caller IS NOT NULL"
+let hasASubject: SQL = "subject IS NOT NULL"

@@ -48,6 +48,8 @@ public struct StoredBatch: Equatable, Sendable {
   public var isFirstPastTheCounts = false
   /// What the day stores from this batch on, for each of its bounds that this batch reached.
   public var dayReached: [DayRoom] = []
+  /// What became of problems by its errors.
+  public var problems: [ProblemNews] = []
 }
 
 extension Service {
@@ -402,7 +404,7 @@ private struct BatchWrite {
     guard batch.counts, case .server(let process) = batch.sender,
       let name = try ends.flow(planned.flow, in: tx)
     else { return }
-    try tx.setRule(planned.rule, of: name, saidByAProcessFrom: process.startedAt)
+    try tx.setRule(planned.rule, of: name, saidByAProcessFrom: process.startedAt, at: now)
   }
 
   mutating func store(_ ready: ReadyReport) throws {
@@ -435,7 +437,8 @@ private struct BatchWrite {
       return
     case .serverError(let read, let key):
       if batch.counts {
-        group = try count(1, of: key, release: reportRelease, at: report.at)
+        group = try count(
+          1, of: key, release: reportRelease, trace: report.traceID, at: report.at)
       }
       guard room.stores(isOfAProblem: true) else {
         stored.pastDay += 1
@@ -497,27 +500,29 @@ private struct BatchWrite {
       ).map(\.withItsNameBounded), to: release)
     let counted = try tx.countReport(
       resolved, release: release, appBinaries: launch.appBinaries,
-      symbolless: symbolless, at: report.at, on: day)
+      symbolless: symbolless, trace: report.traceID, at: report.at, on: day,
+      telling: &stored.problems)
     if case .inNoGroup = counted { stored.inNoGroup += 1 }
   }
 
   /// Counts the errors past those that a minute sends whole.
   mutating func count(_ more: ReadyMoreErrors) throws {
-    _ = try count(more.count, of: more.key, release: release, at: more.at)
+    _ = try count(more.count, of: more.key, release: release, trace: nil, at: more.at)
   }
 
   /// Counts a server's errors in their group, and answers it: nil where the day has no place for the group or its hour.
   private mutating func count(
-    _ errors: Int, of key: GroupKey, release: ReleaseID, at time: Timestamp
+    _ errors: Int, of key: GroupKey, release: ReleaseID, trace: String?, at time: Timestamp
   ) throws -> GroupID? {
     let group = try tx.group(
-      fingerprint: key.fingerprint, title: key.title, outcome: key.outcome, release: release,
-      on: day)
+      fingerprint: key.fingerprint, title: key.title, outcome: key.outcome,
+      isAWarning: key.isAWarning, release: release, on: day)
     guard let group, try tx.countEvents(errors, in: group, release: release, at: time, on: day)
     else {
       stored.inNoGroup += errors
       return nil
     }
+    stored.problems += try tx.met(group, in: release, trace: trace, at: now)
     return group
   }
 }
@@ -532,10 +537,11 @@ enum CountedReport {
 
 extension WriteTx {
   /// Counts a production report of an app that a batch brought, by the hour of `time`: the launch that it ended, and its
-  /// group's event. `day` is the one on which it arrived.
+  /// group's event, by which it may open the group's problem (`telling`). `day` is the one on which it arrived.
   func countReport(
     _ read: Resolved, release: ReleaseID, appBinaries: [String],
-    symbolless: [String], at time: Timestamp, on day: ArrivalDay
+    symbolless: [String], trace: String?, at time: Timestamp, on day: ArrivalDay,
+    telling problems: inout [ProblemNews]
   ) throws -> CountedReport {
     if read.outcome.crashesItsLaunch {
       try countLaunch(of: release, at: time, isCrashed: true, on: day)
@@ -545,11 +551,12 @@ extension WriteTx {
     case .unsymbolicated: return .inNoGroup
     case .group(let key):
       let group = try group(
-        fingerprint: key.fingerprint, title: key.title, outcome: key.outcome, release: release,
-        on: day)
+        fingerprint: key.fingerprint, title: key.title, outcome: key.outcome,
+        isAWarning: key.isAWarning, release: release, on: day)
       guard let group, try countEvents(1, in: group, release: release, at: time, on: day) else {
         return .inNoGroup
       }
+      problems += try met(group, in: release, trace: trace, at: day.at)
       return .group(group)
     }
   }

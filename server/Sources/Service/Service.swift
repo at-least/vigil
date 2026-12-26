@@ -11,6 +11,7 @@ public struct Service: Sendable {
   let blobs: Blobs
   let payloads = PayloadDecoder()
   let readingTurn = ReadingTurn()
+  let refusals = DoorRefusals()
   /// READING_HELD_WHILE, the tests' lever: a path, and while a file is there each reading of a report that began waits.
   let readingHeldWhileFileAt: String?
   /// The most that the one upload whose ids are read holds, its file and what is made of it together: a test's is small.

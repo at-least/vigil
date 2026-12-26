@@ -141,7 +141,8 @@ extension WriteTx {
   /// those which the project's apps, or its servers, make in a day: nil where the service holds none, and the day has no place for
   /// one more or for the hour of its first event.
   public func group(
-    fingerprint: String, title: String, outcome: Outcome, release: ReleaseID, on day: ArrivalDay
+    fingerprint: String, title: String, outcome: Outcome, isAWarning: Bool, release: ReleaseID,
+    on day: ArrivalDay
   ) throws -> GroupID? {
     let held: GroupID? = try db.row(
       """
@@ -158,9 +159,9 @@ extension WriteTx {
     guard places == 1 else { return nil }
     return try db.row(
       """
-      INSERT INTO groups (service_id, fingerprint, title, outcome, first_release_id, seen_day)
-      VALUES (\(day.service.rawValue), \(fingerprint), \(title), \(outcome.rawValue), \(release.rawValue),
-      \(day.at.day))
+      INSERT INTO groups (service_id, fingerprint, title, outcome, is_warning, first_release_id, seen_day)
+      VALUES (\(day.service.rawValue), \(fingerprint), \(title), \(outcome.rawValue), \(isAWarning),
+      \(release.rawValue), \(day.at.day))
       RETURNING id
       """)?.raw("id")
   }

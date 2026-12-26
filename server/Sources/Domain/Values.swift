@@ -109,6 +109,19 @@ public struct BatchLaunchID: RawRepresentable, Hashable, Sendable, Codable {
   public init(rawValue: Int64) { self.rawValue = rawValue }
 }
 
+/// The bytes that `hex` writes in lower case, two digits each; nil for any other text.
+public func bytes(ofHex hex: String) -> [UInt8]? {
+  let digits = hex.utf8.compactMap { digit -> UInt8? in
+    switch digit {
+    case UInt8(ascii: "0")...UInt8(ascii: "9"): digit - UInt8(ascii: "0")
+    case UInt8(ascii: "a")...UInt8(ascii: "f"): digit - UInt8(ascii: "a") + 10
+    default: nil
+    }
+  }
+  guard digits.count == hex.utf8.count, digits.count.isMultiple(of: 2) else { return nil }
+  return stride(from: 0, to: digits.count, by: 2).map { digits[$0] << 4 | digits[$0 + 1] }
+}
+
 /// Bytes as lower-case hex, two digits each: a secret, a hash.
 public func lowercaseHex(_ bytes: some Sequence<UInt8>) -> String {
   bytes.map { ($0 < 16 ? "0" : "") + String($0, radix: 16) }.joined()

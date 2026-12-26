@@ -18,6 +18,8 @@ public struct Swept: Equatable, Sendable {
   public var groups = 0
   /// Of `run_ends`: those that no run and no count by the hour is left of.
   public var runEnds = 0
+  /// Those of an app that nobody marked and of which nothing was met for the kept days, with their logs.
+  public var problems = 0
 
   public init() {}
 
@@ -30,6 +32,7 @@ public struct Swept: Equatable, Sendable {
     sum.releases += page.releases
     sum.groups += page.groups
     sum.runEnds += page.runEnds
+    sum.problems += page.problems
   }
 }
 

@@ -26,7 +26,7 @@ private enum Held {
   case checked
   /// Of a table that a person or an agent writes, or a look: no batch makes a row of it.
   case ofNoBatch
-  /// Of a row that a batch makes, which leaves it NULL: a registration alone fills it.
+  /// Of a row that a batch makes, which leaves it NULL: a registration, or somebody's mark, alone fills it.
   case ofARegistration
 }
 
@@ -71,6 +71,11 @@ private let columns: [(name: String, held: Held)] = [
   ("runs.subject", .text(maxNameBytes)), ("runs.request_id", .text(maxNameBytes)),
   ("runs.before", .json(linesBeforeJSON)), ("run_hours.durations", .checked),
   ("sender_days.sender", .checked),
+  ("problems.cause", .checked), ("problems.title", .text(maxTitleBytes)), ("problems.rules", .checked),
+  ("problems.facts", .checked), ("problems.state", .checked), ("problems.mark", .ofARegistration),
+  ("problem_log.who", .ofARegistration), ("problem_log.change", .checked),
+  // the minute's look fills it, with what the row of a run and the rule of a name hold
+  ("awaited.flow", .ofNoBatch), ("awaited.subject", .ofNoBatch),
   ("symbol_files.debug_id", .ofNoBatch), ("symbol_files.kind", .ofNoBatch),
   ("symbol_files.blob_key", .ofNoBatch),
   ("tool_days.tool", .ofNoBatch), ("tool_days.token", .ofNoBatch),
@@ -194,7 +199,7 @@ private func iosBatch() throws -> PlannedBatch {
     }
     var framesLeftOut: [Int] = []
     var debugIDsLeftOut: [Int] = []
-    while case .symbolicated(_, _, let kept)? = try await service.symbolicateNext(now: now) {
+    while case .symbolicated(_, _, let kept, _)? = try await service.symbolicateNext(now: now) {
       framesLeftOut.append(kept.resolved.framesLeftOut)
       debugIDsLeftOut.append(kept.debugIDsLeftOut)
     }

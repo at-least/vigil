@@ -40,7 +40,7 @@ private func fill(_ tx: WriteTx) throws {
     let day = ArrivalDay(service: app, sender: .app, at: time)
     let group = try #require(
       try tx.group(
-        fingerprint: title, title: title, outcome: .crash, release: releases[0], on: day))
+        fingerprint: title, title: title, outcome: .crash, isAWarning: false, release: releases[0], on: day))
     for release in releases {
       _ = try tx.countEvents(1, in: group, release: release, at: time, on: day)
     }
@@ -119,7 +119,7 @@ func aGroupThatNobodyMetInTheKeptDaysGoes(rows: Int) async throws {
         let day = ArrivalDay(service: app, sender: .app, at: time)
         let group = try #require(
           try tx.group(
-            fingerprint: title, title: title, outcome: .crash, release: release, on: day))
+            fingerprint: title, title: title, outcome: .crash, isAWarning: false, release: release, on: day))
         _ = try tx.countEvents(1, in: group, release: release, at: time, on: day)
         return group
       }

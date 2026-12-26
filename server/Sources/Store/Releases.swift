@@ -3,7 +3,8 @@ import OneSQLite
 
 extension WriteTx {
   /// Registers the release's commits, newest first, adding the release; answers its id. An app's is live from then on where
-  /// installs enough launched it before.
+  /// installs enough launched it before. The problems whose fix it holds know it from
+  /// then on.
   public func register(
     service: ServiceID, version: String, build: String, commits: [CommitSHA], at now: Timestamp
   ) throws -> ReleaseID {
@@ -15,6 +16,7 @@ extension WriteTx {
       WHERE id = \(release.rawValue)
       """)
     try goLive(release, at: now)
+    try holdFixes(release, of: service, commits: commits)
     return release
   }
 

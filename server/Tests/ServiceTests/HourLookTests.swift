@@ -1,0 +1,235 @@
+import Domain
+import Foundation
+import Testing
+
+@testable import Ingest
+@testable import Service
+@testable import Store
+
+private let noon = morning.adding(12 * anHour)
+
+/// So many runs of a request that hold a flow each, of which some were refused with the word, by a caller each unless one is named,
+/// or took so long.
+private func orders(
+  _ count: Int, refused: Int = 0, word: String = "soldOut", ms: Int64 = 20, slow: Int = 0,
+  by caller: String? = nil, from trace: Int, at time: Timestamp
+) -> [PlannedRun] {
+  (0..<count).flatMap { number in
+    let (outcome, word): (RunOutcome, String) = number < refused ? (.refused, word) : (.ok, "")
+    let took = number >= count - slow ? ms * 4 : ms
+    let who = caller ?? "browser:\(trace + number)"
+    return [
+      ran("POST /orders", outcome, word, kind: .request, at: time, trace: trace + number, ms: took + 2, caller: who),
+      ran("order", outcome, word, at: time, trace: trace + number, span: 2, inside: 1, ms: took, caller: who),
+    ]
+  }
+}
+
+/// The problems after a first release with `before`, and then one with `since`.
+private func problems(
+  before: (Service) async throws -> Void, since: (Service) async throws -> Void
+) async throws -> [StoredProblem] {
+  try await withService { service, _, _ in
+    try await before(service)
+    try await service.lookFor(minutes: 1, after: noon)
+    try await since(service)
+    let now = try await service.lookFor(after: noon.adding(anHour))
+    try await service.lookHourly(at: now)
+    // the next look asks the same again
+    try await service.lookHourly(at: now.adding(aMinute))
+    return try await service.allProblems()
+  }
+}
+
+private let second = ShopProcess(release: "c2", instance: "i2")
+
+/// A share that rose since a release opens a problem of the end that ran innermost, with both shares; of a usual day's difference, and
+/// of one caller who tried again and again, none.
+@Test func aRefusalThatRoseSinceAReleaseOpensAProblem() async throws {
+  func after(_ refused: Int, by caller: String? = nil) async throws -> [StoredProblem] {
+    try await problems {
+      try await $0.take(
+        ShopProcess().sent(orders(700, refused: 35, from: 0, at: noon), stoppedAt: noon), at: noon)
+    } since: {
+      try await $0.take(
+        second.sent(orders(200, refused: refused, by: caller, from: 1_000, at: noon.adding(anHour)), stoppedAt: noon.adding(anHour)),
+        at: noon.adding(anHour))
+    }
+  }
+  let rose = try await after(40)
+  #expect(rose.map(Told.init) == [Told(.more, of: "order")])
+  #expect(rose.first?.facts == .more(.init(since: Share(40, of: 200), before: Share(35, of: 700))))
+  #expect(rose.first?.release == ReleaseID(rawValue: 2))
+  #expect(try await after(14).map(Told.init) == [])
+  #expect(try await after(40, by: "browser:a").map(Told.init) == [])
+}
+
+/// A `warn`, which opens none by itself, does once more of the requests have it.
+@Test func aWarnOpensAProblemOnceItRose() async throws {
+  func warnings(_ count: Int, at time: Timestamp) -> [PlannedReport] {
+    (0..<count).map { _ in logged("stock()", .warn, at: time) }
+  }
+  let rose = try await problems {
+    try await $0.take(
+      ShopProcess().sent(orders(700, from: 0, at: noon), errors: warnings(7, at: noon), stoppedAt: noon), at: noon)
+  } since: {
+    let now = noon.adding(anHour)
+    try await $0.take(
+      second.sent(orders(200, from: 1_000, at: now), errors: warnings(20, at: now), stoppedAt: now), at: now)
+  }
+  #expect(rose.map(Told.init) == [Told(.more, of: "Shop/Orders.swift stock(): stock()")])
+}
+
+/// A name that became slower opens a problem, and what held it none; one with few runs a day too, once it is slow in all of them.
+@Test func aNameThatBecameSlowerOpensAProblem() async throws {
+  func after(_ count: Int, slow: Int, before: Int = 700) async throws -> [StoredProblem] {
+    try await problems {
+      try await $0.take(ShopProcess().sent(orders(before, from: 0, at: noon), stoppedAt: noon), at: noon)
+    } since: {
+      let now = noon.adding(anHour)
+      try await $0.take(second.sent(orders(count, slow: slow, from: 1_000, at: now), stoppedAt: now), at: now)
+    }
+  }
+  let slower = try await after(200, slow: 100)
+  #expect(slower.map(Told.init) == [Told(.slower, of: "order")])
+  guard case .slower(let facts)? = slower.first?.facts else {
+    Issue.record("\(slower)")
+    return
+  }
+  #expect(facts.longer == Share(100, of: 200) && facts.longerBefore == Share(0, of: 700))
+  #expect(durationBuckets[facts.p95Before] == 22_390 && durationBuckets[facts.p95] == 89_130)
+  #expect(try await after(200, slow: 4).map(Told.init) == [])
+  #expect(try await after(10, slow: 10, before: 70).map(Told.init) == [Told(.slower, of: "order")])
+}
+
+/// The rises that a full day's counts and the names past their bounds make up are none: of such hours no share is asked, and it is
+/// said which they are.
+@Test func whatIsCountedUnderOtherNamesOpensNoProblem() async throws {
+  func after(isFull: Bool, word: String) async throws -> (problems: [Told], notTold: NotTold) {
+    try await withService { service, _, _ in
+      try await service.take(
+        ShopProcess().sent(orders(700, refused: 1, word: word, from: 0, at: noon), stoppedAt: noon), at: noon)
+      try await service.lookFor(minutes: 1, after: noon)
+      let now = noon.adding(anHour)
+      try await service.take(
+        second.sent(orders(200, refused: 60, word: word, from: 1_000, at: now), stoppedAt: now), at: now)
+      if isFull { try await service.store.write { tx in try tx.fillTheCounts(of: theShop, at: now) } }
+      try await service.lookHourly(at: now)
+      return (try await service.told(), try await service.whatIsNotTold(of: theShop, now: now))
+    }
+  }
+  #expect(try await after(isFull: false, word: "soldOut").problems == [Told(.more, of: "order")])
+  #expect(try await after(isFull: false, word: otherRuns).problems == [])
+  let full = try await after(isFull: true, word: "soldOut")
+  #expect(full.problems == [])
+  #expect(full.notTold.days.map(\.countsFullSince) == [noon.adding(anHour)])
+}
+
+/// A process that sent nothing for a quarter of an hour and never said that it stopped is told once, by a look that is made late too;
+/// one that sends again and falls silent again is told again.
+@Test func aSilentProcessOpensAProblemOnce() async throws {
+  try await withService { service, _, _ in
+    try await service.lookFor(minutes: 1, after: noon.adding(-2 * aMinute))
+    try await service.take(ShopProcess().sent(rules: [rule("sweep", longestSilence: 1_800)]), at: noon)
+    try await service.lookFor(minutes: 14, after: noon)
+    try await service.lookHourly(at: noon.adding(14 * aMinute))
+    #expect(try await service.told() == [])
+    var now = try await service.lookFor(minutes: 200, after: noon.adding(14 * aMinute))
+    for _ in 0..<2 {
+      try await service.lookHourly(at: now)
+      now = now.adding(aMinute)
+    }
+    // its flow is silent as it is, which is not said
+    let first = try #require(try await service.allProblems().first)
+    #expect(try await service.told() == [Told(.silent, of: "web-1")])
+    #expect(first.facts == .silentProcess(.init(lastSign: noon)) && first.found == 1)
+    try await service.take(ShopProcess().sent(), at: now)
+    now = try await service.lookFor(minutes: 20, after: now)
+    try await service.lookHourly(at: now)
+    #expect(try await service.allProblems().first?.found == 2)
+  }
+}
+
+/// A flow that had no `ok` for longer than its rule bears, or never had one, is told once for each silence. The time in which vigil was
+/// away is not of it, nor that in which no process lived.
+@Test func aSilentFlowOpensAProblem() async throws {
+  func after(_ hours: Int, away: Range<Int> = 0..<0, ok: Int?) async throws -> [StoredProblem] {
+    try await withService { service, _, _ in
+      try await service.lookFor(minutes: 1, after: noon.adding(-2 * aMinute))
+      for minute in stride(from: 0, through: hours * 60, by: 5) where !away.contains(minute) {
+        let now = noon.adding(Int64(minute) * aMinute)
+        let runs = ok == minute ? [ran("sweep", at: now, trace: 1)] : []
+        try await service.take(
+          ShopProcess().sent(runs, rules: [rule("sweep", longestSilence: 7_200)]), at: now)
+        for later in 0..<5 {
+          _ = try await service.lookEachMinute(
+            now: now.adding(Int64(later) * aMinute), isTheFirst: false, wentOn: {})
+        }
+        if minute % 60 == 0 { try await service.lookHourly(at: now) }
+      }
+      return try await service.allProblems()
+    }
+  }
+  #expect(try await after(1, ok: nil).isEmpty)
+  let never = try await after(4, ok: nil)
+  #expect(never.map(Told.init) == [Told(.silent, of: "sweep")])
+  #expect(never.first?.found == 1)
+  #expect(never.first?.facts == .silentFlow(.init(lastOK: nil, longestSeconds: 7_200)))
+  #expect(try await after(3, ok: 120).isEmpty)
+  #expect(try await after(5, ok: 120).map(\.facts) == [.silentFlow(.init(lastOK: noon.adding(2 * anHour), longestSeconds: 7_200))])
+  // three hours of which vigil was away for two
+  #expect(try await after(3, away: 30..<150, ok: nil).isEmpty)
+}
+
+/// An order that was paid and that no shipment followed, by its subject, is told; not one that was followed, nor one with another
+/// word, and not before its time or on a day that did not store what may have followed.
+@Test func whatDidNotFollowOpensAProblem() async throws {
+  let rules = [
+    rule("pay", followedBy: [FollowRule(word: "card", flow: "ship", withinSeconds: 3_600)])
+  ]
+  func after(minutes: Int, isFull: Bool = false, followed: [String]) async throws -> [StoredProblem] {
+    try await withService { service, _, _ in
+      try await service.lookFor(minutes: 1, after: noon.adding(-2 * aMinute))
+      try await service.take(
+        ShopProcess().sent(
+          [
+            ran("pay", .ok, "card", at: noon, trace: 1, subject: "a"),
+            ran("pay", .ok, "card", at: noon, trace: 2, subject: "b"),
+            ran("pay", .ok, "cash", at: noon, trace: 3, subject: "c"),
+            // a shipment before it is another order's
+            ran("ship", at: noon.adding(-aMinute), trace: 4, subject: "b"),
+          ], rules: rules), at: noon)
+      for minute in 1...minutes {
+        let now = noon.adding(Int64(minute) * aMinute)
+        if minute % 5 == 0 {
+          let ships = minute == 30 ? followed.map { ran("ship", at: now, trace: 5, subject: $0) } : []
+          try await service.take(ShopProcess().sent(ships), at: now)
+        }
+        _ = try await service.lookEachMinute(now: now, isTheFirst: false, wentOn: {})
+      }
+      let now = noon.adding(Int64(minutes) * aMinute)
+      if isFull { try await service.store.write { tx in try tx.storeProblemsAlone(of: theShop, at: now) } }
+      try await service.lookHourly(at: now)
+      try await service.lookHourly(at: now.adding(aMinute))
+      return try await service.allProblems()
+    }
+  }
+  let one = try await after(minutes: 70, followed: ["a"])
+  #expect(one.map(Told.init) == [Told(.silent, of: "pay")])
+  #expect(one.map(\.facts) == [.notFollowed(.init(subject: SentText("b"), at: noon, withinSeconds: 3_600))])
+  #expect(try await after(minutes: 70, followed: ["a", "b"]).isEmpty)
+  #expect(try await after(minutes: 55, followed: []).isEmpty)
+  #expect(try await after(minutes: 70, followed: []).first?.found == 2)
+  #expect(try await after(minutes: 70, isFull: true, followed: []).isEmpty)
+}
+
+/// An hour's look is due an hour after the last, which the database knows: one that a stop left out is made at once.
+@Test func theHoursLookIsDueByWhatTheDatabaseKnows() async throws {
+  try await withService { service, _, _ in
+    #expect(try await service.isTheHoursLookDue(at: noon))
+    try await service.lookFor(minutes: 1, after: noon)
+    try await service.lookHourly(at: noon)
+    #expect(try await !service.isTheHoursLookDue(at: noon.adding(59 * aMinute)))
+    #expect(try await service.isTheHoursLookDue(at: noon.adding(anHour)))
+  }
+}

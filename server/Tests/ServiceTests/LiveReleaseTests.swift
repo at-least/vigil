@@ -1,7 +1,6 @@
 import Domain
 import Foundation
 import Ingest
-import OneSQLite
 import Testing
 import VigilWire
 
@@ -12,17 +11,11 @@ private let shop = ProjectID(rawValue: 1)
 private let now = Timestamp(rawValue: 1_765_400_000_000_000)
 private let hour: Int64 = 3_600_000_000
 
+/// The first that each of these databases has, and the only one.
+private let theOnlyRelease = ReleaseID(rawValue: 1)
+
 /// Three installs of an app.
 let installs = (1...3).map { "5d1c9e0a-3b2f-4c8d-9e7a-1f2b3c4d5e0\($0)" }
-
-extension ReadTx {
-  fileprivate func onlyRelease(of service: ServiceID) throws -> ReleaseID {
-    let releases: [Int64] = try db.values(
-      "SELECT id FROM releases WHERE service_id = \(service.rawValue)")
-    #expect(releases.count == 1)
-    return ReleaseID(rawValue: try #require(releases.first))
-  }
-}
 
 /// One after the other, an hour apart, launches of version `2` by an install each, and its registration.
 private enum Came {
@@ -48,8 +41,7 @@ private func after(_ came: [Came]) async throws -> (liveAt: Int64?, installs: In
       }
     }
     let liveAt = try await service.store.read { tx -> Timestamp? in
-      let android = try #require(try tx.service(project: shop, name: "android"))
-      return try tx.liveSince(try tx.onlyRelease(of: android.id))
+      return try tx.liveSince(theOnlyRelease)
     }
     return (
       liveAt.map { ($0.rawValue - now.rawValue) / hour },
@@ -86,7 +78,7 @@ private func after(_ came: [Came]) async throws -> (liveAt: Int64?, installs: In
     let later = now.adding(hour)
     _ = try await service.store(try serverBatch([], at: later), of: shop, at: later)
     let live = try await service.store.read { tx in
-      try tx.liveSince(try tx.onlyRelease(of: server))
+      try tx.liveSince(theOnlyRelease)
     }
     #expect(live == now)
   }

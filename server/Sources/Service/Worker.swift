@@ -10,8 +10,8 @@ public import Symbolicate
 
 /// What the worker did with one report.
 public enum WorkerStep: Equatable, Sendable {
-  /// What is `kept` of it is stored; the rest is the journal's alone.
-  case symbolicated(ReportID, SymbolicatedReport, kept: KeptReport)
+  /// What is `kept` of it is stored; the rest is the journal's alone, with what became of `problems` by it.
+  case symbolicated(ReportID, SymbolicatedReport, kept: KeptReport, problems: [ProblemNews])
   case unresolved(ReportID, Unresolved)
   /// A file it needs could not be read: `cause` is the error, for the journal.
   case failed(ReportID, FailedRead, cause: String)
@@ -89,7 +89,7 @@ extension Service {
       }
       var kept = kept(read.resolved)
       kept.debugIDsLeftOut = sent.debugIDsLeftOut
-      step = .symbolicated(waiting.id, read, kept: kept)
+      step = .symbolicated(waiting.id, read, kept: kept, problems: [])
     } catch let unresolved as Unresolved {
       step = .unresolved(waiting.id, unresolved)
     } catch let unread as FileUnread {
@@ -169,15 +169,16 @@ extension Service {
     symbolless: [String], tx: WriteTx
   ) throws -> Bool {
     switch step {
-    case .symbolicated(let id, let read, var kept):
+    case .symbolicated(let id, let read, var kept, var problems):
       let stored = try tx.setSymbolication(.done(kept.resolved), of: id)
       if waiting.counts {
         kept.debugIDsLeftOut += try tx.addDebugIDs(
           appDebugIDs(of: read.resolved, appBinaries: appBinaries, symbolless: symbolless)
             .map(\.withItsNameBounded), to: waiting.releaseID)
-        step = .symbolicated(id, read, kept: kept)
       }
-      let bodyGoes = try settle(waiting, read.resolved, symbolless: symbolless, tx: tx)
+      let bodyGoes = try settle(
+        waiting, read.resolved, symbolless: symbolless, telling: &problems, tx: tx)
+      step = .symbolicated(id, read, kept: kept, problems: problems)
       try tx.addToAppsDay(read: stored, bodyDropped: bodyGoes ? bodyBytes : 0, of: waiting)
       return bodyGoes
     case .unresolved(let id, let reason):
@@ -196,14 +197,16 @@ extension Service {
   /// Counts what was read of a report, and answers whether its body goes: that of what is no error alone, as the day of the
   /// project's apps bounds what they store. A debug build's is kept, in no group.
   private func settle(
-    _ report: WaitingReport, _ resolved: Resolved, symbolless: [String], tx: WriteTx
+    _ report: WaitingReport, _ resolved: Resolved, symbolless: [String],
+    telling problems: inout [ProblemNews], tx: WriteTx
   ) throws -> Bool {
     var group: GroupID?
     if report.counts {
       let counted = try tx.countReport(
         resolved, release: report.releaseID, appBinaries: report.launch.appBinaries,
-        symbolless: symbolless, at: report.at,
-        on: ArrivalDay(service: report.serviceID, sender: .app, at: report.receivedAt))
+        symbolless: symbolless, trace: report.traceID, at: report.at,
+        on: ArrivalDay(service: report.serviceID, sender: .app, at: report.receivedAt),
+        telling: &problems)
       if case .group(let id) = counted { group = id }
     }
     guard resolved.outcome.isError else {

@@ -91,6 +91,12 @@ private func rowsDeleted(from table: String, key: SQL, that rows: SQL) -> SQL {
 /// take no other along, which its bound would not count.
 let tablesOfAProject: [TableOfAProject] = [
   .init(name: "ingest_keys", among: .project),
+  .init(
+    name: "problems", among: .project,
+    referring: [
+      .init(name: "problem_log", column: "problem_id"),
+      .init(name: "problem_fix_releases", column: "problem_id", key: "problem_id, release_id"),
+    ]),
   .init(name: "reports", among: .services),
   .init(name: "batch_launches", among: .services),
   .init(name: "batches", among: .project),
@@ -105,7 +111,9 @@ let tablesOfAProject: [TableOfAProject] = [
       .init(name: "runs", column: "end_id"),
       .init(name: "run_hours", column: "end_id", key: "end_id, release_id, hour"),
     ]),
-  .init(name: "run_names", among: .services),
+  .init(
+    name: "run_names", among: .services,
+    referring: [.init(name: "awaited", column: "name_id")]),
   .init(name: "instances", among: .services),
   .init(
     name: "releases", among: .services,

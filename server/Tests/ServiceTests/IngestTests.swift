@@ -126,7 +126,7 @@ func pastTheDayACrashIsCountedAndNotStored(rows: Int, bytes: Int) async throws {
       let release = try tx.ensureRelease(service: server, version: "c1", build: "", at: now)
       func made(_ name: String, _ service: ServiceID, _ sender: IngestKeyKind) throws -> Bool {
         try tx.group(
-          fingerprint: name, title: name, outcome: .loggedError, release: release,
+          fingerprint: name, title: name, outcome: .loggedError, isAWarning: false, release: release,
           on: ArrivalDay(service: service, sender: sender, at: now)) != nil
       }
       for number in 1..<maxNewGroupsPerDay { #expect(try made("\(number)", app, .app)) }

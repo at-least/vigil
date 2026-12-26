@@ -303,7 +303,7 @@ words, and `init` refuses any path that holds a file. Nothing is changed, and th
 a vigil still runs, "A log without its database" comes first. The journal of a first start, each line one JSON object:
 
 ```
-{"batches":0,"counted_days":0,"days":0,"duration_ms":0,"groups":0,"hours_folded":0,"level":"info","longest_step_ms":0,"msg":"sweep","pages":0,"releases":0,"reports":0,"run_ends":0,"runs":0,"time":"2026-12-11T10:18:29.172Z"}
+{"batches":0,"counted_days":0,"days":0,"duration_ms":0,"groups":0,"hours_folded":0,"level":"info","longest_step_ms":0,"msg":"sweep","pages":0,"problems":0,"releases":0,"reports":0,"run_ends":0,"runs":0,"time":"2026-12-11T10:18:29.172Z"}
 {"level":"info","msg":"serve: caught up","time":"2026-12-11T10:18:29.173Z"}
 {"host":"127.0.0.1","level":"info","msg":"serve: listening","port":9003,"time":"2026-12-11T10:18:29.220Z","version":"03fc2c40"}
 ```
@@ -832,6 +832,8 @@ the like) have no such bound and wait for none. Should more than `LogRateLimitBu
   that need its symbol files may fail (`api: unexpected`, `worker: failed`).
 - `sweep: stopped` (`error`): the database or the disk failed under the daily sweep; it runs again an hour later. What it did
   before has its line, `sweep`.
+- `look: stopped` (`look`, `error`): the database failed under the `minute`'s or the `hour`'s look for problems. The next minute makes it again and goes on
+  from where it ended, so no run is left out.
 - `database: lost` (`found`, `error`?, `fix`): a file of the database was deleted, moved, replaced or emptied while vigil runs,
   or, with SQLite's `error`, a read or a write failed as on one that was written over or cut, or both. It is the one line of it: vigil
   answers each batch and /health 503 from then on and says none of them here, and its sweep stops without a line. "A log without
@@ -856,6 +858,8 @@ the like) have no such bound and wait for none. Should more than `LogRateLimitBu
 - `sweep: running long` (`started_at_ms`): the daily sweep has run past `sweepRunsLongAfter`. When systemd then writes `Watchdog
   timeout` (after 180 s without a tick or a step of the sweep) and kills serve, the sweep is what did not return. One after a
   long stop may run as long with nothing wrong: its `sweep` line then says how long, and that no step was near that time.
+- `look: running long` (`look`, `started_at_ms`): the `minute`'s or the `hour`'s look for problems has run past half a minute. After a long stop the first
+  one has all that came meanwhile to look at, with nothing wrong. When systemd then writes `Watchdog timeout`, the look is what did not return.
 - `serve: connections full` (`connections`, `times`): as many connections are open as vigil takes (`maxConnections`), so a
   caller waits unanswered until one closes, `/health` and the box's own check of it among them. Those that are silent, or whose
   answers are not taken, give way within seconds (`serve: connection gave way`); where none does, each has a call that is being read or
@@ -965,6 +969,12 @@ the like) have no such bound and wait for none. Should more than `LogRateLimitBu
   with none of the three kinds in that second did it never reach vigil: it was
   not sent, or a proxy in front of vigil answered it (a 413: Install, step 4).
 
+- `problem: the apps' day is full` (`problem`?, `project`, `service`, `rule`): the project's apps opened `maxNewAppProblemsPerDay` problems on this day
+  (UTC), so this one was not opened, and it says no `problem`: somebody makes them up with an app's key, or a release is bad in very many ways. One line a day and
+  project. The counts have what was left out, and a later day's hourly look opens it if it is still met.
+- `look: servers not heard` (`from_ms`, `to_ms`): vigil was down, or its door refused a server's call, in this time. A process that was not heard in it is not
+  said to be silent or killed for it. One a start is usual; many without a start are the refusals (`ingest: refused`) of a server that sends too much.
+
 **info**: what was stored and decided.
 
 - `ingest: batch stored` (`project`, `service`, `batch`, `runs`, `reports`, `launches`, `duplicate_reports`, `past_day`, `past_day_unread`,
@@ -1044,7 +1054,7 @@ the like) have no such bound and wait for none. Should more than `LogRateLimitBu
 - `worker: not read` (`report`, `reason`): a report that will not be read, and why (a case of `Unresolved` in
   server/Sources/Domain/Report.swift). `neverEnded` is one whose readings ended vigil, each said by `worker: reading did not end`.
 - `worker: deleted meanwhile` (`report`): its project was deleted, or the sweep took it, before its read.
-- `sweep` (`reports`, `batches`, `runs`, `hours_folded`, `counted_days`, `releases`, `groups`, `run_ends`, `pages`, `days`, `duration_ms`,
+- `sweep` (`reports`, `batches`, `runs`, `hours_folded`, `counted_days`, `releases`, `groups`, `run_ends`, `problems`, `pages`, `days`, `duration_ms`,
   `longest_step_ms`): what the daily sweep deleted, once a day: rows (`releases` are apps' that nobody
   registered and no call named for the kept days, which go with their counts by the hour, `groups` those that no event was counted of for as
   long, of which no count by the hour is left, and those that were met in none but such releases; `hours_folded` rows of an hour's counts, which were
@@ -1054,6 +1064,18 @@ the like) have no such bound and wait for none. Should more than `LogRateLimitBu
   (deploy/vigil.service). One that a stop or a failure ended after its first page says what it came to, one that ended before that writes no line,
   and the next sweep deletes the rest. Where a day's folder cannot be deleted the sweep runs again each hour, and
   each writes a `sweep`, its `days` those it deleted before that one, and then `sweep: stopped`.
+- `look: minute` (`asked`, `changes`, `transactions`, `longest_transaction_ms`, `duration_ms`): the look of a minute in which a flow ran: `asked` is how many runs of
+  flows it looked at, `changes` how many problems it changed, each of which has a `problem:` line, and `longest_transaction_ms` how long
+  others waited for the writer at the most.
+- `look: hour` (`asked`, `changes`, `transactions`, `longest_transaction_ms`, `duration_ms`): the same of the hour's, where `asked` is how many shares, awaited runs and marked problems it asked of.
+- `problem: opened` (`problem`?, `project`, `service`, `rule`): something new is wrong, found by `rule`. This and the lines below name a problem by its id, as its title is a client's text.
+- `problem: joined by another rule` (`problem`?, `project`, `service`, `rule`): an open one that `rule` found too.
+- `problem: back` (`problem`?, `project`, `service`, `rule`): one that was marked fixed was met in a release that holds the fix.
+- `problem: back as it comes more often` (`problem`?, `project`, `service`, `rule`): a dismissed one comes `returnsAt` times as often as when it was dismissed.
+- `problem: gone` (`problem`?, `project`, `service`, `rule`): the runs since the fix show that it holds.
+- `problem: quiet` (`problem`?, `project`, `service`, `rule`): nothing of it was met since the fix, in too few runs to show that it holds.
+- `problem: taken over by its error` (`problem`?, `project`, `service`, `rule`): the error of the failed run came late, and the problem is its group's from here on.
+- `problem: told by another` (`problem`?, `project`, `service`, `rule`): the same where the group has a problem already, which tells of it: this one is gone.
 - `tool` (`tool`, `token`, `duration_ms`, `outcome`, `bytes`, `detail`?, `parameter`?, `project`?, `service`?, `from`?, `to`?, `calls`?): a tool call of an agent; with `calls`, `duration_ms` and `bytes` are of them all; `outcome` is ok or the error
   code, and `bytes` the answer's, a refusal's too. A refused one has what the agent was told, `detail`, and the `parameter` it is
   of where it is of one. A `QUERY_TIMEOUT` and a `BUSY` have what was asked too, each where it was given: with no `to` the window

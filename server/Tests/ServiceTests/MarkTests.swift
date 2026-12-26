@@ -1,0 +1,235 @@
+import Domain
+import Foundation
+import Testing
+
+@testable import Ingest
+@testable import Service
+@testable import Store
+
+private let noon = morning.adding(12 * anHour)
+
+private func sha(_ digit: Character) -> String { String(repeating: digit, count: 40) }
+
+/// A shop whose release c2 fails 11 of 100 orders with an error, whose problem `body` is given.
+private func withAnError(
+  _ body: (Service, _ problem: ProblemID, _ now: Timestamp) async throws -> Void
+) async throws {
+  try await withService { service, _, _ in
+    try await service.lookFor(minutes: 1, after: noon.adding(-2 * aMinute))
+    try await service.take(orders(700, failed: 0, in: "c1", from: 0, at: noon), at: noon)
+    try await service.release("c2", commits: [sha("2"), sha("1")], at: noon.adding(aMinute))
+    let now = noon.adding(anHour)
+    try await service.take(orders(100, failed: 11, in: "c2", from: 1_000, at: now), at: now)
+    let problems = try await service.allProblems()
+    #expect(problems.map(Told.init) == [Told(.error, of: "Shop/Orders.swift pay(): pay()")])
+    try await body(service, problems[0].id, now)
+  }
+}
+
+private func orders(
+  _ count: Int, failed: Int, in release: String, from trace: Int, at time: Timestamp
+) -> PlannedBatch {
+  ShopProcess(release: release, instance: release).sent(
+    (0..<count).map {
+      ran("POST /orders", $0 < failed ? .failed : .ok, $0 < failed ? "500" : "", kind: .request, at: time, trace: trace + $0)
+    }, errors: (0..<failed).map { logged("pay()", at: time, trace: trace + $0) }, stoppedAt: time)
+}
+
+/// A fix counts the requests of the releases that hold its commit alone: it says how many would tell while they are too few, and is
+/// gone once they do. The commit may be of no release yet, and be written short where one release holds it.
+@Test func aFixThatHoldsIsGoneOnceEnoughRunsTell() async throws {
+  try await withAnError { service, problem, now in
+    try await service.markFixed(problem, by: sha("3"), who: "claude", now: now)
+    func state() async throws -> (ProblemState, FixMeasure?) {
+      let (problem, _, fix) = try #require(try await service.problem(problem, changes: 1, now: now))
+      return (problem.state, fix)
+    }
+    // no release holds it, and an old one goes on failing
+    try await service.take(orders(10, failed: 5, in: "c2", from: 2_000, at: now), at: now)
+    try await service.lookHourly(at: now)
+    #expect(try await state() == (.fixed, nil))
+    try await service.release("c3", commits: [sha("4"), sha("3"), sha("2"), sha("1")], at: now)
+    try await service.take(orders(20, failed: 0, in: "c3", from: 3_000, at: now), at: now)
+    try await service.lookHourly(at: now)
+    let measure = FixMeasure(
+      since: Share(0, of: 20), during: Share(16, of: 110), before: Share(0, of: 700))
+    #expect(try await state() == (.fixed, measure))
+    #expect(measure.told == .tooFew(runsThatTell: 37))
+    // a later one whose commits no longer list the fix, but the newest of one that does
+    try await service.release("c5", commits: [sha("5"), sha("4")], at: now)
+    try await service.take(orders(17, failed: 0, in: "c5", from: 4_000, at: now), at: now)
+    let look = try await service.lookHourly(at: now)
+    #expect(look.problems.map(\.what) == [.gone])
+    #expect(try await state().0 == .gone)
+    // what a release without it meets says nothing of it, and one that holds it opens the problem again
+    try await service.take(orders(10, failed: 5, in: "c2", from: 5_000, at: now), at: now)
+    #expect(try await state().0 == .gone)
+    let back = try await service.take(orders(10, failed: 1, in: "c5", from: 6_000, at: now), at: now)
+    #expect(back.problems.map(\.what) == [.back])
+    let (opened, changes, fix) = try #require(try await service.problem(problem, changes: 9, now: now))
+    #expect(opened.state == .open && opened.mark == nil && fix == nil)
+    #expect(opened.facts.before == Share(0, of: 700))
+    #expect(changes.count == 4)
+  }
+}
+
+/// A server that nobody registers says its commit as its version.
+@Test func aReleaseNamedByItsCommitHoldsTheFix() async throws {
+  try await withAnError { service, problem, now in
+    try await service.markFixed(problem, by: sha("3"), who: "claude", now: now)
+    let back = try await service.take(orders(9, failed: 1, in: sha("3"), from: 3_000, at: now), at: now)
+    #expect(back.problems.map(\.what) == [.back])
+  }
+}
+
+/// A fix that leaves half of the events is met again, and is none.
+@Test func afterAFixOneErrorIsEnoughToBringItBack() async throws {
+  try await withAnError { service, problem, now in
+    try await service.release("c3", commits: [sha("3")], at: now)
+    try await service.markFixed(problem, by: String(sha("3").prefix(9)), who: "claude", now: now)
+    let stored = try await service.take(
+      orders(100, failed: 5, in: "c3", from: 3_000, at: now), at: now)
+    #expect(stored.problems.map(\.what) == [.back])
+  }
+}
+
+/// A commit is taken whole, or short where one commit of the releases begins so.
+@Test func aShortHashIsTakenWhereOneCommitBeginsSo() async throws {
+  try await withAnError { service, problem, now in
+    let (first, other) = ("abcdef1" + sha("0").dropFirst(7), "abcdef1" + sha("1").dropFirst(7))
+    try await service.release("c3", commits: [first, other], at: now)
+    func refusal(_ commit: String) async throws -> MarkRefusal? {
+      do {
+        try await service.markFixed(problem, by: commit, who: "claude", now: now)
+        return nil
+      } catch let refusal as MarkRefusal { return refusal }
+    }
+    #expect(
+      try await refusal("ABCDEF1")
+        == .twoCommits("abcdef1", CommitSHA(rawValue: first), CommitSHA(rawValue: other)))
+    #expect(try await refusal("abcdef") == .notACommit("abcdef"))
+    #expect(try await refusal("main") == .notACommit("main"))
+    #expect(try await refusal("7777777") == .noSuchCommit("7777777"))
+    #expect(try await refusal("abcdef10") == nil)
+    let gone = ProblemID(rawValue: 99)
+    await #expect(throws: MarkRefusal.noProblem(gone)) {
+      try await service.markFixed(gone, by: first, who: "claude", now: now)
+    }
+  }
+}
+
+/// A share that rose is met in every release, so a single run says nothing of its fix: it is back as it is over the share before the
+/// problem again, and gone as little is left of what it had risen by.
+@Test(arguments: [(refused: 10, ends: ProblemState.gone), (refused: 18, ends: .fixed), (refused: 30, ends: .open)])
+func aRiseIsMendedOnceItsShareIsWhatItWas(refused: Int, ends: ProblemState) async throws {
+  func flows(_ count: Int, _ refused: Int, in release: String, from trace: Int, at time: Timestamp) -> PlannedBatch {
+    ShopProcess(release: release, instance: release).sent(
+      (0..<count).map {
+        ran("order", $0 < refused ? .refused : .ok, $0 < refused ? "soldOut" : "", at: time, trace: trace + $0)
+      }, stoppedAt: time)
+  }
+  try await withService { service, _, _ in
+    try await service.take(flows(1_000, 50, in: "c1", from: 0, at: noon), at: noon)
+    try await service.lookFor(minutes: 1, after: noon)
+    let now = noon.adding(anHour)
+    try await service.take(flows(400, 60, in: "c2", from: 2_000, at: now), at: now)
+    try await service.lookHourly(at: now)
+    let problem = try #require(try await service.allProblems().first)
+    #expect(problem.facts == .more(.init(since: Share(60, of: 400), before: Share(50, of: 1_000))))
+    try await service.release("c3", commits: [sha("3")], at: now)
+    try await service.markFixed(problem.id, by: sha("3"), who: "claude", now: now)
+    try await service.take(flows(200, refused, in: "c3", from: 3_000, at: now), at: now)
+    try await service.lookHourly(at: now)
+    let after = try #require(try await service.allProblems().first)
+    #expect(after.state == ends)
+    guard ends == .open else { return }
+    #expect(after.facts == .more(.init(since: Share(30, of: 200), before: Share(50, of: 1_000))))
+  }
+}
+
+/// With too few runs for a month nobody knows, and it is said so.
+@Test func aFixThatTooFewRunsTellOfIsQuietAfterAMonth() async throws {
+  try await withAnError { service, problem, now in
+    try await service.release("c3", commits: [sha("3")], at: now)
+    try await service.markFixed(problem, by: sha("3"), who: "claude", now: now)
+    var day = now
+    for _ in 0..<30 {
+      #expect(try await service.allProblems().first?.state == .fixed)
+      day = day.adding(aDay)
+      try await service.take(orders(1, failed: 0, in: "c3", from: 3_000, at: day), at: day)
+      try await service.lookHourly(at: day)
+    }
+    #expect(try await service.allProblems().first?.state == .quiet)
+  }
+}
+
+/// A dismissed one says nothing at the rate it was dismissed at, and is opened again at twice that.
+@Test func aDismissedProblemReturnsAtTwiceItsRate() async throws {
+  try await withAnError { service, problem, now in
+    try await service.dismiss(problem, reason: "the bank's test card", who: "claude", now: now)
+    let next = now.adding(anHour)
+    try await service.take(orders(200, failed: 5, in: "c2", from: 2_000, at: next), at: next)
+    try await service.lookHourly(at: next)
+    #expect(try await service.allProblems().first?.state == .dismissed)
+    try await service.take(orders(200, failed: 60, in: "c2", from: 3_000, at: next), at: next)
+    let look = try await service.lookHourly(at: next.adding(aMinute))
+    #expect(look.problems.map(\.what) == [.moreOften])
+    #expect(try await service.allProblems().first?.state == .open)
+  }
+}
+
+/// What is told by a caller, a process or a silence has no share: a fix of it holds once none was found for so many hours that it
+/// would have been.
+@Test func aFixOfWhatIsFoundNowAndThenIsJudgedByTheHours() async throws {
+  try await withService { service, _, _ in
+    func kill(_ number: Int, in release: String, at time: Timestamp) async throws {
+      // vigil hears it: the first look takes the days between two of them as its own absence
+      try await service.lookFor(minutes: 1, after: time.adding(-3 * aMinute))
+      try await service.take(
+        ShopProcess(release: release, instance: "killed \(number)", startedAt: time).sent(), at: time)
+      let next = time.adding(aMinute)
+      try await service.take(
+        ShopProcess(release: release, instance: "next \(number)", startedAt: next).sent(stoppedAt: next),
+        at: next)
+      try await service.lookFor(minutes: 8, after: time)
+    }
+    for time in 0..<6 {
+      try await kill(time, in: "c1", at: noon.adding(Int64(time) * 8 * anHour))
+    }
+    let problem = try #require(try await service.allProblems().first)
+    #expect(Told(problem) == Told(.restarted, of: "web-1"))
+    #expect(problem.found == 6)
+    let mended = noon.adding(41 * anHour)
+    try await service.release(sha("3"), commits: [sha("3")], at: mended)
+    try await service.markFixed(problem.id, by: sha("3"), who: "claude", now: mended)
+    // six in 209 hours are as unlikely as one in a hundred to be none in 242
+    for (hours, state) in [(241, ProblemState.fixed), (242, .gone)] {
+      try await service.lookHourly(at: mended.adding(Int64(hours) * anHour))
+      #expect(try await service.allProblems().first?.state == state)
+    }
+    try await kill(20, in: sha("3"), at: mended.adding(29 * aDay))
+    #expect(try await service.allProblems().first?.state == .open)
+  }
+}
+
+/// Every mark is a line of the problem's log with who made it, and one that is taken back opens the problem.
+@Test func aMarkSaysWhoMadeIt() async throws {
+  try await withAnError { service, problem, now in
+    await #expect(throws: MarkRefusal.isOpen(problem)) {
+      try await service.reopen(problem, who: "claude", now: now)
+    }
+    await #expect(throws: MarkRefusal.noWords) {
+      try await service.dismiss(problem, reason: " ", who: "claude", now: now)
+    }
+    try await service.note("the bank was down", on: problem, who: "codex", now: now)
+    try await service.dismiss(problem, reason: "the bank's", who: "claude", now: now)
+    try await service.reopen(problem, who: "user", now: now)
+    let (held, changes, _) = try #require(try await service.problem(problem, changes: 3, now: now))
+    #expect(held.state == .open && held.mark == nil)
+    #expect(changes.map(\.who) == ["user", "claude", "codex"])
+    #expect(
+      changes.map(\.change) == [
+        .reopened, .dismissed(reason: "the bank's"), .noted("the bank was down"),
+      ])
+  }
+}

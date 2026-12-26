@@ -11,7 +11,8 @@ let isRegisteredOrAServers: SQL = "(registered_at IS NOT NULL OR build = '')"
 
 extension WriteTx {
   /// Deletes the next page of the groups that no event was counted of since `day` began, of which no count by the hour is left,
-  /// `rows` at the most: nil once none is left. Their reports are swept before them. One that is met again is a new one.
+  /// `rows` at the most: nil once none is left. Their reports are swept before them. One that is met again is a new one. One that a
+  /// problem is of stays as long as that does.
   func sweepGroups(before day: Int64, rows: Int) throws -> Swept? {
     let going: [Int64] = try db.rows(groupsNobodyMet(since: day, limit: rows)).map { try $0["id"] }
     return going.isEmpty ? nil : try deleteGroups(going)
@@ -63,7 +64,8 @@ let groupHoursOfARelease = ReferringTable(
 /// The groups that a page of `sweepGroups` takes.
 func groupsNobodyMet(since day: Int64, limit: Int) -> SQL {
   """
-  SELECT id FROM groups WHERE has_hours = 0 AND seen_day < \(day) LIMIT \(limit)
+  SELECT id FROM groups WHERE has_hours = 0 AND seen_day < \(day)
+  AND NOT EXISTS (SELECT 1 FROM problems WHERE group_id = groups.id) LIMIT \(limit)
   """
 }
 
@@ -71,6 +73,7 @@ func groupsNobodyMet(since day: Int64, limit: Int) -> SQL {
 let ofARelease: [ReferringTable] = [
   .init(name: "first_installs", column: "release_id", key: "release_id, instance"),
   .init(name: "release_debug_ids", column: "release_id", key: "release_id, kind, debug_id"),
+  .init(name: "awaited", column: "release_id"),
   .init(name: "run_hours", column: "release_id", key: "end_id, release_id, hour"),
   .init(name: "launch_hours", column: "release_id", key: "release_id, hour"),
 ]
@@ -97,13 +100,14 @@ func groupsLeft(of met: [Int64], in releases: SQL) throws -> SQL {
   """
 }
 
-/// Of groups that no row says any more to be met in the releases that go, those with a row in another release: one with none
-/// stays as it is, and `sweepReleases` deletes it.
+/// Of groups that no row says any more to be met in the releases that go, those with a row in another release, or with a problem, which
+/// was opened in one that stays: one with neither stays as it is, and `sweepReleases` deletes it.
 func groupsMovedOn(_ groups: SQL) -> SQL {
   """
   UPDATE groups SET first_release_is_swept = 1,
   first_release_id = met.first_release_id
-  FROM (SELECT going.value AS id, (SELECT MIN(release_id) FROM group_hours WHERE group_id = going.value) AS first_release_id
+  FROM (SELECT going.value AS id, COALESCE((SELECT MIN(release_id) FROM group_hours WHERE group_id = going.value),
+  (SELECT release_id FROM problems WHERE group_id = going.value)) AS first_release_id
   FROM (\(sql: groups)) AS going) AS met
   WHERE groups.id = met.id AND met.first_release_id IS NOT NULL
   """

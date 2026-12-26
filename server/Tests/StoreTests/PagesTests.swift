@@ -51,7 +51,7 @@ extension WriteTx {
     let ofServer = try self.ensureRelease(service: api, version: "1", build: "", at: start)
     let group = try #require(
       try self.group(
-        fingerprint: "f", title: "t", outcome: .crash, release: release,
+        fingerprint: "f", title: "t", outcome: .crash, isAWarning: false, release: release,
         on: ArrivalDay(service: app, sender: .app, at: start)))
     try db.execute("INSERT INTO release_debug_ids VALUES (\(release.rawValue), 'elf', '0a', 'x')")
     try launched(release, by: "i", at: start)
@@ -61,11 +61,24 @@ extension WriteTx {
       at: start)
     let name = try runName("pay", kind: .flow, of: api)
     let end = try runEnd(of: name, part: "", outcome: .failed, word: "noAnswer")
+    let ofServices = try read.service(api)
+    _ = try found(
+      .end(name, .failed, word: SentText("noAnswer")), by: .failed, title: SentText("pay"), of: ofServices, in: ofServer,
+      at: start
+    ) { .failed(.init(share: Share(1, of: 1), before: Share(0, of: 0), trace: nil)) }
+    let problem = try #require(try read.problems(of: project, after: nil, limit: 1).first)
+    try markFixed(problem, by: CommitSHA(rawValue: "1"), who: "claude", at: start)
     try db.execute("INSERT INTO symbol_files VALUES (\(project.rawValue), '0a', 'elf', 'k', 1)")
     try db.execute("INSERT INTO symbolless_binaries VALUES (\(project.rawValue), 'x', 'y', 1)")
     for batch in 0..<batches {
       let at = start.adding(Int64(batch) * minute)
       _ = try insertRun(run(of: end, at: at), release: ofServer, instance: "i")
+      try note("\(batch)", on: problem.id, who: "claude", at: at)
+      try db.execute(
+        """
+        INSERT INTO awaited (name_id, release_id, flow, subject, at, within_seconds, due_at)
+        VALUES (\(name.rawValue), \(ofServer.rawValue), 'ship', 'order', \(at.rawValue), 1, \(at.rawValue))
+        """)
       var durations = RunDurations()
       durations.add(microseconds: 5, databaseMicroseconds: 1, outsideMicroseconds: 1)
       // an hour a batch, as a page is to have more than one of them
@@ -286,8 +299,8 @@ private func sweep(_ store: Store, before batch: Int) async throws {
       try tx.db.execute(
         ofATest(
           """
-          INSERT INTO groups (service_id, fingerprint, title, outcome, first_release_id, seen_day)
-          SELECT 1, 'made ' || id, 't', 'crash', id, 1 FROM releases WHERE version LIKE 'made %'
+          INSERT INTO groups (service_id, fingerprint, title, outcome, is_warning, first_release_id, seen_day)
+          SELECT 1, 'made ' || id, 't', 'crash', 0, id, 1 FROM releases WHERE version LIKE 'made %'
           """))
       for statement: SQL in [
         "INSERT INTO group_hours SELECT id, 1, 1, 1 FROM groups WHERE title = 't' AND fingerprint LIKE 'made %'",

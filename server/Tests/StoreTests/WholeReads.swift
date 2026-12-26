@@ -86,6 +86,11 @@ private let boundedTables: [String: String] = [
   "run_names":
     "a service has `maxRunNames` of production's at the most, as many that debug builds alone ran, and `otherRuns`",
   "sender_days": "a project has two rows for each kept day",
+  "problems":
+    "a project has one for each cause, of which its apps open `maxNewAppProblemsPerDay` a day at the most, swept once nothing of them is met, and its servers a few",
+  "problem_fix_releases": "a problem that is marked has a row for each release that holds its commit",
+  "absences": "vigil's own stops, and at the most one a minute in which its door refused a server, for the days that are counted",
+  "looks": "one row",
 ]
 
 /// The indexes that hold a few rows of their table alone, however many it has, each with why.
@@ -93,6 +98,7 @@ private let smallIndexes: [String: String] = [
   "reports_waiting": "the reports that the worker is yet to read",
   "reports_failed": "the reports whose read failed and is tried again",
   "reports_being_read": "the report that the worker reads now",
+  "instances_living": "the processes that live, or that fell silent since the last look",
 ]
 
 /// The columns by which a table has a few rows, however many it holds, each with why.
@@ -255,6 +261,14 @@ private let excuses: [Excuse] = [
     line: "SEARCH releases USING INDEX sqlite_autoindex_releases_1 (service_id=?)",
     why: "each release of the service is asked for, each once"),
   Excuse(
+    statements: ["(registered_at IS NOT NULL OR build = '') ORDER BY seen_day DESC LIMIT ?) AS made",
+      "(registered_at IS NOT NULL OR build = '') AND commits IS NOT NULL ORDER BY seen_day DESC LIMIT ?) AS made"],
+    line: "SEARCH releases USING INDEX releases_registered (service_id=?)",
+    why: "the index has the days in order, so a mark takes the newest `maxReleasesRead` of them"),
+  Excuse(
+    statements: ["SELECT COALESCE(MAX(id), 0) FROM runs"], line: "SEARCH runs",
+    why: "the table is in the order of its ids, so the greatest is its last row's"),
+  Excuse(
     statements: ["registered_at IS NULL AND build <> '' AND service_id = ? AND seen_day >= ?"],
     line: "SEARCH releases USING INDEX releases_unregistered_by_day (service_id=?)",
     why:
@@ -402,7 +416,7 @@ private let excuses: [Excuse] = [
           try tx.sawOK(of: name, at: at)
           try tx.setRule(
             FlowRule(faults: [], repeatedAfter: 3, longestSilenceSeconds: nil, followedBy: []),
-            of: name, saidByAProcessFrom: at)
+            of: name, saidByAProcessFrom: at, at: at)
         }
         #expect(try !tx.findsTheCountsFull(of: shop, sender: sender, at: at))
       }

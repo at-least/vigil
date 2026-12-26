@@ -32,6 +32,8 @@ public enum SweepPlace: Equatable, Sendable {
   case soundRuns(after: RunEndID)
   /// At what is found by its time.
   case byTime
+  /// At the problems after this one, before the names and the groups that they hold.
+  case problems(after: ProblemID)
   /// At the ends after this one, once nothing is left that would go first.
   case ends(after: RunEndID)
 
@@ -62,6 +64,11 @@ extension WriteTx {
       fallthrough
     case .byTime:
       if let swept = try sweepByTime(keeping, rows: rows) { return (swept, .byTime) }
+      return try sweepRunsPage(keeping, from: .problems(after: ProblemID(rawValue: 0)), rows: rows)
+    case .problems(let passed):
+      if let page = try sweepProblems(keeping, after: passed, rows: rows) {
+        return (page.swept, .problems(after: page.through))
+      }
       return try sweepEnds(keeping, after: RunEndID(rawValue: 0), rows: rows)
     case .ends(let passed):
       return try sweepEnds(keeping, after: passed, rows: rows)
@@ -259,14 +266,17 @@ func endsSwept(among ends: ClosedRange<Int64>) -> SQL {
 }
 
 /// The deletions of a sweep's last transaction, which no page bounds: of the names without an end, but for a flow whose rule was
-/// said in the days that are counted; and of the days' bounds. Both are few: a service has `maxRunNames` names of production's,
-/// as many that debug builds alone ran, and `otherRuns`, and a project two bounds for each kept day.
+/// said in the days that are counted or that a problem is of; of the days' bounds; and of the times in which vigil could not hear a server,
+/// which no silence of a year and more reckons with. All are few: a service has `maxRunNames` names of production's,
+/// as many that debug builds alone ran, and `otherRuns`, a project two bounds for each kept day, and vigil a minute's look one absence at the most.
 func lastOfRunsSwept(_ keeping: Keeping) -> [SQL] {
   [
     """
     DELETE FROM run_names WHERE NOT EXISTS (SELECT 1 FROM run_ends WHERE name_id = run_names.id)
     AND (rule_from IS NULL OR rule_from < \(keeping.countsBefore * 3_600_000_000))
+    AND NOT EXISTS (SELECT 1 FROM problems WHERE name_id = run_names.id)
     """,
     "DELETE FROM sender_days WHERE day < \(keeping.runsBefore.day)",
+    "DELETE FROM absences WHERE to_at < \(Timestamp(clampingHours: keeping.countsBefore).rawValue)",
   ]
 }

@@ -55,13 +55,18 @@ extension WriteTx {
       """)
     guard let held else {
       let isAServers = build.isEmpty
-      return ReleaseID(
+      let release = ReleaseID(
         rawValue: try db.insert(
           """
           INSERT INTO releases (service_id, version, build, made_day, seen_day, live_at)
           VALUES (\(service.rawValue), \(version), \(build), \(now.day), \(now.day),
           \(isAServers ? now.rawValue : nil as Int64?))
           """))
+      // a server that nobody registered is named by its commit
+      if isAServers, let commit = CommitSHA(sha: version) {
+        try holdFixes(release, of: service, commits: [commit])
+      }
+      return release
     }
     let id: ReleaseID = try held.raw("id")
     let seen: Int64 = try held["seen_day"]
