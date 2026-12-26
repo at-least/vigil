@@ -1,0 +1,39 @@
+# {"id":"com.android.tools.r8.mapping","version":"2.2"}
+app.Outline -> o:
+    1:3:int outline() -> a
+    # {"id":"com.android.tools.r8.outline"}
+app.LinesAlone -> a:
+    4:4:int foo(int):98:98 -> a
+    27:27:int bar(int):50:50 -> a
+    # {"id":"com.android.tools.r8.outlineCallsite","positions":{"1":0,"2":4,"3":99},"outline":"Lo;a()I"}
+app.OneOfNoLines -> b:
+    int foo(int) -> a
+    4:4:int bar(int):98:98 -> a
+    27:27:int zoo(int):50:50 -> a
+    # {"id":"com.android.tools.r8.outlineCallsite","positions":{"1":0,"2":4,"3":99},"outline":"Lo;a()I"}
+app.TwoOfNoLines -> c:
+    int foo(int) -> a
+    int bar(long) -> a
+    27:27:int zoo(int):50:50 -> a
+    # {"id":"com.android.tools.r8.outlineCallsite","positions":{"1":0,"2":4,"3":99},"outline":"Lo;a()I"}
+app.ZeroAlone -> d:
+    0:0:int in(int):3:3 -> a
+    0:0:int foo(int):7:7 -> a
+    int bar(long) -> a
+    27:27:int zoo(int):50:50 -> a
+    # {"id":"com.android.tools.r8.outlineCallsite","positions":{"1":0,"2":4,"3":99},"outline":"Lo;a()I"}
+app.EachLine -> e:
+    0:65535:int foo(int):7:7 -> a
+    # {"id":"com.android.tools.r8.outlineCallsite","positions":{"1":0,"2":4,"3":99},"outline":"Lo;a()I"}
+app.ZeroOfSeveral -> f:
+    0:0:int foo(int):42:44 -> a
+    27:27:int zoo(int):50:50 -> a
+    # {"id":"com.android.tools.r8.outlineCallsite","positions":{"1":0,"2":4,"3":99},"outline":"Lo;a()I"}
+app.FromZero -> g:
+    0:4:int foo(int):20:24 -> a
+    27:27:int zoo(int):50:50 -> a
+    # {"id":"com.android.tools.r8.outlineCallsite","positions":{"1":0,"2":4,"3":99},"outline":"Lo;a()I"}
+app.KnownLine -> h:
+    int foo(int):7:7 -> a
+    27:27:int zoo(int):50:50 -> a
+    # {"id":"com.android.tools.r8.outlineCallsite","positions":{"1":0,"2":4,"3":99},"outline":"Lo;a()I"}

@@ -138,6 +138,7 @@ import Testing
     return mapping.classes.values.flatMap { $0.members.values.joined().map(\.outlineCallsites) }
   }
   #expect(try lines("5") == [[1: 5]])
+  #expect(try lines("0") == [[1: 0]])
   #expect(try lines("1e2") == [[1: 100]])
   #expect(try lines("9223372036854775807") == [[1: .max]])
   #expect(try lines("9223372036854775808,\"2\":7") == [[2: 7]])

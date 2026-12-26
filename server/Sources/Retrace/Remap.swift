@@ -100,7 +100,8 @@ extension Mapping {
       line =
         try callsiteLine(of: members, at: line, position: outlinePosition, budget: &budget) ?? line
     }
-    let entries = Entries(of: members, in: mapped, mapping: self, line: line)
+    let entries = Entries(
+      of: members, in: mapped, mapping: self, line: line, lineSent: frame.line)
     let choices = try entries.choices(rewritingFor: thrownDescriptor, budget: &budget)
     guard let choices else {
       return .calls([entries.callOfTheClassAlone()], leftOut: 0)
@@ -112,7 +113,7 @@ extension Mapping {
   }
 
   /// The line of the frame that called an outline, which a header of the entry that stands for it gives for where the
-  /// outline stood.
+  /// outline stood: 0 where R8 knows none, which is looked for as it stands and is none that a frame has.
   private func callsiteLine(
     of members: [Member], at line: Int?, position: Int, budget: inout WorkBudget
   ) throws(TooMuchWork) -> Int? {
@@ -128,7 +129,8 @@ extension Mapping {
   }
 }
 
-/// The entries of the methods that one obfuscated name of a class stands for, asked for a frame of it at `line`.
+/// The entries of the methods that one obfuscated name of a class stands for, asked for a frame of it at `line`. That is the
+/// frame's own, `lineSent`, or for one that called an outline the line that its mapping has for it.
 ///
 /// Entries that follow one another with the same lines are a chain: each but the first is the method that the one before it
 /// was inlined into. Where several chains stand for the frame, it is one of them, a choice.
@@ -138,12 +140,17 @@ private struct Entries {
   let mapping: Mapping
   /// Nil for a frame that says none.
   let line: Int?
+  /// What is said where the mapping gives no line of its own, as retrace does.
+  let lineSent: Int?
 
-  init(of members: [Member], in mapped: MappedClass, mapping: Mapping, line: Int?) {
+  init(
+    of members: [Member], in mapped: MappedClass, mapping: Mapping, line: Int?, lineSent: Int?
+  ) {
     self.members = members
     self.mapped = mapped
     self.mapping = mapping
     self.line = line
+    self.lineSent = lineSent
   }
 
   /// A chain that stands for the frame.
@@ -169,7 +176,7 @@ private struct Entries {
       methods: [
         (
           MappedCall.Method(className: mapped.original, name: nil), file(of: mapped.original),
-          MappedLines(first: line.map { [$0] } ?? [], leftOut: 0)
+          MappedLines(first: lineSent.map { [$0] } ?? [], leftOut: 0)
         )
       ], methodsLeftOut: 0, mayBeNone: false)
   }
@@ -392,7 +399,7 @@ private struct Entries {
       return nil
     }
     guard let original = member.original else {
-      return line.map { $0...$0 }
+      return lineSent.map { $0...$0 }
     }
     let first = max(original.lowerBound, 1)
     guard let line, original.lowerBound != original.upperBound else {

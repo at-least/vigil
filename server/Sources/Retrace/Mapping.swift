@@ -140,8 +140,7 @@ private struct OpenMember {
       var lines: [Int: Int] = [:]
       for (position, line) in positions {
         try budget.step(1 + position.utf8.count)
-        // a line of 0 is none
-        if let position = decimal(position.utf8), let line = Int(exactly: line.value), line > 0 {
+        if let position = decimal(position.utf8), let line = Int(exactly: line.value) {
           lines[position] = line
         }
       }
@@ -193,11 +192,12 @@ enum MinifiedLines: Equatable, Sendable {
   /// From 0 on, it is also about a frame that says no line.
   case lines(ClosedRange<Int>)
 
-  /// Whether they hold `line`, nil for a frame that says none, which stands at 0 of a mapping: 0:0 holds that alone.
+  /// Whether they hold `line`, nil for a frame that says none, which stands at 0 of a mapping, as the caller of an outline does
+  /// whose header gives no line: 0:0 holds that alone.
   func hold(_ line: Int?) -> Bool {
     switch self {
     case .unwritten: false
-    case .zero: line == nil
+    case .zero: line ?? 0 == 0
     case .lines(let lines): lines.contains(line ?? 0)
     }
   }
