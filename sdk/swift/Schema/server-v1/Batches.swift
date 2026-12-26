@@ -2,7 +2,7 @@
 // VigilServerWireServer's API.server.generated.swift from it (checks/'s GenerateAPI). No target compiles it. It is apart
 // from Schema/v1, the apps', as a released method freezes every type it holds, and no app needs these.
 // Until the API is frozen (server/SPEC.md section 10, stage 27) it changes freely, as no server sends it; from then a
-// released method takes no field more, a `T?` neither (`generate` refuses it): a new kind of record is a case of
+// released method takes no field more, a `T?` neither (`GenerateAPI` refuses it): a new kind of record is a case of
 // `ServerRecord`, and any other change a method of another name.
 import Foundation
 

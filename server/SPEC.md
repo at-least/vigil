@@ -684,7 +684,7 @@ that names such a release with 400, every batch of it, which nobody at the app w
   of them. A native crash's trace that is no tombstone is not stored at all, the record saying why
   (`trace_left_out`), since it may hold the same. An ANR's text dump, every thread's stack, is kept but for its long runs of combining marks.
 - Once the API is frozen (stage 27), a released method takes no field more, a `T?` neither, and none is renamed or
-  retyped (`generate` refuses each): a new kind of record is a case of its enum, and any other change a method of
+  retyped (`GenerateAPI` refuses each): a new kind of record is a case of its enum, and any other change a method of
   another name, as a release sends what it was built with for years.
 
 The SDKs differ where the platforms do. Android reads `getHistoricalProcessExitReasons` at `start` on its own thread
@@ -1959,8 +1959,8 @@ installs.
 - A deploy's range is computed when it is made, and again when its release or the previous deploy's release is
   registered; a release never deployed has no range.
 - `rose(count, expected)`: count ≥ `roseMinCount`, count ≥ `roseRatio` × expected, and the Poisson tail P(X ≥ count |
-  expected) < `roseP`. `fell(count, expected)`: expected ≥ `fellMinExpected`, count ≤ expected / 2, and P(X ≤ count
-  | expected) < 0.001 (the least and the half are guesses, measured on no app). `count` and `expected` are of one population, the
+  expected) < `roseP`. `fell(count, expected)`: expected ≥ `fellMinExpected`, count ≤ `fellShare` × expected, and P(X ≤ count
+  | expected) < `roseP` (the least and the share are guesses, measured on no app). `count` and `expected` are of one population, the
   rule's (6.3). A look asks such chances inside its write, those of a fix's fall sixty times over: a tail is summed term
   by term up to `maxSummedVariance`, and past it is the normal chance, asked at once, so no count holds the database.
 - The rules, each opening a finding at a look, never at ingest: new_error and error_returned at the first look that
@@ -2082,15 +2082,15 @@ installs.
     changed or not. So `duration` is verified when its p95 is also nearer, as a ratio, the one before than the one
     opened at, over `minOperationsToTellAP95` runs sampled where the one opened at is under `clearlySlowerRatio` times
     the one before (a p95 brought half the way back settles nothing, at any size), and `volume` when its count shows a
-    rise from the one opened at, by `fallenP`'s test, over sessions of which half would still be `fellMinExpected`; a
+    rise from the one opened at, by `fallenP`'s test, over sessions of which `fellShare` would still be `fellMinExpected`; a
     verdict waits for it until a return would show though it ran a little under (`predictedRunsThatShowAReturn`). A
     server's `volume` is judged on a whole day its release served, by `dayCompared` against the day before the
-    regression, over the origins alone that had fallen to half or less of what each is estimated to have run
+    regression, over the origins alone that had fallen to `fellShare` or less of what each is estimated to have run
     (`fallenOrigins`), as the runs of one that never
     fell are no return of another's, and its rise against what the level it was opened at leaves there. A server's
     `failure_rate` opened at five or six failures of a whole day's runs is verified by no day of the same traffic, as a
     fall from so few shows only over more of it: it stays fixed, and `status` says why. The cost, stated: one that fell
-    by less than the half the rule looks for is verified unchanged up to 6 times in a hundred (simulated).
+    by less than the fall the rule looks for is verified unchanged up to 6 times in a hundred (simulated).
   - A deploy that held the fix and whose verdict finds the fault again, in a window that cannot judge the fix by its
     own rule, reopens it; so does one whose own look found what the fix was for, its release registered only later.
   - Any of these in a window with unsymbolicated errors, or with reports still to be read at the verdict
@@ -2331,12 +2331,13 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     its offset, `stepsPerLookup`, `stepsPerRelocation`, `stepsPerJSONDecoded`, the bytes of names that are sorted), so that a step takes some
     10 ns of a release build, as it was measured to in the crafted files; `ReaderFuzz`'s bound of an input's time
     alone is held. Iteration by another closure (`map`, `filter`) or by recursion is held by the crafted inputs' tests
-    and by `ReaderFuzz`, an executable target the gate runs after the tests: the crafted inputs, then 5 s of random mutations of server/testdata's fixtures (a bit, a byte, a large integer, an inflated
+    and by `ReaderFuzz`, an executable target the gate runs after the tests: the crafted inputs, then, for the seconds that one-gate.json gives it, random mutations of server/testdata's fixtures (a bit, a byte, a large integer, an inflated
     LEB128, a cut, a repeated run, and in a payload or a mapping a number that ends a decoder, hazard 19), each through the entries the worker and the upload call (a mapping also through
     `symbolicate`, with a report of 64 causes naming it), a new seed each run, with `SWIFT_DETERMINISTIC_HASHING` set so
-    one repeats; its watchdog fails the gate when one input takes more than 20 s of processor time or the process grows past `maxBytes` and 512
-    MiB resident (checked after each input as well), leaving the input; on Linux it caps its own address space at
-    4 GiB, and the gate its run at 120 s. Some of its inputs are C++ and Swift names, recorded and crafted ones with a part
+    one repeats; its watchdog fails the gate when one input takes more processor time than `secondsPerInput` or the process grows past
+    `maxResidentBytes` (checked after each input as well), leaving the input; on Linux it caps its own address space
+    (`addressSpaceBytes`). The three stand in its main.swift, and the bound of its whole run in one-gate.json, the `stops-after` of the
+    step `fuzz`. Some of its inputs are C++ and Swift names, recorded and crafted ones with a part
     repeated, each repeat naming what the one before it added.
     What a C++ or a Swift name costs does not follow from its length: a substitution names a part again, so a walk of a
     few nodes visits 2^depth of them, and a repeat count makes up to `maxRepeatCount` of one. Each name is therefore read within a budget
@@ -3055,7 +3056,7 @@ What the server or an SDK needs is taken in this order:
     - Before the first app build that sends `SendRecords` goes to review, the API is frozen, since that build stays
       installed for years: `GenerateAPI release` is a step that tagging the SDK runs, and the API.released.txt it writes
       into each folder of sdk/swift/Schema is committed; and `aBatchOfTheKeysInstalledAppsSendIsStillTaken` goes, as
-      `generate` then refuses every field added to a released method, a `T?` too. From then on a new kind of record is a
+      `GenerateAPI` then refuses every field added to a released method, a `T?` too. From then on a new kind of record is a
       case more of its enum, its server deployed before the SDK that sends it (an older server answers the case 400, and
       the SDK deletes the batch), and any other change is a method of another name or a `v2` beside `v1`. Until then the
       schema changes freely, as no installed app sends it.
