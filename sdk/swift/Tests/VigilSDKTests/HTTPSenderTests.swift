@@ -184,6 +184,18 @@ private final class StubProtocol: URLProtocol {
         == .later("http 200: not vigil's answer: it names another batch"))
   }
 
+  /// Two Strings of other bytes may be equal, and comparing two that hold long runs of marks takes long.
+  @Test func aBatchIsStoredWhereTheAnswerNamesItByItsBytes() async throws {
+    var named = batch
+    named.batchID = "caf\u{E9}"
+    StubProtocol.answer = (200, #"{"batchID":"cafe\#u{301}"}"#)
+    #expect(
+      try await sender().send(named)
+        == .later("http 200: not vigil's answer: it names another batch"))
+    StubProtocol.answer = (200, #"{"batchID":"caf\#u{E9}"}"#)
+    #expect(try await sender().send(named) == .stored)
+  }
+
   /// A 400 that does not read as vigil's error body is another's (a captive portal's page, a proxy's whose TLS or Host is
   /// set up wrong), which would empty the queue in one tick: the batch stays.
   @Test func a400ThatIsNotVigilsIsLater() async throws {

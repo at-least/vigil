@@ -48,7 +48,8 @@ struct HTTPSender: Sender {
     let transport = Transport(base: url, key: key, session: session)
     do {
       let stored = try await transport.sendBatch(batch).batchID
-      return stored == batch.batchID
+      // by bytes, as the name is as long as the answer's writer made it, and one of marks takes a comparison of Strings long
+      return stored.utf8.elementsEqual(batch.batchID.utf8)
         ? .stored : .later("http 200: not vigil's answer: it names another batch")
     } catch {
       switch error {
