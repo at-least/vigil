@@ -1068,6 +1068,47 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
   }
 }
 
+/// The newest deploy is the one made last, though a clock set back since gave it the earlier time: a release that went live
+/// after it is none that it replaced, and one that a call named on its day is none of those before it.
+@Test func aReleaseIsReplacedByTheDeployMadeLastThoughTheClockWasSetBack() async throws {
+  try await withStore { store, _ in
+    let day: Int64 = 86_400_000_000
+    let (replaced, unread) = try await store.write { tx in
+      _ = try tx.insertProject(slug: "a")
+      let app = try tx.ensureService(project: project, name: "android").id
+      let server = try tx.ensureService(project: project, name: "api").id
+      // the second deploy of each is made two days before the first, by its clock
+      for (service, build) in [(app, "1"), (server, "")] {
+        for (version, at) in [("1", now), ("2", now.adding(-2 * day))] {
+          let release = try tx.register(
+            service: service, version: version, build: build, commits: [], at: at)
+          _ = try tx.insertDeploy(
+            of: release, at: at, range: .unknown(reason: .notRegistered),
+            verification: .made(firstLookAt: now))
+        }
+      }
+      for (version, live) in [("3", -3 * day), ("4", -day)] {
+        let release = try tx.ensureRelease(service: app, version: version, build: "1", at: now)
+        _ = try tx.addInstall(1, to: release, at: now)
+        try tx.db.execute(
+          ofATest(
+            "UPDATE releases SET live_at = \(now.adding(live).rawValue) WHERE id = \(release.rawValue)"
+          ))
+      }
+      let releases = try tx.read.productionReleases(
+        .newest(9, keptFrom: now.day - 9), of: app, project: project, missing: 3,
+        seenFrom: now.day)
+      return (
+        releases.filter { !$0.isRegistered }.map { "\($0.version) \($0.isReplaced)" },
+        try tx.read.releasesUnread(of: server, newest: 0, keptFrom: now.day - 9)
+      )
+    }
+    #expect(replaced == ["3 true", "4 false"])
+    // both of the server's were named on the day of the newest deploy or later
+    #expect(unread == 2)
+  }
+}
+
 /// Any copy of an app sends any text as its OS version and its device model, each a row of the group: the first
 /// `maxShareValues` of each are counted by themselves, also when they come again, and every other one together.
 @Test func aGroupHoldsAMostOfValuesOfADimensionAndCountsTheOthersTogether() async throws {
