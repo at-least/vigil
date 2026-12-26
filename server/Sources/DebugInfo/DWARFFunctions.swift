@@ -11,12 +11,11 @@ let maxResolveFunctionDepth = 32
 typealias FunctionSink = (FunctionTree, inout WorkBudget) throws(ParseError) -> Void
 
 /// Gives `take` every function the DWARF describes, then those with line rows and no subprogram, named by their symbol.
-/// Units that share a line program read it once, and the first of them gives its language. Answers what the paths hold
-/// that the functions' lines name.
+/// Units that share a line program read it once, and the first of them gives its language.
 func dwarfFunctions(
   _ dwarf: DWARF, symbols: [Symbol], loadAddress: UInt64, isRelocatable: Bool,
   budget: inout WorkBudget, take: FunctionSink
-) throws(ParseError) -> Int {
+) throws(ParseError) {
   let reader = FunctionReader(
     dwarf: dwarf, symbols: try SymbolMap(namingOrder: symbols, budget: &budget),
     loadAddress: loadAddress, isRelocatable: isRelocatable,
@@ -84,14 +83,11 @@ func dwarfFunctions(
     try reader.symbolFunctions(tables, besides: covered, budget: &budget, give: give)
   }
   // the tables end here: what a function keeps of a row is its own, but for the file's name
-  var heldByPaths = 0
   for (lines, _) in tables {
     try budget.draw()
     budget.letGo(lines.heldByRows)
-    heldByPaths += lines.heldByPaths
   }
   budget.letGo(covered.count * inArray(AddressRange.self) + reader.symbols.held)
-  return heldByPaths
 }
 
 private func unitLanguages(_ dwarf: DWARF, budget: inout WorkBudget) throws(ParseError)

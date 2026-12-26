@@ -61,7 +61,7 @@ public struct SymbolTable: Sendable {
     let object = try Object(data, debugID: debugID, budget: &budget)
     do throws(ParseError) {
       var writer = LocationMap.Writer()
-      let heldByPaths = try object.functions(budget: &budget) {
+      try object.functions(budget: &budget) {
         (function, budget) throws(ParseError) in
         try writer.add(function, budget: &budget)
       }
@@ -72,8 +72,7 @@ public struct SymbolTable: Sendable {
       arch = object.arch
       map = try LocationMap(writer, budget: &budget)
       budget.letGo(budget.bytesSpent - before)
-      try budget.draw(
-        bytes: map.held + writer.heldByNames + heldByPaths + object.heldBySymbolNames)
+      try budget.draw(bytes: map.held)
     } catch {
       throw error.symbolFileError
     }

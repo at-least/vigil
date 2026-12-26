@@ -52,7 +52,7 @@ func functions(abbrev: [UInt8], entries: [UInt8], addressSize: UInt8 = 8) throws
     littleEndian(UInt32(2 + 4 + 1 + entries.count)) + [4, 0, 0, 0, 0, 0, addressSize] + entries
   var budget = WorkBudget(reading: abbrev.count + entries.count)
   var functions: [FunctionTree] = []
-  _ = try dwarfFunctions(
+  try dwarfFunctions(
     DWARF(sections, budget: &budget), symbols: [], loadAddress: 0, isRelocatable: true,
     budget: &budget
   ) { function, _ in functions.append(function) }

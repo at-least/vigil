@@ -238,7 +238,7 @@ func whatIsMadeOfAFileIsDrawnAsBytesHeld(_ dense: Dense) {
   var budget = WorkBudget(reading: unit.count)
   var spent: [Int] = []
   var trees = 0
-  _ = try dwarfFunctions(
+  try dwarfFunctions(
     DWARF(sections, budget: &budget), symbols: [], loadAddress: 0, isRelocatable: true,
     budget: &budget
   ) { function, budget in
@@ -299,7 +299,7 @@ func anEntryIsDrawnForItsStringsAndItsListAsTheyAreHeld(_ heavy: Heavy) throws {
   var budget = WorkBudget(reading: bytes.count)
   let object = try SymbolFile(bytes, debugID: "", budget: &budget).object
   var spent: [Int] = []
-  _ = try object.functions(budget: &budget) { _, budget in spent.append(budget.bytesSpent) }
+  try object.functions(budget: &budget) { _, budget in spent.append(budget.bytesSpent) }
   #expect(spent.count == 1_000)
   #expect(try #require(spent.max()) == #require(spent.first))
 }
@@ -315,7 +315,7 @@ func anEntryIsDrawnForItsStringsAndItsListAsTheyAreHeld(_ heavy: Heavy) throws {
   let unit = [4, 0, 0, 0, 0, 0, 8] + [1] + types + [0]
   sections.info = littleEndian(UInt32(unit.count)) + unit
   var budget = WorkBudget(reading: unit.count)
-  _ = try dwarfFunctions(
+  try dwarfFunctions(
     DWARF(sections, budget: &budget), symbols: [], loadAddress: 0, isRelocatable: true,
     budget: &budget
   ) { _, _ in }
@@ -335,10 +335,36 @@ func anEntryIsDrawnForItsStringsAndItsListAsTheyAreHeld(_ heavy: Heavy) throws {
   try #require(locations.compactMap(\.function.name?.utf8.count) == [length, length])
   let path = try #require(locations.last?.file?.utf8.count)
   #expect(path > length)
-  #expect(table.map.held > 0)
-  #expect(budget.bytesSpent >= 2 * length + path + table.map.held)
+  #expect(budget.bytesSpent == table.map.held)
+  #expect(table.map.held >= 2 * length + path)
   // and little else: not the sections, nor what was made of them
   #expect(budget.bytesSpent < 4 * length)
+}
+
+/// 5,000 functions of one name of 20,000 bytes, which is one string of the file and of its table, in a file of 140 KB.
+@Test func aNameThatManyFunctionsShareIsCountedOnce() throws {
+  let name = String(repeating: "f", count: 20_000)
+  let bytes = Crafted.elfFunctionsOfSymbolsAlone(count: 5_000) { _ in name }
+  var budget = WorkBudget(reading: bytes.count)
+  let table = try SymbolTable(reading: bytes, debugID: "", budget: &budget)
+  var lookups = WorkBudget(reading: 0)
+  #expect(
+    try table.map.locations(at: 0x1000 + 4 * 4_999, budget: &lookups).map(\.function.name) == [name]
+  )
+  #expect(budget.bytesSpent == table.map.held)
+  // its name, and beside it less than 512 bytes a function
+  #expect((name.utf8.count...name.utf8.count + 512 * 5_000).contains(table.map.held))
+}
+
+/// Two symbols at one address, of which the table names the one whose name is least: the other's name goes with the file.
+@Test func aNameThatATableDoesNotKeepIsNotCounted() throws {
+  let long = String(repeating: "g", count: 100_000)
+  let bytes = Crafted.elfFunctions(named: ["f", long], at: { _ in 0x10 })
+  var budget = WorkBudget(reading: bytes.count)
+  let table = try SymbolTable(reading: bytes, debugID: "", budget: &budget)
+  var lookups = WorkBudget(reading: 0)
+  #expect(try table.map.locations(at: 0x10, budget: &lookups).map(\.function.name) == ["f"])
+  #expect(budget.bytesSpent < long.utf8.count)
 }
 
 /// Each of the 4 rows of each of 10 calls inlined into a function has its call site looked for by its whole location, the
@@ -414,7 +440,7 @@ func anEntryIsDrawnForItsStringsAndItsListAsTheyAreHeld(_ heavy: Heavy) throws {
   sections.line = littleEndian(UInt32(line.count)) + line
   var budget = WorkBudget(reading: 1 << 10)
   var files: [[UInt8]?] = []
-  _ = try dwarfFunctions(
+  try dwarfFunctions(
     DWARF(sections, budget: &budget), symbols: [], loadAddress: 0, isRelocatable: true,
     budget: &budget
   ) { function, _ in
@@ -495,7 +521,7 @@ func symbolsSharingANameAreSortedWithoutComparingItForEach() throws {
   let unit = [4, 0, 0, 0, 0, 0, 8] + [1] + variables + [0]
   sections.info = littleEndian(UInt32(unit.count)) + unit
   var budget = WorkBudget(reading: unit.count)
-  _ = try dwarfFunctions(
+  try dwarfFunctions(
     DWARF(sections, budget: &budget), symbols: [], loadAddress: 0, isRelocatable: true,
     budget: &budget
   ) { _, _ in }

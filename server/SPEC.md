@@ -2247,7 +2247,8 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     past `maxBytes` together leave the report `raw(tooMuchWork)`, by their sizes and before one is read, and a file parsed once the
     others spent the rest names no frame, so a report naming many large files costs no more than one budget. A file
     that was read holds of it what its table or its mapping does, all that was made to read it being let go
-    (`SymbolTable(reading:)`), and one that was refused holds nothing; the steps of either are spent. An upload
+    (`SymbolTable(reading:)`; each name and path that its table keeps is counted once, however many functions share it),
+    and one that was refused holds nothing; the steps of either are spent. An upload
     is held once, read from its file once it is whole, and it and what its reading makes of it hold `maxBytes` at the most, of
     one upload at a time. Work is shared rather than
     repeated: an ELF or Mach-O string table's string (a symbol's or a section's name) is decoded once however many names

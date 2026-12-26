@@ -41,6 +41,44 @@ private struct CallSiteKey: Hashable {
   }
 }
 
+/// What a string or an array takes at the most beside `bytesPerObject` and its elements: a string's closing NUL and, in a
+/// long one, a word for its UTF-16 offsets, then the allocator's own word and what rounds the whole to 16 bytes. A file's
+/// table is drawn for by its strings one by one, with nothing else to spare that would cover these.
+private let bytesPerAllocation = 32
+
+/// What the names and paths of locations hold together. One that many locations share is one string, told from another by
+/// where its bytes lie: two strings of the same bytes are two.
+private struct TextsHeld {
+  private(set) var held = 0
+  // lookup: membership of the strings counted
+  private var counted: Set<UInt> = []
+
+  /// What was drawn for the counting: who lets it go gives it back.
+  var heldByCounting: Int { counted.count * inTable(UInt.self, Void.self) }
+
+  mutating func add(_ location: SourceLocation, budget: inout WorkBudget) throws(ParseError) {
+    try add(location.function.name, budget: &budget)
+    try add(location.file, budget: &budget)
+  }
+
+  private mutating func add(_ text: String?, budget: inout WorkBudget) throws(ParseError) {
+    // up to 15 bytes lie in the location itself
+    guard let text, text.utf8.count > 15 else {
+      return
+    }
+    // a string whose bytes do not lie in one run, which none made of a file's bytes is, is counted each time it is met
+    if let start = text.utf8.withContiguousStorageIfAvailable({
+      UInt(bitPattern: $0.baseAddress)
+    }) {
+      guard counted.insert(start).inserted else {
+        return
+      }
+      try budget.draw(bytes: inTable(UInt.self, Void.self))
+    }
+    held += inString(text.utf8.count) + bytesPerAllocation
+  }
+}
+
 /// The source locations of a file's code, by address: the innermost location, then each call site it was inlined at.
 struct LocationMap {
   fileprivate enum Slot {
@@ -56,11 +94,8 @@ struct LocationMap {
   private let slots: [Slot]
   private let callLocations: [SourceLocation]
 
-  /// What the map holds beside the bytes of the names and paths in it.
-  var held: Int {
-    starts.count * MemoryLayout<UInt32>.stride + slots.count * MemoryLayout<Slot>.stride
-      + callLocations.count * inArray(SourceLocation.self)
-  }
+  /// What the map holds, each of its names and paths counted once however many of its locations share it.
+  let held: Int
 
   /// The addresses alone are sorted, and each one's slot taken out in their order.
   init(_ writer: Writer, budget: inout WorkBudget) throws(ParseError) {
@@ -80,6 +115,22 @@ struct LocationMap {
     }
     self.slots = slots
     callLocations = writer.callLocations
+    var texts = TextsHeld()
+    for slot in slots {
+      try budget.draw()
+      if case .location(let location) = slot {
+        try texts.add(location, budget: &budget)
+      }
+    }
+    for location in callLocations {
+      try budget.draw()
+      try texts.add(location, budget: &budget)
+    }
+    budget.letGo(texts.heldByCounting)
+    held =
+      count * (MemoryLayout<UInt32>.stride + MemoryLayout<Slot>.stride)
+      + callLocations.count * inArray(SourceLocation.self)
+      + 3 * (bytesPerObject + bytesPerAllocation) + texts.held
   }
 
   func locations(at address: UInt64, budget: inout WorkBudget) throws(TooMuchWork)
@@ -114,8 +165,6 @@ struct LocationMap {
     private var callLocationIndex: [CallSiteKey: Int] = [:]
     // lookup: read by address, and its addresses sorted before it is kept
     fileprivate var slots: [UInt32: Slot] = [:]
-    /// What the names of the functions added hold, a name that is a symbol's among them.
-    private(set) var heldByNames = 0
 
     /// Draws what a new address takes in the table.
     private mutating func set(_ slot: Slot, at address: UInt32, budget: inout WorkBudget)
@@ -166,7 +215,6 @@ struct LocationMap {
         }
         let record = FunctionRecord(
           name: f.name, entryAddress: isInline ? nil : UInt32(f.address), language: f.language)
-        heldByNames += inString(f.name?.utf8.count ?? 0)
 
         // stable: equal starts keep their order
         var ranges = 0

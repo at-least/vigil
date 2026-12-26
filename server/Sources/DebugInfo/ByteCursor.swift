@@ -249,11 +249,13 @@ func string(decoding bytes: ArraySlice<UInt8>, budget: inout WorkBudget) throws(
 {
   if (try? UTF8Span(validating: bytes.span)) != nil {
     try budget.draw(bytes: inString(bytes.count))
-  } else {
-    try budget.draw(steps: 3 * bytes.count)
-    try budget.draw(bytes: inString(3 * bytes.count))
+    return withoutLongMarkRuns(String(decoding: bytes, as: UTF8.self))
   }
-  return withoutLongMarkRuns(String(decoding: bytes, as: UTF8.self))
+  try budget.draw(steps: 3 * bytes.count)
+  try budget.draw(bytes: inString(3 * bytes.count))
+  // made again of its own bytes, as the repair leaves room for as many again
+  let repaired = Array(String(decoding: bytes, as: UTF8.self).utf8)
+  return withoutLongMarkRuns(String(decoding: repaired, as: UTF8.self))
 }
 
 /// The string of a name of a fixed width, whose bytes end at its first NUL.

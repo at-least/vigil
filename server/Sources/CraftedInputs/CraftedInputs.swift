@@ -64,17 +64,18 @@ public enum Crafted {
   /// The GNU build id of every ELF file made here.
   public static let elfBuildID = String(repeating: "eb", count: 20)
 
-  /// An ELF library of a function of 4 bytes for each of `names`, the first at 0x10 and each 0x10 after the one before,
-  /// its debug info one unit that says nothing of them.
-  public static func elfFunctions(named names: [String]) -> [UInt8] {
+  /// An ELF library of a function of 4 bytes for each of `names`, each where `address` puts its number,
+  /// its debug info one unit that says nothing of them. A name given more than once is one string of the file.
+  public static func elfFunctions(
+    named names: [String], at address: (Int) -> Int = { 0x10 * ($0 + 1) }
+  ) -> [UInt8] {
     // DW_TAG_compile_unit, no children, no attributes
     let abbrev: [UInt8] = [1, 0x11, 0, 0, 0, 0]
     let unit = le32(8) + le16(4) + le32(0) + [8, 1]
-    var strings: [UInt8] = [0]
+    var strings = StringSection()
     var symbols = [UInt8](repeating: 0, count: 24)
     for (i, name) in names.enumerated() {
-      symbols += le32(strings.count) + [0x12, 0] + le16(1) + le64(0x10 * (i + 1)) + le64(4)
-      strings += Array(name.utf8) + [0]
+      symbols += le32(strings.offset(of: name)) + [0x12, 0] + le16(1) + le64(address(i)) + le64(4)
     }
     let afterUnit = unit.count + abbrev.count
     return elf(
@@ -85,8 +86,26 @@ public enum Crafted {
         ElfSection(
           name: ".symtab", type: 2, offset: afterUnit, size: symbols.count, link: 5, info: 1),
         ElfSection(
-          name: ".strtab", type: 3, offset: afterUnit + symbols.count, size: strings.count),
-      ], data: unit + abbrev + symbols + strings)
+          name: ".strtab", type: 3, offset: afterUnit + symbols.count, size: strings.bytes.count),
+      ], data: unit + abbrev + symbols + strings.bytes)
+  }
+
+  /// A string section, which holds each string once.
+  private struct StringSection {
+    private(set) var bytes: [UInt8] = [0]
+    // lookup: where a string begins that the section holds already, found by its bytes
+    private var offsets: [[UInt8]: Int] = [:]
+
+    mutating func offset(of string: String) -> Int {
+      let string = Array(string.utf8)
+      if let known = offsets[string] {
+        return known
+      }
+      let offset = bytes.count
+      bytes += string + [0]
+      offsets[string] = offset
+      return offset
+    }
   }
 
   /// A tombstone whose crashing thread stands at each of `offsets` in turn, the first where it crashed, in a library of
@@ -478,12 +497,14 @@ public enum Crafted {
 
   /// An ELF library of `count` functions of 4 bytes each, from 0x1000 on, which have a symbol and line rows and which its
   /// debug info does not describe, as it does none of an assembly file's.
-  public static func elfFunctionsOfSymbolsAlone(count: Int) -> [UInt8] {
+  public static func elfFunctionsOfSymbolsAlone(
+    count: Int, named name: (Int) -> String = { "f\($0)" }
+  ) -> [UInt8] {
     elfOfOneUnit(
       rootAttributes: (specs: [0x10, 0x17], values: le32(0)), abbreviations: [],
       children: { _ in [] },
       line: lineProgram(directory: Array("/src".utf8) + [0], rows: 4 * count),
-      symbols: (0..<count).map { (name: "f\($0)", address: 0x1000 + 4 * $0) })
+      symbols: (0..<count).map { (name: name($0), address: 0x1000 + 4 * $0) })
   }
 
   /// A DWARF 4 line program of one file "a.c" in `directory`, which ends with a NUL, with a row for each of `rows` bytes
@@ -530,18 +551,20 @@ public enum Crafted {
       data += bytes
     }
     if !symbols.isEmpty {
-      var (table, names): ([UInt8], [UInt8]) = ([UInt8](repeating: 0, count: 24), [0])
+      var table = [UInt8](repeating: 0, count: 24)
+      var names = StringSection()
       for symbol in symbols {
-        table += le32(names.count) + [0x12, 0] + le16(1) + le64(symbol.address) + le64(4)
-        names += Array(symbol.name.utf8) + [0]
+        table +=
+          le32(names.offset(of: symbol.name)) + [0x12, 0] + le16(1) + le64(symbol.address) + le64(4)
       }
       sections += [
         ElfSection(
           name: ".symtab", type: 2, offset: data.count, size: table.count,
           link: UInt32(sections.count + 2), info: 1),
-        ElfSection(name: ".strtab", type: 3, offset: data.count + table.count, size: names.count),
+        ElfSection(
+          name: ".strtab", type: 3, offset: data.count + table.count, size: names.bytes.count),
       ]
-      data += table + names
+      data += table + names.bytes
     }
     return elf(sections, data: data + [UInt8](repeating: 0, count: padding))
   }
