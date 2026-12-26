@@ -9,7 +9,7 @@ import VigilWire
 @testable import VigilSDK
 
 /// The Swift SDK's queue and sender as an app runs them, against a server: each install a folder of its own, and a
-/// clock of its own, which begins at the server's, so a 429's backoff is waited out without waiting.
+/// clock of its own, which begins at the server's, so a 429's backoff is waited out without waiting. `withDevice` makes one.
 private final class Device: Sendable {
   private final class Clock: Sendable {
     private let now: Mutex<Date>
@@ -18,8 +18,15 @@ private final class Device: Sendable {
     func advance(_ seconds: TimeInterval) { now.withLock { $0 += seconds } }
   }
 
+  private final class Lines: Sendable {
+    let said = Mutex<[String]>([])
+  }
+
   let recorder: Recorder
   let folder: URL
+  /// The lines that the recorder said.
+  var said: [String] { lines.said.withLock { $0 } }
+  private let lines = Lines()
   private let clock: Clock
   private let server: Server
 
@@ -38,7 +45,15 @@ private final class Device: Sendable {
       url: server.url, key: key, session: URLSession(configuration: .ephemeral))
     recorder = Recorder(
       dir: folder, launch: launch, sender: sender, now: { clock.read() },
-      elapsedMs: { Int64(clock.read().timeIntervalSince1970 * 1000) }, say: { _ in })
+      elapsedMs: { Int64(clock.read().timeIntervalSince1970 * 1000) },
+      say: { [lines] line in lines.said.withLock { $0.append(line) } })
+  }
+
+  /// Stops the recorder, which cancels its timers, and waits for what its queue was given: a send still under way is not
+  /// waited for, as its answer does nothing once the recorder stopped.
+  func end() async {
+    recorder.stop(TestEnded())
+    await recorder.settleWrites()
   }
 
   /// Ticks until the device holds no batch, a second of the server's clock and past the longest backoff between ticks.
@@ -53,6 +68,27 @@ private final class Device: Sendable {
   }
 }
 
+/// Why a device's recorder stops as its test ends.
+private struct TestEnded: Error, CustomStringConvertible {
+  let description = "the test ended"
+}
+
+/// Runs `body` with a device, whose recorder has stopped once this returns or throws: its folder is in the server's, which
+/// goes then, and a recorder still at work would lose a file it deletes, or write into a folder that is gone.
+private func withDevice(
+  _ server: Server, key: String, version: String, build: String,
+  _ body: (Device) async throws -> Void
+) async throws {
+  let device = try Device(server, key: key, version: version, build: build, platform: probe)
+  do {
+    try await body(device)
+  } catch {
+    await device.end()
+    throw error
+  }
+  await device.end()
+}
+
 private let probe = API.Platform.ios(
   executableUUID:
     UUID(
@@ -61,6 +97,27 @@ private let probe = API.Platform.ios(
         0xBB
       )),
   appBinaries: ["MXProbe"])
+
+/// A device's recorder has stopped, and its writes have ended, as its test ends, on a failure too.
+@Test func aDevicesRecorderHasStoppedOnceItsTestEnds() async throws {
+  try await withServer { server in
+    let key = try await createProject(server, "shop")
+    for isFailing in [false, true] {
+      var made: Device?
+      do {
+        try await withDevice(server, key: key, version: "1.4.0", build: "212") { device in
+          made = device
+          device.recorder.start()
+          if isFailing { throw CocoaError(.featureUnsupported) }
+        }
+        #expect(!isFailing)
+      } catch let error as CocoaError where error.code == .featureUnsupported {
+        #expect(isFailing)
+      }
+      #expect(try #require(made).said == ["vigil stopped recording: the test ended"])
+    }
+  }
+}
 
 /// The SDK's sender, as the server answers it: stored, refused for good, or later.
 @Test func theSwiftSDKsSenderReadsTheServersAnswers() async throws {
@@ -83,15 +140,17 @@ private let probe = API.Platform.ios(
     }
     var noID = batch
     noID.batchID = "batch-1"
-    guard case .refused(let reason) = await sender.send(noID) else {
-      Issue.record("a batch the server will never store is refused for good")
+    let refused = await sender.send(noID)
+    guard case .refused(let reason) = refused else {
+      Issue.record("a batch the server will never store is refused for good: \(refused)")
       return
     }
     #expect(reason.contains("batchID"), "\(reason)")
     let wrongKey = HTTPSender(
       url: server.url, key: "no-such-key", session: URLSession(configuration: .ephemeral))
-    guard case .later(let later, _) = await wrongKey.send(batch) else {
-      Issue.record("an unknown key keeps the batch for later")
+    let kept = await wrongKey.send(batch)
+    guard case .later(let later, _) = kept else {
+      Issue.record("an unknown key keeps the batch for later: \(kept)")
       return
     }
     #expect(later.hasPrefix("http 401: "), "\(later)")
@@ -105,40 +164,41 @@ private enum Reason: String, Vigil.Word { case asNew, noStock, offline }
 @Test func whatAnAppDoesThroughTheSwiftSDKIsCountedAndStored() async throws {
   try await withServer { server in
     let key = try await createProject(server, "shop")
-    let device = try Device(server, key: key, version: "1.4.0", build: "212", platform: probe)
-    let recorder = device.recorder
-    recorder.start()
-    let site = API.SwiftSite(fileID: "Shop/Cart.swift", function: "load()", line: 3)
-    recorder.log(.info, "a / slash and ü", site: site)
-    let checkout = recorder.begin("checkout")
-    recorder.log(.error, "cart.load_fail reason=offline", site: site)
-    recorder.log(.error, "cart.load_fail reason=offline", site: site)
-    checkout.end(.failed(Reason.offline))
-    recorder.begin("checkout").end(.refused(Reason.noStock))
-    recorder.begin("checkout").end(.ok(Reason.asNew))
-    for _ in 0..<150 { recorder.begin("open").end() }
-    recorder.sendLines()
-    try await device.sendAll()
-    #expect(
-      try stored(
-        server,
-        """
-        SELECT name, outcome, word, sum(runs) FROM run_hours JOIN run_ends ON run_ends.id = end_id
-        JOIN run_names ON run_names.id = name_id GROUP BY end_id ORDER BY name, outcome
-        """) == [
-          "checkout|failed|offline|1", "checkout|ok|asNew|1", "checkout|refused|noStock|1",
-          "open|ok||150",
-        ])
-    #expect(try stored(server, "SELECT sum(launches), sum(crashed) FROM launch_hours") == ["1|0"])
-    // the launch met the error, which is one event however often its site came
-    #expect(try stored(server, "SELECT sum(events) FROM group_hours") == ["1"])
-    #expect(
-      try stored(
-        server,
-        """
-        SELECT kind, logged ->> 'count', value ->> 'message' FROM reports, json_each(before) WHERE kind = 'loggedError'
-        """) == ["loggedError|2|a / slash and ü"])
-    #expect(try stored(server, "SELECT count(*) FROM reports WHERE kind = 'lines'") == ["1"])
+    try await withDevice(server, key: key, version: "1.4.0", build: "212") { device in
+      let recorder = device.recorder
+      recorder.start()
+      let site = API.SwiftSite(fileID: "Shop/Cart.swift", function: "load()", line: 3)
+      recorder.log(.info, "a / slash and ü", site: site)
+      let checkout = recorder.begin("checkout")
+      recorder.log(.error, "cart.load_fail reason=offline", site: site)
+      recorder.log(.error, "cart.load_fail reason=offline", site: site)
+      checkout.end(.failed(Reason.offline))
+      recorder.begin("checkout").end(.refused(Reason.noStock))
+      recorder.begin("checkout").end(.ok(Reason.asNew))
+      for _ in 0..<150 { recorder.begin("open").end() }
+      recorder.sendLines()
+      try await device.sendAll()
+      #expect(
+        try stored(
+          server,
+          """
+          SELECT name, outcome, word, sum(runs) FROM run_hours JOIN run_ends ON run_ends.id = end_id
+          JOIN run_names ON run_names.id = name_id GROUP BY end_id ORDER BY name, outcome
+          """) == [
+            "checkout|failed|offline|1", "checkout|ok|asNew|1", "checkout|refused|noStock|1",
+            "open|ok||150",
+          ])
+      #expect(try stored(server, "SELECT sum(launches), sum(crashed) FROM launch_hours") == ["1|0"])
+      // the launch met the error, which is one event however often its site came
+      #expect(try stored(server, "SELECT sum(events) FROM group_hours") == ["1"])
+      #expect(
+        try stored(
+          server,
+          """
+          SELECT kind, logged ->> 'count', value ->> 'message' FROM reports, json_each(before) WHERE kind = 'loggedError'
+          """) == ["loggedError|2|a / slash and ü"])
+      #expect(try stored(server, "SELECT count(*) FROM reports WHERE kind = 'lines'") == ["1"])
+    }
   }
 }
 
@@ -153,25 +213,26 @@ private enum Reason: String, Vigil.Word { case asNew, noStock, offline }
     #expect(
       try await uploadSymbolFile(server, ci: ci, project: "shop", fixture("ios/MXProbe.dwarf"))
         .status == 200)
-    let device = try Device(server, key: key, version: "1.0", build: "7", platform: probe)
-    device.recorder.start()
-    device.recorder.log(.info, "cart opened", site: nil)
-    let end = at(try server.clock.milliseconds() + 1)
-    device.recorder.report(diagnostics: [DiagnosticPayload(json: payload, end: end)])
-    try await device.sendAll()
-    try await waitForTheWorker(server)
-    let rows = try stored(
-      server,
-      """
-      SELECT reports.id, outcome, before ->> '$[0].message' FROM reports JOIN groups ON groups.id = group_id
-      """)
-    let row = try #require(rows.first).split(separator: "|")
-    #expect(rows.count == 1, "\(rows)")
-    #expect(row.dropFirst() == ["crash", "cart opened"], "\(rows)")
-    let report = try await answeredReport(server, token: agent, try #require(Int64(row[0])))
-    let frames = report.frames.joined(separator: "\n")
-    #expect(frames.contains("writeThroughNull()"), "\(frames)")
-    #expect(frames.contains("main ("), "\(frames)")
+    try await withDevice(server, key: key, version: "1.0", build: "7") { device in
+      device.recorder.start()
+      device.recorder.log(.info, "cart opened", site: nil)
+      let end = at(try server.clock.milliseconds() + 1)
+      device.recorder.report(diagnostics: [DiagnosticPayload(json: payload, end: end)])
+      try await device.sendAll()
+      try await waitForTheWorker(server)
+      let rows = try stored(
+        server,
+        """
+        SELECT reports.id, outcome, before ->> '$[0].message' FROM reports JOIN groups ON groups.id = group_id
+        """)
+      let row = try #require(rows.first).split(separator: "|")
+      #expect(rows.count == 1, "\(rows)")
+      #expect(row.dropFirst() == ["crash", "cart opened"], "\(rows)")
+      let report = try await answeredReport(server, token: agent, try #require(Int64(row[0])))
+      let frames = report.frames.joined(separator: "\n")
+      #expect(frames.contains("writeThroughNull()"), "\(frames)")
+      #expect(frames.contains("main ("), "\(frames)")
+    }
   }
 }
 
