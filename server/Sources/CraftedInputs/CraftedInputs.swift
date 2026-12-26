@@ -285,6 +285,26 @@ public enum Crafted {
         files: Array([[UInt8]](repeating: file, count: files).joined()), rows: 0))
   }
 
+  /// An ELF library whose DWARF 5 line program has `files` files in one directory with a name of `length` bytes, each with an
+  /// empty name, or, where `areUnread`, with one that a number of a table names (`DW_FORM_strx1`): either is one byte, 0.
+  public static func elfFilesOfNoName(files: Int, areUnread: Bool, directoryLength length: Int)
+    -> [UInt8]
+  {
+    let directory = [UInt8(ascii: "/")] + [UInt8](repeating: UInt8(ascii: "d"), count: length - 1)
+    // as in `lineProgram`; then the directories' form (DW_LNCT_path of DW_FORM_string) and the one directory
+    var header: [UInt8] = [1, 1, 1, 0xfb, 14, 13] + [0, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1]
+    header += [1, 1, 0x08, 1] + directory + [0]
+    // the files' form, with DW_LNCT_directory_index of DW_FORM_data1; the count is written in three bytes of LEB128
+    header += [2, 1, areUnread ? 0x25 : 0x08, 2, 0x0b]
+    header += [UInt8(files & 0x7f | 0x80), UInt8(files >> 7 & 0x7f | 0x80), UInt8(files >> 14)]
+    header += [UInt8](repeating: 0, count: 2 * files)
+    // version 5: addresses of 8 bytes, and segment selectors of none
+    let body = le16(5) + [8, 0] + le32(header.count) + header
+    return elfOfOneUnit(
+      rootAttributes: (specs: [0x10, 0x17], values: le32(0)), abbreviations: [],
+      children: { _ in [] }, line: le32(body.count) + body)
+  }
+
   /// An ELF object of `symbols` symbols whose `.debug_info` has `count` relocation sections, all over the bytes of the
   /// symbol table. The same 24 bytes are a symbol (its name, type and section, then its value and its size) and a
   /// relocation (its offset, then its symbol's number with its type, and its addend), so each symbol but the first two is

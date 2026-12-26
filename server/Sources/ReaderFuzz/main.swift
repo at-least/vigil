@@ -287,6 +287,13 @@ func crafted() -> [Input] {
       kind: .symbolFile, name: "elf-files-of-another-drive",
       bytes: Crafted.elfFilesOfAnotherDrive(
         files: 20_000, directory: "//" + String(repeating: "a", count: 200_000))),
+    // a copy of the directory for each of its files, of which nothing is drawn, is 3,000 million bytes
+    Input(
+      kind: .symbolFile, name: "elf-files-of-an-empty-name",
+      bytes: Crafted.elfFilesOfNoName(files: 15_000, areUnread: false, directoryLength: 200_000)),
+    Input(
+      kind: .symbolFile, name: "elf-files-of-an-unread-name",
+      bytes: Crafted.elfFilesOfNoName(files: 15_000, areUnread: true, directoryLength: 200_000)),
     Input(
       kind: .symbolFile, name: "elf-compressed-symtab",
       bytes: Crafted.elfCompressedRelocations(count: 1, claim: 240_000_000)),

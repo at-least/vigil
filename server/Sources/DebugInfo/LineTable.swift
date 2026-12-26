@@ -309,7 +309,7 @@ private struct LineTableHeader {
       for path in list {
         try budget.draw()
         try budget.draw(bytes: inArray(LineTableDirectory.self))
-        read.append(try LineTableDirectory(path, under: read.first, budget: &budget))
+        read.append(try LineTableDirectory(path ?? "", under: read.first, budget: &budget))
       }
       directories = read
       let fileFormat = try readEntryFormat(&r)
@@ -378,13 +378,13 @@ private struct LineTableHeader {
   private static func readEntries(
     _ r: inout ByteCursor, format: [(contentType: UInt64, form: UInt64)], width: OffsetWidth,
     dwarf: DWARF, directories: [LineTableDirectory], budget: inout WorkBudget
-  ) throws(ParseError) -> [String] {
+  ) throws(ParseError) -> [String?] {
     let count = try r.readULEB128()
     guard count <= r.remaining || format.isEmpty && count <= 1 << 16 else {
       throw r.error("underflow")
     }
-    var entries: [String] = []
-    try budget.draw(bytes: Int(count) * MemoryLayout<String>.stride)
+    var entries: [String?] = []
+    try budget.draw(bytes: Int(count) * MemoryLayout<String?>.stride)
     entries.reserveCapacity(Int(count))
     for _ in 0..<count {
       try budget.draw(steps: 1 + format.count)
@@ -396,11 +396,12 @@ private struct LineTableHeader {
     return entries
   }
 
-  /// An unknown form reads no bytes.
+  /// Nil for an entry with no name, or with one in a form whose text is not read (`DW_FORM_strx1`): under its directory it
+  /// would be that directory's path, and a folder is no source file. An unknown form reads no bytes.
   private static func readEntry(
     _ r: inout ByteCursor, format: [(contentType: UInt64, form: UInt64)], width: OffsetWidth,
     dwarf: DWARF, directories: [LineTableDirectory], budget: inout WorkBudget
-  ) throws(ParseError) -> String {
+  ) throws(ParseError) -> String? {
     var path = ""
     var directory: LineTableDirectory?
     // bounded: at most 255 fields, drawn by the caller
@@ -455,6 +456,9 @@ private struct LineTableHeader {
       case nil:
         break
       }
+    }
+    if path.isEmpty {
+      return nil
     }
     if let directory, !isAbsolute(path) {
       path = try directory.joined(with: path, budget: &budget)
@@ -592,7 +596,7 @@ private func lineEntries(of program: ByteCursor, header: LineTableHeader, budget
 }
 
 /// A directory of a line table. Any number of files are joined to one, so its drive is found once: that may read all of it.
-private struct LineTableDirectory {
+struct LineTableDirectory {
   private let path: String
   /// How many of the path's bytes its drive has.
   private let driveBytes: Int
@@ -610,16 +614,25 @@ private struct LineTableDirectory {
     // `//src` is `/src`: a file's path behind it would make it a host, and what follows the share
     if driveBytes == 0, path.utf8.starts(with: "//".utf8) {
       let relative = path.utf8.drop { $0 == UInt8(ascii: "/") }
-      try budget.draw(bytes: inString(1 + relative.count))
-      path = "/" + String(path[relative.startIndex...])
+      let count = 1 + relative.count
+      try budget.draw(bytes: inString(count))
+      var rooted = ""
+      rooted.reserveCapacity(count)
+      rooted += "/"
+      rooted += path[relative.startIndex...]
+      path = rooted
     }
     self.path = path
   }
 
-  /// The relative `file` under it, cleaned by who keeps it. Draws the bytes of the joined path, which is made in place.
+  /// The relative `file` under it, cleaned by who keeps it. Draws the bytes of the joined path, which is made in place; where
+  /// one of the two is empty the other is given as it is, and nothing is copied: `+` would copy it, empty as the other is.
   func joined(with file: String, budget: inout WorkBudget) throws(ParseError) -> String {
-    if path.isEmpty || file.isEmpty {
-      return path + file
+    if path.isEmpty {
+      return file
+    }
+    if file.isEmpty {
+      return path
     }
     let drive = file.utf8.prefix(driveLength(of: file.utf8Span.span))
     // a file of another drive has no use for the directory

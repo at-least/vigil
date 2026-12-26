@@ -1,5 +1,6 @@
 import Budget
 import CraftedInputs
+import Foundation
 import Testing
 import VigilHarness
 
@@ -604,6 +605,57 @@ func symbolsSharingANameAreSortedWithoutComparingItForEach() throws {
   }
   let (ofAHost, ofTheRoot) = (try time("//"), try time("/"))
   #expect(ofAHost < ofTheRoot * 3, "\(ofAHost) for //, \(ofTheRoot) for /")
+}
+
+/// The most memory that this process held at once until now: getrusage counts it in KiB on Linux and in bytes on macOS.
+private func peakMemory() -> Int {
+  var usage = rusage()
+  #if os(Linux)
+    unsafe getrusage(Int32(RUSAGE_SELF.rawValue), &usage)
+    return usage.ru_maxrss * 1_024
+  #else
+    unsafe getrusage(RUSAGE_SELF, &usage)
+    return usage.ru_maxrss
+  #endif
+}
+
+/// Each of 6,000 files has no name, or one that is not read, in one directory with a name of 200,000 bytes: a copy of that for
+/// each would be 1,200 MB of which nothing is drawn. The table is read in a process of its own, whose memory no other test's
+/// adds to.
+@Test func filesOfNoNameHoldNoCopyOfTheirDirectory() async throws {
+  await #expect(processExitsWith: .success) {
+    for areUnread in [false, true] {
+      let bytes = Crafted.elfFilesOfNoName(
+        files: 6_000, areUnread: areUnread, directoryLength: 200_000)
+      let before = peakMemory()
+      var budget = WorkBudget(reading: bytes.count)
+      try readTable(bytes, budget: &budget)
+      let grown = peakMemory() - before
+      precondition(grown < 64 << 20, "\(grown) bytes for a file of \(bytes.count)")
+    }
+  }
+}
+
+/// A path that is put under an empty directory, or an empty one under a directory, is the other as it is: one storage, and
+/// nothing drawn. Any other join is a copy that is drawn before it is made.
+@Test func aPathJoinedWithAnEmptyOneIsNotCopied() throws {
+  let (long, file) = (
+    "/" + String(repeating: "d", count: 1_000), String(repeating: "f", count: 1_000)
+  )
+  var room = WorkBudget(reading: 0)
+  let (named, empty) = (
+    try LineTableDirectory(long, under: nil, budget: &room),
+    try LineTableDirectory("", under: nil, budget: &room)
+  )
+  var none = WorkBudget(bytes: 0, steps: 0)
+  unsafe #expect(storage(try named.joined(with: "", budget: &none)) == storage(long))
+  unsafe #expect(storage(try empty.joined(with: file, budget: &none)) == storage(file))
+  #expect(throws: ParseError.self) { try named.joined(with: file, budget: &none) }
+  // `//src` is made `/src`, a copy too
+  var little = WorkBudget(bytes: inString(long.utf8.count) - 1, steps: 10_000)
+  #expect(throws: ParseError.self) {
+    try LineTableDirectory("/" + long, under: nil, budget: &little)
+  }
 }
 
 /// An id is kept as text, each byte of it once a string of its own.
