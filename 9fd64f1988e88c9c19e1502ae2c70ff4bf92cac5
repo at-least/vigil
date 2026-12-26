@@ -1,0 +1,47 @@
+https://github.com/at-least/vigil/actions/runs/51990650288
+-- Linux
+server: checks-tests failed after 6s: all it printed: /home/runner/.cache/one-gate/failures/gate-3426_17488b40a5b0b0-f3bfd7ba/vigil-2026-12-26-184149-1467.txt
+one-gate test --all --note ended with exit status 1
+the whole output of each program that failed, whose path a line of this note names under /home/runner/.cache/one-gate/failures, is in this run's artifact failures-Linux
+-- its last lines
+ontainer (0s)
+gate: building the container's image from one-gate.Dockerfile, every line of it run anew; its output is shown if it fails
+gate: the container's image is built from one-gate.Dockerfile (148s)
+gate: every step runs in a container of its own, gate-3426_17488b40a5b0b0-f3bfd7ba, made from one-gate.Dockerfile and gone once it ends; it is given this machine's /dev/kvm
+gate: the container stands in user-1001.slice, where what this user does in their login sessions and under their systemd manager goes before it when processors are short
+gate: one-gate 0.54.0 runs what /home/runner/work/vigil/vigil/one-gate.json says
+gate: keys, private repositories' names, whether the repository is to have GitHub's workflow, the plans' reviews and the commits' trailers were looked at by the gate that started this container
+gate: the standard: swift-format took 11.5 s
+gate: the standard: the rules on Swift's syntax took 17.1 s
+gate: the standard: Kotlin took 6.1 s
+gate: the standard: shell took 1.5 s
+gate: the standard: the packages' settings took 20.3 s
+gate: the standard: the packages' dependencies took 44.1 s
+gate: the Xcode projects' settings are left to a one-gate test on macOS, where Xcode is
+gate: the files meet the standard (73s)
+server: checks-build passed (81s)
+server: test-list-checks-native passed (0s)
+server: checks-tests: its output holds no warning of its tests
+server: checks-tests failed after 6s: all it printed: /home/runner/.cache/one-gate/failures/gate-3426_17488b40a5b0b0-f3bfd7ba/vigil-2026-12-26-184149-1467.txt
+(580 of the 597 lines printed are left out, 0 of them marked as a failure's)
+✘ Test aRecordingIsReplacedWholeOrNotAtAll(_:) recorded an issue with 1 argument recording → swiftdemangle/compare/collect.sh: rm bin/llvm-nm at RecordingScriptsTests.swift:192:7: Expectation failed: second.log.contains(recording.refuses)
+↳ collect.sh: /tmp/og-sEQFuK/vigil-checks-08CCB04A-9C4B-4B82-89A9-E1C601D3A1A0/home/.local/share/swiftly/toolchains/9.9/usr and 0 files named, read by /usr/bin/llvm-nm
+↳ second.log.contains(recording.refuses) → false
+↳   second.log → "collect.sh: /tmp/og-sEQFuK/vigil-checks-08CCB04A-9C4B-4B82-89A9-E1C601D3A1A0/home/.local/share/swiftly/toolchains/9.9/usr and 0 files named, read by /usr/bin/llvm-nm
+↳   recording.refuses → "and there: sdkmanager --install "ndk;29.0.14206865""
+✘ Test aRecordingIsReplacedWholeOrNotAtAll(_:) with 11 test cases failed after 2.494 seconds with 1 issue.
+↳ /// Where a step of it fails, a script ends with an error and leaves what was recorded before, and nothing beside it.
+✔ Test aStoppedSmokeEndsTheServerItStarted() passed after 5.042 seconds.
+✔ Test aTestsGitWritesInItsFolderAloneWhateverAHookHasSet() passed after 5.044 seconds.
+✔ Test aTextCutByCharactersIsRefusedInTheSDKs() passed after 3.038 seconds.
+✔ Test aFileCallWhoseFailureNobodyReadsIsRefused() passed after 2.987 seconds.
+✔ Test aWallClockThatStartDidNotHandOverIsRefusedInTheAppsSDKs() passed after 4.588 seconds.
+✔ Test aFileTheRunbookGivesToAnotherOwnerIsRefused() passed after 4.753 seconds.
+✔ Test aStatusThatIsStoppedPastItsBoundIsSaidWithNoArgumentOfACall() passed after 5.837 seconds.
+✘ Test run with 222 tests in 0 suites failed after 5.839 seconds with 1 issue.
+Note: Some test targets reported failures:
+  - vigil-checksPackageTests (Swift Testing)
+swift test ended with exit status 1: mend what failed, as each test target's tests were to run and pass, GateChecksTests 170, GenerateAPITests 1, RecordingScriptsTests 1, ReleaseCheckTests 8, ReleaseSmokeTests 21, RootPackageTests 2, RunGateChecksTests 16, ShellCheckTestdataTests 3
+one-gate.json says why checks-tests is there: the checks read the sources by rules of vigil's own, tested before they are trusted; they read the same files on any machine, those of the target that macOS alone builds too
+gate: stopped at server/checks-tests
+gate: its times are noted on 9fd64f1988e8, refs/notes/gate-times/linux: one-gate times compares them
