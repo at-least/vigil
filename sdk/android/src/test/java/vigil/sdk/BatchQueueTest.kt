@@ -628,7 +628,9 @@ class BatchQueueTest {
             )
             if (startMs == eightDays) leftWith { it + "{}" }
             killed.begin(begun("sync", '3', startMs = eightDays))
-            val next = opened("220", nowMs = now)
+            val next = queue()
+            val lost = next.open(launchOf("220"), nowMs = now, pid = 1)
+            assertEquals("pay, begun at $startMs, is recorded and not lost", 0, lost)
             val names = next.sentAndNot(now).first.flatMap { it.sentAt(0).operations }
             assertEquals(listOf("sync"), names.map { it.name })
         }
