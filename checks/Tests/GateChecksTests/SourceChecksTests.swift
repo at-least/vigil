@@ -750,9 +750,10 @@ func aJSONDecoderOfNoFunctionIsToBeMovedIntoOne(_ member: String) throws {
   func budget(_ initializer: String) -> [String] {
     places("struct WorkBudget {\n  \(initializer) {}\n}", target: "Budget")
       + places("extension WorkBudget {\n  \(initializer) {}\n}", target: "Budget")
+      + places("extension Budget.WorkBudget {\n  \(initializer) {}\n}", target: "Budget")
   }
   #expect(budget("init(reading count: Int)") == [])
-  #expect(budget("init(ofSteps steps: Int)") == ["2:3", "2:3"])
+  #expect(budget("init(ofSteps steps: Int)") == ["2:3", "2:3", "2:3"])
   #expect(places("struct TooMuchWork {\n  init(limit: Int) {}\n}", target: "Budget") == [])
 }
 
