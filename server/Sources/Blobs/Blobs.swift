@@ -239,18 +239,19 @@ private func flush(folder: URL) throws {
 /// That one, and one whose maker was killed before its flush, is found unflushed, until the system writes it by itself.
 private let folderMaking = Mutex(())
 
-/// Makes the folder and each on the way to it that is not there, flushing the one that holds each.
+/// Makes the folder and each on the way to it that is not there, flushing the one that holds each. It goes
+/// from `/` down, as a `.` or a `..` in the path is there once the folder before it is made.
 private func make(folder: URL) throws {
   try folderMaking.withLock { _ in
-    var missing: [URL] = []
-    var place = folder
-    while !FileManager.default.fileExists(atPath: place.path) {
-      missing.append(place)
-      place = place.deletingLastPathComponent()
-    }
-    for folder in missing.reversed() {
-      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
-      try flush(folder: folder.deletingLastPathComponent())
+    let files = FileManager.default
+    guard !files.fileExists(atPath: folder.path) else { return }
+    var place = URL(filePath: "/")
+    for name in folder.pathComponents {
+      let holder = place
+      place.append(path: name)
+      guard !files.fileExists(atPath: place.path) else { continue }
+      try files.createDirectory(at: place, withIntermediateDirectories: false)
+      try flush(folder: holder)
     }
   }
 }

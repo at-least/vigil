@@ -3,37 +3,33 @@ package vigil.sdk
 import java.io.File
 import java.io.RandomAccessFile
 import java.util.UUID
-import org.junit.After
+import java.util.concurrent.CopyOnWriteArrayList
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.TemporaryFolder
 import vigil.sdk.api.SendRecords
 
 /** Launches over one directory, each of which may end before its recorder's first tick. */
 class LaunchTest {
-    /** The test's own folder, deleted with all it holds at its end, passed or failed. */
-    @get:Rule val folder: TemporaryFolder = TemporaryFolder.builder().assureDeletion().build()
+    @get:Rule val folder = LaunchFolder()
 
     private val dir: File
         get() = folder.root
 
-    private val sent = mutableListOf<SendRecords.Input>()
+    private val sent = CopyOnWriteArrayList<SendRecords.Input>()
 
     @Volatile private var answer: Sent = storedAtOne
 
     @Volatile private var nowMs = 1_765_400_000_000L
-    private val threads = mutableListOf<LaunchThreads>()
 
     private fun launch(): Recorder {
-        val own = LaunchThreads()
-        threads += own
+        val own = folder.nextLaunch()
         return Recorder(
             dir,
             launchOf("219"),
             senderOf { batch ->
-                synchronized(sent) { sent += batch }
+                sent += batch
                 answer
             },
             { nowMs },
@@ -45,11 +41,6 @@ class LaunchTest {
             null,
             LogQueue.Limits.APP,
         )
-    }
-
-    @After
-    fun endTheLaunches() {
-        threads.forEach { it.end() }
     }
 
     private fun queuedBytes() =
@@ -100,8 +91,7 @@ class LaunchTest {
             // a hole of the size, as a trim reads names and sizes alone
             RandomAccessFile(File(dir, name), "rw").use { it.setLength(BATCH_LIMIT_BYTES) }
         }
-        val own = LaunchThreads()
-        threads += own
+        val own = folder.nextLaunch()
         val opened =
             Vigil.open(
                 dir,

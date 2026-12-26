@@ -473,7 +473,7 @@ struct ELFFile {
       while r.remaining > 0 {
         try budget.draw()
         let nameOffset = Int(try r.readUInt32())
-        let value: UInt64
+        var value: UInt64
         let size: UInt64
         let info: UInt8
         let sectionIndex: UInt16
@@ -490,7 +490,14 @@ struct ELFFile {
           try r.skip(1)
           sectionIndex = try r.readUInt16()
         }
-        guard info & 0xf == symbolTypeFunction, value >= loadAddress else {
+        guard info & 0xf == symbolTypeFunction else {
+          continue
+        }
+        if machine == ELFMachine.arm {
+          // set where the function's code is Thumb, and no part of its address
+          value &= ~1
+        }
+        guard value >= loadAddress else {
           continue
         }
         guard sectionIndex != 0, Int(sectionIndex) < sections.count,

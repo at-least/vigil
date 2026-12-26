@@ -137,6 +137,25 @@ private func flushed(under root: URL, by work: () throws -> Void) throws -> [Str
   }
 }
 
+/// A `.` or a `..` after a folder that is not there is a place of its own on the way: the root is made as the system reads its
+/// path, and each folder made is flushed into the one that holds it.
+@Test(arguments: [
+  ("missing/../blobs", ["", "/missing/.."]), ("missing/.", [""]),
+  ("missing/./blobs", ["", "/missing/."]), ("one/two/../../blobs", ["", "/one", "/one/two/../.."]),
+])
+func aRootWhosePathHoldsDotsAfterAMissingFolderIsMade(path: String, flushedFolders: [String])
+  async throws
+{
+  try await withFolder { root in
+    let blobs = Blobs(root: URL(filePath: "\(root.path)/\(path)"))
+    let atFirst = try flushed(under: root) { try blobs.makeRoot() }
+    #expect(atFirst == flushedFolders)
+    try blobs.checkWritable()
+    let onceThere = try flushed(under: root) { try blobs.makeRoot() }
+    #expect(onceThere == [])
+  }
+}
+
 /// A body that cannot be written takes those of its batch with it: a full disk would else fill further with each time that
 /// the batch is sent again.
 @Test func aBatchsBodiesThatCannotAllBeWrittenLeaveNoFile() async throws {

@@ -8,6 +8,7 @@ import java.io.IOException
 import java.io.PrintStream
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
@@ -20,7 +21,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.TemporaryFolder
 import vigil.sdk.Vigil.Severity
 import vigil.sdk.api.AndroidExit
 import vigil.sdk.api.JVMFrame
@@ -32,13 +32,13 @@ import vigil.sdk.api.OneRPCJson
 import vigil.sdk.api.SendRecords
 
 class RecorderTest {
-    /** The test's own folder, deleted with all it holds at its end, passed or failed. */
-    @get:Rule val folder: TemporaryFolder = TemporaryFolder.builder().assureDeletion().build()
+    @get:Rule val folder = LaunchFolder()
 
     private val dir: File
         get() = folder.root
 
-    private val sent = mutableListOf<SendRecords.Input>()
+    /** What the launches sent: the thread of each that sends adds to it. */
+    private val sent = CopyOnWriteArrayList<SendRecords.Input>()
 
     @Volatile private var answer: Sent = storedAtOne
 
@@ -46,16 +46,21 @@ class RecorderTest {
 
     /** The monotonic clock of the launches that a test gives it. */
     @Volatile private var uptimeMs = 0L
-    private val threads = mutableListOf<LaunchThreads>()
 
-    /** A launch of the app over the one directory: a second call is the next launch. */
+    /** The threads of the last launch. */
+    private lateinit var threads: LaunchThreads
+
+    /**
+     * A launch of the app over the one directory: a second call is the next launch, which ends the
+     * one before.
+     */
     private fun launch(
         version: String,
-        own: LaunchThreads = LaunchThreads(),
+        own: LaunchThreads = folder.nextLaunch(),
         elapsedMs: () -> Long = { nowMs },
         limits: LogQueue.Limits = LogQueue.Limits.APP,
     ): Recorder {
-        threads += own
+        threads = own
         return Recorder(
             dir,
             launchOf(version).copy(deviceModel = "M511CD", installID = INSTALL),
@@ -97,10 +102,9 @@ class RecorderTest {
     }
 
     @After
-    fun restoreSystemErrAndEndTheLaunches() {
+    fun restoreSystemErrAndTheFolder() {
         System.setErr(systemErr)
         dir.setWritable(true)
-        threads.forEach { it.end() }
     }
 
     /**
@@ -181,7 +185,7 @@ class RecorderTest {
         recorder.log(Severity.ERROR, "order 0 failed", null, pay)
         recorder.log(Severity.ERROR, "order 1 failed", null, pay)
         recorder.drain(5_000)
-        threads.last().end()
+        folder.endTheLaunch()
         val load = JVMSite(listOf(JVMFrame("shop.Checkout", "load", "Checkout.kt", 30)))
         val killed = launch("219")
         killed.start()
@@ -189,7 +193,7 @@ class RecorderTest {
         killed.log(Severity.ERROR, "no profile again", null, load)
         // no tick, no drain: the process is killed once its thread wrote what it was given
         killed.settle()
-        threads.last().end()
+        folder.endTheLaunch()
         answer = storedAtOne
         val next = launch("219")
         next.start()
@@ -358,8 +362,7 @@ class RecorderTest {
     @Test
     fun anInstallIdThatCannotBeKeptStopsTheRecorderWithOneLine() {
         val file = folder.newFile("not-a-directory")
-        val own = LaunchThreads()
-        threads += own
+        val own = folder.nextLaunch()
         val launch = { id: String, _: Sampling -> launchOf("219", installID = id) }
         val broken =
             Vigil.open(
@@ -694,7 +697,7 @@ class RecorderTest {
                     return super.schedule({}, 0, TimeUnit.SECONDS)
                 }
             }
-        val scheduling = launch("219", LaunchThreads(writing = executor))
+        val scheduling = launch("219", folder.nextLaunch(writing = executor))
         scheduling.start()
         scheduling.log(Severity.INFO, "op=app action=start", null, null)
         val tick = scheduled.single()
@@ -714,7 +717,7 @@ class RecorderTest {
     fun aLinesTimeIsWhenTheAppLoggedIt() {
         recorder.start()
         val busy = CountDownLatch(1)
-        threads.first().writing.execute { busy.await() }
+        threads.writing.execute { busy.await() }
         info("op=nav to=login")
         nowMs += 5_000
         busy.countDown()
@@ -728,7 +731,7 @@ class RecorderTest {
     @Test
     fun drainWaitsUntilTheLinesLoggedSoFarAreOnTheDisk() {
         recorder.start()
-        threads.first().writing.execute { Thread.sleep(200) }
+        threads.writing.execute { Thread.sleep(200) }
         info("vigil.crash thread=main")
         recorder.drain(10_000)
         assertTrue(
@@ -745,7 +748,7 @@ class RecorderTest {
     fun drainReturnsAtItsTimeoutWhenTheRecorderIsBusy() {
         recorder.start()
         val busy = CountDownLatch(1)
-        threads.first().writing.execute { busy.await() }
+        threads.writing.execute { busy.await() }
         info("vigil.crash thread=main")
         recorder.drain(50)
         assertEquals("the recorder was still busy when drain returned", 1L, busy.count)
@@ -769,7 +772,7 @@ class RecorderTest {
         recorder.start()
         recorder.settle()
         val busy = CountDownLatch(1)
-        threads.first().writing.execute { busy.await() }
+        threads.writing.execute { busy.await() }
         val line = "x".repeat(1_024)
         repeat(100_000) { info(line) }
         // what is left of the bound is less than its attribute takes
@@ -799,7 +802,7 @@ class RecorderTest {
         recorder.start()
         recorder.settle()
         val busy = CountDownLatch(1)
-        threads.first().writing.execute { busy.await() }
+        threads.writing.execute { busy.await() }
         // empty ones last, which leave no room for a line of any length
         for (line in listOf("x".repeat(1_024), "")) repeat(5_000) { info(line) }
         recorder.log(Severity.FATAL, "vigil.crash thread=main", IllegalStateException(), null)
@@ -931,9 +934,7 @@ class RecorderTest {
     @Test
     fun aJavaStackJoinsTheExitRecordOfItsPid() {
         recorder.start()
-        // its start has ended before the next launch opens the folder: an app has one launch at a
-        // time
-        recorder.tickNow()
+        recorder.settle()
         recorder.keepCrash(4711, IllegalStateException("cart was null"))
         recorder.keepCrash(4999, IllegalStateException("its record never came"))
         val killedWhileItsCrashDialogShowed = exitOf(4711, nowMs + 15_000, 9)
