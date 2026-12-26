@@ -64,7 +64,7 @@ func listen(
   let connections = OpenConnections(most: most, clock: clock)
   let application = Application(
     responder: CallbackResponder { (request: Request, context: CallersContext) in
-      await answering(request, context.connection)
+      await answering(request, await connections.callers(context.channel))
     },
     server: HTTPServerBuilder { responder in
       WatchedHTTP1(
@@ -84,11 +84,11 @@ func listen(
 /// What Hummingbird hands on with each request.
 struct CallersContext: RequestContext {
   var coreContext: CoreRequestContextStorage
-  let connection: CallersConnection
+  let channel: any Channel
 
   init(source: ApplicationRequestContextSource) {
     coreContext = CoreRequestContextStorage(source: source)
-    connection = CallersConnection(channel: source.channel)
+    channel = source.channel
   }
 }
 

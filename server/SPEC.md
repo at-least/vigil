@@ -1415,12 +1415,14 @@ none).
     words that say which it was, and takes nothing of the bound. A server's key has no such part.
   - The address is the one that the proxy in front writes in the header which `CALLER_ADDRESS_HEADER` names (5.5), in place of
     whatever the caller sent under that name. The header is read on a connection from this machine alone (127.0.0.0/8, ::1); on
-    any other the address is the connection's own, as that caller could write the header. Calls whose header is missing, there more
+    any other the address is the connection's own, as that caller could write the header. That one is read as the connection is
+    accepted and kept with it, so a caller that closes it meanwhile is counted by it too; a connection that was reset before it was accepted has
+    none, and is closed with no call answered. Calls whose header is missing, there more
     than once or not one address and nothing else share one part, and the journal says so without the value (`ingest: caller's address not
     named`). `X-Forwarded-For` is not read, and is refused as the setting: behind a content network its last address is that network's,
     which many callers share, and the ones before it may be the caller's own words.
   - An IPv6 address counts by its /64, which is what one line is given, and an IPv4 one written as IPv6 is that IPv4 address.
-  - An address is held in memory alone, by `IngestLimiter`, for the second of its calls. Only an admitted call has its address held, so
+  - An address is held in memory alone, by `IngestLimiter`, for the second of its calls (and a connection's own with the connection). Only an admitted call has its address held, so
     they are no more than the project's calls a second. It is in no row, no line of the journal, no answer and no error's words, and its
     type (`CallersAddress`) gives no text of it.
   - What is left to a stranger with many addresses (many machines, or many /64s): each has a part of its own, so as many parts as make

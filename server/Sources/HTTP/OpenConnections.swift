@@ -242,6 +242,8 @@ actor OpenConnections {
   private var opened = 0
   // lookup: a connection found by its number, but for those that gave way: `most` bounds how many there are
   private var channels: [Int: any Channel] = [:]
+  // lookup: the address that an open connection comes from, found by its channel, one that gave way too until its work has ended
+  private var addresses: [ObjectIdentifier: SocketAddress] = [:]
   private var said = RefusalTally()
   /// How many rounds of `keepPlaces` have begun.
   private(set) var rounds = 0
@@ -255,22 +257,34 @@ actor OpenConnections {
     (isCrowded, crowded) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
   }
 
-  /// Runs `work`, all of a connection's time, with it among the open ones.
-  nonisolated func holding(_ channel: any Channel, _ work: () async -> Void) async {
-    let number = await open(channel)
+  /// Runs `work`, all of the time of a connection that comes from `address`, with it among the open ones.
+  nonisolated func holding(
+    _ channel: any Channel, from address: SocketAddress, _ work: () async -> Void
+  ) async {
+    let number = await open(channel, from: address)
     await work()
-    await close(number)
+    await close(number, channel)
   }
 
-  private func open(_ channel: any Channel) -> Int {
+  /// The connection of `channel`, whose work is under way, as a call on it is answered.
+  func callers(_ channel: any Channel) -> CallersConnection {
+    guard let address = addresses[ObjectIdentifier(channel)] else {
+      fatalError("a call came on a connection that is not held")
+    }
+    return CallersConnection(channel: channel, from: address)
+  }
+
+  private func open(_ channel: any Channel, from address: SocketAddress) -> Int {
     opened += 1
     channels[opened] = channel
+    addresses[ObjectIdentifier(channel)] = address
     if missing > 0 { crowded.yield() }
     return opened
   }
 
-  private func close(_ number: Int) {
+  private func close(_ number: Int, _ channel: any Channel) {
     channels[number] = nil
+    addresses[ObjectIdentifier(channel)] = nil
   }
 
   /// How many of the kept places are taken.
@@ -358,7 +372,10 @@ struct WatchedHTTP1: ServerChildChannel {
   }
 
   func handle(value: AcceptedConnection, logger: Logger) async {
-    await connections.holding(value.channel) {
+    // the caller had reset the connection before it was accepted: it hears no answer, and what it sent before may still be read. Not
+    // taken up, it is closed, so no call is counted for an address that nobody knows
+    guard let address = value.address else { return }
+    await connections.holding(value.channel, from: address) {
       await http.handle(value: value.takenUp(), logger: logger)
     }
   }
@@ -368,6 +385,8 @@ struct WatchedHTTP1: ServerChildChannel {
 /// NIO ends the process, with the requests under way in it, where a connection's writer is dropped without its end.
 final class AcceptedConnection: ServerChildChannelValue {
   private let connection: HTTP1Channel.Value
+  /// Where it comes from, which its channel tells for as long as it is open alone. Nil where the caller had reset it already.
+  let address: SocketAddress?
   /// An atomic, as `deinit` reads it, which can wait for no owner.
   private let isTakenUp = Atomic(false)
 
@@ -375,6 +394,7 @@ final class AcceptedConnection: ServerChildChannelValue {
 
   init(_ connection: HTTP1Channel.Value) {
     self.connection = connection
+    address = connection.channel.remoteAddress
   }
 
   func takenUp() -> HTTP1Channel.Value {

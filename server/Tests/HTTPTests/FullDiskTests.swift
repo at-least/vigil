@@ -41,7 +41,7 @@
         let body = ByteBuffer(repeating: UInt8(ascii: "a"), count: most + 1)
         let answer = await routes.respond(
           to: Request(head: head, body: RequestBody(buffer: body)),
-          on: CallersConnection(channel: NIOAsyncTestingChannel()))
+          on: CallersConnection(channel: NIOAsyncTestingChannel(), from: anyAddress))
         #expect(answer.status == .internalServerError)
       }
       let journal = String(decoding: ran?.standardOutputContent ?? [], as: UTF8.self)

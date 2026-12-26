@@ -104,7 +104,7 @@ extension Routes {
   {
     guard let callerAddressHeader else { return nil }
     let (address, fault) = callerAddressHeader.address(
-      in: request.headers, onAConnectionFrom: connection.channel.remoteAddress)
+      in: request.headers, onAConnectionFrom: connection.from)
     if let fault {
       await callersLines.say(
         CallersAddressNotNamed(header: callerAddressHeader.name.rawName, found: fault),

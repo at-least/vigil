@@ -163,14 +163,15 @@ private let shop = IngestLimiter.Caller(project: ProjectID(rawValue: 1), kind: .
     let routes = Routes(
       service: service, version: "test", callerAddressHeader: try CallerAddressHeader(example),
       reportsStored: {}, clock: { now })
-    let channel = NIOAsyncTestingChannel()
-    channel.remoteAddress = try SocketAddress(ipAddress: "198.51.100.9", port: 50_000)
+    let connection = CallersConnection(
+      channel: NIOAsyncTestingChannel(),
+      from: try SocketAddress(ipAddress: "198.51.100.9", port: 50_000))
     func status(_ path: String, key: String, claiming address: String) async throws -> Int {
       var head = HTTPRequest(method: .post, scheme: "http", authority: "vigil", path: path)
       head.headerFields[.authorization] = "Bearer \(key)"
       head.headerFields[try #require(HTTPField.Name(example))] = address
       let request = Request(head: head, body: RequestBody(buffer: ByteBuffer(string: "{}")))
-      return await routes.respond(to: request, on: CallersConnection(channel: channel)).status.code
+      return await routes.respond(to: request, on: connection).status.code
     }
     // a body that is no batch is answered 400 where the call is admitted
     for (path, key, last) in [(sendRecordsPath, app, 429), (sendServerRecordsPath, server, 400)] {

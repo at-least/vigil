@@ -92,7 +92,7 @@ private func planned(_ id: String) -> IngestPlan {
     async let bringing = {
       let answer = await routes.respond(
         to: call(#"{"metricKitDiagnostic":{"payloadJSON":"{}"}}"#, key: key),
-        on: CallersConnection(channel: NIOAsyncTestingChannel()))
+        on: CallersConnection(channel: NIOAsyncTestingChannel(), from: anyAddress))
       isAnswered.withLock { $0 = true }
       return answer.status
     }()
@@ -106,7 +106,8 @@ private func planned(_ id: String) -> IngestPlan {
     }()
     #expect(
       await routes.respond(
-        to: call("", key: key), on: CallersConnection(channel: NIOAsyncTestingChannel())
+        to: call("", key: key),
+        on: CallersConnection(channel: NIOAsyncTestingChannel(), from: anyAddress)
       ).status == .ok)
     // time for an answer that would come at once were its payload decoded beside the other
     try await Task.sleep(for: .milliseconds(200))

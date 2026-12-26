@@ -109,12 +109,11 @@ public struct CallerAddressHeader: Sendable {
 
   /// The address that a call counts for, and what was wrong with the header where the proxy did not name it. The header is read on a
   /// connection from this machine alone, where the proxy is: any other caller could write it, and counts for its connection's address.
-  func address(in headers: HTTPFields, onAConnectionFrom peer: SocketAddress?)
+  func address(in headers: HTTPFields, onAConnectionFrom peer: SocketAddress)
     -> (CallersAddress, CallersAddressNotNamed.Fault?)
   {
-    guard let peer = peer.flatMap({ IPAddress($0) }) else {
-      // the caller has closed the connection, and hears no answer
-      return (.notNamed, nil)
+    guard let peer = IPAddress(peer) else {
+      fatalError("a call came by a Unix socket, and serve listens on a host and a port alone")
     }
     guard peer.isOfThisMachine else { return (CallersAddress(peer), nil) }
     let values = headers[values: name]
