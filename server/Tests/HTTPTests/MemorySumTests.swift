@@ -234,7 +234,8 @@ private func bytes(of name: String, in unit: String) throws -> Int {
       #expect(after - idle < staysAtTheMost, "\(idle) then \(after)")
 
       let said = try server.journal().filter { $0.contains(#""msg":"worker: symbolicated""#) }
-      let ofTheSwelling = try #require(said.first { $0.contains(hex(0xc1)) }, "\(said)")
+      let lineOfTheSwelling = said.first { $0.contains(hex(0xc1)) }
+      let ofTheSwelling = try #require(lineOfTheSwelling, "\(said)")
       #expect(ofTheSwelling.contains(#""outcome":"crash""#), "\(ofTheSwelling)")
       #expect(ofTheSwelling.contains(#""named":0,"#), "\(ofTheSwelling)")
       #expect(
@@ -242,7 +243,8 @@ private func bytes(of name: String, in unit: String) throws -> Int {
           "past its budget: this file's \(swelling.count) bytes and what is made of them pass the \(maxBytes) bytes"
         ),
         "\(ofTheSwelling)")
-      #expect(said.count { $0.contains(#""named":1,"#) } > 1, "\(said)")
+      let named = said.count { $0.contains(#""named":1,"#) }
+      #expect(named > 1, "\(said)")
     }
   }
 #endif

@@ -84,7 +84,7 @@ let package = Package(
           "VIGIL_VERSION", to: "\"\(Context.environment["VIGIL_VERSION"] ?? "dev")\"")
       ]),
     // glibc's malloc_trim and mallopt, which Swift's Glibc module lacks; nothing on macOS
-    .target(name: "CFreedMemory"),
+    .target(name: "CFreedMemory", swiftSettings: strict),
     .target(name: "Domain", swiftSettings: strict),
     .testTarget(
       name: "DomainTests",

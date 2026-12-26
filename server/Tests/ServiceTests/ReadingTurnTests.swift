@@ -58,7 +58,8 @@ private func whileOneIsRead(_ turn: ReadingTurn, _ body: () async throws -> Void
     for number in 1...last {
       tasks.append(try await waiting(turn, number) { read.withLock { $0.append(number) } })
     }
-    #expect(read.withLock { $0 } == [])
+    let readBefore = read.withLock { $0 }
+    #expect(readBefore == [])
   }
   for task in tasks { try await task.value }
   #expect(read.withLock { $0 } == Array(1...last))
@@ -218,6 +219,7 @@ private func namedFrame(_ step: WorkerStep?) -> String? {
     }
     try await service.takeBackReading()
     #expect(try await service.countUnendedReading() == nil)
-    #expect(try await service.store.read { tx in try tx.nextDueReport(now: now) } != nil)
+    let due = try await service.store.read { tx in try tx.nextDueReport(now: now) }
+    #expect(due != nil)
   }
 }

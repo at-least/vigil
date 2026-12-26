@@ -45,7 +45,7 @@ coming, or waits for its turn, is on the disk alone, of which `mostUploads`
 (server/Sources/HTTP/Symbols.swift) take `symbolFileLimitBytes` each at the most, beside the files that are kept.
 
 At the bound Linux kills vigil and no other program of the box. No input is known that brings it there, so it is a fault of vigil's, or a line of the box's drop-in
-that lowers the bound. `journalctl -u vigil` then has systemd's `Failed with result 'oom-kill'`; systemd starts vigil again after 2 s, and what was answered 2xx is
+that lowers the bound. `journalctl -u vigil` then has systemd's `Failed with result 'oom-kill'`; systemd starts it again after 2 s, and what was answered 2xx is
 stored. Where a report was being read, the new vigil writes `worker: reading did not end` with the report and how many of its readings ended so, and reads it again.
 After `maxUnendedReadings` (server/Sources/Service/Worker.swift) of them the report is given up (`worker: not read`, reason
 `neverEnded`), its body deleted, and the next is read. The same comes of a box that runs out as a whole, where Linux takes vigil before the
