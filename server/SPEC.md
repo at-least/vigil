@@ -466,7 +466,7 @@ one tag for both platforms). `start` never fails the app: a disk failure stops r
 (Android `System.err`, iOS `os.Logger`), but for the settings of an install id before a new one, which a launch takes
 none of whether or not they could be deleted, said in that line alone; a line logged before `start` is dropped with one line; a failed send is
 reported once per failure streak. A null where an app's Java gives one for a text is written as `null`, and one for the attributes is none, as an exception's message is often null in the app's own `catch` block. What the device does never fails the app; a mistake in the app's own code or build
-does, at its first run: `installID` before `start`, a release that vigil refuses (below), and a second `start` end the app (Android throws IllegalStateException, iOS traps), the last since a second
+does, at its first run: `installID` before `start`, a release that vigil refuses (below), on Android 11 and later a Context with no ActivityManager, and a second `start` end the app (Android throws IllegalStateException, iOS traps), the last since a second
 recorder on the queue would seal the first's lines and count a second session. Only a disk that fails stops recording: one that cannot be written, a file of the SDK's it cannot delete, as one left would be
 sent again, a folder it cannot list, as it is no empty queue (what `java.io.File` answers by a false or a null, the Android SDK's Files.kt throws), or an `install_id` that is there and
 does not read now (a disk's error, or iOS before the first unlock after a restart, which keeps an app's files closed): that
@@ -527,7 +527,7 @@ alone deletes it, but its bytes count. The apps' SDKs read an answer up to `maxA
 `maxReasonBytes` of its words. An answer that comes slowly or never ends fails its send, as it would hold up every other of the launch, and so does a
 body that the network does not take. Both give a whole call `callTimeout` (`CALL_TIMEOUT_MS`), URLSession's own limit in Swift, and on Android a
 `disconnect()` from a thread beside the call, as HttpURLConnection has a limit of each read alone. Each SDK waits a failure's backoff out by a monotonic clock, so a device's date set
-back holds no send up, and awaits vigil's answer beside the queue or the thread that writes, one call at a time: a line,
+back holds no send up, and makes no further call in the turn that took the failure, so a device that slept through the wait sends no later batch first, and awaits vigil's answer beside the queue or the thread that writes, one call at a time: a line,
 an operation's begin and end and a platform's report that come while a send is under way are on the disk before its
 answer (hazard 17), and a batch sealed meanwhile goes after it without waiting for the next tick. The SDKs' limit of a batch and
 ingest's body limit are one number (`batchLimitBytes` in VigilWire), on the body as sent and as inflated; a
@@ -536,8 +536,12 @@ before they pass half the limit, so long lines make more batches instead of one 
 it (one line or one MetricKit payload past the limit) is never written, and a `warn` line of its own says what went.
 Batches are oldest first by a number that only grows, which a launch counts on from the largest in the folder: a device's
 clock set right after it was ahead sends none early and has no trim delete the newer. A launch killed after it wrote a batch and before it
-emptied the current files leaves the same records in both: the next launch seals none that the newest batch begins with, as under
-another batchID vigil would store them twice.
+emptied the current files leaves the same records in both, and under another batchID vigil would store them twice. So each SDK keeps
+the id of the next batch of lines in `current.batch`, a file of the id alone and no batch itself, and a seal gives its batch that id. A seal writes in this
+order: the ring, the batch, the current files emptied, a new id in `current.batch`, and only then is anything
+appended. What a killed launch left had been sealed where a batch of the id kept is in the folder, and the next launch empties it; else it seals
+it, under that id. A line equal in every field to one just sealed is so another line, and sent. A folder with no
+`current.batch`, an older SDK's, is sealed under a new id, and so is, on Android, one whose file holds no UUID, said in one line.
 A trim on either platform deletes log batches before starts and crash reports, oldest first within each, and says
 what it deleted in one `warn` line of the same words on both, so one query reads both platforms' trims:
 `vigil.queue status=full dropped_lines=N dropped_payloads=M dropped_starts=K`, a payload being a MetricKit

@@ -30,8 +30,17 @@ class VigilTest {
     fun aVersionNameThatVigilRefusesThrowsAtStart() {
         val longest = "é".repeat(Vigil.MAX_RELEASE_TEXT_BYTES / 2)
         for (taken in listOf("2026.11.14", longest)) assertEquals(taken, Vigil.versionOf(taken))
-        for (none in listOf(null, "", longest + "1")) {
-            assertThrows(IllegalStateException::class.java) { Vigil.versionOf(none) }
+        val fix =
+            ", and vigil refuses every batch of such a release: set versionName, of 1 to 1024 " +
+                "bytes, in the app's build.gradle defaultConfig"
+        for ((none, found) in
+            listOf(
+                null to "the app has no versionName",
+                "" to "the app's versionName is empty",
+                longest + "1" to "the app's versionName takes 1025 bytes",
+            )) {
+            val e = assertThrows(IllegalStateException::class.java) { Vigil.versionOf(none) }
+            assertEquals("Vigil.start: $found$fix", e.message)
         }
     }
 
@@ -181,8 +190,16 @@ class VigilTest {
     fun aStartOnAnInterruptedThreadEndsItsWaitAndNotTheApp() {
         whileAnotherProcessHoldsTheLock {
             Thread.currentThread().interrupt()
-            val e = assertThrows(IOException::class.java) { Vigil.storedInstallId(dir) }
-            assertTrue("the thread is still interrupted", Thread.interrupted())
+            val isStillInterrupted: Boolean
+            val e =
+                try {
+                    assertThrows(IOException::class.java) { Vigil.storedInstallId(dir) }
+                } finally {
+                    // cleared whatever was thrown: left set, it would fail the wait for the other
+                    // process in the place of what went wrong
+                    isStillInterrupted = Thread.interrupted()
+                }
+            assertTrue("the thread is still interrupted", isStillInterrupted)
             assertEquals(
                 "the thread was interrupted while another process of the app held " +
                     "$dir/install_id.lock",
