@@ -8,7 +8,7 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 python3 -I - "$here/sampling.json" <<'PY'
-import decimal, hashlib, json, math, sys
+import decimal, hashlib, json, math, os, sys
 
 def rate_text(rate):
     # repr is the shortest decimal that reads back as the rate; "f" writes it in plain digits
@@ -37,7 +37,7 @@ for install in ids:
     })
 # an id whose prefix has its top bit set: read signed, it would be negative and sampled at every rate
 assert any(c["fraction"] >= 0.5 for c in cases), "no id with the top bit set"
-with open(sys.argv[1], "w") as out:
+with open(f"{sys.argv[1]}.tmp", "w") as out:
     json.dump({
         "made": "sdk/testdata/record-sampling.sh: a fraction is the first 8 bytes of the SHA-256 of the install id, "
                 "big-endian and unsigned, over 2^64; an install is sampled when it is under the rate",
@@ -48,5 +48,7 @@ with open(sys.argv[1], "w") as out:
         ],
     }, out, indent=2)
     out.write("\n")
+# the former file stays as it was where a step before this failed
+os.replace(f"{sys.argv[1]}.tmp", sys.argv[1])
 print(f"wrote {sys.argv[1]}: {len(cases)} install ids, {sum(len(c['rates']) for c in cases)} rates")
 PY
