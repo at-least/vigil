@@ -203,6 +203,23 @@ private let lineHeader: [UInt8] =
   (#"C:/src/"#, "a/b.c", #"C:\src\a\b.c"#),
   (#"C:\src"#, #"D:\b.c"#, #"D:\b.c"#), (#"\\host\share\src"#, #"..\..\b.c"#, #"\\host\share\b.c"#),
   (#"src\a"#, #"..\b.c"#, #"src\b.c"#),
+  // two slashes are the root's one, and a host with its share only where one text holds both and a path behind them
+  ("//src", "app/main.c", "/src/app/main.c"), ("//", "src/app/main.c", "/src/app/main.c"),
+  ("///src", "app/main.c", "/src/app/main.c"), ("//src/app", "main.c", "/src/app/main.c"),
+  ("/", "//src/main.c", "/src/main.c"), ("/", "//host/share/a.c", #"\\host\share\a.c"#),
+  ("//host/share/", "foo/b.c", #"\\host\share\foo\b.c"#),
+  // two backslashes begin a host
+  (#"\\host"#, #"share\b.c"#, #"\\host\share\b.c"#),
+  (#"\\host\share"#, "b.c", #"\\host\share\b.c"#),
+  (#"\\host\share\"#, "b.c", #"\\host\share\b.c"#), ("/", #"\\host\share"#, #"\\host\share"#),
+  ("/", #"\\host/share"#, #"\\host\share"#), (#"\\host\share"#, #"..\b.c"#, #"\\host\share\b.c"#),
+  // an empty share is none, so nothing is left of it, nor of an empty host
+  ("/", #"\\a\\b.c"#, #"\a\b.c"#), ("/", "//a//b.c", "/a/b.c"), ("//a/", "/b.c", "/b.c"),
+  ("/", #"\\\a\b\c.c"#, #"\a\b\c.c"#),
+  // from where a drive stands, and from its root
+  ("/", "C:a/b.c", #"C:a\b.c"#), ("C:", "a/b.c", #"C:a\b.c"#), ("C:", "c:b.c", "C:b.c"),
+  ("C:a", "b.c", #"C:a\b.c"#), ("C:a/", "../b.c", "C:b.c"), ("C:/", "a/b.c", #"C:\a\b.c"#),
+  ("C:/a", "c:b.c", #"C:\a\b.c"#), ("", "C:a/b.c", #"C:a\b.c"#), (#"C:\a"#, "D:b.c", "D:b.c"),
 ])
 func aPathIsOneTextHoweverItsLineTableHoldsIt(directory: String, name: String, path: String) throws
 {

@@ -584,6 +584,21 @@ func symbolsSharingANameAreSortedWithoutComparingItForEach() throws {
   }
 }
 
+/// Each of 5,000 files is of a drive, and its directory of none, which is known once the 50,000 bytes of `//aaaa…` are read to
+/// their end, where `/aaaa…` shows it by its second byte: they are read once, and not for each file.
+@Test func aDirectorysDriveIsFoundOnceForAllItsFiles() throws {
+  func time(_ root: String) throws -> Duration {
+    let bytes = Crafted.elfFilesOfAnotherDrive(
+      files: 5_000, directory: root + String(repeating: "a", count: 50_000))
+    return try processorTime {
+      var budget = WorkBudget(reading: bytes.count)
+      try readTable(bytes, budget: &budget)
+    }
+  }
+  let (ofAHost, ofTheRoot) = (try time("//"), try time("/"))
+  #expect(ofAHost < ofTheRoot * 3, "\(ofAHost) for //, \(ofTheRoot) for /")
+}
+
 /// An id is kept as text, each byte of it once a string of its own.
 @Test func aBuildIDLongerThanAnyHashIsRefusedWithItsFix() throws {
   for (length, isRead) in [(20, true), (64, true), (65, false)] {

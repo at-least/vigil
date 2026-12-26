@@ -279,6 +279,11 @@ func crafted() -> [Input] {
     Input(
       kind: .symbolFile, name: "elf-file-of-many-segments",
       bytes: Crafted.elfFileOfManySegments(count: 28_000_000)),
+    // the directory read for each of its files is 4,000 million bytes
+    Input(
+      kind: .symbolFile, name: "elf-files-of-another-drive",
+      bytes: Crafted.elfFilesOfAnotherDrive(
+        files: 20_000, directory: "//" + String(repeating: "a", count: 200_000))),
     Input(
       kind: .symbolFile, name: "elf-compressed-symtab",
       bytes: Crafted.elfCompressedRelocations(count: 1, claim: 240_000_000)),
