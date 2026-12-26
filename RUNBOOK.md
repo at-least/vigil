@@ -646,9 +646,11 @@ gone. Where no vigil runs and none has served since, it is mounted, and The way 
 
 **The copy goes back** where the journal's last `database:` line is `database: copied` with no `doubt`, no `serve: listening`
 stands after it, no other file whose name begins with saved- lies in /var/lib/vigil, and whoever runs the box, its backups and its
-deploys knows of no other file that was at the database's path since the loss, not for a moment either, and of no program that opened a
-moved vigil.db where it is now: the first can have taken rows of the log, which vigil sees only while the file is there, and the second
-can have changed rows of the file, which vigil never sees. The copy has then all that was answered 2xx. It is
+deploys, asked for each of these three, knows of none: another file that was at the database's path since the loss, not for a moment either; a
+vigil.db-wal or a vigil.db-shm that went while vigil.db still stood, not for a moment either; and a program that opened a moved vigil.db
+where it is now. By each of them another program can have taken rows of the log, or changed rows of the file, which the copy then
+lacks. vigil sees the first only while that file is there, the second only where it looks before vigil.db goes too, and the third
+never. The copy has then all that was answered 2xx. It is
 brought to /root, which prints `brought`:
 
 ```
