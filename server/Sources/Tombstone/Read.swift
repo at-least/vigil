@@ -195,8 +195,8 @@ enum KeptFields {
 /// the same tombstone is the same bytes however its writer ordered its map. A signal, threads entry or thread that is no
 /// message is left out whole. Nil when `bytes` is no tombstone, which `readTombstone` refuses too; a tombstone it reads
 /// is kept. A budget of the trace's size is spent by no tombstone that a batch brings, each field being a step and a field at
-/// least 2 bytes: what is held of the one that holds the most for each of its bytes, of nothing but the shortest threads
-/// each of another tid, is under half of it (`noTombstoneOfABatchSpendsItsBudget`).
+/// least 2 bytes: what is held of the one that holds the most for each of its bytes, of nothing but `threads` entries
+/// with no thread, each of another tid, is within its budget (`noTombstoneOfABatchSpendsItsBudget`).
 public func keptTombstone(_ bytes: [UInt8], budget: inout WorkBudget) -> [UInt8]? {
   do throws(TombstoneError) {
     var kept: [UInt8] = []
