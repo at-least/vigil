@@ -1190,7 +1190,8 @@ of an error a minute had, that the process stopped as it was told to, and how mu
 - **A request's id** in the server's own log (`Vigil.request(id:)`) goes on every record of the request as its batch is made, so what was recorded before the id was known has it too, but for what a batch
   took before. A lookup in that log is how an agent gets the lines that are not sent.
 - **An operation's time** is told in three: that in which at least one database call ran, that in which a call to another service ran and no database call,
-  and the rest, which is the process's own. Calls side by side are so never added up, and the three make the whole. A
+  and the rest, which is the process's own. Calls side by side are so never added up, and the three make the whole: each operation reads the clock under the
+  lock that orders its calls (`CallTimes`), its own start and end with them, so of two threads' readings the later never counts first. A
   statement is a call by `Vigil.database`, which a server writes in the one place that sends its statements, with the
   statement's name; a call elsewhere is a span of kind `client`, AsyncHTTPClient's by itself, counted by the host that it asks
   (`server.address`, else the span's name, masked; a name with a `/` or a `?` in it may be the URL, with a password, a query or an id in its path, and goes as `unnamed`). Neither makes a row, as a request that asks ten of each would be twenty-one rows, of which

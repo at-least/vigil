@@ -1,3 +1,4 @@
+import Dispatch
 import Foundation
 import Synchronization
 import Tracing
@@ -18,9 +19,30 @@ let aKey = String(repeating: "0f1e2d3c", count: 8)
 final class Clock: Sendable {
   private let time = Mutex(
     (now: ContinuousClock.now, date: Date(timeIntervalSince1970: 1_765_400_000)))
+  private let besideTheNextReading = Mutex<(@Sendable () -> Void)?>(nil)
+  /// The work beside a reading that has not ended.
+  private let beside = DispatchGroup()
 
-  var now: ContinuousClock.Instant { time.withLock { $0.now } }
+  var now: ContinuousClock.Instant {
+    let read = time.withLock { $0.now }
+    if let work = besideTheNextReading.withLock({ $0.take() }) {
+      DispatchQueue.global().async(group: beside, execute: work)
+      // work that waits for a lock that the reader holds goes on once the reader is done with it: that it waits cannot be
+      // seen, so it is given the time that any other takes many times over
+      _ = beside.wait(timeout: .now() + .milliseconds(500))
+    }
+    return read
+  }
   var date: Date { time.withLock { $0.date } }
+
+  /// Has `work` run on another thread between the next reading of the clock and what its reader does with it, as a thread
+  /// that waits for the processor there has it: `work` ends before that, or waits for the reader.
+  func besideTheNextReading(_ work: @escaping @Sendable () -> Void) {
+    besideTheNextReading.withLock { $0 = work }
+  }
+
+  /// Returns once that work is done.
+  func waitForWhatRanBeside() { beside.wait() }
 
   func advance(by duration: Duration) {
     time.withLock {
