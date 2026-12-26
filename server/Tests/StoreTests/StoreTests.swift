@@ -79,6 +79,7 @@ let textColumns: [String: String] = [
   "groups.title": "the client's exception and frame, as it wrote them",
   "ingest_keys.key": "a key the server made, which apps send",
   "ingest_keys.kind": "IngestKeyKind's raw value",
+  "first_installs.instance": "the id an app's SDK makes for its install",
   "instances.host": "the machine's name, as the server's SDK reads it",
   "instances.instance": "the id a server's SDK makes at its process's start",
   "projects.slug": "the name a person gave the project",

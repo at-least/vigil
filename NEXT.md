@@ -47,7 +47,6 @@ database of this schema holds anybody's data yet, so no migration is written: th
 |---|---|
 | `releases` | each commit gets its subject line; one that a problem or a symbol file names stays as long as that does |
 | `runs` | an index by the caller, by the subject and by the request's id, each with the statement that first asks by it |
-| `release_installs` | is gone, as nothing reads which installs ran a release: what says that one is live is decided with the rules that ask it first (stage 4), and it keeps no more rows for a release than decide it |
 
 The new ones that are not built:
 
@@ -92,10 +91,7 @@ that problem over, as it would have had it by coming first.
 
 By the numbers of the plan; what comes before 4 is built. Each stage takes out what it makes needless.
 
-- **4.** What opens a problem, and a fix; and when a release of an app is live, decided of what comes by the new method, as these
-  rules are the first to ask it. An app's key is in every copy of the app, so anyone makes up installs of any version, but no
-  registration, which takes a `ci` token; and a tester's launch says `production` as a user's does (server/SPEC.md 6.1). A
-  release that is live needs both, then, and more than one install, as the developer's own device runs a build before it is out.
+- **4.** What opens a problem, and a fix, of releases that are live alone (server/SPEC.md 6.1).
 - **5.** The five words `problems`, `problem`, `operations`, `show`, `mark`. The tools `status`, `groups` and `report` go, and MCP.
 - **6.** The sweep and a project's deletion for `problems`, the copy and the restore. What served a lost database goes.
 - **7.** server/SPEC.md and RUNBOOK.md say what stands, and this file is gone.

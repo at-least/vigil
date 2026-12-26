@@ -1104,6 +1104,11 @@ none).
 - A tester's launch is `production`: TestFlight and the App Store run the same binary, as Play's testing tracks and
   production do, and no launch says which of them its install came from (a MetricKit crash does, in its payload's
   `isTestFlightApp`, which the server does not read).
+- **A release of an app is live** (`releases.live_at`) once it is registered and `installsOfALiveRelease` installs launched it in
+  production, in whichever order these come, and what is not live opens no problem. An app's key is in every copy of the app, so
+  anyone makes up installs of any version, but no registration, which takes a `ci` token; and a tester's launch says `production` as
+  a user's does, so a registered release that one device runs is not out yet. `first_installs` holds the installs until they
+  decide it, and no more of them. A server's release is live as it is named, as a server's key alone names one.
 
 ### 6.2 Symbolication and grouping
 
