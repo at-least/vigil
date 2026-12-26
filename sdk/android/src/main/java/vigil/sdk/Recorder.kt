@@ -532,6 +532,7 @@ internal class Recorder(
     /** Takes vigil's [answer] to the batch of [file]. */
     private fun take(answer: Sent, file: File) {
         if (answer is Sent.Later) {
+            queue.giveWayToNewerLines(file)
             later(answer)
             return
         }

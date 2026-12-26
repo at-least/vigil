@@ -343,6 +343,15 @@ internal class BatchQueue(
         listed.removeAll(earlier)
     }
 
+    /**
+     * Deletes [file], whose send failed, where it holds lines for support and newer ones wait:
+     * these say the most, and vigil would take the ones that come first.
+     */
+    fun giveWayToNewerLines(file: File) {
+        if (!file.name.endsWith(LINES)) return
+        if (batches().any { it.name.endsWith(LINES) && it.name > file.name }) deleteOrThrow(file)
+    }
+
     private fun headOf(launch: AppLaunch, atMs: Long, launchStart: Boolean = false) =
         BatchHead(UUID.randomUUID().toString(), launch, launchStart, atMs)
 
