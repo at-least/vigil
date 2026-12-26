@@ -23,7 +23,6 @@ import vigil.sdk.api.oneRPCRead
  * What the recorder does while a call to vigil is under way, whose answer comes when the test says.
  */
 class SendUnderWayTest {
-    /** The test's own folder, deleted with all it holds at its end, passed or failed. */
     @get:Rule val folder = LaunchFolder()
 
     /** A call that no test answers would otherwise be waited for without end. */

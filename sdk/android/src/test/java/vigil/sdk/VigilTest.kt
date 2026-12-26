@@ -17,7 +17,6 @@ import vigil.sdk.api.JVMFrame
 import vigil.sdk.api.SendRecords
 
 class VigilTest {
-    /** The test's own folder, deleted with all it holds at its end, passed or failed. */
     @get:Rule val folder = LaunchFolder()
 
     private val dir: File

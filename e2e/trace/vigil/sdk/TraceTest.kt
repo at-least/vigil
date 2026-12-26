@@ -17,7 +17,6 @@ import vigil.sdk.api.SendRecords
  * key, a server that carries the servers' SDK, and the file the traces' ids go to.
  */
 class TraceTest {
-    /** The test's own folder, deleted with all it holds at its end, passed or failed. */
     @get:Rule val folder = LaunchFolder()
 
     @Test

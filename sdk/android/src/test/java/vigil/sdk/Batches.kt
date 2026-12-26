@@ -54,9 +54,10 @@ internal fun saidOnSystemErr(body: () -> Unit): String {
 class LaunchThreads(val writing: ScheduledExecutorService, val sending: ExecutorService)
 
 /**
- * The folder of a test's launches, and their threads. An app has one launch at a time, so a
- * launch's threads end before the next launch opens the folder, and the last one's before the
- * folder is deleted, also where the test threw: one that ran on would write into it meanwhile.
+ * The test's own folder, deleted with all it holds at its end, passed or failed, and the threads of
+ * the launches over it. An app has one launch at a time, so a launch's threads end before the next
+ * launch opens the folder, and the last one's before the folder is deleted: one that ran on would
+ * write into it meanwhile.
  */
 class LaunchFolder : TemporaryFolder(builder().assureDeletion()) {
     private var launch: LaunchThreads? = null
