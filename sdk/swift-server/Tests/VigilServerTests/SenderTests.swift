@@ -419,6 +419,25 @@ func aServerThatForgotABootstrapIsToldAfterAMinute(_ made: Set<Bootstrap>, recor
   #expect(vigil.batches.last?.records.parts.flatMap(\.spans).map(\.name) == ["second"])
 }
 
+/// An error body may hold no error: its batch is refused all the same, and said to be with no reason.
+@Test func aRefusalThatNamesNoErrorIsSaidToHaveNoDetail() async {
+  let recorder = makeRecorder(settings(rate: 1))
+  let vigil = ScriptedVigil(
+    toBatches: [.status(400, body: #"{"errors":[]}"#)], settings: settings(rate: 1))
+  let said = Said()
+  let sender = makeSender(recorder, vigil, said)
+  recorder.request()
+  await sender.round()
+  await sender.round()
+  #expect(
+    said.all == ["vigil refused a batch, which is dropped: no detail (1 refused since the start)"])
+  #expect(
+    vigil.records.own == [
+      "vigil.send status=refused reason=no detail (1 refused since the start)"
+    ])
+  #expect(vigil.batches.count == 2, "the batch, once, and the line that says so")
+}
+
 /// vigil's reason names the record's place, so each may be a new one: a vigil that refuses every batch, that of the line
 /// that says so among them, is told and said to have refused them a few times, however many they are.
 @Test func refusalsAreSaidAtEachDoubling() async {
