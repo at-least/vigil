@@ -4,9 +4,8 @@ import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
 import java.util.UUID
-import java.util.concurrent.FutureTask
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
-import kotlin.concurrent.thread
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -14,13 +13,12 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.TemporaryFolder
 import vigil.sdk.api.JVMFrame
 import vigil.sdk.api.SendRecords
 
 class VigilTest {
     /** The test's own folder, deleted with all it holds at its end, passed or failed. */
-    @get:Rule val folder: TemporaryFolder = TemporaryFolder.builder().assureDeletion().build()
+    @get:Rule val folder = LaunchFolder()
 
     private val dir: File
         get() = folder.root
@@ -111,14 +109,14 @@ class VigilTest {
     @Test
     fun anUnreadableInstallIdIsANewInstallAndSaysSo() {
         File(dir, "install_id/inside").mkdirs()
-        val sent = mutableListOf<SendRecords.Input>()
-        val threads = LaunchThreads()
+        val sent = CopyOnWriteArrayList<SendRecords.Input>()
+        val threads = folder.nextLaunch()
         val r =
             Vigil.open(
                 dir,
                 { id, _ -> launchOf("219", installID = id) },
                 senderOf { batch ->
-                    synchronized(sent) { sent += batch }
+                    sent += batch
                     storedAtOne
                 },
                 { 1_000L },
@@ -128,7 +126,6 @@ class VigilTest {
                 1,
             )
         r.tickNow()
-        threads.end()
         assertEquals(r.installId, File(dir, "install_id").readText())
         assertEquals(
             listOf("vigil.install status=unreadable_id action=new_install"),
@@ -162,10 +159,11 @@ class VigilTest {
     @Test
     fun aStartWaitsNoLongerThanAMomentForAnotherProcess() {
         whileAnotherProcessHoldsTheLock {
-            val start = FutureTask {
-                assertThrows(IOException::class.java) { Vigil.storedInstallId(dir) }
-            }
-            thread { start.run() }
+            // on a thread that ends before the folder is deleted, should the start wait on
+            val start =
+                folder.nextLaunch().sending.submit<IOException> {
+                    assertThrows(IOException::class.java) { Vigil.storedInstallId(dir) }
+                }
             val e = start.get(10, TimeUnit.SECONDS)
             assertEquals(
                 "another process of the app held $dir/install_id.lock for 500 ms",

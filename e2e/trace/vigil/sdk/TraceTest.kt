@@ -4,10 +4,10 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Properties
+import java.util.concurrent.CopyOnWriteArrayList
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.TemporaryFolder
 import vigil.sdk.api.GetSettings
 import vigil.sdk.api.SendRecords
 
@@ -18,7 +18,7 @@ import vigil.sdk.api.SendRecords
  */
 class TraceTest {
     /** The test's own folder, deleted with all it holds at its end, passed or failed. */
-    @get:Rule val folder: TemporaryFolder = TemporaryFolder.builder().assureDeletion().build()
+    @get:Rule val folder = LaunchFolder()
 
     @Test
     fun anOperationsRequestsCarryItsTrace() {
@@ -32,7 +32,7 @@ class TraceTest {
         val server = given("server")
         val traceIDs = File(given("traces"))
         val http = HttpSender(given("vigil"), given("key"))
-        val answers = mutableListOf<Sent>()
+        val answers = CopyOnWriteArrayList<Sent>()
         val sender =
             object : Sender {
                 override fun send(batch: SendRecords.Input) =
@@ -40,17 +40,16 @@ class TraceTest {
 
                 override fun ask(call: GetSettings.Input) = http.ask(call).also { answers += it }
             }
-        val dir = folder.root
         // an install whose fraction, 0.696 (sdk/testdata/sampling.json), is under the test's rate
         writeAtomically(
-            File(dir, "install_id"),
+            File(folder.root, "install_id"),
             "2e3f4a5b-6c7d-4e8f-9a0b-1c2d3e4f5a6b".toByteArray(),
         )
 
         // the first launch asks vigil for the rate that the second is sampled by
-        launch(dir, sender) {}
+        launch(sender) {}
         val traces =
-            launch(dir, sender) { app ->
+            launch(sender) { app ->
                 listOf("GET" to "/cart", "POST" to "/orders").map { (method, path) ->
                     val operation = app.begin("$method $path in the app", emptyMap())
                     val status = request(method, server + path, operation)
@@ -74,31 +73,27 @@ class TraceTest {
     }
 
     /** A launch as `Vigil.start` opens it, in which [work] runs, and whose tick then sends. */
-    private fun <T> launch(dir: File, sender: Sender, work: (Recorder) -> T): T {
-        val threads = LaunchThreads()
-        try {
-            val app =
-                Vigil.open(
-                    dir,
-                    { id, sampling ->
-                        launchOf("219", installID = id)
-                            .copy(
-                                sampled = sampling.sampled,
-                                rate = sampling.rate,
-                                threshold = sampling.threshold,
-                            )
-                    },
-                    sender,
-                    System::currentTimeMillis,
-                    { System.nanoTime() / 1_000_000 },
-                    threads.writing,
-                    threads.sending,
-                    pid = 1,
-                )
-            return work(app).also { app.tickNow() }
-        } finally {
-            threads.end()
-        }
+    private fun <T> launch(sender: Sender, work: (Recorder) -> T): T {
+        val threads = folder.nextLaunch()
+        val app =
+            Vigil.open(
+                folder.root,
+                { id, sampling ->
+                    launchOf("219", installID = id)
+                        .copy(
+                            sampled = sampling.sampled,
+                            rate = sampling.rate,
+                            threshold = sampling.threshold,
+                        )
+                },
+                sender,
+                System::currentTimeMillis,
+                { System.nanoTime() / 1_000_000 },
+                threads.writing,
+                threads.sending,
+                pid = 1,
+            )
+        return work(app).also { app.tickNow() }
     }
 
     /**

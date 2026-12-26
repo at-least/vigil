@@ -5,6 +5,7 @@ package vigil.sdk
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.PrintStream
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.math.nextDown
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.boolean
@@ -13,7 +14,6 @@ import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -21,7 +21,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.TemporaryFolder
 import vigil.sdk.Vigil.Severity
 import vigil.sdk.api.Attribute
 import vigil.sdk.api.BatchRecord
@@ -37,38 +36,36 @@ import vigil.sdk.api.SendRecords
 /** Launches of one install, each sampled by the settings the launches before it kept. */
 class SamplingTest {
     /** The test's own folder, deleted with all it holds at its end, passed or failed. */
-    @get:Rule val folder: TemporaryFolder = TemporaryFolder.builder().assureDeletion().build()
+    @get:Rule val folder = LaunchFolder()
 
     private val dir: File
         get() = folder.root
 
-    private val sent = mutableListOf<SendRecords.Input>()
-    private val asked = mutableListOf<GetSettings.Input>()
+    private val sent = CopyOnWriteArrayList<SendRecords.Input>()
+    private val asked = CopyOnWriteArrayList<GetSettings.Input>()
 
     @Volatile private var answer: Sent = storedAtOne
 
     @Volatile private var askAnswer: Sent = storedAtOne
 
     @Volatile private var nowMs = 1_765_400_000_000L
-    private val launches = mutableListOf<Pair<Recorder, LaunchThreads>>()
+
+    /** The last launch, and its threads. */
+    private lateinit var last: Pair<Recorder, LaunchThreads>
 
     /** The calls in the order they were made: `ask` or `send`. */
-    private val calls = mutableListOf<String>()
+    private val calls = CopyOnWriteArrayList<String>()
 
     private val sender =
         senderOf(
             ask = { call ->
-                synchronized(sent) {
-                    asked += call
-                    calls += "ask"
-                }
+                asked += call
+                calls += "ask"
                 askAnswer
             },
         ) { batch ->
-            synchronized(sent) {
-                sent += batch
-                calls += "send"
-            }
+            sent += batch
+            calls += "send"
             answer
         }
 
@@ -80,7 +77,7 @@ class SamplingTest {
 
     /** A launch of [version] in the process [pid], as `Vigil.start` opens it. */
     private fun launch(pid: Long, version: String = "219"): Recorder {
-        val own = LaunchThreads()
+        val own = folder.nextLaunch()
         return Vigil.open(
                 dir,
                 { id, sampling ->
@@ -98,24 +95,18 @@ class SamplingTest {
                 own.sending,
                 pid,
             )
-            .also { launches += it to own }
-    }
-
-    @After
-    fun endTheLaunches() {
-        launches.forEach { (_, threads) -> threads.end() }
+            .also { last = it to own }
     }
 
     /**
      * Kills the last launch's process, once its threads did what they were given: it ticks no more.
      */
     private fun killTheLastLaunch() {
-        val (recorder, threads) = launches.last()
-        recorder.settle()
-        threads.end()
+        last.first.settle()
+        folder.endTheLaunch()
     }
 
-    private fun sentNow() = synchronized(sent) { sent.toList() }
+    private fun sentNow() = sent.toList()
 
     private fun keep(
         rate: Double,
@@ -267,7 +258,7 @@ class SamplingTest {
     @Test
     fun aLaunchThatAskedForItsSettingsSaysWhenTheyAreKept() {
         val systemErr = System.err
-        val said = mutableListOf<Pair<String, Boolean>>()
+        val said = CopyOnWriteArrayList<Pair<String, Boolean>>()
         System.setErr(
             object : PrintStream(ByteArrayOutputStream()) {
                 override fun println(x: String?) {
@@ -728,7 +719,7 @@ class SamplingTest {
         keep(rate = 1.0)
         val r = launch(pid = 1)
         val busy = java.util.concurrent.CountDownLatch(1)
-        launches.last().second.writing.submit { busy.await() }
+        last.second.writing.submit { busy.await() }
         val attributes = mutableMapOf("cart" to "3 items")
         r.log(Severity.INFO, "opened the cart", null, null, attributes)
         attributes["cart"] = "9 items"
