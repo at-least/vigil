@@ -469,11 +469,12 @@ func lowercaseUUID(_ text: String, parameter: String) throws(IngestRefusal) -> S
   return uuid.uuidString.lowercased()
 }
 
-/// The server's own value of a word of the wire's closed set, refused where the server does not know it.
+/// The server's own value of a word of the wire's closed set, refused where it is none of the `known` that its field may have, or
+/// the server does not know it: vigil's own type may have more words than the field.
 func word<Known: RawRepresentable<String>>(
   _ value: String, of known: [String], parameter: String
 ) throws(IngestRefusal) -> Known {
-  guard let word = Known(rawValue: value) else {
+  guard known.contains(value), let word = Known(rawValue: value) else {
     throw .unknownWord(parameter: parameter, value: value, known: known)
   }
   return word

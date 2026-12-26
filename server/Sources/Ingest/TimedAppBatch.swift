@@ -114,11 +114,6 @@ private func planned(
     let severity: Severity = try word(
       sent.severity.rawValue, of: [API.ErrorSeverity.error, .fatal].map(\.rawValue),
       parameter: "\(parameter).severity")
-    guard severity >= .error else {
-      throw .unknownWord(
-        parameter: "\(parameter).severity", value: severity.rawValue,
-        known: [API.ErrorSeverity.error, .fatal].map(\.rawValue))
-    }
     let site = try site(sent.site, parameter: "\(parameter).site")
     let count = try atLeast(1, sent.count, parameter: "\(parameter).count")
     let traceID = try sent.traceID.map { id throws(IngestRefusal) in

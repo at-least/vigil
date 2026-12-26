@@ -122,3 +122,36 @@ private func operation(_ change: (inout API.ServerOperation) -> Void = { _ in })
   #expect(batch.moreErrors.map(\.count) == [maxStoredCount, 1])
   #expect(batch.leftOut.unreadable == 2)
 }
+
+/// An error and further errors are of a severity that the wire has for one: `info` is a line's.
+@Test func anErrorOfALinesSeverityIsLeftOut() throws {
+  let site = API.ServerSite(fileID: "a/b.swift", function: "f()", line: 1)
+  func records(_ severity: String) -> [API.ServerSent] {
+    let severity = API.ErrorSeverity(rawValue: severity)
+    return [
+      .loggedError(
+        API.ServerError(
+          at: ago(0), severity: severity, message: "m", attributes: [], site: site, before: [])),
+      .moreErrors(
+        API.MoreErrors(at: ago(0), site: site, severity: severity, message: "m", count: 2)),
+    ]
+  }
+  let batch = try planned(records("info") + records("loud") + records("warn"))
+  #expect(batch.reports.count == 1)
+  #expect(batch.moreErrors.count == 1)
+  #expect(batch.leftOut.unreadable == 4)
+}
+
+/// A word is taken where it is among those that its field may have, whatever else vigil has a value for.
+@Test func aWordIsOneOfItsFields() throws {
+  let taken: Severity = try word("error", of: ["error", "fatal"], parameter: "severity")
+  #expect(taken == .error)
+  for other in ["info", "loud"] {
+    #expect(
+      throws: IngestRefusal.unknownWord(
+        parameter: "severity", value: other, known: ["error", "fatal"])
+    ) {
+      let _: Severity = try word(other, of: ["error", "fatal"], parameter: "severity")
+    }
+  }
+}
