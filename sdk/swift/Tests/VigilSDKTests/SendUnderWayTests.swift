@@ -179,6 +179,23 @@ extension Recorder {
   #expect(device.said.lines.count == 1, "\(device.said.lines)")
 }
 
+/// A batch that was picked and is not on its way yet as the recorder stops is not sent: it stays for the next launch. The
+/// stop is given to the recorder's queue behind the start, which picks the launch's first batch, and so before the first step
+/// of the task that sends it.
+@Test(.ownFolder) func aBatchPickedBeforeTheRecorderStoppedIsNotSentAfterIt() async throws {
+  let dir = try temporaryDirectory()
+  let device = Device()
+  let recorder = try device.recorder(dir: dir)
+  recorder.whileHeld {
+    recorder.start()
+    recorder.stop(CocoaError(.fileWriteOutOfSpace))
+  }
+  await recorder.settleWrites()
+  await recorder.settle()
+  #expect(device.sent.isEmpty)
+  #expect(try sealed(in: dir).map(\.head.launchStart) == [true])
+}
+
 /// A failure's wait holds back what was sealed while the failing call was under way too.
 @Test(.ownFolder) func aFailureHoldsBackWhatWasSealedMeanwhile() async throws {
   let device = Device()

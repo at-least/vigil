@@ -316,7 +316,8 @@ private actor Recording {
   /// Whether the queue opened: from then on `operations.running` holds this launch's operations alone.
   private var opened = false
   private var stopped = false
-  /// The sending under way, nil while there is none. One the recorder stopped under stays, and ends with its answer.
+  /// The sending under way, nil while there is none. One the recorder stopped under stays, and ends with its
+  /// answer, or with no call where none was made yet.
   var sending: Task<Void, Never>?
   /// The batch to send next, until `sending` takes it.
   private(set) var next: SealedBatch?
@@ -497,8 +498,10 @@ private actor Recording {
     try recordThrownAway()
   }
 
-  /// Gives the batch that was picked to who sends it.
+  /// Gives the batch that was picked to who sends it: none once the recorder stopped, which it may have since the pick. The
+  /// batch then stays for the next launch.
   func takeNext() -> SealedBatch? {
+    guard !stopped else { return nil }
     defer { next = nil }
     return next
   }
