@@ -554,6 +554,9 @@ private struct Giving {
 /// The options of `install` that take a value, and those that take none, which the runbook's commands are read with.
 private let installOptions = (ofAValue: ["-o", "-g", "-m"], ofNone: ["-d"])
 
+/// The programs that have an `install` of their own, which gives no file to an owner.
+private let packageManagers = ["apt", "apt-get"]
+
 /// The options of `chown` that leave its words an owner and then the destinations.
 private let chownOptions = ["-R"]
 
@@ -586,8 +589,8 @@ private func pieces(of markdown: String) -> [(line: Int, text: Substring, isCode
 
 /// Each `install` and `chown` that names a destination, a command in a sentence and one after `ssh <host>` or `sudo`, or
 /// after both in either order, among them, and a finding for each of these whose words this does not read. An `install`
-/// with no option that follows neither is read in code alone, as it is a word of a sentence too. One after another program
-/// (`runuser`, `env`) is passed over with nothing said. A variable that the command's first line sets to a path is read as
+/// that follows neither, with no option behind it and none of `installOptions` further on, is read in code alone, as it is a word
+/// of a sentence too. One after another program (`runuser`, `env`, `apt-get`) is passed over with nothing said. A variable that the command's first line sets to a path is read as
 /// that path, up to what the shell puts in it.
 private func givings(in runbook: RepositoryFile) -> (read: [Giving], findings: [Finding]) {
   var read: [Giving] = []
@@ -614,7 +617,8 @@ private func givings(in runbook: RepositoryFile) -> (read: [Giving], findings: [
         if first == "ssh", words.first?.hasPrefix("-") == false { words.removeFirst() }
       }
       if let runner, let option = words.first, option.hasPrefix("-") {
-        if words.contains(where: ["chown", "install"].contains) {
+        let given = words.firstIndex(where: ["chown", "install"].contains)
+        if let given, !words[..<given].contains(where: packageManagers.contains) {
           refuse(
             "has the option \(option) after \(runner), so where the command begins that \(runner) runs is not known: write "
               + "\(runner == "ssh" ? "ssh <host>" : "sudo") with no option, or have givings in \(thisFile) read it"
@@ -647,7 +651,10 @@ private func givings(in runbook: RepositoryFile) -> (read: [Giving], findings: [
             line: line, command: words.joined(separator: " "), owner: operands.first,
             destinations: Array(operands.dropFirst())))
       // a word of a sentence too, and alone the program's name in one
-      case "install" where words.count > 1 && (isCode || runner != nil || words[1].hasPrefix("-")):
+      case "install"
+      where words.count > 1
+        && (isCode || runner != nil || words[1].hasPrefix("-")
+          || words.contains(where: (installOptions.ofAValue + installOptions.ofNone).contains)):
         var values: [String: String] = [:]
         var flags: Set<String> = []
         var operands: [String] = []
@@ -671,7 +678,12 @@ private func givings(in runbook: RepositoryFile) -> (read: [Giving], findings: [
               + "or add it to installOptions in \(thisFile)")
           continue
         }
-        guard let last = operands.last else { continue }
+        guard let last = operands.last else {
+          refuse(
+            "names no path, so what is given to whom is not known: write it on one line with the path that it makes"
+          )
+          continue
+        }
         let owner = values["-o"].map { user in values["-g"].map { "\(user):\($0)" } ?? user }
         read.append(
           Giving(
