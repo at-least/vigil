@@ -102,6 +102,9 @@ internal class BatchQueue(
     private var pendingRecords = 0
     private var pendingBytes = 0L
 
+    /** How many of them count what was thrown away ([holdsCountsAlone]). */
+    private var pendingCounts = 0
+
     /**
      * How often the site of each logged error in `current.records` came until now, by its frames:
      * [seal] writes them, as each stands there with the count 1.
@@ -152,6 +155,12 @@ internal class BatchQueue(
         if (linesLeft < 2) deleteOrThrow(current)
         pendingRecords = maxOf(0, linesLeft - 1)
         pendingBytes = current.length()
+        pendingCounts =
+            if (pendingBytes == 0L) {
+                0
+            } else {
+                countsIn(readWhole(current, isSaid = false)).size
+            }
         val unrecorded = recordNotEnded(nowMs)
         seal()
         // before the launch is kept as current: a kill between the two leaves its start counted
@@ -251,16 +260,37 @@ internal class BatchQueue(
     /**
      * Appends [record], which was at [atMs], to what is sealed next. What the launch that runs
      * records is under it; what is recorded [under] the one before is so at [open] alone, which
-     * seals it.
+     * seals it. Counts that waited alone are of the time of the first record that joins them: vigil
+     * takes a batch by when it began, and one that they began days ago would take the record along.
      */
     fun append(record: AppRecord, atMs: Long, under: AppLaunch = opened()) {
+        val isCount = record is AppRecord.dropped
+        if (!isCount && holdsCountsAlone()) dateCounts(atMs)
         val head = if (pendingBytes == 0L) lineOf(headOf(under, atMs)) else ""
         val bytes = (head + lineOf(record)).toByteArray()
         current.appendBytes(bytes)
         pendingRecords++
+        if (isCount) pendingCounts++
         pendingBytes += bytes.size
         siteOf(record)?.let { times[it] = 1 }
     }
+
+    /** Whether nothing is pending but counts of what was thrown away. */
+    fun holdsCountsAlone(): Boolean = pendingCounts > 0 && pendingCounts == pendingRecords
+
+    /** Whether what is pending has room beside the batches: sealed without, it pushes one out. */
+    fun hasRoomForPending(): Boolean = batches().sumOf { it.length() } + pendingBytes <= limit
+
+    private fun dateCounts(atMs: Long) {
+        val waited = readWhole(current) ?: return
+        val at = Instant.fromEpochMilliseconds(atMs)
+        val counts = countsIn(waited).map { AppRecord.dropped(it.copy(at = at)) }
+        writeAtomically(current, textOf(waited.head.copy(beganAtMs = atMs), counts))
+        pendingBytes = current.length()
+    }
+
+    private fun countsIn(batch: SealedBatch?): List<Dropped> =
+        batch?.records.orEmpty().filterIsInstance<AppRecord.dropped>().map { it.value }
 
     /**
      * Counts one more time that the site of [frames] came, where its error is not sealed yet, and
@@ -288,6 +318,7 @@ internal class BatchQueue(
         renameOrThrow(current, nextFile())
         times.clear()
         pendingRecords = 0
+        pendingCounts = 0
         pendingBytes = 0
     }
 
@@ -456,15 +487,17 @@ internal class BatchQueue(
 
     /**
      * Deletes the batch [file] unsent, and returns what went with it: itself, and what the counts
-     * in it say went before, which vigil would else never be told. What of it does not read is not
-     * said here: [read] said it of one that was to be sent.
+     * in it say went before, which vigil would else never be told. One that held counts alone is no
+     * batch lost, as they go on. What of it does not read is not said here: [read] said it of one
+     * that was to be sent.
      */
     fun throwAway(file: File): List<Dropped> {
-        val counts =
-            readWhole(file, isSaid = false)?.records.orEmpty().filterIsInstance<AppRecord.dropped>()
+        val batch = readWhole(file, isSaid = false)
+        val counts = countsIn(batch)
         val at = Instant.fromEpochMilliseconds(file.lastModified())
         deleteOrThrow(file)
-        return counts.map { it.value } + Dropped(at, DroppedKind.batches, 1)
+        if (counts.isNotEmpty() && counts.size == batch?.records?.size) return counts
+        return counts + Dropped(at, DroppedKind.batches, 1)
     }
 
     /** The number that the name of [file] is, or null for one of no batch. */

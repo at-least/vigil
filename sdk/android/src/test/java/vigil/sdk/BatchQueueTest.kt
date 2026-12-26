@@ -4,6 +4,7 @@ package vigil.sdk
 
 import java.io.File
 import java.io.IOException
+import kotlin.time.Instant
 import kotlinx.serialization.serializer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -12,6 +13,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import vigil.sdk.api.AppRecord
+import vigil.sdk.api.Dropped
+import vigil.sdk.api.DroppedKind
 import vigil.sdk.api.KeptLines
 import vigil.sdk.api.OneRPCJson
 import vigil.sdk.api.Outcome
@@ -432,5 +435,24 @@ class BatchQueueTest {
         killed.begin(begun("sync", '2'))
         killed.begin(begun("checkout", '3'))
         assertEquals(listOf(0, 100, 1, 0), opened("220").sealed().map { it.records.size })
+    }
+
+    /**
+     * Counts that a killed launch left days ago take no operation of its with them that began
+     * since: they are as of then.
+     */
+    @Test
+    fun oldCountsLeaveAnOperationNotEndedItsBatch() {
+        val eightDays = 8 * 24 * 60 * 60 * 1000L
+        val killed = opened()
+        val at = Instant.fromEpochMilliseconds(5)
+        killed.append(AppRecord.dropped(Dropped(at, DroppedKind.lines, 3)), atMs = 5)
+        killed.begin(begun("sync", '2', startMs = eightDays))
+        killed.begin(begun("checkout", '3', startMs = eightDays))
+        val next = queue().apply { open(launchOf("220"), nowMs = eightDays + 60_000, pid = 1) }
+        val left = checkNotNull(next.read(next.batches()[1], nowMs = eightDays + 60_000))
+        assertEquals(eightDays, left.head.beganAtMs)
+        assertEquals(3L, left.sentAt(0).dropped.single().count)
+        assertEquals(listOf("sync", "checkout"), left.sentAt(0).operations.map { it.name })
     }
 }

@@ -4,11 +4,15 @@ package vigil.sdk
 
 import java.io.File
 import java.util.concurrent.CountDownLatch
+import kotlin.time.Instant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import vigil.sdk.Vigil.Severity
+import vigil.sdk.api.AppRecord
+import vigil.sdk.api.Dropped
+import vigil.sdk.api.DroppedKind
 
 /** What the SDK throws away is counted in a record, by what it was, and vigil is told. */
 class DroppedTest {
@@ -205,5 +209,77 @@ class DroppedTest {
         busy.countDown()
         assertTrue(said, "InterruptedException" in said)
         assertTrue("the interrupt is set again", isInterrupted)
+    }
+
+    /** What the queue's folder holds, each file by its name. */
+    private fun files() = dir.listFiles().orEmpty().associate { it.name to it.readText() }
+
+    /**
+     * An app that does nothing, its queue at its limit and vigil out of reach, writes nothing and
+     * loses no batch: the count of what was trimmed waits for a batch of something else, or for
+     * vigil.
+     */
+    @Test
+    fun anIdleAppWithNoNetworkLosesNoBatchAndWritesNothing() {
+        device.answer = Sent.Later("offline")
+        val r = started(queueLimit = 3_000)
+        repeat(20) {
+            r.begin("operation $it").end()
+            r.tickNow()
+        }
+        val before = files()
+        repeat(1_000) {
+            device.nowMs += 30_000
+            r.tickNow()
+        }
+        assertEquals(before, files())
+        val kept = BatchQueue(dir, Long.MAX_VALUE).batches().size
+        device.answer = Sent.Stored
+        device.sent.clear()
+        device.nowMs += 30 * 60_000
+        repeat(2) { r.tickNow() }
+        val names = device.sent.flatMap { it.operations }.map { it.name }
+        assertEquals((20 - kept until 20).map { "operation $it" }, names)
+        assertEquals(21L - kept, dropped().sumOf { it.second })
+    }
+
+    /**
+     * Counts that waited for vigil longer than it takes a batch take no record with them that comes
+     * after: they are sent as of then.
+     */
+    @Test
+    fun countsThatWaitedForDaysLeaveANewRecordItsBatch() {
+        device.answer = Sent.Later("offline")
+        val r = started(queueLimit = 3_000)
+        repeat(20) {
+            r.begin("operation $it").end()
+            r.tickNow()
+        }
+        device.nowMs += 8 * 24 * 60 * 60 * 1000L
+        r.begin("after").end()
+        device.answer = Sent.Stored
+        device.sent.clear()
+        saidOnSystemErr { repeat(3) { r.tickNow() } }
+        assertEquals(
+            listOf("after"),
+            device.sent.flatMap { it.operations }.map { it.name },
+        )
+        assertEquals("all the others and the start", 21L, dropped().sumOf { it.second })
+    }
+
+    /** A batch that held counts alone is none that was lost: its counts go on as they were. */
+    @Test
+    fun aBatchOfCountsAloneIsNoBatchLost() {
+        val queue = BatchQueue(dir, Long.MAX_VALUE).apply { open(launchOf("219"), 10, 1) }
+        val at = Instant.fromEpochMilliseconds(5)
+        val count = Dropped(at, DroppedKind.lines, 3)
+        queue.append(AppRecord.dropped(count), atMs = 5)
+        queue.seal()
+        val (start, counts) = queue.batches()
+        assertEquals(listOf(count), queue.throwAway(counts))
+        assertEquals(
+            listOf("batches" to 1L),
+            queue.throwAway(start).map { it.what.rawValue to it.count },
+        )
     }
 }

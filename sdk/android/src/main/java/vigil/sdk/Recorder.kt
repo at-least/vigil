@@ -450,7 +450,7 @@ internal class Recorder(
 
     private fun threwAway(counts: List<Dropped>) = counts.forEach { threwAway(it.what, it.count) }
 
-    /** Records what was thrown away since the last, which a tick seals. */
+    /** Records what was thrown away since the last, which [tick] seals. */
     private fun recordThrownAway() {
         val at = now()
         for ((what, count) in thrownAway) {
@@ -461,9 +461,15 @@ internal class Recorder(
         thrownAway.clear()
     }
 
-    /** Seals the launch's records and sends what is queued. */
+    /**
+     * Seals the launch's records and sends what is queued. Counts of what was thrown away are no
+     * reason alone to seal a batch while the last call failed or the queue has no room for it: each
+     * would push out a batch, which is counted in turn, and an app that does nothing offline would
+     * lose them all.
+     */
     private fun tick() {
-        queue.seal()
+        val waits = queue.holdsCountsAlone() && (failures > 0 || !queue.hasRoomForPending())
+        if (!waits) queue.seal()
         send()
     }
 

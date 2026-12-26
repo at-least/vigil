@@ -327,4 +327,19 @@ class SendUnderWayTest {
         val dropped = sentByTheNextLaunch().flatMap { it.dropped }
         assertEquals(listOf("batches" to 1L), dropped.map { it.what.rawValue to it.count })
     }
+
+    /**
+     * Nor does the count of what went push out another batch while the answer is awaited: it waits
+     * until there is room for it.
+     */
+    @Test
+    fun theCountOfWhatWentTakesNoBatchsPlace() {
+        val recorder = launchOfFourBatches()
+        recorder.recordABatch(1)
+        held.next()
+        for (n in 2..5) recorder.recordABatch(n)
+        val names = queuedNames()
+        repeat(10) { recorder.tickWrites() }
+        assertEquals(names, queuedNames())
+    }
 }
