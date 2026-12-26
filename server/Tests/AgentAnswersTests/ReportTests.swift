@@ -327,3 +327,39 @@ func aReportShowsTheRootsInnermostFrameWhateverIsCut(count: Int) {
     #expect(!other.contains("it was sent with no more"), "\(other)")
   }
 }
+
+/// A phone's kept lines have nothing to be read, and are their file.
+@Test func aPhonesLinesAreInItsBody() {
+  let answer = answered(.nothingToRead, body: "[1]", kind: .lines, at: noon)
+  #expect(
+    answer.contains(
+      "; lines that a phone kept, sent as its person wrote to support: the body has them\nbody: "),
+    "\(answer)")
+  #expect(answer.hasSuffix("\n1 \"[1]\""), "\(answer)")
+}
+
+/// What a row holds of a report follows its file, and the answer says from which part on; alone it is the whole body. What is
+/// cut of the frames is in it only where it holds the error.
+@Test func aReportsBodyIsItsFileAndThenTheTextsOfItsRow() {
+  let inJSON = "what its row holds as it was sent, as JSON, each `at` in microseconds since 1970"
+  let texts = #"{"before":[{"at":1}]}"#
+  let exit = answered(crash([java(.asSent)]), body: "a file\n", at: noon, texts: texts)
+  #expect(exit.contains("; the parts of its body past 1 are \(inJSON)\n"), "\(exit)")
+  #expect(
+    exit.hasSuffix(
+      """
+      body: part text(untrusted)
+      1 "a file\\n"
+      2 "{\\"before\\":[{\\"at\\":1}]}"
+      """), "\(exit)")
+  let deep = crash([java(.asSent)], causes: 9)
+  for (holdsTheError, rest) in [
+    (true, "the body has all as they were sent"), (false, "no call answers the rest"),
+  ] {
+    let logged = answered(
+      deep, body: nil, kind: .loggedError, at: noon, texts: texts, textsHoldTheError: holdsTheError)
+    #expect(logged.contains("; its body is \(inJSON); "), "\(logged)")
+    #expect(logged.contains("the innermost first; \(rest)\n"), "\(logged)")
+    #expect(!logged.contains("no longer kept"), "\(logged)")
+  }
+}

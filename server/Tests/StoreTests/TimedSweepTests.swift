@@ -412,6 +412,31 @@ private func nameByAFinding(_ tx: WriteTx, _ shop: Shop, _ group: GroupID) throw
   }
 }
 
+/// A finding's group was first met in a release that nobody registered. Once its hours are too old to be counted no row says that
+/// it was met there but the group itself: the release stays all the same, and the group with it.
+@Test(arguments: [1, 1_000]) func theFirstReleaseOfAFindingsGroupOutlivesItsHours(rows: Int)
+  async throws
+{
+  try await withStore { store, _ in
+    let shop = try await store.write { tx in try Shop(tx) }
+    try await store.write { tx in
+      try nameByAFinding(tx, shop, try count(tx, shop, "found", seen: noon, happened: noon))
+    }
+    for (days, hours) in [(Int64(keptDays) + 1, "events 1"), (Int64(countedDays) + 1, "events 0")] {
+      for _ in 1...2 {
+        _ = try await store.sweepAll(at: noon.adding(days * day), rows: rows)
+        #expect(try await store.hours().contains(hours))
+        #expect(
+          try await store.texts(
+            """
+            SELECT title || iif(first_release_is_swept, ' now of ', ' of ') || version AS what
+            FROM groups JOIN releases ON releases.id = first_release_id
+            """) == ["found of found"])
+      }
+    }
+  }
+}
+
 /// A row of counts stays at the most it holds, so none of a sum over them passes what SQLite adds up.
 @Test func aRowOfHoursHoldsAMost() async throws {
   try await withStore { store, _ in

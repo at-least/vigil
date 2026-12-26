@@ -527,3 +527,47 @@ private let excuses: [Excuse] = [
     }
   }
 }
+
+/// The same of what a timed batch is stored by: whether a name, an end, a count and a phone's kept lines have a place.
+@Test func whatStoresATimedBatchReadsNoWholeTable() async throws {
+  try await withStore { store, _ in
+    let at = Timestamp(rawValue: 1_765_400_000_000_000)
+    try await store.write { tx in
+      let shop = try tx.fill("a", batches: 2)
+      let (app, api) = (ServiceID(rawValue: 1), ServiceID(rawValue: 2))
+      let ofServer = ReleaseID(rawValue: 2)
+      for (service, sender) in [(app, IngestKeyKind.app), (api, .server)] {
+        let day = ArrivalDay(service: service, sender: sender, at: at)
+        for counts in [false, true] {
+          var ends = RunEnds(of: service, sender: sender, counts: counts)
+          let name = try ends.name("met", kind: .work, in: tx)
+          _ = try ends.flow("met", in: tx)
+          let end = try ends.end(of: name, part: "p", outcome: .ok, word: "w", in: tx)
+          _ = try ends.endOfOthers(.failed, in: tx)
+          var durations = RunDurations()
+          durations.add(microseconds: 5, databaseMicroseconds: 1, outsideMicroseconds: 1)
+          for _ in 1...2 {
+            #expect(
+              try tx.countRuns(durations, of: end, release: ofServer, hour: at.hour, on: day))
+          }
+          try tx.sawOK(of: name, at: at)
+          try tx.setRule(
+            FlowRule(faults: [], repeatedAfter: 3, longestSilenceSeconds: nil, followedBy: []),
+            of: name, saidByAProcessFrom: at)
+        }
+        #expect(try !tx.findsTheCountsFull(of: shop, sender: sender, at: at))
+      }
+      for expected in [true, false] {
+        #expect(
+          try tx.read.hasRoomForKeptLines(of: "i", service: app, project: shop, at: at) == expected)
+        let lines = try tx.insertTimedReport(
+          TimedReportInput(
+            kind: .lines, dedupeKey: "lines", at: at, content: .lines(blobKey: "k"), traceID: nil,
+            spanID: nil, requestID: nil, attributes: [], before: [], launch: nil, group: nil,
+            counts: true),
+          service: app, release: ReleaseID(rawValue: 1), instance: "i", at: at)
+        #expect((lines != nil) == expected, "a second of one key is not stored")
+      }
+    }
+  }
+}

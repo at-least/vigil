@@ -1,3 +1,4 @@
+import CraftedInputs
 import Foundation
 import Testing
 import VigilHarness
@@ -219,7 +220,7 @@ private func errors(_ answer: Response) throws -> [API.ErrorEntry] {
     buildless.build = ""
     var ofNoInstall = appLaunch()
     ofNoInstall.installID = "a phone"
-    func changed(_ field: String, to value: String) throws -> Data {
+    func cdiagnosed(_ field: String, to value: String) throws -> Data {
       let whole = String(decoding: try appBatch([]), as: UTF8.self)
       let found = try #require(try whole.firstMatch(of: Regex("\"\(field)\":(\"[^\"]*\"|[0-9]+)")))
       return Data(whole.replacingCharacters(in: found.range, with: "\"\(field)\":\(value)").utf8)
@@ -228,8 +229,8 @@ private func errors(_ answer: Response) throws -> [API.ErrorEntry] {
       (try appBatch([], launch: nameless), "launch.version"),
       (try appBatch([], launch: buildless), "launch.build"),
       (try appBatch([], launch: ofNoInstall), "launch.installID"),
-      (try changed("batchID", to: "\"seven\""), "batchID"),
-      (try changed("sentAt", to: "\"soon\""), "sentAt"),
+      (try cdiagnosed("batchID", to: "\"seven\""), "batchID"),
+      (try cdiagnosed("sentAt", to: "\"soon\""), "sentAt"),
     ] {
       let refused = try await sendAppBatch(server, key: key, batch)
       #expect(refused.status == 400, "\(parameter)")
@@ -377,7 +378,7 @@ func aPhonesClockIsSetRight(ahead: Int64) async throws {
   }
 }
 
-/// An error, a crash and a diagnostic go through the worker into their groups, counted by the hour in which they happened, a
+/// An error, an exit and a diagnostic go through the worker into their groups, counted by the hour in which they happened, a
 /// crash in its launch too, and stand with their lines. Today's counts of groups stay empty.
 @Test func anAppsReportsAreGroupedAndCountedByTheirHour() async throws {
   try await withServer { server in
@@ -405,14 +406,34 @@ func aPhonesClockIsSetRight(ahead: Int64) async throws {
           .androidExit(API.AppExit(exit: crash, before: [lineBefore("opened", ran - 5)])),
           error("cannot save 1", ran), error("cannot save 2", ran + hourMilliseconds),
         ], sentAt: now))
+    let diagnosed = ran + 2 * hourMilliseconds
+    var iPhones = appLaunch()
+    // its frames are in no binary of the app's, so they lack no symbol file
+    iPhones.platform = .ios(
+      API.IOSBuild(executableUUID: UUID().uuidString, appBinaries: ["Shop"]))
+    try await store(
+      server, key: key,
+      try appBatch(
+        [
+          .metricKitDiagnostic(
+            API.AppDiagnostic(
+              at: at(diagnosed),
+              diagnostic: API.MetricKitDiagnostic(payloadJSON: Crafted.metricKitPayload(frames: 2)),
+              before: [lineBefore("shown", diagnosed - 5), lineBefore("tapped", diagnosed - 4)]))
+        ], launch: iPhones, sentAt: now))
     try await waitForTheWorker(server)
     let hour = ran / hourMilliseconds
     let attributes = #"[{"key":"cart","value":"3 items"}]"#
     try requireRows(
       server,
       "SELECT outcome, hour, events FROM group_hours JOIN groups ON groups.id = group_id ORDER BY 1, 2",
-      is: ["crash|\(hour)|1", "loggedError|\(hour)|1", "loggedError|\(hour + 1)|1"])
-    try requireRows(server, "SELECT hour, launches, crashed FROM launch_hours", is: ["\(hour)|0|1"])
+      is: [
+        "crash|\(hour)|1", "crash|\(hour + 2)|1", "loggedError|\(hour)|1",
+        "loggedError|\(hour + 1)|1",
+      ])
+    try requireRows(
+      server, "SELECT hour, launches, crashed FROM launch_hours ORDER BY hour",
+      is: ["\(hour)|0|1", "\(hour + 2)|0|1"])
     try requireRows(
       server,
       """
@@ -423,6 +444,7 @@ func aPhonesClockIsSetRight(ahead: Int64) async throws {
         "crash|\(ran)|1|1|opened||1||".replacing("crash|", with: "androidExit|"),
         "loggedError|\(ran)|1|50|line 11|00f067aa0ba902b7|0|cannot save 1|\(attributes)",
         "loggedError|\(ran + hourMilliseconds)|1|50|line 11|00f067aa0ba902b7|0|cannot save 2|\(attributes)",
+        "metricKitDiagnostic|\(diagnosed)|1|2|shown||1||",
       ])
     #expect(try filledByToday(server) == [])
   }
