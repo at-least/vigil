@@ -192,7 +192,8 @@ ends, whatever comes back to the path, as that lacks what was written since. Fro
   rows in its memory, which may be the last. It looks for such a failure as it is asked and once more when the writes under way have
   ended, just before the copy. SIGUSR1 has it make one there too, for the maintainer once the rows were read. Of the asks that wait
   the newest alone is answered: one by SIGUSR1 that waited as a read failed is answered by that line, and may be given again. A stop
-  has it make the one that was left out, as serve's memory ends with it, once the requests under way are answered, and the lines
+  has it make the one that was left out, as serve's memory ends with it, once the requests under way are answered, by a name of a
+  later second than each that this serve gave one, as nobody can ask for it again, and the lines
   that it writes then say what is done of a vigil that has ended. Of a file whose pages are gone the copy fails, and no rows are read out of what is left. Of one that was written over
   by what is a database too it may succeed and lack rows, and so it may where another file has the database's path, as a program that
   opened that file may have moved the log's rows into it. So the line of the copy says a `doubt` but in one state, that the database's

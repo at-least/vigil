@@ -371,8 +371,6 @@ func ofAFileThatWasWrittenOverACopyIsMadeWhereAPersonAsksOrAtTheStopAndIsInDoubt
         let last = try #require(then.linesBefore.last)
         try await waitForJournal(server, "\"msg\":\"\(last)\"")
         #expect(try databaseLines(server).last?.doubt == nil)
-        // a copy's name is of its second
-        try server.clock.advance(seconds: 1)
       }
       #expect(try await server.send(.get, "/api/v1/status", headers: agent).status == 503)
       if then == .itWasFoundMovedAndNoCopyIsBegun {
@@ -382,22 +380,27 @@ func ofAFileThatWasWrittenOverACopyIsMadeWhereAPersonAsksOrAtTheStopAndIsInDoubt
       let byItself = try databaseLines(server)
       #expect(byItself.map(\.msg) == then.linesBefore + ["database: not copied"])
       #expect(try copies(in: folder).count == (then == .itWasFoundMoved ? 1 : 0))
+      // SQLite's own words, which `database: lost` has only where the read failed first
+      let error = try #require(byItself.last?.error)
+      #expect(error.contains("malformed"), "\(error)")
       let fix = try #require(byItself.last?.fix)
       #expect(fix.contains(theMaintainerIsAsked), "\(fix)")
       #expect(!fix.contains("systemctl kill"), "\(fix)")
 
-      let health = try await server.send(.get, "/health")
-      #expect(health.status == 503)
-      let told = String(decoding: health.body, as: UTF8.self)
-      #expect(
-        told.contains("and makes no copy by itself, as that lets go of these rows"), "\(told)")
-
       switch by {
       case .aPerson:
+        // an answer of /health stands for its second, and a copy that a person asks for has the name of its own
+        try server.clock.advance(seconds: 1)
+        let health = try await server.send(.get, "/health")
+        #expect(health.status == 503)
+        let told = String(decoding: health.body, as: UTF8.self)
+        #expect(
+          told.contains("and makes no copy by itself, as that lets go of these rows"), "\(told)")
         try server.askForACopy()
         try await waitForJournal(
           server, #""msg":"database: copied""#, count: then == .itWasFoundMoved ? 2 : 1)
       case .aStop:
+        // in the second of the copy before, where one was made
         try server.askToStop()
         #expect(try await server.end() == .exited(0))
       }
@@ -420,6 +423,9 @@ func ofAFileThatWasWrittenOverACopyIsMadeWhereAPersonAsksOrAtTheStopAndIsInDoubt
       #expect(doubt.contains("it does not go back: \(isAsked)"), "\(doubt)")
       let copy = try #require(copied.file)
       #expect(try rows(copy, "SELECT count(*) FROM api_tokens NOT INDEXED") == "0")
+      let named = lines.filter { $0.msg == "database: copied" }.compactMap(\.file)
+        .map { URL(filePath: $0).lastPathComponent }
+      #expect(try copies(in: folder) == named, "each copy stays, the newest last")
     }
   }
 }

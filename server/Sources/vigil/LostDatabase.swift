@@ -52,6 +52,8 @@ func saveTheLostDatabase(
 ) async {
   var isSaid = false
   var isLeftOut = false
+  // the latest time that a copy has its name of
+  var newest: Timestamp?
   // while a copy is under way or left out
   var asking: Task<Void, Never>?
   for await asker in asks {
@@ -70,32 +72,40 @@ func saveTheLostDatabase(
       isSaid = true
     }
     asking = asking ?? askingSystemdToWait(notifier)
-    if asker == .theLoss, lost.error != nil {
+    if asker == .theLoss, let failure = lost.error {
       isLeftOut = true
       journal(
         DatabaseNotCopiedLine(
           error:
-            "a read or a write failed as on a file that was written over or cut, and the connection that writes a copy "
-            + "lets go of the rows in its memory first, which may be the last: vigil makes none by itself while it runs, and "
-            + "one that it made before may lack rows and does not go back",
+            "a read or a write failed as on a file that was written over or cut (\(failure)), and the connection that writes "
+            + "a copy lets go of the rows in its memory first, which may be the last: vigil makes none by itself while it "
+            + "runs, and one that it made before may lack rows and does not go back",
           fix: "vigil's memory alone may have rows: \(whatIsDone(by: ending))", durationMs: 0))
     } else {
-      isLeftOut = await makeACopy(service, evenAfterAFailedRead: asker == .aPerson, ending: ending)
+      let begun = now()
+      isLeftOut = await makeACopy(
+        service, of: begun, evenAfterAFailedRead: asker == .aPerson, ending: ending)
+      newest = max(begun, newest ?? begun)
     }
     if !isLeftOut {
       asking?.cancel()
       asking = nil
     }
   }
-  if isLeftOut { _ = await makeACopy(service, evenAfterAFailedRead: true, ending: ending) }
+  if isLeftOut {
+    // nobody can ask again after it, so its name is of a later second than each that this vigil has given a copy
+    let begun = newest.map { max(now(), $0.adding(1_000_000)) } ?? now()
+    _ = await makeACopy(service, of: begun, evenAfterAFailedRead: true, ending: ending)
+  }
   asking?.cancel()
 }
 
-/// Answers whether it was left out, as a read or a write had failed before it was begun. That has asked once more, or the asks have
-/// ended, so what becomes of it is said by the line that comes next.
-private func makeACopy(_ service: Service, evenAfterAFailedRead: Bool, ending: Ending) async -> Bool
-{
-  let path = service.copyPath(at: now())
+/// Makes one whose name is of the second of `time`. Answers whether it was left out, as a read or a write had failed before it was
+/// begun. That has asked once more, or the asks have ended, so what becomes of it is said by the line that comes next.
+private func makeACopy(
+  _ service: Service, of time: Timestamp, evenAfterAFailedRead: Bool, ending: Ending
+) async -> Bool {
+  let path = service.copyPath(at: time)
   journal(DatabaseCopying(file: path))
   let clock = ContinuousClock()
   let began = clock.now
