@@ -37,6 +37,16 @@ public struct Swept: Equatable, Sendable {
 /// two shares and a release, in a traced run beside other work: a page took 60 ms, 40 of them with the write lock held and 19 in
 /// the checkpoint after it. The longest, 735 ms, held it for 229 ms and was in the checkpoint for 506, and 679 ms of it were
 /// waits for the disk's syncs, on both sides. That of a run without the tracer was 1,311 ms.
+///
+/// A group or a release that the sweep takes goes whole in one page, so such a page takes no other once those that it has come to
+/// the bound, and passes it by the rows of one at the most. Of a group these are its shares (`maxShareValues` and one of each
+/// dimension) and a row for each release that met it; of a release its installs (`liveInstalls`), its ids
+/// (`maxDebugIDsPerRelease`), and two for each group that was met in it, the row that goes and the group's own, which may change.
+/// Those last are any number in time, by whoever has an app's key: it makes `maxNewReleasesPerDay` releases and
+/// `maxNewGroupsPerDay` groups a day, and keeps each by one call or one error in the kept days. In one transaction, for which every
+/// other write waits, a release that 30,000 groups were met in took 0.2 s, one of 365,000, a year's, 4.4 to 5 s, and a group that
+/// 73,000 releases met, a year's, 0.05 s: on that machine, with the database in memory. So one with more of them than the bound
+/// goes in pages of its own, after the first of which nobody can name it: the longest of that release's took 0.15 s.
 public let rowsAPage = 2_000
 
 /// The deploys, no baseline, that are yet to judge what their releases met, so a group or an operation of theirs is left to

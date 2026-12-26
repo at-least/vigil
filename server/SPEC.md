@@ -1754,7 +1754,11 @@ installs.
   daily pass, as else a crash of a tester's build would be a new error of the release after it, that one's commits its
   suspects, and a brief says that its first release is no longer kept. One that was met in no other had no event since either, and went before them. A release that a finding's group
   was met in stays, as the brief names it, and so do a registered one and a server's, which are deploys that later ones are
-  compared with. What a page reads beside what it deletes is the findings, and the entries of `releases_unregistered` of the
+  compared with. A group and a release each go whole in one page, with all that hangs on them, so one that is met or named again
+  between two pages has all that it had or is a new one: a release counts no id (`debug_ids`) whose row is gone. One of more groups or releases
+  than a page has rows, which an app's key can make, goes in pages of its own, and the first gives it a name or a fingerprint
+  that no call can have, so that what comes meanwhile is of a new one; a brief that is read before the last shows such a release by its id
+  alone. What a page reads beside what it deletes is the findings, and the entries of `releases_unregistered` of the
   releases that they keep.
 - A page of the sweep is a transaction, so between two of them a batch that waits has the writer, a stop is heard and the
   watchdog is fed, and what a stop or a kill leaves is the next pass's. No reader meets half of a thing between two: a page

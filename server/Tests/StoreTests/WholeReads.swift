@@ -261,6 +261,15 @@ private let excuses: [Excuse] = [
       "the gaps are of those that a call named in the kept days, and the sweep takes the index's others"
   ),
   Excuse(
+    statements: [
+      "SELECT COUNT(*) FROM (SELECT 1 FROM group_releases WHERE release_id = ? LIMIT ?)",
+      "SELECT group_id FROM group_releases WHERE release_id IN (SELECT value FROM json_each(?)) LIMIT ?",
+    ],
+    line: "SEARCH group_releases USING INDEX group_releases_by_release (release_id=?)",
+    why:
+      "a page of the sweep counts a release's groups to one past its rows, and then lists those that it takes out of it"
+  ),
+  Excuse(
     statements: ["FROM group_releases JOIN groups ON groups.id = group_releases.group_id"],
     line: "SEARCH group_releases USING INDEX group_releases_by_release (release_id=?)",
     why:
