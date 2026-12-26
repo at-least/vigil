@@ -17,7 +17,7 @@ let copiedBytesPerByte = 8
 /// full. A suppressed exception, indented under the one it was suppressed by, is no part of the chain.
 /// Draws a step for each line's bytes, which its patterns read, and for each frame copied.
 /// `... N more` stands for the last N frames of the exception before it, so a cause copies only from one that has all its
-/// frames here. One lacks its outermost where its lines or its copies pass `maxFramesPerException`, where the next copy would
+/// frames here, whatever its own lines are: whether it has all of its own decides for the cause after it. One lacks its outermost where its lines or its copies pass `maxFramesPerException`, where the next copy would
 /// pass `copiedBytesPerByte` times the frame lines read so far, or where its own `... N more` was not followed, as N is more
 /// than there are or as the exception before it lacks its own, or where one of its lines begins as a frame's and is none that
 /// the pattern reads, as the last N of those left may then be others. It has the frames of its lines and those copied until
@@ -44,6 +44,8 @@ func readStackTrace(_ text: String, budget: inout WorkBudget) throws(TooMuchWork
   var mayCopy = 0
   // the place in the chain from which on each exception has all its frames
   var wholeFrom = 0
+  // whether the exception before the newest has all its frames, which no line of the newest changes
+  var isWholeBefore = false
   // the causes that the SDK left out before the next one here
   var causesCut = 0
   for line in lines(text) {
@@ -61,7 +63,7 @@ func readStackTrace(_ text: String, budget: inout WorkBudget) throws(TooMuchWork
     } else if !chain.isEmpty, !tookMore, let match = line.wholeMatch(of: moreLine) {
       tookMore = true
       var left = Int(match.1) ?? Int.max
-      if wholeFrom < chain.count - 1, left <= chain[chain.count - 2].frames.count {
+      if isWholeBefore, left <= chain[chain.count - 2].frames.count {
         for frame in chain[chain.count - 2].frames.suffix(left) {
           try budget.step()
           guard chain[chain.count - 1].frames.count < maxFramesPerException,
@@ -95,6 +97,7 @@ func readStackTrace(_ text: String, budget: inout WorkBudget) throws(TooMuchWork
       wholeFrom = chain.count
     } else if line.hasPrefix("Caused by: ") {
       if chain.count == maxCauses + 2 { leaveOutTheLastBeforeTheRoot(of: &chain, &wholeFrom) }
+      isWholeBefore = wholeFrom < chain.count
       chain.append(header(String(line.dropFirst("Caused by: ".count))))
       chain[chain.count - 1].causesLeftOut = causesCut
       causesCut = 0

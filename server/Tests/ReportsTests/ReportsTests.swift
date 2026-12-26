@@ -295,6 +295,20 @@ func aCauseCopiesNoFrameOfAnExceptionWithAFrameLineThatDoesNotRead(place: Int) t
   #expect(try read[1] == framesRead(one, causes: [])[0])
 }
 
+/// Whether a cause copies turns on the exception before it alone, which has all its frames here: a line of the cause's own that
+/// does not read is counted, and keeps the cause after it from copying of this one.
+@Test func aCauseWithAFrameLineThatDoesNotReadHasTheFramesThatItShares() throws {
+  let trace =
+    "java.lang.Error\n" + frameLines(0..<3)
+    + "Caused by: java.lang.Error\n\tat a frame of no kind\n\t... 2 more\n"
+    + "Caused by: java.lang.Error\n" + frameLines(10..<11) + "\t... 1 more\n"
+  var budget = WorkBudget(reading: trace.utf8.count)
+  let read = try readStackTrace(trace, budget: &budget)
+  #expect(try read[1].frames == framesRead(frameLines(1..<3), causes: [])[0])
+  #expect(try read[2].frames == framesRead(frameLines(10..<11), causes: [])[0])
+  #expect(read.map(\.framesLeftOut) == [0, 1, 1])
+}
+
 /// A line that begins as a frame's and does not read as one is a frame of its exception, or of the main thread, all the same.
 @Test func aFrameLineThatDoesNotReadIsCounted() throws {
   var budget = WorkBudget(reading: 1 << 20)
