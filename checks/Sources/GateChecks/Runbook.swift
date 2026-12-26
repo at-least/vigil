@@ -550,33 +550,62 @@ private let installOptions = (ofAValue: ["-o", "-g", "-m"], ofNone: ["-d"])
 /// The options of `chown` that leave its words an owner and then the destinations.
 private let chownOptions = ["-R"]
 
-/// Each `install` and `chown` that names a destination, a command in a sentence and one after `ssh <host>` or `sudo`
-/// among them, and a finding for each of these whose words this does not read. One after another program (`runuser`,
-/// `env`) is passed over with nothing said. A variable that the command's first line sets to a path is read as that path,
-/// up to what the shell puts in it.
+/// Each piece of a line of Markdown, split at its backticks, and whether it is code: in a fenced block, or between two
+/// backticks, which may stand on two lines of one paragraph.
+private func pieces(of markdown: String) -> [(line: Int, text: Substring, isCode: Bool)] {
+  var pieces: [(line: Int, text: Substring, isCode: Bool)] = []
+  var isInABlock = false
+  var isInASpan = false
+  for line in numberedLines(markdown) {
+    let words = line.text.trimmingPrefix(while: \.isWhitespace)
+    if words.hasPrefix("```") {
+      isInABlock.toggle()
+      isInASpan = false
+      continue
+    }
+    guard !isInABlock else {
+      pieces.append((line.number, line.text, true))
+      continue
+    }
+    if words.isEmpty { isInASpan = false }
+    let parts = line.text.split(separator: "`", omittingEmptySubsequences: false)
+    for (index, part) in parts.enumerated() {
+      if index > 0 { isInASpan.toggle() }
+      pieces.append((line.number, part, isInASpan))
+    }
+  }
+  return pieces
+}
+
+/// Each `install` and `chown` that names a destination, a command in a sentence and one after `ssh <host>` or `sudo`, or
+/// after both in either order, among them, and a finding for each of these whose words this does not read. An `install`
+/// with no option that follows neither is read in code alone, as it is a word of a sentence too. One after another program
+/// (`runuser`, `env`) is passed over with nothing said. A variable that the command's first line sets to a path is read as
+/// that path, up to what the shell puts in it.
 private func givings(in runbook: RepositoryFile) -> (read: [Giving], findings: [Finding]) {
   var read: [Giving] = []
   var findings: [Finding] = []
-  for line in numberedLines(runbook.text) {
+  let withPaths = numberedLines(runbook.text).map { line in
     // a quoted variable stands bare, so that one whose path is not known is a destination too
-    var text = line.text.replacing(/"(\$\w+)"/) { $0.output.1 }
-    if let set = text.firstMatch(of: /(?<name>\w+)=(?<path>\/[\w\/.-]+)/) {
-      text = text.replacing("$\(set.name)", with: set.path)
-    }
+    let text = line.text.replacing(/"(\$\w+)"/) { $0.output.1 }
+    guard let set = text.firstMatch(of: /(?<name>\w+)=(?<path>\/[\w\/.-]+)/) else { return text }
+    return text.replacing("$\(set.name)", with: set.path)
+  }
+  for (line, text, isCode) in pieces(of: withPaths.joined(separator: "\n")) {
     for command in text.split(whereSeparator: { ";&|'\"`()".contains($0) }) {
       let written = command.split(whereSeparator: \.isWhitespace).map(String.init)
       var words = written
       func refuse(_ why: String) {
         findings.append(
-          finding(runbookPath, line.number, "`\(written.joined(separator: " "))` \(why)"))
+          finding(runbookPath, line, "`\(written.joined(separator: " "))` \(why)"))
       }
       // what runs the command, last where one runs the other: an option after it may take the next word as its value
       var runner: String?
-      if words.first == "ssh" {
+      while let first = words.first, ["ssh", "sudo"].contains(first) {
         runner = words.removeFirst()
-        if words.first?.hasPrefix("-") == false { words.removeFirst() }
+        // ssh's host
+        if first == "ssh", words.first?.hasPrefix("-") == false { words.removeFirst() }
       }
-      if words.first == "sudo" { runner = words.removeFirst() }
       if let runner, let option = words.first, option.hasPrefix("-") {
         if words.contains(where: ["chown", "install"].contains) {
           refuse(
@@ -608,10 +637,10 @@ private func givings(in runbook: RepositoryFile) -> (read: [Giving], findings: [
         }
         read.append(
           Giving(
-            line: line.number, command: words.joined(separator: " "), owner: operands.first,
+            line: line, command: words.joined(separator: " "), owner: operands.first,
             destinations: Array(operands.dropFirst())))
-      // `install` alone is a word of a sentence too
-      case "install" where words.count > 1 && words[1].hasPrefix("-"):
+      // a word of a sentence too, and alone the program's name in one
+      case "install" where words.count > 1 && (isCode || runner != nil || words[1].hasPrefix("-")):
         var values: [String: String] = [:]
         var flags: Set<String> = []
         var operands: [String] = []
@@ -639,7 +668,7 @@ private func givings(in runbook: RepositoryFile) -> (read: [Giving], findings: [
         let owner = values["-o"].map { user in values["-g"].map { "\(user):\($0)" } ?? user }
         read.append(
           Giving(
-            line: line.number, command: words.joined(separator: " "), owner: owner,
+            line: line, command: words.joined(separator: " "), owner: owner,
             destinations: flags.contains("-d") ? operands : [last]))
       default: continue
       }
