@@ -228,8 +228,9 @@ private func thisMachine(port: UInt16) -> sockaddr_in {
   return address
 }
 
-/// A socket that is closed in a process that another test starts, which would else hold the port open for as long as it runs. macOS has no
-/// way to open one so: a process started between the two calls there has it.
+/// A socket that is closed in a process started once this returned, which would else hold the port open for as long as it runs. macOS
+/// has no way to open one so: a process that is started between the two calls there, and is given every descriptor that is not
+/// marked, has it. So a test starts such a process only where no other test opens a socket (`startSleep`).
 // free: inside Listener, `socket` is its own property and not the C library's function
 private func openSocket() -> Int32 {
   #if canImport(Glibc)

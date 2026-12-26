@@ -8,18 +8,23 @@ import Testing
 #endif
 
 /// A listener that a test has stopped keeps no port, from the moment `stop` returns, and counts nothing for what woke its thread.
-@Test(arguments: [false, true]) func aStoppedListenerTakesNoConnection(hangsUp: Bool) throws {
-  let listener = try Listener([], hangsUp: hangsUp)
-  // as another test's process, which runs on
-  let process = try startSleep()
-  defer {
-    kill(process, SIGKILL)
-    waitpid(process, nil, 0)
+///
+/// Each case is a process of its own, whose one listener has its socket marked before the `sleep` starts: in the tests' own process
+/// that `sleep` would have the socket of any other listener that is opened meanwhile, on macOS (`openSocket`), and hold its port open.
+@Test(arguments: [false, true]) func aStoppedListenerTakesNoConnection(hangsUp: Bool) async {
+  await #expect(processExitsWith: .success) { [hangsUp] in
+    let listener = try Listener([], hangsUp: hangsUp)
+    // a process that runs on: one that had the socket would hold the port open
+    let process = try startSleep()
+    defer {
+      kill(process, SIGKILL)
+      waitpid(process, nil, 0)
+    }
+    listener.stop()
+    #expect(connectionError(to: listener.port) == ECONNREFUSED)
+    #expect(listener.hangUps == 0)
+    #expect(listener.requests == [])
   }
-  listener.stop()
-  #expect(connectionError(to: listener.port) == ECONNREFUSED)
-  #expect(listener.hangUps == 0)
-  #expect(listener.requests == [])
 }
 
 #if os(Linux)
@@ -54,7 +59,9 @@ import Testing
   }
 #endif
 
-/// A process with every descriptor of this one that is not closed as it starts: Foundation's own closes them all.
+/// A process with every descriptor of this one that is not marked to be closed as it starts: Foundation's `Process` and the
+/// processes of `#expect(processExitsWith:)` get none on macOS, marked or not. So it is started only in a process that opens no
+/// socket meanwhile, and never in the tests' own.
 private func startSleep() throws -> pid_t {
   var process: pid_t = 0
   var arguments: [UnsafeMutablePointer<CChar>?] = unsafe [strdup("sleep"), strdup("30"), nil]
