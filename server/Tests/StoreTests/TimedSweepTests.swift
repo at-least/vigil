@@ -57,10 +57,14 @@ extension Store {
     at time: Timestamp, rows: Int, afterEach: () async throws -> Void = {}
   ) async throws -> Swept {
     var swept = Swept()
+    var place = TimedSweepPlace.start
     for _ in 0..<2_000 {
-      let page = try await write { tx in try tx.sweepTimedPage(TimedKeeping(at: time), rows: rows) }
+      let page = try await write { [place] tx in
+        try tx.sweepTimedPage(TimedKeeping(at: time), from: place, rows: rows)
+      }
       guard let page else { return swept }
-      swept += page
+      place = page.next
+      swept += page.swept
       try await afterEach()
     }
     Issue.record("the sweep has not ended after 2,000 pages")
@@ -215,16 +219,18 @@ extension Store {
     #expect(counted.count > 50)
     var pages = 0
     var isOver = false
+    var place = TimedSweepPlace.start
     while !isOver, pages < 2_000 {
       try await withStore(at: path) { store in
-        let page = try await store.write { tx in
-          try tx.sweepTimedPage(TimedKeeping(at: noon), rows: rows)
+        let page = try await store.write { [place] tx in
+          try tx.sweepTimedPage(TimedKeeping(at: noon), from: place, rows: rows)
         }
         guard let page else {
           isOver = true
           return
         }
-        #expect(page.hoursFolded <= rows)
+        place = page.next
+        #expect(page.swept.hoursFolded <= rows)
         #expect(try await store.daysCounted() == counted, "after page \(pages)")
       }
       pages += 1
@@ -435,5 +441,47 @@ func aGroupMetByBothWaysOutlivesItsFirstRelease(rows: Int, byTheHour: [Bool]) as
       _ = try await store.sweepAll(at: noon.adding(days * day), rows: rows)
       #expect(try await store.titles().count == left, "day \(days)")
     }
+  }
+}
+
+/// The ends that no run and no count is left of go in pages, as their number is an app's to make: no transaction deletes more
+/// than a page of them, and none that looks for the runs under the ends passes more. What is of an end that others follow, or
+/// is more than a page of one end, is found all the same.
+@Test func aPageOfASweepPassesNoMoreEndsThanItsRows() async throws {
+  try await withStore { store, _ in
+    let ends = try await store.write { tx in
+      let shop = try Shop(tx)
+      let name = try tx.runName("checkout", kind: .app, of: shop.app)
+      let ends = try (1...7).map {
+        try tx.runEnd(of: name, part: "", outcome: .ok, word: "word\($0)")
+      }
+      let old = noon.adding(-Int64(soundRunDays + 1) * day)
+      for (end, runs, at) in [(ends[2], 3, old), (ends[5], 1, old), (ends[6], 1, noon)] {
+        for _ in 0..<runs {
+          _ = try tx.insertRun(run(of: end, at: at), release: shop.releases[0], instance: "i")
+        }
+      }
+      return ends
+    }
+    let left: SQL = "SELECT COUNT(*) AS what FROM run_ends"
+    var places: [TimedSweepPlace] = []
+    var counts: [String] = []
+    var place = TimedSweepPlace.start
+    while let page = try await store.write({ [place] tx in
+      try tx.sweepTimedPage(TimedKeeping(at: noon), from: place, rows: 2)
+    }) {
+      place = page.next
+      places.append(place)
+      counts += try await store.texts(left)
+    }
+    // the first page of runs is full, so the next one passes its ends again
+    #expect(
+      places == [
+        .soundRuns(after: ends[1]), .soundRuns(after: ends[1]), .soundRuns(after: ends[3]),
+        .soundRuns(after: ends[5]), .soundRuns(after: ends[6]), .ends(after: ends[1]),
+        .ends(after: ends[3]), .ends(after: ends[5]), .ends(after: ends[6]),
+      ])
+    #expect(counts == ["7", "7", "7", "7", "7", "5", "3", "1", "1"])
+    #expect(try await store.texts("SELECT end_id AS what FROM runs") == ["\(ends[6].rawValue)"])
   }
 }

@@ -84,8 +84,8 @@ private let boundedTables: [String: String] = [
   "symbolless_binaries": "a person declares each",
   "services": "a project has a few: an app's two, and a server's each by its name",
   "operation_names": "a service has `maxOperationNames` at the most",
-  "run_names": "a service has `maxRunNames` at the most, and one more",
-  "run_ends": "a name has `maxPartsPerName` parts and `maxWordsPerName` words at the most",
+  "run_names":
+    "a service has `maxRunNames` of production's at the most, as many that debug builds alone ran, and `otherRuns`",
   "sender_days": "a project has two rows for each kept day",
   "project_days": "a project has a row for each kept day",
   "service_days": "a service has a row for each kept day and origin",
@@ -110,12 +110,16 @@ private let boundedOwners: [String: (column: String, why: String)] = [
   "group_shares": ("group_id", "a group has `maxShareValues` of a dimension"),
   "release_debug_ids": ("release_id", "a release has `maxDebugIDsPerRelease`"),
   "release_installs": ("release_id", "a release has `liveInstalls`"),
+  "run_ends": (
+    "name_id",
+    "a name has one for each part and word of `maxPartsPerName` and `maxWordsPerName`, and as many that debug builds alone met"
+  ),
 ]
 
 /// The columns of which a value is shared by any number of rows: what holds to them alone reads each kept day of these.
 private let owners: Set<String> = [
   "project_id", "service_id", "origin_service_id", "release_id", "group_id", "name", "severity",
-  "end_id",
+  "end_id", "name_id",
 ]
 
 /// Whether the seek holds to an owner that the statement wants to be none: the reports of no group are those of every project.

@@ -43,7 +43,8 @@ struct TableOfAProject: Sendable {
     case project, services
     /// Of `deploys`, which names a release: every project's are gone through, as they are few and the releases need not be.
     case releases
-    /// Of `run_ends`, which names one of `run_names`, of which a service has `maxRunNames` and one.
+    /// Of `run_ends`, which names one of `run_names`, of which a service has `maxRunNames` of production's, as many that debug
+    /// builds alone ran, and `otherRuns`.
     case names
   }
 

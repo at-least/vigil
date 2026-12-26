@@ -24,20 +24,76 @@ public struct TimedKeeping: Equatable, Sendable {
   }
 }
 
+/// Where a pass of `sweepTimedPage` goes on: each page gives the next one's. What goes by the end that it is of, or is an end, is
+/// found by a walk of the ends in the order of their ids, a page of them at a time, so that no page passes again those that an
+/// earlier one was through with: an app's key makes any number.
+public enum TimedSweepPlace: Equatable, Sendable {
+  /// At the `ok` runs of what is no flow, of the ends after this one.
+  case soundRuns(after: RunEndID)
+  /// At what is found by its time.
+  case byTime
+  /// At the ends after this one, once nothing is left that would go first.
+  case ends(after: RunEndID)
+
+  /// No row has an id of 0.
+  public static let start = TimedSweepPlace.soundRuns(after: RunEndID(rawValue: 0))
+}
+
 extension WriteTx {
-  /// Deletes or folds the next page of what the timed batches brought and that is past its keeping, `rows` rows at the most, or
-  /// answers nil once none is left. A page is one transaction, and one that folds takes each hour's row away as it adds it to
-  /// its day's: so after any page, and wherever a pass stops, each run, event and launch stands in one row. The groups and the
-  /// releases go in `sweepPage`, whose pass comes after this one's end: a release has none of its runs then.
-  public func sweepTimedPage(_ keeping: TimedKeeping, rows: Int) throws -> Swept? {
-    var swept = Swept()
-    for statement in [
-      soundRunsSwept(before: keeping.soundRunsBefore, limit: rows),
-      runsSwept(before: keeping.runsBefore, limit: rows),
-    ] {
-      swept.runs = try db.execute(statement)
-      if swept.runs > 0 { return swept }
+  /// Deletes or folds the next page of what the timed batches brought and that is past its keeping, and says where the next one
+  /// goes on, or answers nil once none is left. A page takes `rows` rows at the most and passes as many ends. It is one
+  /// transaction, and one that folds takes each hour's row away as it adds it to its day's: so after any page, and wherever a
+  /// pass stops, each run, event and launch stands in one row. The groups and the releases go in `sweepPage`, whose pass comes
+  /// after this one's end: a release has none of its runs then.
+  public func sweepTimedPage(
+    _ keeping: TimedKeeping, from place: TimedSweepPlace, rows: Int
+  ) throws -> (swept: Swept, next: TimedSweepPlace)? {
+    switch place {
+    case .soundRuns(let passed):
+      if let page = try ends(after: passed, atMost: rows) {
+        var swept = Swept()
+        swept.runs = try db.execute(
+          soundRunsSwept(before: keeping.soundRunsBefore, of: page, limit: rows))
+        // the ends of a page that is full may have more
+        return (
+          swept, .soundRuns(after: swept.runs < rows ? RunEndID(rawValue: page.upperBound) : passed)
+        )
+      }
+      fallthrough
+    case .byTime:
+      if let swept = try sweepByTime(keeping, rows: rows) { return (swept, .byTime) }
+      return try sweepEnds(keeping, after: RunEndID(rawValue: 0), rows: rows)
+    case .ends(let passed):
+      return try sweepEnds(keeping, after: passed, rows: rows)
     }
+  }
+
+  /// The first and the last of the next `count` ends by their ids, nil where there is none.
+  private func ends(after passed: RunEndID, atMost count: Int) throws -> ClosedRange<Int64>? {
+    let ids: [Int64] = try db.values(
+      "SELECT id FROM run_ends WHERE id > \(passed.rawValue) ORDER BY id LIMIT \(count)")
+    guard let first = ids.first, let last = ids.last else { return nil }
+    return first...last
+  }
+
+  /// The ends that no run and no count is left of, each of which gives its place to another, page by page, and after the last
+  /// page what no page bounds.
+  private func sweepEnds(
+    _ keeping: TimedKeeping, after passed: RunEndID, rows: Int
+  ) throws -> (swept: Swept, next: TimedSweepPlace)? {
+    guard let page = try ends(after: passed, atMost: rows) else {
+      for statement in lastOfTimedSwept(keeping) { try db.execute(statement) }
+      return nil
+    }
+    try db.execute(endsSwept(among: page))
+    return (Swept(), .ends(after: RunEndID(rawValue: page.upperBound)))
+  }
+
+  /// Nil once none is left.
+  private func sweepByTime(_ keeping: TimedKeeping, rows: Int) throws -> Swept? {
+    var swept = Swept()
+    swept.runs = try db.execute(runsSwept(before: keeping.runsBefore, limit: rows))
+    if swept.runs > 0 { return swept }
     swept.batches = try db.execute(timedBatchesSwept(before: keeping.batchesBefore, limit: rows))
     if swept.batches > 0 { return swept }
     swept.hoursFolded = try foldRunHours(before: keeping.hoursBefore, limit: rows)
@@ -53,9 +109,7 @@ extension WriteTx {
     }
     swept.countedDays = try deleteGroupHours(
       groupHours.daysSwept(before: keeping.countsBefore, limit: rows))
-    if swept.countedDays > 0 { return swept }
-    for statement in lastOfTimedSwept(keeping) { try db.execute(statement) }
-    return nil
+    return swept.countedDays > 0 ? swept : nil
   }
 
   /// Runs a deletion of rows of `group_hours`, and says of each group that has none left so (`has_hours`), by which the sweep
@@ -168,12 +222,15 @@ let groupHours = CountedHours(
 let launchHours = CountedHours(
   name: "launch_hours", owner: "release_id", counts: ["launches", "crashed"])
 
-/// The deletion of the `ok` runs of what is no flow, sought under each such end that there is.
-func soundRunsSwept(before time: Timestamp, limit: Int) -> SQL {
+/// The deletion of the `ok` runs of what is no flow, sought under each such one of `ends`, by their ids.
+func soundRunsSwept(
+  before time: Timestamp, of ends: ClosedRange<Int64>, limit: Int
+) -> SQL {
   """
-  DELETE FROM runs WHERE id IN (SELECT old.id FROM run_names CROSS JOIN run_ends ON run_ends.name_id = run_names.id
+  DELETE FROM runs WHERE id IN (SELECT old.id FROM run_ends CROSS JOIN run_names ON run_names.id = run_ends.name_id
   CROSS JOIN runs AS old ON old.end_id = run_ends.id AND old.at < \(time.rawValue)
-  WHERE run_names.kind <> \(RunKind.flow.rawValue) AND run_ends.outcome = \(RunOutcome.ok.rawValue) LIMIT \(limit))
+  WHERE run_ends.id BETWEEN \(ends.lowerBound) AND \(ends.upperBound)
+  AND run_names.kind <> \(RunKind.flow.rawValue) AND run_ends.outcome = \(RunOutcome.ok.rawValue) LIMIT \(limit))
   """
 }
 
@@ -188,15 +245,19 @@ func timedBatchesSwept(before time: Timestamp, limit: Int) -> SQL {
   """
 }
 
-/// The deletions of a sweep's last transaction, which no page bounds: of the ends that no run and no count is left of, which
-/// each give their place to another, then of the names without one, but for a flow whose rule was said in the days that are
-/// counted; and of the days' bounds. A service's names and their ends are bounded (`RunEnds`).
+func endsSwept(among ends: ClosedRange<Int64>) -> SQL {
+  """
+  DELETE FROM run_ends WHERE id BETWEEN \(ends.lowerBound) AND \(ends.upperBound)
+  AND NOT EXISTS (SELECT 1 FROM runs WHERE end_id = run_ends.id)
+  AND NOT EXISTS (SELECT 1 FROM run_hours WHERE end_id = run_ends.id)
+  """
+}
+
+/// The deletions of a sweep's last transaction, which no page bounds: of the names without an end, but for a flow whose rule was
+/// said in the days that are counted; and of the days' bounds. Both are few: a service has `maxRunNames` names of production's,
+/// as many that debug builds alone ran, and `otherRuns`, and a project two bounds for each kept day.
 func lastOfTimedSwept(_ keeping: TimedKeeping) -> [SQL] {
   [
-    """
-    DELETE FROM run_ends WHERE NOT EXISTS (SELECT 1 FROM runs WHERE end_id = run_ends.id)
-    AND NOT EXISTS (SELECT 1 FROM run_hours WHERE end_id = run_ends.id)
-    """,
     """
     DELETE FROM run_names WHERE NOT EXISTS (SELECT 1 FROM run_ends WHERE name_id = run_names.id)
     AND (rule_from IS NULL OR rule_from < \(keeping.countsBefore * 3_600_000_000))

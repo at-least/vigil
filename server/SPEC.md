@@ -1830,6 +1830,8 @@ installs.
   one by one (a look, `status`, an agent's window) asks for none before the bound, while a brief adds up those there are.
   The bodies' directories go last, each found by its own name, and the month's and the year's that is over and empty, also
   where a kill came between it and the last that it held.
+- What the timed batches brought goes before all of that (`sweepTimedPage`). An app's key makes any number of the ends that its
+  runs are counted by, so a page passes as many of them as it may delete rows, and the next goes on after its last.
 - `project delete` goes in pages of as many rows, each table before those its rows refer to (`tablesOfAProject`): the bodies
   of its reports, then its keys, so no batch that asks after them is let in, its findings, which a list of every project's reads
   with the group or the service each is of, its other rows, then its own row, with what came meanwhile, a batch that
