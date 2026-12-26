@@ -188,10 +188,12 @@ internal class BatchQueue(
      * Records each operation the launch before began and never ended as `failed`, [NOT_ENDED], its
      * duration running to the last line that launch logged if that came after its start, else 0.
      * Each leaves `operations.running` as its record is written, and one whose record is there
-     * already, as a kill came between the two, is recorded no second time. Returns how many are
-     * recorded as nothing: those that could not be read, and those begun more than
-     * [OLDEST_TAKEN_MS] before [nowMs], which vigil does not take and whose batch would be deleted
-     * for them with the others in it.
+     * already, as a kill came between the two, is recorded no second time: it leaves the file
+     * before anything is sealed, as a record is looked for in `current.records` alone. What is
+     * pending is sealed before a record that it has no room for. Returns how many are recorded as
+     * nothing: those that could not be read, and those begun more than [OLDEST_TAKEN_MS] before
+     * [nowMs], which vigil does not take and whose batch would be deleted for them with the others
+     * in it.
      */
     private fun recordNotEnded(nowMs: Long): Int {
         if (!running.exists()) return 0
@@ -214,7 +216,9 @@ internal class BatchQueue(
         val notEnded = ArrayDeque(unrecorded.filter { nowMs - it.startMs <= OLDEST_TAKEN_MS })
         val tooOld = unrecorded.size - notEnded.size
         val lastAt = previousLines.lastOrNull()?.at?.toEpochMilliseconds()
+        ended(notEnded)
         while (notEnded.isNotEmpty()) {
+            sealIfFull()
             val begun = notEnded.removeFirst()
             val durationMs = lastAt?.let { it - begun.startMs } ?: 0
             append(
@@ -223,9 +227,7 @@ internal class BatchQueue(
                 under = launchBefore(),
             )
             ended(notEnded)
-            sealIfFull()
         }
-        deleteOrThrow(running)
         return texts.size - left.size + tooOld
     }
 

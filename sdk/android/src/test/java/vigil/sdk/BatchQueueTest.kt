@@ -437,6 +437,47 @@ class BatchQueueTest {
         assertEquals(listOf(0, 100, 1, 0), opened("220").sealed().map { it.records.size })
     }
 
+    /** What the next launch does until it could not write [cutWrite], as a kill there leaves it. */
+    private fun killedAtItsWriteOf(cutWrite: String) {
+        val inTheWay = File(dir, "$cutWrite.tmp")
+        File(inTheWay, "file").mkdirs()
+        assertThrows(IOException::class.java) { opened("220", nowMs = 20) }
+        deleteOrThrow(inTheWay)
+    }
+
+    /** The records of a killed launch, the last of a full batch one whose operation still runs. */
+    private fun killedAtTheRecordThatFillsItsBatch() {
+        val killed = opened()
+        for (n in 1 until BatchQueue.MAX_RECORDS_PER_BATCH) killed.append("$n")
+        val ended = begun("pay", '2')
+        killed.begin(ended)
+        killed.begin(begun("sync", '3'))
+        val record = ended.ended(End(Outcome.ok, null), 1, emptyList())
+        killed.append(AppRecord.operation(record), atMs = 5)
+    }
+
+    /** A kill between the record that fills a batch and its seal adds no other to the batch. */
+    @Test
+    fun aKillBeforeAFullBatchIsSealedAddsNoRecordToIt() {
+        killedAtTheRecordThatFillsItsBatch()
+        assertEquals(listOf(0, 100, 1, 0), opened("220").sealed().map { it.records.size })
+    }
+
+    /**
+     * An operation that is recorded leaves `operations.running` before its record is sealed: a kill
+     * between the two has the launch after it record none a second time.
+     */
+    @Test
+    fun aKillAsAFullBatchIsSealedRecordsNoOperationTwice() {
+        killedAtTheRecordThatFillsItsBatch()
+        killedAtItsWriteOf("operations.running")
+        val operations = opened("221", nowMs = 30).sealed().flatMap { it.sentAt(0).operations }
+        assertEquals(
+            listOf("pay" to null, "sync" to "not_ended"),
+            operations.map { it.name to it.word },
+        )
+    }
+
     /**
      * Counts that a killed launch left days ago take no operation of its with them that began
      * since: they are as of then.
