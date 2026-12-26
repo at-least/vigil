@@ -236,7 +236,7 @@ final class VigilSpan: Tracing.Span {
       caller: operationKind == .request ? names?.caller : nil,
       databaseMicroseconds: 0, outsideMicroseconds: 0, calls: [], callsLeftOut: 0
     ).taking(ran + startedAt.age - endedAt.age, split: begun.split(at: now))
-    recorder.with { recording, _ in recording.end(operation, of: names) }
+    recorder.end(operation, of: names)
   }
 
   private typealias End = (outcome: API.Outcome, word: String?, detail: String?)

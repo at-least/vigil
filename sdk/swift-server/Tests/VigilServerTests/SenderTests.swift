@@ -555,18 +555,97 @@ func aStopThatCannotSendSaysWhatIsLost(isAskedFor: Bool) async {
   #expect(recorder.sent().isEmpty, "what is lost is held on for nobody")
 }
 
+/// Nothing says a refusal later than the stop, whatever its number; and vigil has not heard of a stop in a batch it refused.
+@Test(arguments: [true, false])
+func aStopSaysEachRefusalAndThatItWasNotTold(isAskedFor: Bool) async {
+  let recorder = makeRecorder()
+  let vigil = ScriptedVigil((1...3).map { .status(400, body: refusal("reason \($0)")) })
+  let said = Said()
+  let sender = makeSender(recorder, vigil, said)
+  for _ in 0..<2 {
+    recorder.request()
+    await sender.round()
+  }
+  recorder.request()
+  await sender.finish(isAskedFor: isAskedFor)
+  #expect(vigil.batches.map(\.records.stops.count) == [0, 0, isAskedFor ? 1 : 0])
+  let refusals = (1...3).map {
+    "vigil refused a batch, which is dropped: reason \($0) (\($0) refused since the start)"
+  }
+  let lost =
+    "stopped with 0 operations and 0 errors not sent, and 0 records and 3 batches thrown away before of which vigil was not "
+    + "told, which are lost: vigil refused the last batch: reason 3"
+  let untold =
+    "vigil was not told of this stop, and takes it for a process that died: vigil refused the last batch: reason 3"
+  #expect(said.all == refusals + [lost] + (isAskedFor ? [untold] : []))
+}
+
+/// What the queue had no room for is told by the next batch that vigil stores: where a stop comes first, by its line.
+@Test func aStopSaysWhatWasThrownAwayAndNeverTold() async throws {
+  let clock = Clock()
+  let one = {
+    let recorder = makeRecorder()
+    recorder.request()
+    return recorder.with { recording, _ in recording.queue.bytes }
+  }()
+  func stop(_ script: [ScriptedVigil.Answer]) async -> [String] {
+    let recorder = makeRecorder(clock: clock, queueLimit: one * 3)
+    let vigil = ScriptedVigil(script)
+    let said = Said()
+    let sender = makeSender(recorder, vigil, said)
+    // two of the five have no room, which the first batch says
+    for _ in 0..<5 { recorder.request() }
+    await sender.round()
+    // with that batch unanswered these have none either
+    for _ in 0..<4 { recorder.request() }
+    await sender.finish(isAskedFor: false)
+    return said.all.filter { $0.hasPrefix("stopped") }
+  }
+  #expect(await stop([]).isEmpty)
+  #expect(
+    await stop([.unreachable, .unreachable]) == [
+      "stopped with 3 operations and 0 errors not sent, and 6 records and 0 batches thrown away before of which vigil was not "
+        + "told, which are lost: connection refused"
+    ])
+  // the first is refused with what it said, and the second, which says all of that, never comes
+  #expect(
+    await stop([.status(400, body: refusal("no such field")), .unreachable]) == [
+      "stopped with 3 operations and 0 errors not sent, and 3 records and 1 batches thrown away before of which vigil was not "
+        + "told, which are lost: connection refused"
+    ])
+}
+
+/// A vigil that stores each batch, during whose sending the server runs `meanwhile`.
+private struct SlowVigil: BatchTransport {
+  let vigil: ScriptedVigil
+  let meanwhile: @Sendable () -> Void
+  var retryAfterSeconds: Int? { nil }
+  func send(_ request: OneRPCRequest) async throws(ScriptedVigil.Unreachable) -> OneRPCResponse {
+    meanwhile()
+    return try await vigil.send(request)
+  }
+}
+
+/// Five of a site go whole and the others as a count of the minute's, which nobody ends any more.
+@Test func aStopCountsEachErrorThatCameDuringItsLastSend() async {
+  let recorder = makeRecorder()
+  let vigil = ScriptedVigil()
+  let said = Said()
+  let sender = Sender(
+    recorder: recorder, process: process, address: "http://vigil.test",
+    transport: SlowVigil(vigil: vigil) {
+      for n in 0..<8 { recorder.log("no stock \(n)", .error) }
+    }, say: { said.say($0) })
+  await sender.finish(isAskedFor: true)
+  #expect(vigil.batches.count == 1)
+  #expect(
+    said.all == [
+      "stopped with 0 operations and 8 errors not sent, which are lost: recorded during the last send or after it"
+    ])
+}
+
 /// Every record was sent, and a request that still ran ended meanwhile.
 @Test func aStopSaysWhatWasRecordedDuringItsLastSend() async {
-  /// A vigil that stores each batch, during whose sending the server runs `meanwhile`.
-  struct SlowVigil: BatchTransport {
-    let vigil: ScriptedVigil
-    let meanwhile: @Sendable () -> Void
-    var retryAfterSeconds: Int? { nil }
-    func send(_ request: OneRPCRequest) async throws(ScriptedVigil.Unreachable) -> OneRPCResponse {
-      meanwhile()
-      return try await vigil.send(request)
-    }
-  }
   let recorder = makeRecorder()
   let vigil = ScriptedVigil()
   let said = Said()

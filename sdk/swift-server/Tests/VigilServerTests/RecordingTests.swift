@@ -132,14 +132,14 @@ import VigilServerWire
     }
   }
   #expect(held.count == 3)
-  #expect(held.lines(of: 0).isEmpty)
-  #expect(held.lines(of: 1).count == 3)
+  #expect(held.lines(of: 0).lines.isEmpty)
+  #expect(held.lines(of: 1).lines.count == 3)
   // one that lost its lines begins anew, as the last
   held.add(logged("again").line, bytes: one, to: 0)
-  #expect(held.lines(of: 0).map(\.message) == ["again"])
+  #expect(held.lines(of: 0).lines.map(\.message) == ["again"])
   held.add(logged("3").line, bytes: one, to: 2)
-  #expect(held.lines(of: 1).isEmpty)
-  #expect(held.lines(of: 2).count == 4)
+  #expect(held.lines(of: 1).lines.isEmpty)
+  #expect(held.lines(of: 2).lines.count == 4)
   for request in 0..<4 {
     held.forget(request)
   }
@@ -212,6 +212,25 @@ private func mostMemory() -> Int {
   }
 }
 
+/// vigil takes the process for stopped by it: in a batch with others to come, it would hide that those were lost.
+@Test func aStopGoesWithTheBatchThatTookAllThatWaited() throws {
+  let recorder = makeRecorder()
+  let long = String(repeating: "x", count: maxMessageBytes)
+  for number in 0..<100 {
+    recorder.request { recorder.log(long, .error, line: number, in: $0) }
+  }
+  var batches: [(errors: Int, stops: Int, tookAll: Bool)] = []
+  while batches.last?.tookAll != true {
+    let batch = try #require(
+      recorder.with { recording, _ in recording.takeBatch(.stop(isAskedFor: true), at: Date()) })
+    recorder.with { recording, _ in recording.finishBatch() }
+    batches.append((batch.records.errors.count, batch.records.stops.count, batch.tookAll))
+    if batches.count == 1 { #expect(batch.records.errors.count < 100) }
+  }
+  #expect(batches.map(\.stops) == [0, 1])
+  #expect(batches.map(\.errors).reduce(0, +) == 100)
+}
+
 /// `Vigil.run` has returned, or a server has no vigil at all: nobody sends it, so nothing is kept.
 @Test func aRecorderThatIsClosedHoldsNothing() {
   let recorder = makeRecorder()
@@ -219,7 +238,7 @@ private func mostMemory() -> Int {
     "GET /cart", context: .topLevel, ofKind: .server)
   recorder.log("asked", in: running.context)
   recorder.request()
-  let unsent = recorder.with { recording, _ in recording.close() }
+  let unsent = recorder.with { recording, _ in recording.close() }.unsent
   #expect(unsent.operations.map(\.name) == ["GET /cart"])
   recorder.log("late", .error)
   recorder.log("late", in: running.context)

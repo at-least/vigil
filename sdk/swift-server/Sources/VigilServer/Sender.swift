@@ -35,7 +35,7 @@ actor Sender<Transport: BatchTransport> {
   private var failures = 0
   private var nextSendAt: ContinuousClock.Instant
   /// The batches vigil refused. Its reason names a record's place and value, so each may be another, and is said at the
-  /// first, the second, the fourth and so on, with their count.
+  /// first, the second, the fourth and so on, with their count, and at each while the process stops, as nothing says it later.
   private var refusals = 0
   private let startedAt: ContinuousClock.Instant
   /// When vigil last answered a batch, the start before it answered any: what a sign of life is due after.
@@ -81,8 +81,8 @@ actor Sender<Transport: BatchTransport> {
       case .failed(let reason, let after):
         later(reason, after: after)
         return
-      case .answered(tookAll: false): continue
-      case .answered(tookAll: true), nil: return
+      case .answered(tookAll: false), .refused(_, tookAll: false): continue
+      case .answered(tookAll: true), .refused(_, tookAll: true), nil: return
       }
     }
   }
@@ -126,7 +126,12 @@ actor Sender<Transport: BatchTransport> {
       group.cancelAll()
       return first ?? nil
     }
-    let lost = (batch?.records ?? []) + recorder.with { recording, _ in recording.close() }
+    let left = recorder.with { recording, _ in recording.close() }
+    let lost = (batch?.records ?? []) + left.unsent
+    var dropped = left.dropped
+    for case .dropped(let said) in lost {
+      dropped.add(said)
+    }
     let operations = lost.count { if case .operation = $0 { true } else { false } }
     let errors = lost.reduce(0) { count, record in
       switch record {
@@ -135,9 +140,13 @@ actor Sender<Transport: BatchTransport> {
       case .operation, .flow, .stopped, .dropped: count
       }
     }
-    if operations + errors > 0 {
+    if operations + errors > 0 || dropped != ThrownAway() {
+      let untold =
+        dropped == ThrownAway()
+        ? ""
+        : ", and \(dropped.records) records and \(dropped.batches) batches thrown away before of which vigil was not told"
       say(
-        "stopped with \(operations) operations and \(errors) errors not sent, which are lost: "
+        "stopped with \(operations) operations and \(errors) errors not sent\(untold), which are lost: "
           + (failure ?? "recorded during the last send or after it"))
     }
     if isAskedFor, let failure {
@@ -151,7 +160,8 @@ actor Sender<Transport: BatchTransport> {
     while !Task.isCancelled {
       switch await sendNext(occasion) {
       case .failed(let reason, after: _): return reason
-      case .answered(tookAll: false): continue
+      case .answered(tookAll: false), .refused(_, tookAll: false): continue
+      case .refused(let why, tookAll: true): return "vigil refused the last batch: \(why)"
       case .answered(tookAll: true), nil: return nil
       }
     }
@@ -159,8 +169,10 @@ actor Sender<Transport: BatchTransport> {
   }
 
   private enum Attempt {
-    /// vigil stored the batch, or refused it for good.
+    /// vigil stored the batch.
     case answered(tookAll: Bool)
+    /// vigil refused it for good.
+    case refused(String, tookAll: Bool)
     case failed(String, after: Duration?)
   }
 
@@ -187,15 +199,19 @@ actor Sender<Transport: BatchTransport> {
         records: taken.records)
       self.batch = batch
     }
+    let attempt: Attempt
     switch await send(batch) {
     case .stored:
       recorder.with { recording, _ in recording.finishBatch() }
+      attempt = .answered(tookAll: tookAll)
     case .refused(let why):
       refusals += 1
       recorder.with { recording, _ in recording.throwAwayBatch(batch.records) }
-      if refusals.nonzeroBitCount == 1 {
+      let isStopping = if case .stop = occasion { true } else { false }
+      if isStopping || refusals.nonzeroBitCount == 1 {
         say("vigil refused a batch, which is dropped: \(why) (\(refusals) refused since the start)")
       }
+      attempt = .refused(why, tookAll: tookAll)
     case .later(let reason, let after):
       return .failed(reason, after: after)
     }
@@ -206,7 +222,7 @@ actor Sender<Transport: BatchTransport> {
       say("vigil answers again")
     }
     failures = 0
-    return .answered(tookAll: tookAll)
+    return attempt
   }
 
   /// Said once a streak, and sent again after a wait that doubles, or after the longer one that the answer named.

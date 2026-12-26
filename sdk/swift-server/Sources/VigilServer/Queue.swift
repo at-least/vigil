@@ -19,12 +19,30 @@ final class RequestNames: Sendable {
   func set(caller: API.Caller) { state.withLock { $0.caller = caller } }
 }
 
+/// A record with the bytes it takes, which are read off all its texts: counted as this is made, before the recorder's lock is taken.
+struct SizedRecord: Sendable {
+  private(set) var record: API.ServerSent
+  private(set) var bytes: Int
+
+  init(_ record: API.ServerSent) {
+    self.record = record
+    bytes = record.wireBytes
+  }
+
+  /// Puts the lines before it, whose bytes are known, into an error that has none.
+  mutating func put(before lines: LastLines) {
+    guard case .loggedError(var error) = record else { return }
+    error.before = lines.lines
+    record = .loggedError(error)
+    bytes += lines.bytes
+  }
+}
+
 /// The records waiting to be sent, in memory, at most `limit` bytes of them as they are sent, those of the batch being sent
 /// among them: past it `Recording` lets the oldest go, and the next batch says how many went.
 struct Queue: Sendable {
   struct Waiting {
-    var record: API.ServerSent
-    var bytes: Int
+    var sized: SizedRecord
     /// The request that the record is of.
     var request: RequestNames?
   }
@@ -48,17 +66,16 @@ struct Queue: Sendable {
   /// What it holds, the batch being sent among it.
   var bytes: Int { waitingBytes + takenBytes }
 
-  mutating func append(_ record: API.ServerSent, of request: RequestNames? = nil) {
-    let bytes = record.wireBytes
-    waiting.append(Waiting(record: record, bytes: bytes, request: request))
-    waitingBytes += bytes
+  mutating func append(_ sized: SizedRecord, of request: RequestNames? = nil) {
+    waiting.append(Waiting(sized: sized, request: request))
+    waitingBytes += sized.bytes
   }
 
   /// Lets the oldest that waits go, which the next batch counts: nil where none waits.
   mutating func dropOldest() -> API.ServerSent? {
     guard let oldest = popFirst() else { return nil }
-    dropped.records += 1
-    return oldest.record
+    dropped.records += oldest.sized.record.count
+    return oldest.sized.record
   }
 
   /// The oldest records, as many as `bytesAtMost` holds and one at least, until `finishBatch` still counted in what the
@@ -68,10 +85,10 @@ struct Queue: Sendable {
     takenBytes = 0
     while let next = waiting[first...].first ?? nil {
       let id = next.request?.id
-      let bytes = next.bytes + id.wireBytes
+      let bytes = next.sized.bytes + id.wireBytes
       guard records.isEmpty || takenBytes + bytes <= bytesAtMost else { break }
       _ = popFirst()
-      records.append(next.record.withRequestID(id))
+      records.append(next.sized.record.withRequestID(id))
       takenBytes += bytes
     }
     return records
@@ -98,13 +115,13 @@ struct Queue: Sendable {
   }
 
   /// What waits, which a stop that cannot send it loses.
-  var unsent: [API.ServerSent] { waiting[first...].compactMap { $0?.record } }
+  var unsent: [API.ServerSent] { waiting[first...].compactMap { $0?.sized.record } }
 
   private mutating func popFirst() -> Waiting? {
     guard first < waiting.count, let oldest = waiting[first] else { return nil }
     waiting[first] = nil
     first += 1
-    waitingBytes -= oldest.bytes
+    waitingBytes -= oldest.sized.bytes
     // half of it gone: each record is moved once at most for each that left
     if first * 2 >= waiting.count {
       waiting.removeFirst(first)
@@ -136,6 +153,11 @@ struct ThrownAway: Equatable, Sendable {
 }
 
 extension API.ServerSent {
+  /// How many things that happened it tells of: a count of errors is as many.
+  fileprivate var count: Int {
+    if case .moreErrors(let more) = self { more.count } else { 1 }
+  }
+
   /// The record with its request's id, where it is of a request that the server named.
   fileprivate func withRequestID(_ id: String?) -> API.ServerSent {
     guard let id else { return self }

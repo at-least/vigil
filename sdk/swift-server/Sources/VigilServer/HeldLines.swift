@@ -44,7 +44,7 @@ struct HeldLines: Sendable {
 
   var count: Int { requests.count }
 
-  func lines(of request: Int) -> [API.LineBefore] { requests[request]?.last.lines ?? [] }
+  func lines(of request: Int) -> LastLines { requests[request]?.last ?? LastLines() }
 
   mutating func add(_ line: API.LineBefore, bytes size: Int, to request: Int) {
     // taken out while it changes, so that its arrays are not copied

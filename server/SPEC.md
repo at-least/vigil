@@ -1126,11 +1126,11 @@ of an error a minute had, that the process stopped as it was told to, and how mu
   returned, as that is how a server ends that is told to; where the body threw it sends all but that, as nobody asked for that end.
 - **What the SDK throws away is a count in vigil.** The queue has at most `maxQueueBytes` (a guess, measured on no server),
   the batch on its way among them, each record counted at no less than the bytes it is sent as; past it its oldest
-  records go. The next batch says at its head how many records and how many refused batches went. That a batch was thrown away
+  records go. The next batch says at its head how many records (a count of a minute's errors as many as it holds) and how many refused batches went. That a batch was thrown away
   is no reason to send one by itself: a vigil that refuses every batch would be sent the next at once. What vigil cannot be told, as
-  it does not answer (a send that fails, once a streak, what a stop lost, and that it was not told of the stop), is a line on the
+  it does not answer (a send that fails, once a streak, what a stop lost, with what was thrown away before and no stored batch said, and that it was not told of the stop, as where it refused the last batch), is a line on the
   process's standard error, and so is why a batch was refused, at each doubling of their count, as the reason names a record's place and value and may
-  be a new one each time.
+  be a new one each time, and at each while the process stops, as nothing says it later.
 - **Nothing that vigil refuses a batch for is sent**, as that would lose every record in it: the set-up refuses a service, a
   version or a host that vigil would, before the server serves (and a version or a host of more
   than `maxSetUpBytes`, as both go with every batch, and a full one would then be past ingest's limit; and a text in the
@@ -1143,7 +1143,7 @@ of an error a minute had, that the process stopped as it was told to, and how mu
   before them. A quiet server that is set up is known by having asked its `Vigil` for the handler and the tracer, and is
   told nothing.
 - **A request waits for nothing of it.** A logger call and a span's
-  end hand their record over and return: neither waits on the queue, the network or a lock held across a send, and neither
+  end hand their record over and return, its size read off its texts before the recorder's lock is taken: neither waits on the queue, the network or a lock held across a send, and neither
   throws, as both run on the server's request path. The SDK's own sends make no record: its AsyncHTTPClient is one of its
   own, handed no Logger and no Tracer (left alone it takes the one the process has set up when it is made), so a send can
   never be traced, sent and traced again.

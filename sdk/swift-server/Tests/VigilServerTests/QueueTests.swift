@@ -19,9 +19,7 @@ private func operation(_ name: String) -> API.ServerSent {
   let clock = Clock()
   let recorder = makeRecorder(clock: clock, queueLimit: operation("0").wireBytes * 4)
   for n in 0..<6 {
-    recorder.with { recording, _ in
-      if case .operation(let one) = operation("\(n)") { recording.end(one, of: nil) }
-    }
+    if case .operation(let one) = operation("\(n)") { recorder.end(one, of: nil) }
   }
   let sent = recorder.sent()
   #expect(sent.first == .dropped(API.Dropped(at: clock.date, what: .records, count: 2)))
@@ -34,7 +32,7 @@ private func operation(_ name: String) -> API.ServerSent {
 @Test func aDroppedRecordIsLetGoAtOnce() {
   var queue = Queue(limit: 1 << 20)
   for n in 0..<7 {
-    queue.append(operation("\(n)"))
+    queue.append(SizedRecord(operation("\(n)")))
   }
   for left in (3..<7).reversed() {
     #expect(queue.dropOldest() != nil)
@@ -43,12 +41,42 @@ private func operation(_ name: String) -> API.ServerSent {
   #expect(queue.dropped == ThrownAway(batches: 0, records: 4))
 }
 
+/// A count of errors stands for as many as it holds: dropped, it is as many that vigil never hears of.
+@Test func aDroppedCountOfErrorsIsAsManyAsItHolds() {
+  var queue = Queue(limit: 1 << 20)
+  queue.append(SizedRecord(operation("0")))
+  queue.append(
+    SizedRecord(
+      .moreErrors(
+        API.MoreErrors(
+          at: now, site: API.ServerSite(fileID: "Shop/Cart.swift", function: "pay()", line: 1),
+          severity: .error, message: "no stock", count: 7))))
+  while queue.dropOldest() != nil {}
+  #expect(queue.dropped == ThrownAway(batches: 0, records: 8))
+}
+
+/// Its texts are read before the recorder's lock is taken, and its lines before it are put in behind that: the sum is what the
+/// record as it is sent takes.
+@Test func anErrorIsMeasuredWithTheLinesBeforeIt() throws {
+  let recorder = makeRecorder()
+  recorder.log("of none")
+  recorder.request { request in
+    recorder.log("asked \"twice\"", in: request)
+    recorder.log("no stock", .error, in: request)
+  }
+  recorder.log("no database", .error)
+  let bytes = recorder.with { recording, _ in recording.queue.bytes }
+  let sent = recorder.sent()
+  #expect(sent.errors.map(\.before.count) == [1, 3])
+  #expect(bytes == sent.reduce(0) { $0 + $1.wireBytes })
+}
+
 /// The batch on its way is held too: with it the queue is no larger than its bound.
 @Test func aBatchBeingSentIsInTheBound() {
   let one = operation("0").wireBytes
   var queue = Queue(limit: one * 4)
   for n in 0..<4 {
-    queue.append(operation("\(n)"))
+    queue.append(SizedRecord(operation("\(n)")))
   }
   #expect(queue.takeBatch(bytesAtMost: one * 3).operations.count == 3)
   #expect(queue.bytes == one * 4)
@@ -76,8 +104,8 @@ private func operation(_ name: String) -> API.ServerSent {
 /// One larger than what is asked for goes alone, or it would stand before all the others for good.
 @Test func aBatchHoldsARecordAtLeast() {
   var queue = Queue(limit: 1 << 20)
-  queue.append(operation(String(repeating: "x", count: 10_000)))
-  queue.append(operation("next"))
+  queue.append(SizedRecord(operation(String(repeating: "x", count: 10_000))))
+  queue.append(SizedRecord(operation("next")))
   #expect(queue.takeBatch(bytesAtMost: 1_000).count == 1)
   #expect(queue.takeBatch(bytesAtMost: 1_000).operations.map(\.name) == ["next"])
   #expect(queue.takeBatch(bytesAtMost: 1_000).isEmpty)
@@ -89,7 +117,7 @@ private func operation(_ name: String) -> API.ServerSent {
   var taken: [String] = []
   let two = operation("0000").wireBytes * 2
   for n in 0..<1_000 {
-    queue.append(operation("\(n)"))
+    queue.append(SizedRecord(operation("\(n)")))
     if n % 3 == 0 {
       taken += queue.takeBatch(bytesAtMost: two).operations.map(\.name)
     }
@@ -107,7 +135,7 @@ private func operation(_ name: String) -> API.ServerSent {
   let one = operation("0").wireBytes
   var queue = Queue(limit: 1 << 20)
   for n in 0..<3 {
-    queue.append(operation("\(n)"), of: names)
+    queue.append(SizedRecord(operation("\(n)")), of: names)
   }
   names.set(id: String(repeating: "f", count: 100))
   let batch = queue.takeBatch(bytesAtMost: one * 2 + 150)

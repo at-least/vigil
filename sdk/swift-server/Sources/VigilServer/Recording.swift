@@ -101,39 +101,35 @@ struct Recording: Sendable {
   mutating func say(_ rule: API.FlowRule) {
     guard lacksRule(of: rule.name) else { return }
     saidRules.insert(rule.name)
-    append(.flow(rule))
+    append(SizedRecord(.flow(rule)))
   }
 
   /// An operation ended. That a span did is `hasRecorded`'s.
-  mutating func end(_ operation: API.ServerOperation, of request: RequestNames?) {
-    if operation.kind != .flow { hasRecorded = true }
-    append(.operation(operation), of: request)
+  mutating func end(_ operation: SizedRecord, ofASpan: Bool, of request: RequestNames?) {
+    if ofASpan { hasRecorded = true }
+    append(operation, of: request)
   }
 
-  mutating func log(_ logged: LoggedLine, at now: ContinuousClock.Instant) {
+  /// `error` is what the line is as an error, with no lines before it, nil where it is none.
+  mutating func log(
+    _ logged: LoggedLine, bytes: Int, as error: SizedRecord?, at now: ContinuousClock.Instant
+  ) {
     hasRecorded = true
     if isClosed { return }
     let request = logged.place?.request
-    if let severity = logged.severity {
+    if let severity = logged.severity, var error {
       beginMinute(at: now)
       if errors.admit(logged.line, severity, at: logged.site) {
-        append(
-          .loggedError(
-            API.ServerError(
-              at: logged.line.at, severity: severity, message: logged.line.message,
-              attributes: logged.line.attributes, site: logged.site,
-              traceID: logged.place?.traceID, spanID: logged.place?.spanID,
-              before: request.map { held.lines(of: $0.number) } ?? last.lines)),
-          of: request?.names)
+        error.put(before: request.map { held.lines(of: $0.number) } ?? last)
+        append(error, of: request?.names)
       }
     }
-    let bytes = logged.line.wireBytes
     last.add(logged.line, bytes: bytes)
     if let request { held.add(logged.line, bytes: bytes, to: request.number) }
   }
 
   /// Puts the record behind those that wait, of which the oldest go where they are too many.
-  private mutating func append(_ record: API.ServerSent, of request: RequestNames? = nil) {
+  private mutating func append(_ record: SizedRecord, of request: RequestNames? = nil) {
     if isClosed { return }
     queue.append(record, of: request)
     while queue.bytes > queue.limit, let dropped = queue.dropOldest() {
@@ -160,7 +156,7 @@ struct Recording: Sendable {
   /// The minute's counts go into the queue, whether it is over or not, as a stop has them.
   mutating func sendCounts() {
     for further in errors.end() {
-      append(.moreErrors(further))
+      append(SizedRecord(.moreErrors(further)))
     }
   }
 
@@ -203,15 +199,15 @@ struct Recording: Sendable {
     forgetRules(in: records)
   }
 
-  /// Lets go of all it holds, and answers what of it would have been sent.
-  mutating func close() -> [API.ServerSent] {
+  /// Lets go of all it holds, and answers what of it would have been sent, and what was thrown away that no batch says.
+  mutating func close() -> (unsent: [API.ServerSent], dropped: ThrownAway) {
     sendCounts()
-    let unsent = queue.unsent
+    let left = (queue.unsent, queue.dropped)
     queue = Queue(limit: queue.limit)
     held = HeldLines(limit: held.limit)
     last = LastLines()
     isClosed = true
-    return unsent
+    return left
   }
 }
 
@@ -238,7 +234,21 @@ final class Recorder: Sendable {
   }
 
   func log(_ logged: LoggedLine) {
-    with { $0.log(logged, at: $1) }
+    let bytes = logged.line.wireBytes
+    let error = logged.severity.map {
+      SizedRecord(
+        .loggedError(
+          API.ServerError(
+            at: logged.line.at, severity: $0, message: logged.line.message,
+            attributes: logged.line.attributes, site: logged.site, traceID: logged.place?.traceID,
+            spanID: logged.place?.spanID, before: [])))
+    }
+    with { $0.log(logged, bytes: bytes, as: error, at: $1) }
+  }
+
+  func end(_ operation: API.ServerOperation, of request: RequestNames?) {
+    let sized = SizedRecord(.operation(operation))
+    with { recording, _ in recording.end(sized, ofASpan: operation.kind != .flow, of: request) }
   }
 
   func with<Answer: Sendable>(

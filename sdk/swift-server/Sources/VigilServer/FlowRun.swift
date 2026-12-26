@@ -130,7 +130,7 @@ private struct FlowRun {
       subject: text(end.subject ?? subject).map { cutBytes($0, to: maxNameBytes) },
       databaseMicroseconds: 0, outsideMicroseconds: 0, calls: [], callsLeftOut: 0
     ).taking(now - begun.began, split: begun.split(at: now))
-    recorder.with { recording, _ in recording.end(operation, of: request) }
+    recorder.end(operation, of: request)
     log(operation)
   }
 
