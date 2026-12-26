@@ -5,6 +5,7 @@ import java.io.RandomAccessFile
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -76,7 +77,11 @@ class LaunchTest {
                 queuedBytes() <= QUEUE_LIMIT_BYTES,
             )
         }
-        assertTrue("the oldest alone went", queuedBytes() > QUEUE_LIMIT_BYTES - 2 * trace.length)
+        val least = QUEUE_LIMIT_BYTES - 2 * trace.length
+        assertTrue(
+            "the oldest alone went: ${queuedBytes()} bytes are left, want over $least",
+            queuedBytes() > least,
+        )
     }
 
     /**
@@ -153,23 +158,29 @@ class LaunchTest {
                     .uncaughtException(Thread.currentThread(), crash)
                 r.tickNow()
             }
-            assertTrue("the crash reached the handler before", passedOn === crash)
+            assertSame("what the handler before was given", crash, passedOn)
             assertTrue(
                 said,
                 said.contains("could not write a crash's stack: vigil.sdk.SilentError"),
             )
             r.reportExits { historyOf(exitOf(pid, nowMs + 100, reason = 4)) }
             r.settle()
-            val line = sent.flatMap { it.logs }.last().message
+            val line = sent.flatMap { it.logs }.lastOrNull()?.message.orEmpty()
             assertEquals("vigil.crash thread=${Thread.currentThread().name}", line.lines().first())
-            val kept = sent.flatMap { it.exits }.last().javaStackTrace
-            assertEquals(exitRecords, kept != null)
+            val exit = sent.flatMap { it.exits }.lastOrNull()
+            assertEquals("the exit record sent last", pid, exit?.pid)
+            val kept = exit?.javaStackTrace
+            assertEquals("a stack was kept: $kept", exitRecords, kept != null)
             for (stack in listOfNotNull(line.substringAfter("\n"), kept)) {
-                val lines = stack.lines()
-                assertEquals("java.lang.IllegalStateException", lines[0])
-                assertEquals("\tat ${crash.stackTrace[0]}", lines[1])
-                val cause = lines.indexOf("Caused by: vigil.sdk.SilentError")
-                assertTrue(stack, cause > 1 && lines[cause + 1].startsWith("\tat vigil.sdk."))
+                assertEquals(
+                    listOf("java.lang.IllegalStateException", "\tat ${crash.stackTrace.first()}"),
+                    stack.lines().take(2),
+                )
+                val under = stack.lineAfter("Caused by: vigil.sdk.SilentError")
+                assertTrue(
+                    "under the cause's line: $under, in\n$stack",
+                    under.orEmpty().startsWith("\tat vigil.sdk."),
+                )
             }
         }
         assertEquals(1, sent.flatMap { it.loggedErrors }.size)
@@ -190,7 +201,7 @@ class LaunchTest {
             Vigil.otherProcessHandler(dir, true, { 5001 }, { nowMs }) { _, e -> passedOn = e }
         val crash = IllegalStateException("the remote service broke")
         other.uncaughtException(Thread.currentThread(), crash)
-        assertTrue("the crash reached the handler before", passedOn === crash)
+        assertSame("what the handler before was given", crash, passedOn)
         assertEquals(listOf("crash-5001"), dir.names().filter { it.startsWith("crash-") })
 
         val next = launch()

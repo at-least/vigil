@@ -625,7 +625,14 @@ class RecorderTest {
             ),
             errLines(),
         )
-        assertEquals("op=nav to=login", lineBatches().single().messages().last())
+        assertEquals(
+            listOf(
+                "vigil.queue status=unreadable dropped_lines=1",
+                "vigil.send status=refused reason=the file holds no batch this SDK reads",
+                "op=nav to=login",
+            ),
+            lineBatches().flatMap { it.messages() },
+        )
     }
 
     /**
@@ -645,9 +652,10 @@ class RecorderTest {
         }
         recorder.tickNow()
         assertEquals("the start, which failed", listOf(true), sent.map { it.launchStart })
+        val kept = dir.batchNames().sumOf { File(dir, it).length() }
         assertTrue(
-            "the two are past a batch's limit together",
-            dir.listFiles().orEmpty().sumOf { it.length() } > BATCH_LIMIT_BYTES,
+            "the two are past a batch's limit together: $kept bytes, want over $BATCH_LIMIT_BYTES",
+            kept > BATCH_LIMIT_BYTES,
         )
         answer = storedAtOne
         nowMs += 30_000
@@ -673,7 +681,8 @@ class RecorderTest {
                 serializer<SendRecords.Input>(),
                 batchOf(launch, exits = listOf(record)),
             )
-        assertTrue("${body.length} bytes", body.toByteArray().size <= BATCH_LIMIT_BYTES)
+        val bytes = body.toByteArray().size
+        assertTrue("$bytes bytes, want at most $BATCH_LIMIT_BYTES", bytes <= BATCH_LIMIT_BYTES)
     }
 
     @Test
@@ -734,9 +743,10 @@ class RecorderTest {
         threads.writing.execute { Thread.sleep(200) }
         info("vigil.crash thread=main")
         recorder.drain(10_000)
-        assertTrue(
-            "the line is on the disk when drain returns",
-            File(dir, "current.lines").length() > 0,
+        assertEquals(
+            "the lines on the disk when drain returns",
+            1,
+            File(dir, "current.lines").readLines().size,
         )
     }
 
@@ -793,7 +803,7 @@ class RecorderTest {
         assertEquals("no begin, no end", 0, sent.sumOf { it.operations.size })
         info("the room is given back")
         recorder.tickNow()
-        assertEquals(listOf("the room is given back"), sent.last().messages())
+        assertEquals(listOf("the room is given back"), sent.lastOrNull()?.messages())
     }
 
     /** A crash's line is the last its process logs, and before Android 11 all it leaves. */
@@ -973,7 +983,8 @@ class RecorderTest {
             historyOf(late, killedWhileItsCrashDialogShowed, anotherProcessOfThatPidBefore)
         }
         third.tickNow()
-        val lateStack = exitBatches().last().exits.single().javaStackTrace.orEmpty()
+        val lateStack =
+            sent.flatMap { it.exits }.singleOrNull { it.pid == 4999L }?.javaStackTrace.orEmpty()
         assertTrue(
             lateStack,
             lateStack.startsWith("java.lang.IllegalStateException: its record never came\n"),
@@ -997,21 +1008,23 @@ class RecorderTest {
             IllegalStateException("cart was null", root).apply {
                 stackTrace = Array(9_000) { StackTraceElement("a.B$it", "c", "B.kt", it) }
             }
+        val before = crash.stackTraceToString().substringBefore("Caused by: ").toByteArray().size
         assertTrue(
-            "the root is past the bound",
-            crash.stackTraceToString().indexOf("Caused by: ") > MAX_STACK_BYTES,
+            "the root is past the bound: after $before bytes, want over $MAX_STACK_BYTES",
+            before > MAX_STACK_BYTES,
         )
         recorder.keepCrash(4711, crash)
         recorder.start()
         recorder.reportExits { historyOf(exit(4711, nowMs)) }
         recorder.tickNow()
         val stack = exitBatches().single().exits.single().javaStackTrace.orEmpty()
-        assertTrue("${stack.length} bytes", stack.toByteArray().size <= MAX_STACK_BYTES)
-        val lines = stack.lines()
-        assertEquals("\tat a.B0.c(B.kt:0)", lines[1])
-        val rootsLine = lines.indexOf("Caused by: java.io.IOException: the disk is full")
-        assertTrue("its root and the root's first frame", rootsLine > 0)
-        assertTrue(lines[rootsLine + 1], lines[rootsLine + 1].startsWith("\tat "))
+        val bytes = stack.toByteArray().size
+        assertTrue("$bytes bytes, want at most $MAX_STACK_BYTES", bytes <= MAX_STACK_BYTES)
+        assertEquals(
+            listOf("java.lang.IllegalStateException: cart was null", "\tat a.B0.c(B.kt:0)"),
+            stack.lines().take(2),
+        )
+        assertHasTheRoot(stack)
     }
 
     /**
@@ -1031,17 +1044,29 @@ class RecorderTest {
         recorder.log(Severity.FATAL, "vigil.crash thread=main", short, null)
         recorder.log(Severity.FATAL, "購".repeat(30_000), long, null)
         recorder.tickNow()
-        val (whole, cut) = lineBatches().flatMap { it.messages() }
+        val messages = lineBatches().flatMap { it.messages() }
+        assertEquals("the lines sent", 2, messages.size)
+        val (whole, cut) = messages
         assertEquals("vigil.crash thread=main\n${short.stackTraceToString()}", whole)
         val bytes = cut.toByteArray().size
-        assertTrue("$bytes bytes", bytes <= 64 * 1024)
-        val lines = cut.lines()
-        assertTrue(lines[0], lines[0].startsWith("購購") && lines[0].endsWith("_bytes"))
-        assertEquals("java.lang.IllegalStateException: cart was null", lines[1])
-        assertEquals("\tat a.B0.c(B.kt:0)", lines[2])
-        val rootsLine = lines.indexOf("Caused by: java.io.IOException: the disk is full")
-        assertTrue("its root and the root's first frame", rootsLine > 0)
-        assertTrue(lines[rootsLine + 1], lines[rootsLine + 1].startsWith("\tat "))
+        assertTrue("$bytes bytes, want at most 65536", bytes <= 64 * 1024)
+        val words = cut.lines().first()
+        assertTrue(words, words.startsWith("購購") && words.endsWith("_bytes"))
+        assertEquals(
+            listOf("java.lang.IllegalStateException: cart was null", "\tat a.B0.c(B.kt:0)"),
+            cut.lines().drop(1).take(2),
+        )
+        assertHasTheRoot(cut)
+    }
+
+    /** [stack] has the line of the root, that the disk is full, and a frame of it under it. */
+    private fun assertHasTheRoot(stack: String) {
+        val under = stack.lineAfter("Caused by: java.io.IOException: the disk is full")
+        val heads = stack.lines().filter { !it.startsWith("\t") }
+        assertTrue(
+            "under the root's line: $under; the lines that are no frame: $heads",
+            under.orEmpty().startsWith("\tat "),
+        )
     }
 
     /**
@@ -1064,11 +1089,15 @@ class RecorderTest {
         assertEquals("$nowMs\n${crash.stackTraceToString()}", kept.readText())
 
         // and the recorder thread leaves the file a stack is being written to
-        val beingWritten = File(dir, "crash-5000.tmp").apply { writeText("") }
+        File(dir, "crash-5000.tmp").writeText("")
         recorder.start()
         recorder.reportExits { emptyList() }
         recorder.tickNow()
-        assertTrue("a stack being written is left to its writer", beingWritten.exists())
+        assertEquals(
+            "a stack being written is left to its writer",
+            listOf("crash-5000.tmp"),
+            dir.names().filter { it.endsWith(".tmp") },
+        )
     }
 
     private companion object {

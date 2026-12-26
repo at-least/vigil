@@ -107,6 +107,10 @@ class SamplingTest {
 
     private fun sentNow() = sent.toList()
 
+    /** The last batch sent that [has] what a test looks for. */
+    private fun lastSentWith(has: (SendRecords.Input) -> Boolean): SendRecords.Input =
+        checkNotNull(sentNow().lastOrNull(has)) { "no such batch among those sent: ${sentNow()}" }
+
     private fun keep(
         rate: Double,
         version: String = "219",
@@ -341,7 +345,7 @@ class SamplingTest {
         val third = launch(pid = 3)
         third.reportExits { historyOf(exitOf(2, nowMs, reason = 4)) }
         third.settle()
-        val last = sentNow().last { it.exits.isNotEmpty() }
+        val last = lastSentWith { it.exits.isNotEmpty() }
         assertEquals(listOf(2L), last.exits.map { it.pid })
         assertEquals(true to 0.9, last.launch.sampled to last.launch.rate)
     }
@@ -570,7 +574,7 @@ class SamplingTest {
                     batch.operations.map { it.name }
                 },
         )
-        val sampled = sentNow().last { it.operations.isNotEmpty() }
+        val sampled = lastSentWith { it.operations.isNotEmpty() }
         assertEquals(true, sampled.launch.sampled)
         assertEquals(listOf("sync"), sampled.operations.map { it.name })
         assertEquals("before any line of its launch", 0L, sampled.operations.single().durationMs)
@@ -582,7 +586,7 @@ class SamplingTest {
         killTheLastLaunch()
         keep(rate = 0.9)
         launch(pid = 5).tickNow()
-        val moved = sentNow().last { it.operations.isNotEmpty() }
+        val moved = lastSentWith { it.operations.isNotEmpty() }
         assertEquals(listOf("upload"), moved.operations.map { it.name })
         assertEquals(true to 0.9, moved.launch.sampled to moved.launch.rate)
 
@@ -592,7 +596,7 @@ class SamplingTest {
         killTheLastLaunch()
         nowMs += 3 * SETTINGS_MAX_AGE_MS
         launch(pid = 7).tickNow()
-        val stale = sentNow().last { it.operations.isNotEmpty() }
+        val stale = lastSentWith { it.operations.isNotEmpty() }
         assertEquals(false to 1.0, stale.launch.sampled to stale.launch.rate)
     }
 
@@ -628,7 +632,7 @@ class SamplingTest {
             problems.flatMap { it.operations }.map { it.name to it.count },
         )
         assertEquals(listOf(false, false, false), problems.map { it.launch.sampled })
-        assertEquals("opened the cart", problems.first().logs.first().message)
+        assertEquals("opened the cart", problems.first().logs.firstOrNull()?.message)
         assertTrue("flags 00: ${first.traceparent}", first.traceparent.endsWith("-00"))
         assertEquals("vigil=s:android;r:0.5", first.tracestate)
 
@@ -813,7 +817,7 @@ class SamplingTest {
         val outside = launch(pid = 2)
         outside.log(Severity.ERROR, "card declined", null, site)
         outside.tickNow()
-        val problem = sentNow().last()
+        val problem = lastSentWith { it.loggedErrors.isNotEmpty() }
         assertEquals(
             listOf("sampled line", "card declined"),
             problem.logs.map { it.message },
@@ -849,10 +853,10 @@ class SamplingTest {
         assertEquals(
             "aCrashWithNoExitRecordIsALoggedErrorAtItsFrames",
             crash.loggedErrors.single().site.let {
-                (it as LogSite.jvm).value.frames.first().method
+                (it as LogSite.jvm).value.frames.firstOrNull()?.method
             },
         )
-        assertEquals("opened checkout", crash.logs.first().message)
+        assertEquals("opened checkout", crash.logs.firstOrNull()?.message)
     }
 
     /**

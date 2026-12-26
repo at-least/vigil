@@ -377,6 +377,7 @@ class LogQueueTest {
             q.seal()
         }
         val files = q.batches()
+        assertEquals("the batches sealed", 4, files.size)
         val keepingThree = LogQueue(dir, noLimits.copy(queue = 3 * files.first().length()))
         val dropped = keepingThree.trim(beingSent = files.first())
         assertEquals(LogQueue.Dropped(lines = 1), dropped)
@@ -413,7 +414,7 @@ class LogQueueTest {
         q.seal()
         q.append(line("new"))
         q.seal()
-        val newest = q.batches().last()
+        val newest = checkNotNull(q.batches().lastOrNull()) { "nothing was sealed" }
         val keepingOne = LogQueue(dir, noLimits.copy(queue = newest.length()))
         assertEquals(LogQueue.Dropped(lines = 1), keepingOne.trim(beingSent = null))
         assertEquals(

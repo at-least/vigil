@@ -55,14 +55,20 @@ class JavaStackTest {
             val whole = chain.first().stackTraceToString()
             val cut = boundedStack(whole, MAX_STACK_BYTES)
             val what = "a chain of ${chain.size} in ${whole.bytes()} bytes"
-            assertTrue("$what is past the bound", whole.bytes() > MAX_STACK_BYTES)
-            assertTrue("$what cut to ${cut.bytes()}", cut.bytes() <= MAX_STACK_BYTES)
+            assertTrue("$what, want over $MAX_STACK_BYTES", whole.bytes() > MAX_STACK_BYTES)
+            assertTrue(
+                "$what cut to ${cut.bytes()} bytes, want at most $MAX_STACK_BYTES",
+                cut.bytes() <= MAX_STACK_BYTES,
+            )
             assertEquals(what, minOf(chain.size, 65), cut.heads().size)
             val last = chain.size - 1
-            assertTrue("$what: ${cut.heads().last()}", "cause $last" in cut.heads().last())
-            for (place in (0 until minOf(chain.size, 64)) + last) {
-                assertTrue("$what lost $place", "\tat app.shop.Step$place.at0(S.kt:0)\n" in cut)
-            }
+            val lastHead = cut.heads().lastOrNull().orEmpty()
+            assertTrue("$what ends in \"$lastHead\", want cause $last", "cause $last" in lastHead)
+            val lost =
+                ((0 until minOf(chain.size, 64)) + last).filter { place ->
+                    "\tat app.shop.Step$place.at0(S.kt:0)\n" !in cut
+                }
+            assertEquals("$what: the places whose first frame is lost", emptyList<Int>(), lost)
             assertEquals("$what, cut again", cut, boundedStack(cut, MAX_STACK_BYTES))
         }
     }
@@ -73,16 +79,23 @@ class JavaStackTest {
      */
     @Test
     fun theFramesThatACutStackKeepsDoNotTurnOnItsMessages() {
-        val frames =
-            listOf(1, 300, 60_000).map { length ->
-                val chain = chain(5, 1_000) { "x".repeat(length) }
-                boundedStack(chain.first().stackTraceToString(), MAX_STACK_BYTES).lines().filter {
+        fun framesKept(length: Int): List<String> {
+            val chain = chain(5, 1_000) { "x".repeat(length) }
+            return boundedStack(chain.first().stackTraceToString(), MAX_STACK_BYTES)
+                .lines()
+                .filter {
                     it.startsWith("\t")
                 }
-            }
-        assertTrue("some frames went", frames[0].any { it.endsWith("other lines left out") })
-        assertEquals(frames[0], frames[1])
-        assertEquals(frames[0], frames[2])
+        }
+        val short = framesKept(1)
+        assertEquals(
+            "the exceptions of 5 that lost frames",
+            5,
+            short.count { it.endsWith("other lines left out") },
+        )
+        for (length in listOf(300, 60_000)) {
+            assertEquals("messages of $length characters", short, framesKept(length))
+        }
     }
 
     /**

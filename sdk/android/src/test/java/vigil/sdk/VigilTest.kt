@@ -181,8 +181,16 @@ class VigilTest {
     fun aStartOnAnInterruptedThreadEndsItsWaitAndNotTheApp() {
         whileAnotherProcessHoldsTheLock {
             Thread.currentThread().interrupt()
-            val e = assertThrows(IOException::class.java) { Vigil.storedInstallId(dir) }
-            assertTrue("the thread is still interrupted", Thread.interrupted())
+            val isStillInterrupted: Boolean
+            val e =
+                try {
+                    assertThrows(IOException::class.java) { Vigil.storedInstallId(dir) }
+                } finally {
+                    // cleared whatever was thrown: left set, it would fail the wait for the other
+                    // process in the place of what went wrong
+                    isStillInterrupted = Thread.interrupted()
+                }
+            assertTrue("the thread is still interrupted", isStillInterrupted)
             assertEquals(
                 "the thread was interrupted while another process of the app held " +
                     "$dir/install_id.lock",

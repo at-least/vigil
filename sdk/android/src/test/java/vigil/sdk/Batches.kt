@@ -43,6 +43,13 @@ internal fun File.batchNames(): List<String> =
         it.endsWith(".batch") && it != "current.batch"
     }
 
+/**
+ * The line after the first that is [line], or null where this text has no such line or none after
+ * it.
+ */
+internal fun String.lineAfter(line: String): String? =
+    lines().zipWithNext().firstOrNull { it.first == line }?.second
+
 /** What is written on System.err while [body] runs, by any thread. */
 internal fun saidOnSystemErr(body: () -> Unit): String {
     val said = ByteArrayOutputStream()

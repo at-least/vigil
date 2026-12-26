@@ -351,7 +351,11 @@ class SendUnderWayTest {
         for (lines in listOf(listOf("line 4"), listOf("line 5"), listOf(full, "line 6"))) {
             val sent = held.next()
             assertEquals(lines, sent.batch?.lines())
-            assertEquals("the one before was deleted by its answer", lines, queuedLines().first())
+            assertEquals(
+                "the one before was deleted by its answer",
+                lines,
+                queuedLines().firstOrNull(),
+            )
             sent.answer(storedAtOne)
         }
         recorder.settle()
