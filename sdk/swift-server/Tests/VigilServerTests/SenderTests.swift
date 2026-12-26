@@ -282,7 +282,7 @@ func aServerThatForgotABootstrapIsToldAfterAMinute(_ made: Set<Bootstrap>, recor
   let dropped = 49 - kept.loose.count
   #expect(
     vigil.records.own == [
-      "vigil.queue status=full dropped_lines=\(dropped) dropped_payloads=0 dropped_starts=0"
+      "vigil.queue status=full dropped_lines=\(dropped) dropped_payloads=0"
     ])
 }
 

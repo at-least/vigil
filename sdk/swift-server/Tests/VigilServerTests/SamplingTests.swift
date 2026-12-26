@@ -567,8 +567,8 @@ func aTracestateOfMarksTakesNoTimeAndIsNone(_ place: MarkedPlace) throws {
   #expect(read.map { $0?.traceID } == [nil, nil, callersTrace])
 }
 
-/// sdk/testdata/sampling.json, which Python wrote apart from every SDK.
-@Test func aRateIsWrittenAsTheAppsSDKsWriteIt() throws {
+/// sdk/testdata/sampling.json, which Python wrote apart from this SDK.
+@Test func aRateIsWrittenInPlainDigits() throws {
   struct Vectors: Decodable {
     struct RateText: Decodable {
       var rate: Double

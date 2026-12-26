@@ -589,7 +589,7 @@ private func number(_ expression: String, in text: String, depth: Int) -> Int? {
 /// The lines that the servers' SDK logs of itself and no app's does, sorted, `*` for what it puts into one: a server's sends
 /// lines and samples by settings, and an app's does neither.
 private let linesOfServers = [
-  "vigil.queue status=full dropped_lines=* dropped_payloads=* dropped_starts=*",
+  "vigil.queue status=full dropped_lines=* dropped_payloads=*",
   "vigil.settings status=refused reason=*",
 ]
 

@@ -1144,7 +1144,7 @@ that is the held traces, those held longest are released (below), one after anot
 the held ones are no larger than the queue. One of the sample only moves to the queue by it, which makes no room, so one
 record past the limit may release up to half of the limit in traces, and then drop the queue's oldest. Where it is the
 queue, its oldest records go, and a `warn` line of its own at the head of the next batch says what went,
-`vigil.queue status=full dropped_lines=N dropped_payloads=M dropped_starts=0`, a payload being a logged error or a problem's span.
+`vigil.queue status=full dropped_lines=N dropped_payloads=M`, a payload being a logged error or a problem's span.
 No trim takes that line, as it is in no queue, but it goes with its batch where vigil refuses that or a stop loses it, so
 here too the numbers are the least that was lost. A
 refused batch, and a refused call for the settings, is such a line too, in the apps' words; a batch's with how many were
