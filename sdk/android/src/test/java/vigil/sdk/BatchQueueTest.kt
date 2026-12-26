@@ -478,6 +478,61 @@ class BatchQueueTest {
         )
     }
 
+    private fun BatchQueue.count(what: DroppedKind, count: Long, atMs: Long = 5) =
+        append(
+            AppRecord.dropped(Dropped(Instant.fromEpochMilliseconds(atMs), what, count)),
+            atMs,
+        )
+
+    private fun counts(batch: SealedBatch) =
+        batch.sentAt(0).dropped.map { it.what.rawValue to it.count }
+
+    /**
+     * Counts that launch after launch leaves alone make no batch: they join each other, and go with
+     * the first record of a later launch, under that launch and as of then.
+     */
+    @Test
+    fun countsLeftAloneWaitOverLaunchesForARecord() {
+        opened().count(DroppedKind.lines, 3)
+        for (n in 1..5) opened("22$n", nowMs = 20).count(DroppedKind.batches, 1)
+        val last = opened("226", nowMs = 20)
+        assertEquals("the starts alone", 7, last.batches().size)
+        assertEquals("with no record", 0, last.sealed().sumOf { it.records.size })
+        last.append(errorOf("a", atMs = 30), atMs = 30)
+        last.seal()
+        val batch = last.sealed().last()
+        assertEquals("226" to 30L, batch.head.launch.version to batch.head.beganAtMs)
+        assertEquals(listOf("lines" to 3L, "batches" to 5L), counts(batch))
+        assertEquals(3, batch.records.size)
+    }
+
+    /** A kill before or after the counts become the next launch's leaves each of them once. */
+    @Test
+    fun aKillAsCountsAreTakenOverLeavesEachOnce() {
+        for (cutWrite in listOf("current.records", "current.launch")) {
+            dir.listFiles().orEmpty().forEach(::deleteOrThrow)
+            opened().count(DroppedKind.lines, 3)
+            killedAtItsWriteOf(cutWrite)
+            val next = opened("221", nowMs = 30)
+            next.seal()
+            assertEquals(cutWrite, listOf("lines" to 3L), next.sealed().flatMap(::counts))
+        }
+    }
+
+    /** Counts alone are one of each kind, however many came, so that they never fill a batch. */
+    @Test
+    fun countsAloneAreOneOfEachKind() {
+        val q = opened()
+        repeat(BatchQueue.MAX_RECORDS_PER_BATCH) {
+            q.count(DroppedKind.lines, 2)
+            q.count(DroppedKind.records, 1)
+            q.sealIfFull()
+        }
+        assertEquals("the start alone", 1, q.batches().size)
+        q.seal()
+        assertEquals(listOf("lines" to 200L, "records" to 100L), counts(q.sealed().last()))
+    }
+
     /**
      * Counts that a killed launch left days ago take no operation of its with them that began
      * since: they are as of then.

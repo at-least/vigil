@@ -124,8 +124,10 @@ internal class BatchQueue(
      * Opens the queue for this launch of the process [pid], whose batches say [launch], and seals
      * its first batch, the launch's start, at [nowMs]. What the launch before left is sealed first,
      * under that launch, the operations that it never ended among it with [previousLines], the last
-     * that it logged. Returns how many records are lost: those that could not be read, and the
-     * operations never ended that are too old for vigil.
+     * that it logged; but counts that it left alone become this launch's and wait as its own do
+     * ([holdsCountsAlone]), as sealed they would push out a batch at each launch of a full queue.
+     * Returns how many records are lost: those that could not be read, and the operations never
+     * ended that are too old for vigil.
      */
     fun open(
         launch: AppLaunch,
@@ -162,7 +164,7 @@ internal class BatchQueue(
                 countsIn(readWhole(current, isSaid = false)).size
             }
         val unrecorded = recordNotEnded(nowMs)
-        seal()
+        if (!holdsCountsAlone() || !writeCounts(emptyList(), nowMs, under = launch)) seal()
         // before the launch is kept as current: a kill between the two leaves its start counted
         writeBatch(headOf(launch, nowMs, launchStart = true), emptyList())
         writeAtomically(
@@ -264,15 +266,20 @@ internal class BatchQueue(
      * records is under it; what is recorded [under] the one before is so at [open] alone, which
      * seals it. Counts that waited alone are of the time of the first record that joins them: vigil
      * takes a batch by when it began, and one that they began days ago would take the record along.
+     * A count that joins them is added to the one of its kind, so that they are never as many as
+     * [sealIfFull] seals.
      */
     fun append(record: AppRecord, atMs: Long, under: AppLaunch = opened()) {
-        val isCount = record is AppRecord.dropped
-        if (!isCount && holdsCountsAlone()) dateCounts(atMs)
+        val count = (record as? AppRecord.dropped)?.value
+        if (holdsCountsAlone()) {
+            val isWritten = writeCounts(listOfNotNull(count), atMs, under)
+            if (count != null && isWritten) return
+        }
         val head = if (pendingBytes == 0L) lineOf(headOf(under, atMs)) else ""
         val bytes = (head + lineOf(record)).toByteArray()
         current.appendBytes(bytes)
         pendingRecords++
-        if (isCount) pendingCounts++
+        if (count != null) pendingCounts++
         pendingBytes += bytes.size
         siteOf(record)?.let { times[it] = 1 }
     }
@@ -283,12 +290,25 @@ internal class BatchQueue(
     /** Whether what is pending has room beside the batches: sealed without, it pushes one out. */
     fun hasRoomForPending(): Boolean = batches().sumOf { it.length() } + pendingBytes <= limit
 
-    private fun dateCounts(atMs: Long) {
-        val waited = readWhole(current) ?: return
+    /**
+     * Writes what is pending, which is counts alone, anew: one for each kind, with [more] added, as
+     * of [atMs] and [under] that launch. The file is replaced whole by one rename, so a kill leaves
+     * each count in it once, the ones before or the ones after. Returns whether it did, and not
+     * where the file does not read, which is said.
+     */
+    private fun writeCounts(more: List<Dropped>, atMs: Long, under: AppLaunch): Boolean {
+        val waited = readWhole(current) ?: return false
         val at = Instant.fromEpochMilliseconds(atMs)
-        val counts = countsIn(waited).map { AppRecord.dropped(it.copy(at = at)) }
-        writeAtomically(current, textOf(waited.head.copy(beganAtMs = atMs), counts))
+        val counts =
+            (countsIn(waited) + more)
+                .groupBy { it.what }
+                .map { (what, of) -> AppRecord.dropped(Dropped(at, what, of.sumOf { it.count })) }
+        val head = waited.head.copy(launch = under, beganAtMs = atMs)
+        writeAtomically(current, textOf(head, counts))
+        pendingRecords = counts.size
+        pendingCounts = counts.size
         pendingBytes = current.length()
+        return true
     }
 
     private fun countsIn(batch: SealedBatch?): List<Dropped> =

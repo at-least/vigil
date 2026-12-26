@@ -501,8 +501,8 @@ the device's clock as the call is made, which the file never holds, as vigil set
 deleted unsent. What the SDK throws away is counted in a record `dropped`, by what it was: such a batch, one trimmed as the queue was full or that does not read
 (`batches`, with what the counts in it had said), a record or an operation that a kill cut, a call of an error or an operation dropped as too much waited, a
 MetricKit payload past a batch's limit and an operation never ended that began longer ago than vigil takes, whose batch would go with it (`records`), and a line that a kill cut or that was dropped so (`lines`).
-In the Android SDK such records alone seal no batch while the last call failed or the queue has no room for one, as it would push out a batch that is counted in turn; they go with the
-next record, or once vigil answers.
+In the Android SDK such records alone seal no batch while the last call failed or the queue has no room for one, at a tick or in a crash's drain, as it would push out a batch that is counted in turn; they go with the
+next record, or once vigil answers. Those that a launch left alone are the next one's, under its release: they wait there as its own do, one of each kind (`writeCounts`).
 
 **What `SendRecords` and `GetSettings` say.** An install is sampled or not, at its service's rate. A sampled one's launch is a session, and it sends its lines, its operations and its
 problems. Any other sends its problems alone: a platform's report, a logged error, a failed operation and one

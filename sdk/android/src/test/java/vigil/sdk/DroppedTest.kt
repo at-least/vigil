@@ -211,6 +211,49 @@ class DroppedTest {
         assertTrue("the interrupt is set again", isInterrupted)
     }
 
+    /**
+     * Launches with no network at the queue's limit each push out what their own start takes the
+     * place of and no batch for their counts, whether they are killed or crash, whose drain is
+     * their last word. All that came is told once vigil answers.
+     */
+    @Test
+    fun launchesWithNoNetworkSealNoCountsAlone() {
+        for (crashes in listOf(false, true)) {
+            folder.endTheLaunch()
+            dir.listFiles().orEmpty().forEach(::deleteOrThrow)
+            device.answer = Sent.Later("offline")
+            val first = started(queueLimit = 3_000)
+            repeat(20) {
+                first.begin("operation $it").end()
+                first.tickNow()
+            }
+            repeat(8) { n ->
+                started(pid = 2L + n, queueLimit = 3_000).apply {
+                    settle()
+                    if (crashes) drain(10_000)
+                }
+                folder.endTheLaunch()
+                val queue = BatchQueue(dir, Long.MAX_VALUE)
+                val waiting = queue.batches().mapNotNull { queue.read(it, device.nowMs) }
+                assertEquals(
+                    "launch $n, crashes: $crashes",
+                    0,
+                    waiting.count { batch ->
+                        batch.records.isNotEmpty() && batch.records.all { it is AppRecord.dropped }
+                    },
+                )
+            }
+            device.sent.clear()
+            device.answer = Sent.Stored
+            val last = started(pid = 20, queueLimit = 3_000)
+            repeat(2) { last.tickNow() }
+            // the operations, and the starts of the first launch, the eight and the last
+            val arrived =
+                device.sent.sumOf { it.operations.size } + device.sent.count { it.launchStart }
+            assertEquals(30L, arrived + dropped().sumOf { it.second })
+        }
+    }
+
     /** What the queue's folder holds, each file by its name. */
     private fun files() = dir.listFiles().orEmpty().associate { it.name to it.readText() }
 

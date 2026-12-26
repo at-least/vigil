@@ -333,8 +333,9 @@ internal class Recorder(
     /**
      * Waits up to [timeoutMs] for what was logged so far to reach the disk, and the errors to be in
      * a batch with their counts, those of the calls that were dropped among them: a crashing
-     * process ends after it. A timeout or an interrupt ends the wait, said in one line on
-     * System.err, and the thread stays interrupted.
+     * process ends after it. Counts alone wait as at a tick, on the disk for the next launch. A
+     * timeout or an interrupt ends the wait, said in one line on System.err, and the thread stays
+     * interrupted.
      */
     fun drain(timeoutMs: Long) {
         runCatching {
@@ -353,7 +354,7 @@ internal class Recorder(
     private fun sealTheLast() {
         waiting.takeDropped().forEach(::threwAway)
         recordThrownAway()
-        queue.seal()
+        sealUnlessCountsWait()
     }
 
     /**
@@ -461,16 +462,20 @@ internal class Recorder(
         thrownAway.clear()
     }
 
-    /**
-     * Seals the launch's records and sends what is queued. Counts of what was thrown away are no
-     * reason alone to seal a batch while the last call failed or the queue has no room for it: each
-     * would push out a batch, which is counted in turn, and an app that does nothing offline would
-     * lose them all.
-     */
+    /** Seals the launch's records and sends what is queued. */
     private fun tick() {
+        sealUnlessCountsWait()
+        send()
+    }
+
+    /**
+     * Seals the launch's records. Counts of what was thrown away are no reason alone to seal a
+     * batch while the last call failed or the queue has no room for it: each would push out a
+     * batch, which is counted in turn, and an app that does nothing offline would lose them all.
+     */
+    private fun sealUnlessCountsWait() {
         val waits = queue.holdsCountsAlone() && (failures > 0 || !queue.hasRoomForPending())
         if (!waits) queue.seal()
-        send()
     }
 
     /**
