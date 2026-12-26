@@ -1591,8 +1591,15 @@ none).
   one choice of a single frame, which would lose who called whom, so vigil answers otherwise there
   (server/testdata/retrace/cases/choices-of-chains). The stored frame (`JavaChoice`, server/Sources/Domain/Report.swift) holds
   the first `maxMethodsPerCall` methods, the first `maxLinesPerMethod` lines of each and the number of the rest, so however many
-  they are they push no true caller out of the report. Its words are made there alone, for `report`, a brief and a group's title:
-  they begin with `one of <n> methods:`, so that a text cut at its end still says it.
+  they are they push no true caller out of the report. Its words are made there alone, for `report`, a brief and a group's title.
+  Of several methods they begin with `one of <n> methods:`, and of a call that there may not have been with
+  `possibly also called here:`, so that a text cut at its end still says it. Where the lines alone differ they begin with the
+  method's own name, and the number of the lines stands after the file (`a.A.b (A.java at one of 3 lines: 1, 2 or 3)`): a text
+  cut before it names the method and no line.
+- **A Java frame with no line may be told as certain and be another.** Where the methods of its name have the same argument and
+  return types and each has lines of its own (`1:1:void foo():1:1 -> a`, then `2:2:void other():9:9 -> a`), a frame that says no
+  line may be either, and R8's `retrace` answers the first alone. So does vigil, as R8's answer is the measure
+  (`Entries.choices`, server/Sources/Retrace/Remap.swift).
 - The worker reads the symbol files of the app's own binaries alone (a Java frame's mapping; a native frame's
   binary the app ships, as grouping tells it): a file uploaded under the id of a platform's binary names no frame, so
   a platform's frame is its binary and offset, or the unwinder's name, in every report.

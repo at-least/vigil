@@ -80,7 +80,8 @@ let at = Timestamp(rawValue: 1_765_400_000_000_000)
   }
 }
 
-/// A frame that is one of several says so before all else, as a long one is cut at its end.
+/// A frame that is one of several methods, or may be no call, says so before all else, as a long one is cut at its end; one
+/// of a single method names it first, and then its lines.
 @Test func aFrameOfSeveralMethodsSaysThatItIsOneOfThem() {
   func method(_ name: String, _ lines: [Int], leftOut: Int = 0) -> JavaChoice.Method {
     JavaChoice.Method(
@@ -115,12 +116,18 @@ let at = Timestamp(rawValue: 1_765_400_000_000_000)
     ),
     (
       choice([method("add", [7])], mayBeNone: true),
-      "maybe no call, or shop.Cart.add (Cart.kt:7)", "maybe no call, or shop.Cart.add"
+      "possibly also called here: shop.Cart.add (Cart.kt:7)",
+      "possibly also called here: shop.Cart.add"
     ),
     (
       choice([method("add", [7]), method("save", [9])], mayBeNone: true),
-      "maybe no call, or one of 2 methods: shop.Cart.add (Cart.kt:7) or shop.Cart.save (Cart.kt:9)",
-      "maybe no call, or one of 2 methods: shop.Cart.add or shop.Cart.save"
+      "possibly also called here: one of 2 methods: shop.Cart.add (Cart.kt:7) or shop.Cart.save (Cart.kt:9)",
+      "possibly also called here: one of 2 methods: shop.Cart.add or shop.Cart.save"
+    ),
+    (
+      choice([method("add", [7, 8, 9])], mayBeNone: true),
+      "possibly also called here: shop.Cart.add (Cart.kt at one of 3 lines: 7, 8 or 9)",
+      "possibly also called here: shop.Cart.add"
     ),
   ] {
     #expect(choice.words == words)

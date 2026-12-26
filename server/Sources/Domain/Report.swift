@@ -246,8 +246,11 @@ public struct JavaChoice: Equatable, Sendable, Codable {
     self.naming = naming
   }
 
-  /// The choice in words, which begin with what it is, so that a text cut at its end still says it: `one of 2 methods: a.A.b
-  /// (A.java:7) or a.A.c (A.java:9)`, `a.A.b (A.java at one of 3 lines: 1, 2 or 3)`.
+  /// The choice in words. Of several methods they begin with the number of them, and where there may have been no call with
+  /// that, so that a text cut at its end still says it: `one of 2 methods: a.A.b (A.java:7) or a.A.c (A.java:9)`,
+  /// `possibly also called here: a.A.b (A.java:7)`. Where the lines alone differ they begin with the method's own name, and
+  /// the number of lines stands after the file, so that one cut before it names the method and no line: `a.A.b (A.java at one
+  /// of 3 lines: 1, 2 or 3)`.
   public var words: String {
     inWords(
       methods.map { method in
@@ -271,7 +274,7 @@ public struct JavaChoice: Equatable, Sendable, Codable {
 
   private func inWords(_ methods: [String]) -> String {
     let count = methods.count + methodsLeftOut
-    return (mayBeNone ? "maybe no call, or " : "")
+    return (mayBeNone ? "possibly also called here: " : "")
       + (count > 1 ? "one of \(count) methods: " : "")
       + alternatives(methods, leftOut: methodsLeftOut)
   }
