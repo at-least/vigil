@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 
 @testable import GateChecks
@@ -509,6 +510,26 @@ func aJSONDecoderOfNoFunctionIsToBeMovedIntoOne(_ member: String) throws {
   let refused = ["7:3", "8:7", "10:16", "12:13", "13:1", "15:1", "16:1"].map { "\(recorder):\($0)" }
   #expect(places(in: recorder) == refused)
   #expect(places(in: "sdk/swift/Tests/VigilSDKTests/RecorderTests.swift") == [])
+}
+
+/// Each refusal sends its reader to a method of the recorder that does what it asks for.
+@Test func theMethodThatABlockingWaitsRefusalNamesIsInTheRecorder() throws {
+  let recorder = "sdk/swift/Sources/VigilSDK/Recorder.swift"
+  let source = try String(
+    contentsOf: URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+      .deletingLastPathComponent().deletingLastPathComponent().appending(path: recorder),
+    encoding: .utf8)
+  for (method, does, refused) in [
+    (recorderAwaitsInATask, "= Task {", "answered.wait()"),
+    (recorderAwaitsItsQueue, "withCheckedContinuation", "queue.sync {}"),
+  ] {
+    let body = try #require(
+      source.split(separator: " func ").first { $0.hasPrefix("\(method)(") },
+      "\(recorder) has no method \(method)")
+    #expect(body.contains(does), "\(method)")
+    let refusal = swiftSDKWaits([RepositoryFile(path: recorder, text: refused)]).first?.message
+    #expect(refusal?.contains("as Recorder's \(method) does") == true, "\(refusal ?? "")")
+  }
 }
 
 /// One Character may be a letter with 100,000 marks. The check is one of those the gate runs.
