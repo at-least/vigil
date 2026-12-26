@@ -101,8 +101,7 @@ private func deepStack(root: String) -> String {
       try await launches(
         server, key: try #require(try await keyOf(server)), version: "2.0", count: 4,
         exits: (1...2).map { exitRecord(reason: 4, pid: $0, javaStackTrace: stack) })
-      let read = try server.journal().filter { $0.contains(#""frames_left_out":801"#) }
-      #expect(read.count == 2)
+      try await waitForJournal(server, #""frames_left_out":801"#, count: 2)
     }
     try await withServer(in: folder, clockOffsetSeconds: 2 * hourSeconds) { server in
       try await waitForJournal(server, #""msg":"serve: caught up""#)
