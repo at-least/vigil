@@ -46,12 +46,15 @@ func open(_ bytes: [UInt8], debugID: String) throws(SymbolFileError) -> SymbolFi
 private let elfFiles: Set = [
   "libnames.so", "libnames-zlib.so", "libnames-zstd.so", "relocated-arm64.o", "relocated-arm.o",
   "relocated-x86.o", "relocated-x86_64.o", "libshapes-dwarf4.so", "libshapes-dwarf5.so",
+  "libnames-thumb.so", "libandroidx.graphics.path.so",
 ]
 
 let fixtures = [
   Fixture(file: "libnames.so", arch: "", debugID: ""),
   Fixture(file: "libnames-zlib.so", arch: "", debugID: ""),
   Fixture(file: "libnames-zstd.so", arch: "", debugID: ""),
+  Fixture(file: "libnames-thumb.so", arch: "", debugID: ""),
+  Fixture(file: "libandroidx.graphics.path.so", arch: "", debugID: ""),
   Fixture(file: "relocated-arm64.o", arch: "", debugID: ""),
   Fixture(file: "relocated-arm.o", arch: "", debugID: ""),
   Fixture(file: "relocated-x86.o", arch: "", debugID: ""),
@@ -129,6 +132,16 @@ func lookupAnswersAsAtosDoes(_ fixture: Fixture) throws {
   #expect(
     try table.locations(ofCallReturningTo: widget, budget: &lookups).map(\.function) == ["main"])
   #expect(try table.locations(ofCallReturningTo: 0, budget: &lookups) == [])
+}
+
+/// A Thumb function's symbol has bit 0 of its value set, 0x10a5 here, and its first instruction lies at 0x10a4.
+@Test func aThumbFunctionIsNamedFromItsFirstAddressAndNotBefore() throws {
+  let bytes = try read("libandroidx.graphics.path.so")
+  var budget = WorkBudget(reading: bytes.count)
+  let table = try SymbolTable(reading: bytes, debugID: "", budget: &budget)
+  var lookups = WorkBudget(reading: 0)
+  #expect(try table.locations(at: 0x10a3, budget: &lookups).map(\.function) == [])
+  #expect(try table.locations(at: 0x10a4, budget: &lookups).map(\.function) == ["JNI_OnLoad"])
 }
 
 /// names.dSYM holds an arm64 and an x86_64 slice whose code lies at the same addresses.

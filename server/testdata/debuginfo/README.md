@@ -1,6 +1,6 @@
 # debuginfo's fixtures and reference answers
 
-Each fixture is built from `src/` by the script beside its sources, with paths mapped to `/build/…` so that no file
+Each fixture of this table is built from `src/` by the script beside its sources, with paths mapped to `/build/…` so that no file
 holds the name of a machine or an account:
 
 | fixture | built by | holds |
@@ -11,8 +11,13 @@ holds the name of a machine or an account:
 | `SwiftAppNoDebug` | `src/swift/build.sh` (a Mac) | the same executable built without debug info: the symbol table alone |
 | `SwiftShapes.dSYM` | `src/swift-shapes/build.sh` (a Mac) | what the comparison with atos found in a Swift app: an `@Observable` class's macro closures with line rows and no subprogram, merged identical accessors under several symbols |
 | `libnames-zlib.so`, `libnames-zstd.so` | `src/names/build-ndk.sh` (Linux, the Android SDK) | `libnames.so`'s sources built by the NDK's clang, the debug sections compressed with zlib and zstd |
+| `libnames-thumb.so` | `src/names/build-ndk.sh` | `libnames.so`'s sources built for 32-bit ARM in Thumb code: bit 0 of a function symbol's value is set, and is no part of its address |
 | `relocated-<abi>.o` | `src/names/build-ndk.sh` | an object file of each NDK ABI (arm64, arm, x86, x86_64): debug sections that hold relocations |
 | `libshapes-dwarf4.so`, `libshapes-dwarf5.so` | `src/shapes/build-ndk.sh` | what the comparison below found: ".." in a line table's directory under a relative and an absolute compilation directory, one body under several symbols, assembly with line rows and no subprogram |
+
+One is no build of `src/`: `libandroidx.graphics.path.so` is `jni/armeabi-v7a/libandroidx.graphics.path.so` of the Maven
+package androidx.graphics:graphics-path:1.0.1 (THIRD_PARTY_NOTICES.md), a library as apps ship it: stripped, with one
+function symbol, `JNI_OnLoad`, of Thumb code.
 
 What a test compares DebugInfo with is what the platform's own tool answered for the same file, written down by a script
 and read by the server's DebugInfoTests, which need none of the tools:
