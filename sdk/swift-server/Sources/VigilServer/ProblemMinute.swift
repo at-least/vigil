@@ -32,9 +32,16 @@ struct ProblemMinute: Sendable {
   private var subjects: [Problem.Subject] = []
   private var operations = 0
 
-  /// Whether what holds `problems` is sent whole, as one of them is of a subject that sent few this minute: it is then one
-  /// more of each. Else each is counted.
-  mutating func takesWhole(_ problems: [Problem]) -> Bool {
+  /// What becomes of what holds some problems. The minute has counted it by the time `admit` answers.
+  enum Admission {
+    /// It is sent whole, and is one more of those of each subject that it holds a problem of.
+    case sentWhole
+    /// It is not sent, and each of its problems is counted.
+    case counted
+  }
+
+  /// Admits what holds `problems` whole where one of them is of a subject that sent few this minute, and else counts each.
+  mutating func admit(_ problems: [Problem]) -> Admission {
     let problems = problems.map { Problem(subject: held($0.subject), message: $0.message) }
     guard
       problems.contains(where: {
@@ -44,13 +51,13 @@ struct ProblemMinute: Sendable {
       for problem in problems {
         count(problem)
       }
-      return false
+      return .counted
     }
     // lookup: each subject is counted once, in any order
     for subject in Set(problems.map(\.subject)) {
       counts[subject, default: Count()].sentWhole += 1
     }
-    return true
+    return .sentWhole
   }
 
   private mutating func count(_ problem: Problem) {

@@ -135,7 +135,7 @@ struct Recording: Sendable {
     if sampledAt == nil {
       beginMinute(at: now)
       let problem = Problem(subject: .error(errorSite, line.severity), message: line.message)
-      guard problems.takesWhole([problem]) else { return }
+      guard problems.admit([problem]) == .sentWhole else { return }
     }
     var before: [API.ContextLine] = []
     var bytes = 0
@@ -190,7 +190,7 @@ struct Recording: Sendable {
       let found = found(in: trace)
       guard !found.isEmpty else { return }
       beginMinute(at: now)
-      guard problems.takesWhole(found) else { return }
+      guard problems.admit(found) == .sentWhole else { return }
     }
     queue.append(.trace(trace.part), bytes: trace.bytes)
   }
