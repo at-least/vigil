@@ -152,7 +152,7 @@ func send(
     #expect(groups.map(\.outcome) == ["crash"])
     let listed = try await reports(server, token: token, group: group).records("reports")
     #expect(try listed.values("report") == ["5", "4", "3", "2", "1"])
-    #expect(try listed.values("body") == ["gone", "gone", "kept", "kept", "kept"])
+    #expect(try listed.values("body") == ["none", "none", "kept", "kept", "kept"])
     try await waitForJournal(server, #""msg":"worker: symbolicated""#, count: 5)
     let bodies = try blobFiles(server).filter { $0.hasPrefix("reports/") }
     #expect(bodies.count == 3)

@@ -225,11 +225,10 @@ extension ReadTx {
   }
 }
 
-/// Whether what a report was sent with is kept: its file, or, of a logged error that a timed batch brought, its texts in its
-/// row, a server's as long as the row.
+/// Whether the row holds anything of a report's body, which `ReadTx.report` answers: its file, or a text of its own. A server's
+/// logged error that was sent with nothing beside its site and message, which were read into its row, has none.
 let isBodyKept: SQL = """
-  (reports.blob_key IS NOT NULL OR reports.logged IS NOT NULL
-  OR (reports.at IS NOT NULL AND reports.launch_id IS NULL))
+  COALESCE(reports.blob_key, reports.logged, reports.request_id, reports.attributes, reports.before) IS NOT NULL
   """
 
 /// The JSON texts of a row's columns as one object, by their names, those that are not NULL: nil where none is.

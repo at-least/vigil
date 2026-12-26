@@ -77,9 +77,9 @@ public struct ReportAnswer: Sendable {
   /// Whether it is a server's logged error of a timed batch, whose site and message are read into its row, and that brought
   /// neither a request's id nor attributes nor lines.
   private var hadNoBody: Bool {
-    guard report.at != nil, report.kind == .loggedError, case .done = report.symbolication else {
-      return false
-    }
+    guard ServiceKind(named: report.service) == .server, report.at != nil,
+      report.kind == .loggedError, case .done = report.symbolication
+    else { return false }
     return true
   }
 

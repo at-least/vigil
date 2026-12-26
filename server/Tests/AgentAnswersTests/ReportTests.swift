@@ -13,14 +13,16 @@ private func java(_ naming: Naming, file: String? = "Cart.kt") -> Frame {
 }
 
 private func answered(
-  _ symbolication: Symbolication, body: String? = "a body\n", skipped: Int = 0
+  _ symbolication: Symbolication, body: String? = "a body\n", skipped: Int = 0,
+  kind: ReportKind = .androidExit, of service: String = "android", at time: Timestamp? = nil,
+  texts: String? = nil, textsHoldTheError: Bool = false
 ) -> String {
   ReportAnswer(
     report: StoredReport(
-      id: ReportID(rawValue: 9), project: "shop", service: "android", version: "2.0", build: "212",
-      instance: "i-1", receivedAt: noon, loggedAt: nil, at: nil, traceID: nil,
+      id: ReportID(rawValue: 9), project: "shop", service: service, version: "2.0", build: "212",
+      instance: "i-1", receivedAt: noon, loggedAt: nil, at: time, traceID: nil,
       group: GroupID(rawValue: 3),
-      kind: .androidExit, blobKey: "r9", texts: nil, textsHoldTheError: false,
+      kind: kind, blobKey: "r9", texts: texts, textsHoldTheError: textsHoldTheError,
       symbolication: symbolication),
     body: body.map { Data($0.utf8) }, skipped: skipped
   ).text
@@ -305,5 +307,23 @@ func aReportShowsTheRootsInnermostFrameWhateverIsCut(count: Int) {
     let answer = answered(.waiting, body: "", skipped: skipped)
     #expect(answer.contains("; its kept body is empty"), "\(answer)")
     #expect(!answer.contains("no data past"), "\(answer)")
+  }
+}
+
+/// A server's logged error is read into its row, so one that brought nothing beside its message has no body, and none was
+/// lost. An app's was sent with a site and a message that its row held until its body went.
+@Test func aLoggedErrorSentWithNothingMoreHasNoBody() {
+  let read = crash([java(.asSent)])
+  let ofAServer = answered(read, body: nil, kind: .loggedError, of: "shop-api", at: noon)
+  #expect(
+    ofAServer.contains("; it was sent with no more than this, so it has no body"), "\(ofAServer)")
+  #expect(!ofAServer.contains("no longer kept"), "\(ofAServer)")
+  for other in [
+    answered(read, body: nil, kind: .loggedError, at: noon),
+    answered(read, body: nil, kind: .androidExit, at: noon),
+    answered(read, body: nil, kind: .loggedError, of: "shop-api"),
+  ] {
+    #expect(other.contains("; its body is no longer kept"), "\(other)")
+    #expect(!other.contains("it was sent with no more"), "\(other)")
   }
 }

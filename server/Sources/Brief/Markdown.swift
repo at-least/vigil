@@ -772,7 +772,7 @@ func sampleText(_ sample: Sample, of brief: Brief, _ trim: Trim, _ cuts: inout [
           + (notKept > 0
             ? "; \(notKept) of them, \(framesNotInAReadReport), "
               + (report.isBodyKept
-                ? "and in its body alone where they were sent" : "and its body is no longer kept")
+                ? "and in its body alone where they were sent" : "and no body of it is kept")
             : "")
           + (causesNotKept > 0
             ? "; \(causesNotKept) of its causes, those right before the last, and their frames, which are not counted "
@@ -1048,7 +1048,7 @@ func readFurtherText(_ brief: Brief) -> String {
           (framesOfReport(report.resolved).map { "of the newest sample's frames \($0)" }
             ?? "the newest sample's frames") + reportHolds
             + (report.isBodyKept
-              ? ", and its body, which has the rest" : "; its body is no longer kept")
+              ? ", and its body, which has the rest" : "; no body of it is kept")
         ))
     }
     if let trace = newest.trace {

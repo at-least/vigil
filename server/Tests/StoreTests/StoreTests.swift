@@ -1416,6 +1416,57 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
   }
 }
 
+/// Whether a report's body is kept goes by what its row holds, as the answer of `report` does: of a logged error that a timed
+/// batch brought, each of its texts is some of it, and one that brought none beside its message has none. Once an app's is
+/// dropped nothing of it is left.
+@Test func whatARowHoldsOfALoggedErrorIsItsBody() async throws {
+  try await withStore { store, _ in
+    let attributes = [Attribute(key: "cart", value: "3 items")]
+    let line = LineBefore(at: now, severity: .info, message: "opened", attributes: [])
+    let read = TimedReportContent.read(
+      Resolved(outcome: .loggedError, unreadTrace: nil, exceptions: []))
+    let sent:
+      [(
+        content: TimedReportContent, requestID: String?, attributes: [Attribute],
+        before: [LineBefore]
+      )] = [
+        (read, nil, [], []), (read, "r", [], []), (read, nil, attributes, []),
+        (read, nil, [], [line]), (.waitingError("{}"), nil, [], []),
+        (.waitingError("{}"), nil, attributes, [line]),
+      ]
+    try await store.write { tx in
+      _ = try tx.insertProject(slug: "a")
+      _ = try tx.ensureService(project: project, name: "ios")
+      let release = try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
+      let group = try #require(
+        try tx.group(
+          service: service, fingerprint: "f", title: "t", outcome: .loggedError, release: release,
+          at: now))
+      for (place, one) in sent.enumerated() {
+        _ = try tx.insertTimedReport(
+          TimedReportInput(
+            kind: .loggedError, dedupeKey: "k\(place)", at: now, content: one.content,
+            traceID: nil, spanID: nil, requestID: one.requestID, attributes: one.attributes,
+            before: one.before, launch: nil, group: group, counts: true),
+          service: service, release: release, instance: "i1", at: now)
+        _ = try tx.setSymbolication(
+          .done(Resolved(outcome: .loggedError, unreadTrace: nil, exceptions: [])),
+          of: ReportID(rawValue: Int64(place + 1)))
+      }
+      try tx.dropBodyAndContext(of: ReportID(rawValue: 6))
+    }
+    let (samples, texts) = try await store.read { tx in
+      (
+        try tx.sampleReports(of: GroupID(rawValue: 1), newest: sent.count),
+        try (1...sent.count).map { try tx.report(ReportID(rawValue: Int64($0)))?.texts }
+      )
+    }
+    #expect(samples.map(\.isBodyKept) == [false, true, true, true, true, false])
+    let isHeld = texts.map { $0 != nil }
+    #expect(isHeld == samples.map(\.isBodyKept))
+  }
+}
+
 /// A diagnostic of the build before an update, which the new build's launch sends, has its frames in the old build's
 /// binaries: those a launch of that build listed are the app's own, and the sending launch's where none of it did.
 @Test func aReportOfAnotherReleaseIsReadByThatReleasesBinaries() async throws {
