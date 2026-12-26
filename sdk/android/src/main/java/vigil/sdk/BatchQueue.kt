@@ -379,8 +379,8 @@ internal class BatchQueue(
      * that it logged; any other, whose launch and lines are not known, under this one with none.
      *
      * The records are written after the batches: a process that dies between the two queues them
-     * again at its next launch, and vigil stores a record once. A file that cannot be read (an
-     * empty one, as was met for `install_id`) queues the whole history again for the same reason.
+     * again at its next launch, and vigil stores a record once. So may a file with no line that
+     * reads (an empty one, as was met for `install_id`): the whole history is queued again.
      */
     fun appendExits(
         records: List<ExitRecord>,
@@ -417,7 +417,11 @@ internal class BatchQueue(
     /** The launch before, or this one where the file that names it does not read. */
     private fun launchBefore(): AppLaunch = previousLaunch ?: opened()
 
-    /** The records of Android's history already queued: none when the file cannot be read. */
+    /**
+     * The records of Android's history already queued. A line that names none is passed over, and
+     * its record is queued again. A file that the disk does not give fails as any other read does,
+     * which stops the recorder.
+     */
     fun queuedExits(): Set<ExitKey> {
         if (!exitsQueued.exists()) return emptySet()
         return exitsQueued
@@ -425,7 +429,10 @@ internal class BatchQueue(
             .lines()
             .mapNotNull { line ->
                 val (pid, at) = line.split(" ").takeIf { it.size == 2 } ?: return@mapNotNull null
-                ExitKey(pid.toLongOrNull() ?: return@mapNotNull null, at.toLongOrNull() ?: 0L)
+                ExitKey(
+                    pid.toLongOrNull() ?: return@mapNotNull null,
+                    at.toLongOrNull() ?: return@mapNotNull null,
+                )
             }
             .toSet()
     }

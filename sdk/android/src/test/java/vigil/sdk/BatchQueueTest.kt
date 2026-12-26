@@ -455,4 +455,12 @@ class BatchQueueTest {
         assertEquals(3L, left.sentAt(0).dropped.single().count)
         assertEquals(listOf("sync", "checkout"), left.sentAt(0).operations.map { it.name })
     }
+
+    /** A line of the exits queued whose time does not read names no exit, and none of time 0. */
+    @Test
+    fun aQueuedExitWhoseTimeDoesNotReadIsPassedOver() {
+        val lines = listOf("7 17654x", "8 1765400000000", "", "9")
+        File(dir, "exits_queued").writeText(lines.joinToString("\n"))
+        assertEquals(setOf(ExitKey(8, 1_765_400_000_000)), queue().queuedExits())
+    }
 }
