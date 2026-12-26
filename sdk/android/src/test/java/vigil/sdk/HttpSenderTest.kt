@@ -273,6 +273,25 @@ class HttpSenderTest {
         assertEquals(noWholeAnswer, sentTo(large) { it.done.get() })
     }
 
+    /**
+     * An answer is read to its bound and no further, as what answers may be no vigil: of one that
+     * promises a million bytes and stops a byte past the bound, the first are its answer. Read
+     * whole, it would be waited for until the call's time is up; the JVM's own connection then ends
+     * with its read's 30 s, which the time given here is past.
+     */
+    @Test(timeout = 60_000)
+    fun anAnswerIsReadNoFurtherThanItsBound() {
+        val sent =
+            sentTo(callTimeoutMs = 10_000) {
+                val head =
+                    listOf("HTTP/1.1 200 OK", "Content-Length: 1000000", "", "")
+                        .joinToString("\r\n")
+                it.socket.getOutputStream().write((head + "x".repeat(65_537)).toByteArray())
+                it.done.get()
+            }
+        assertEquals(Sent.Later("http 200: not vigil's answer: " + "x".repeat(200)), sent)
+    }
+
     /** A connection a test answers byte for byte, and whether the sender is done with it. */
     private class Raw(val socket: Socket, val done: CompletableFuture<Unit>) {
         /** Writes [lines], then a byte every few milliseconds until the sender hangs up. */
