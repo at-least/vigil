@@ -1084,6 +1084,70 @@ class RecorderTest {
     }
 
     /**
+     * A crash's stack is cut once, as it is kept. This one's frames end a byte within their room,
+     * which the line on the cause left out is then past: a second cut would take that line for a
+     * frame, and take frames for it.
+     */
+    @Test
+    fun aStackCutAsItWasKeptIsNotCutAgain() {
+        val framesRoom = MAX_STACK_BYTES * 3 / 4 - 64
+        fun frame(method: String, place: Int) = StackTraceElement("a.B", method, "B.kt", place)
+        fun bytes(frame: StackTraceElement) = "\tat $frame\n".toByteArray().size
+        // 66 exceptions, of which 64 and the root are kept: a frame each, and the first has the
+        // rest
+        val causes = (1..65).map { frame("c", 100 + it) }
+        val left = framesRoom - 1 - 64 * bytes(causes[0])
+        val some = List(left / 100 - 1) { frame("m".repeat(100 - bytes(frame("", 100))), 100) }
+        val last = left - some.sumOf(::bytes)
+        val firsts = some + frame("m".repeat(last - bytes(frame("", 100))), 100)
+        val crash =
+            causes
+                .foldRight<StackTraceElement, Throwable?>(null) { one, cause ->
+                    IllegalStateException("cause", cause).apply { stackTrace = arrayOf(one) }
+                }
+                .let { cause ->
+                    IllegalStateException("cart was null", cause).apply {
+                        stackTrace = firsts.toTypedArray()
+                    }
+                }
+        val once = boundedStack(crash.stackTraceToString(), MAX_STACK_BYTES)
+        assertEquals(
+            "every frame of the first",
+            firsts.size,
+            once.lines().count { "(B.kt:100)" in it },
+        )
+        val twice = boundedStack(once, MAX_STACK_BYTES)
+        assertTrue(
+            "a second cut takes frames: ${once.lines().size} lines, then ${twice.lines().size}",
+            twice.lines().size < once.lines().size,
+        )
+        recorder.keepCrash(4711, crash)
+        recorder.start()
+        recorder.reportExits { historyOf(exit(4711, nowMs)) }
+        recorder.tickNow()
+        val sentStack = exitBatches().single().exits.single().javaStackTrace.orEmpty()
+        assertEquals("its lines", once.lines().size, sentStack.lines().size)
+        assertEquals(once, sentStack)
+    }
+
+    /** A stack that an older SDK kept at no bound is cut as it is sent, its root in it. */
+    @Test
+    fun aStackThatWasKeptUncutIsCut() {
+        val crash =
+            IllegalStateException("cart was null", IOException("the disk is full")).apply {
+                stackTrace = Array(9_000) { StackTraceElement("a.B$it", "c", "B.kt", it) }
+            }
+        File(dir, "crash-4711").writeText("$nowMs\n${crash.stackTraceToString()}")
+        recorder.start()
+        recorder.reportExits { historyOf(exit(4711, nowMs)) }
+        recorder.tickNow()
+        assertEquals(
+            boundedStack(crash.stackTraceToString(), MAX_STACK_BYTES),
+            exitBatches().single().exits.single().javaStackTrace,
+        )
+    }
+
+    /**
      * Before Android 11 a crash's own line is all that is left of it: past the bound of a line's
      * message it keeps the first words of the message and the stack's root, and one that fits is
      * whole.
