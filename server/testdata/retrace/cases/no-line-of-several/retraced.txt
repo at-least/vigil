@@ -1,0 +1,13 @@
+java.lang.Error: message
+	at app.OneMethod.foo(OneMethod.java:10)
+	at app.OneMethod.foo(OneMethod.java:10)
+	at app.OneMethod.foo(OneMethod.java:20)
+	at app.OneMethod.foo(OneMethod.java)
+	at app.TwoMethods.bar(TwoMethods.java)
+	<OR> at app.TwoMethods.foo(TwoMethods.java)
+	at app.Synthesized.foo(Synthesized.java)
+	at app.Synthesized.foo(Synthesized.java)
+	at app.OneMethod.foo(OneMethod.java:10)
+	<OR> at app.OneMethod.foo(OneMethod.java:20)
+java.lang.Error: message
+	at app.Rewritten.foo(Rewritten.java)

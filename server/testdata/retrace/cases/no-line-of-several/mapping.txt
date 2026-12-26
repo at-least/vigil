@@ -1,0 +1,26 @@
+# {"id":"com.android.tools.r8.mapping","version":"2.2"}
+app.OneMethod -> a:
+    void foo():10:10 -> a
+    void foo():20:20 -> a
+    0:5:void foo():10:15 -> b
+    0:3:void foo():20:23 -> b
+    1:1:void foo():10:10 -> c
+    void foo():20:20 -> c
+    void foo():30:30 -> c
+    1:1:void foo():10:10 -> d
+    2:2:void foo():20:20 -> d
+app.TwoMethods -> b:
+    void foo():10:10 -> a
+    void foo():20:20 -> a
+    void bar():30:30 -> a
+app.Synthesized -> c:
+    void zoo(int):5:5 -> a
+    # {"id":"com.android.tools.r8.synthesized"}
+    void foo():10:10 -> a
+    0:0:void zoo(int):5:5 -> b
+    # {"id":"com.android.tools.r8.synthesized"}
+    void foo():10:10 -> b
+app.Rewritten -> d:
+    void zoo():5:5 -> a
+    # {"id":"com.android.tools.r8.rewriteFrame","conditions":["throws(Ljava/lang/Error;)"],"actions":["removeInnerFrames(1)"]}
+    void foo():10:10 -> a

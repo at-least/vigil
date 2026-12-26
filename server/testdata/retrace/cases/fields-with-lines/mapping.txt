@@ -1,0 +1,5 @@
+# {"id":"com.android.tools.r8.mapping","version":"2.2"}
+app.Main -> a:
+    1:2:void field -> a
+    int other -> b
+    3:3:void foo():9:9 -> c
