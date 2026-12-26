@@ -573,6 +573,8 @@ public enum API: Sendable {
     /// An app sends no `warn`.
     public var severity: ErrorSeverity
     public var message: String
+    /// What the app gave with the call, by key: its line, which has them too, stays on the phone.
+    public var attributes: [Attribute]
     /// How many times the site logged one in the launch: shown, and counted in nothing.
     public var count: Int
     public var site: LogSite
@@ -584,6 +586,7 @@ public enum API: Sendable {
       at: Foundation.Date,
       severity: ErrorSeverity,
       message: String,
+      attributes: [Attribute],
       count: Int,
       site: LogSite,
       traceID: String? = nil,
@@ -593,6 +596,7 @@ public enum API: Sendable {
       self.at = at
       self.severity = severity
       self.message = message
+      self.attributes = attributes
       self.count = count
       self.site = site
       self.traceID = traceID
@@ -604,6 +608,7 @@ public enum API: Sendable {
       case at = "at"
       case severity = "severity"
       case message = "message"
+      case attributes = "attributes"
       case count = "count"
       case site = "site"
       case traceID = "traceID"
@@ -1281,6 +1286,7 @@ extension API.AppError {
     self.at = try c.time(forKey: .at)
     self.severity = try c.decode(API.ErrorSeverity.self, forKey: .severity)
     self.message = try c.decode(String.self, forKey: .message)
+    self.attributes = try c.decode([API.Attribute].self, forKey: .attributes)
     self.count = try c.decode(Int.self, forKey: .count)
     self.site = try c.decode(API.LogSite.self, forKey: .site)
     self.traceID = try c.decodeIfPresent(String.self, forKey: .traceID)
@@ -1293,6 +1299,7 @@ extension API.AppError {
     try c.encode(time: self.at, forKey: .at)
     try c.encode(self.severity, forKey: .severity)
     try c.encode(self.message, forKey: .message)
+    try c.encode(self.attributes, forKey: .attributes)
     try c.encode(self.count, forKey: .count)
     try c.encode(self.site, forKey: .site)
     try c.encodeIfPresent(self.traceID, forKey: .traceID)

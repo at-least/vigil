@@ -208,7 +208,7 @@ private func timedAppBatch() throws -> TimedBatch {
             durationMicroseconds: 1, outcome: .failed, word: long, before: before)),
         .loggedError(
           API.AppError(
-            at: at, severity: .error, message: long, count: 1,
+            at: at, severity: .error, message: long, attributes: [], count: 1,
             site: .jvm(
               API.JVMSite(frames: Array(repeating: frame, count: maxSiteFrames + 3))),
             traceID: trace, spanID: "b7ad6b7169203331", before: before)),

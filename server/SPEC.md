@@ -2164,7 +2164,7 @@ for a group's own row: a rule that added a counted run to an estimated one would
   the rest is for problems: a run that is not `ok`, an error, an exit, a diagnostic. Past the day everything is still counted and nothing
   stored. An app's error is then read as it arrives, with no symbol file. Where one is needed to name it, it
   is counted in no group, as a wrong one would be worse, and its launch has crashed all the same.
-- **An error is a row of `reports`**, a server's too, with its request's id, its texts and the lines before it. A server's needs no
+- **An error is a row of `reports`**, a server's too, with its request's id, its texts and the lines before it. An app's comes with its attributes as a server's does, since its line, which has them too, stays on the phone. A server's needs no
   symbol file, so ingest groups it in the batch's transaction, by what today's are grouped by (6.2), while an app's waits for the worker. What the platform wrote is
   a file as today; the few texts of a logged error are not, as a file each would cost more than they hold. Errors past those that a minute sends whole come as
   a count (`moreErrors`), which makes the group where none is yet: whichever of two batches comes first, the group's hour has them all.

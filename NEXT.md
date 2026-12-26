@@ -102,6 +102,7 @@ struct AppError {
   var at: Date
   var severity: ErrorSeverity   // an app sends no `warn`
   var message: String
+  var attributes: [Attribute]
   var count: Int
   var site: LogSite
   var traceID: String?
