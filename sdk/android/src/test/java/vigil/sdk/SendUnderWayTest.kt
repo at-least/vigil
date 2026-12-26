@@ -6,6 +6,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.PrintStream
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -200,6 +201,24 @@ class SendUnderWayTest {
             listOf("vigil stopped recording: java.io.IOException: No space left on device"),
             errLines(),
         )
+    }
+
+    /**
+     * A batch that was picked and not sent yet as a disk failure stopped the recorder is not sent:
+     * it stays for the next launch.
+     */
+    @Test
+    fun aBatchPickedBeforeTheRecorderStoppedIsNotSentAfterIt() {
+        val recorder = device.launch()
+        val busy = CountDownLatch(1)
+        device.threads.sending.execute { busy.await() }
+        recorder.start()
+        recorder.stop(IOException("No space left on device"))
+        recorder.drain(10_000)
+        busy.countDown()
+        recorder.settle()
+        assertEquals("the start is not sent", 0, device.sent.size)
+        assertEquals(listOf(true), queued().map { it.launchStart })
     }
 
     /**

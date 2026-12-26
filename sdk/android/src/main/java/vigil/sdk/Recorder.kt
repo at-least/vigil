@@ -499,6 +499,13 @@ internal class Recorder(
         sendNext()
     }
 
+    /**
+     * Whether the recorder stopped, for the thread that sends: asked of the one that writes, once
+     * that has done what it was given before, so that a batch picked before a stop is not sent
+     * after it.
+     */
+    private fun hasStopped(): Boolean = executor.submit(Callable { stopped }).get()
+
     /** Has the sending thread send the next batch, where one may go now, and take its answer. */
     private fun sendNext() {
         if (underWay != null) return
@@ -509,11 +516,13 @@ internal class Recorder(
         sending.execute {
             // whatever is thrown is caught: an exception that leaves the thread ends the app. The
             // clock is read as the call is made, as vigil sets each time in the batch right by it
-            val answer = runCatching { sender.send(batch.sentAt(now())) }
+            val answer = runCatching {
+                if (hasStopped()) null else sender.send(batch.sentAt(now()))
+            }
             executor.execute {
                 underWay = null
                 run {
-                    answer.onSuccess { take(it, file) }.onFailure(::halt)
+                    answer.onSuccess { if (it != null) take(it, file) }.onFailure(::halt)
                     // after a failure the next call is the next [send]'s, which lists the queue
                     // anew: read again here, the clock of a device that slept may be past the
                     // wait, and the batch that failed is no longer among those listed
