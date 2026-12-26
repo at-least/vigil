@@ -639,6 +639,8 @@ func aJSONDecoderOfNoFunctionIsToBeMovedIntoOne(_ member: String) throws {
   #expect(places(reading, path: "Sources/HTTP/MCP.swift", target: "HTTP") == ["1:13"])
   #expect(places(reading, path: "Sources/HTTP/Callers.swift", target: "HTTP") == [])
   #expect(places(reading, path: "Sources/Verify/A.swift", target: "Verify") == [])
+  let withItsModule = reading.replacing("OneRPCWire", with: "VigilWire.OneRPCWire")
+  #expect(places(withItsModule, path: "Sources/HTTP/MCP.swift", target: "HTTP") == ["1:13"])
 }
 
 @Test func theEnvironmentIsReadOnlyAtTheEntry() {

@@ -619,7 +619,8 @@ private final class Checker: SyntaxVisitor {
           + "withBody(of:upTo:owner:pastLimit:_:), or, a body that goes to the disk as it comes, by bodies.read(_:upTo:_:) "
           + "within wordingItsEnd(pastLimit:_:)")
     }
-    if isSource, file.target == Role.http, base == "OneRPCWire", name == "read",
+    if isSource, file.target == Role.http, name == "read",
+      node.base.flatMap(typeName) == "OneRPCWire",
       !file.path.hasSuffix("/\(callersFile)")
     {
       refuse(
