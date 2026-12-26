@@ -49,6 +49,8 @@ func appBatch(
       launchStart: launchStart, records: records), nameOfTheWhole: "the batch")
 }
 
+let sendAppBatchPath = API.SendBatch.path
+
 func sendAppBatch(_ server: Server, key: String, _ body: Data) async throws -> Response {
   try await server.send(
     .post, "/" + API.SendBatch.path, headers: [(name: "Authorization", value: "Bearer \(key)")],
@@ -213,9 +215,27 @@ private func errors(_ answer: Response) throws -> [API.ErrorEntry] {
     let key = try await createProject(server, "shop")
     var nameless = appLaunch()
     nameless.version = ""
-    let refused = try await sendAppBatch(server, key: key, try appBatch([], launch: nameless))
-    #expect(refused.status == 400)
-    #expect(try errors(refused).first?.source?.parameter == "launch.version")
+    var buildless = appLaunch()
+    buildless.build = ""
+    var ofNoInstall = appLaunch()
+    ofNoInstall.installID = "a phone"
+    func changed(_ field: String, to value: String) throws -> Data {
+      let whole = String(decoding: try appBatch([]), as: UTF8.self)
+      let found = try #require(try whole.firstMatch(of: Regex("\"\(field)\":(\"[^\"]*\"|[0-9]+)")))
+      return Data(whole.replacingCharacters(in: found.range, with: "\"\(field)\":\(value)").utf8)
+    }
+    for (batch, parameter) in [
+      (try appBatch([], launch: nameless), "launch.version"),
+      (try appBatch([], launch: buildless), "launch.build"),
+      (try appBatch([], launch: ofNoInstall), "launch.installID"),
+      (try changed("batchID", to: "\"seven\""), "batchID"),
+      (try changed("sentAt", to: "\"soon\""), "sentAt"),
+    ] {
+      let refused = try await sendAppBatch(server, key: key, batch)
+      #expect(refused.status == 400, "\(parameter)")
+      #expect(try errors(refused).first?.source?.parameter == parameter)
+    }
+    try requireRows(server, "SELECT count(*) FROM services", is: ["0"])
     var bad = API.AppOperation(
       name: "checkout", traceID: "no trace", spanID: "00f067aa0ba902b7",
       start: at(runStartMilliseconds), durationMicroseconds: 1, outcome: .ok, before: [])

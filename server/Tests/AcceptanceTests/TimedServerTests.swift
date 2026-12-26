@@ -135,7 +135,8 @@ private func error(
   }
 }
 
-/// A run's row holds all that was said of it, its ids as bytes; what a clock measured past the run is held to it.
+/// A run's row holds all that was said of it, its ids as bytes, with its name, its part, its outcome and its word by its end; what a
+/// clock measured past the run is held to it.
 @Test func aRunsRowHoldsWhatWasSaidOfIt() async throws {
   try await withServer { server in
     _ = try await createProject(server, "shop")
@@ -151,7 +152,23 @@ private func error(
       API.CallsMade(to: .database, name: "q\($0)", count: $0, microseconds: 5)
     }
     run.callsLeftOut = 2
-    try await store(server, key: key, try body([.operation(run)]))
+    let process = serverRun()
+    try await store(server, key: key, try body([.operation(run)], process: process))
+    let now = try server.clock.milliseconds()
+    let (at, instance): (Int64, String) = try {
+      let row = try #require(
+        try stored(server, "SELECT at / 1000, instance FROM runs").first
+      ).split(separator: "|")
+      return (try #require(Int64(row[0])), String(row[1]))
+    }()
+    #expect((now - 60_000...now).contains(at), "\(at) of \(now)")
+    #expect(instance == process.instance)
+    try requireRows(
+      server,
+      """
+      SELECT run_names.kind, name, part, outcome, word, version FROM runs JOIN run_ends ON run_ends.id = end_id
+      JOIN run_names ON run_names.id = name_id JOIN releases ON releases.id = release_id
+      """, is: ["flow|pay|card|refused|declined|\(c1)"])
     try requireRows(
       server,
       """
@@ -503,15 +520,20 @@ func aServersFullDaySaysWhatBecomesOfWhatComes(rows: Int, stores: String, what: 
       #expect(words.contains("the batch is past the 5242880-byte limit"), "\(words)")
     }
     try server.clock.advance(seconds: 1)
-    let batch = try body([])
-    let statuses = try await server.statuses(
-      ofPostsAtOnce: 201, "/" + API.SendServerBatch.path,
-      headers: [[(name: "Authorization", value: "Bearer \(key)")]], body: batch)
-    let (stored, refusedForNow) = (
-      statuses.count { $0 == 200 }, statuses.count { $0 == 429 }
-    )
-    #expect(stored == 200)
-    #expect(refusedForNow == 1)
+    // each kind's calls take nothing of the other's
+    for (path, key, batch) in [
+      (API.SendServerBatch.path, key, try body([])), (sendAppBatchPath, appKey, try appBatch([])),
+    ] {
+      // of the bodies that come at once a project's apps have room for fewer than 200
+      var statuses: [Int?] = []
+      for atOnce in [50, 50, 50, 50, 1] {
+        statuses += try await server.statuses(
+          ofPostsAtOnce: atOnce, "/" + path,
+          headers: [[(name: "Authorization", value: "Bearer \(key)")]], body: batch)
+      }
+      #expect(Set(statuses.prefix(200)) == [200], "\(path): \(statuses)")
+      #expect(statuses.last == 429, "\(path)")
+    }
   }
 }
 
