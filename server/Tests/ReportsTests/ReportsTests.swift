@@ -401,6 +401,25 @@ func aCauseCopiesNoFrameOfAnExceptionWithAFrameLineThatDoesNotRead(place: Int) t
   #expect(cut.unreadTrace == .notATombstone)
 }
 
+/// No symbol file answers an id that no build gives: the frame stands as that of a binary without one, and the id is counted.
+@Test func aTombstonesBuildIDThatIsNoHexDigitsIsLeftOutAndCounted() throws {
+  func readFrames(buildID: String) throws -> (ids: [DebugID?], leftOut: Int) {
+    let trace = Data(Crafted.tombstone(at: [0x10, 0x20], buildID: buildID))
+    let read = try readReport(.androidExit, body: body(exit(reason: 5, trace: trace)))
+    let ids = try #require(read.exceptions.first).frames.map { frame -> DebugID? in
+      guard case .native(let native) = frame else { return nil }
+      return native.debugID
+    }
+    return (ids, read.debugIDsLeftOut)
+  }
+  let sound = try readFrames(buildID: "0a1b")
+  #expect(sound.ids == Array(repeating: DebugID(kind: .elf, id: "0a1b"), count: 2))
+  #expect(sound.leftOut == 0)
+  let crafted = try readFrames(buildID: "not hex")
+  #expect(crafted.ids == [nil, nil])
+  #expect(crafted.leftOut == 2)
+}
+
 /// A native crash's trace that is no tombstone is not stored, as it may hold the process's logs and memory, which a
 /// kept tombstone leaves out: the kept record says why, and reads as the trace it came with did.
 @Test func aNativeCrashsTraceThatIsNoTombstoneIsLeftOutAndSaysWhy() throws {
