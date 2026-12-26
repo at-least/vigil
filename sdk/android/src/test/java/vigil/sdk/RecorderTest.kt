@@ -880,7 +880,11 @@ class RecorderTest {
             listOf("java.lang.IllegalStateException: cart was null", "\tat a.B0.c(B.kt:0)"),
             stack.lines().take(2),
         )
-        assertHasTheRoot(stack)
+        assertEquals(
+            "the root's line, and its first frame under it",
+            "\tat ${root.stackTrace.first()}",
+            stack.lineAfter("Caused by: $root"),
+        )
     }
 
     /**
@@ -960,16 +964,10 @@ class RecorderTest {
             listOf("java.lang.IllegalStateException: cart was null", "\tat a.B0.c(B.kt:0)"),
             cut.lines().drop(1).take(2),
         )
-        assertHasTheRoot(cut)
-    }
-
-    /** [stack] has the line of the root, that the disk is full, and a frame of it under it. */
-    private fun assertHasTheRoot(stack: String) {
-        val under = stack.lineAfter("Caused by: java.io.IOException: the disk is full")
-        val heads = stack.lines().filter { !it.startsWith("\t") }
-        assertTrue(
-            "under the root's line: $under; the lines that are no frame: $heads",
-            under.orEmpty().startsWith("\tat "),
+        assertEquals(
+            "the root's line, and its first frame under it",
+            "\tat ${root.stackTrace.first()}",
+            cut.lineAfter("Caused by: $root"),
         )
     }
 
