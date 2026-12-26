@@ -527,7 +527,7 @@ batch goes again by its backoff, as behind a 5xx, so while such a proxy stands n
 either. None of the SDKs follows a redirect, as what answers at vigil's
 address may name any other, which would be sent the device's lines and the project's key: it is an answer that
 stored nothing, and the batch goes again. A 429 or a 503 that names a time to wait (`Retry-After`, or `retry_after_seconds` in its error) has the apps' SDKs try again after
-that time and not at a tick, at most after its longest backoff: vigil's own says a second, and a queue that waited half a minute for each would take an hour to go.
+that time (the first of the two that is more than 0) and not at a tick, at most after its longest backoff: vigil's own says a second, and a queue that waited half a minute for each would take an hour to go.
 
 **An answer before the body is read.** A server that answers without reading the body, as Caddy does by `respond` and as its proxy does where vigil refuses at once,
 closes the connection once some hundred KB of it are left unread, and the write of the rest breaks. On the JVM HttpURLConnection reads the

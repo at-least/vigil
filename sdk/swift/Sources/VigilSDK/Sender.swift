@@ -57,7 +57,7 @@ struct HTTPSender: Sender {
         let said = cutBytes(beginning, to: maxReasonBytes)
         return .later(
           "http \(status): not vigil's answer, as it is longer than \(maxAnswerBytes) bytes: \(said)",
-          after: Self.timeToWait(namedBy: status, seconds: await transport.retryAfter))
+          after: Self.timeToWait(namedBy: status, head: await transport.retryAfter))
       case .sendFailed(_, .noAnswer(let why)):
         // among them a call that broke as what answered closed before it had read the body: no other call asks for its
         // answer, as all it could tell is the time to wait that a 429 names
@@ -74,8 +74,8 @@ struct HTTPSender: Sender {
           : .later(
             "http \(status): \(said)",
             after: Self.timeToWait(
-              namedBy: status, seconds: await transport.retryAfter ?? first?.meta?.retryAfterSeconds
-            ))
+              namedBy: status, head: await transport.retryAfter,
+              body: first?.meta?.retryAfterSeconds))
       case .unreadableAnswer(_, let response, _):
         // a proxy's or a captive portal's, whose 200 stored no batch and whose 400 refused none: taken for vigil's, it
         // would delete the whole queue in one tick
@@ -83,16 +83,18 @@ struct HTTPSender: Sender {
         let said = page.isEmpty ? "an empty body" : cutBytes(page, to: maxReasonBytes)
         return .later(
           "http \(response.status): not vigil's answer: \(said)",
-          after: Self.timeToWait(namedBy: response.status, seconds: await transport.retryAfter))
+          after: Self.timeToWait(namedBy: response.status, head: await transport.retryAfter))
       }
     }
   }
 
-  /// The time that a `status` which means later names by `seconds`: nil where that is no time to wait. One longer than any
-  /// backoff is cut to one by who waits.
-  private static func timeToWait(namedBy status: Int, seconds: Int?) -> Duration? {
+  /// The time that a `status` which means later names, in its `head` or else in its `body`: the first of the two numbers of
+  /// seconds that is a time to wait, nil where neither is. One longer than any backoff is cut to one by who waits.
+  private static func timeToWait(namedBy status: Int, head: Int?, body: Int? = nil) -> Duration? {
     // too many requests, and unavailable
-    guard status == 429 || status == 503, let seconds, seconds > 0 else { return nil }
+    guard status == 429 || status == 503,
+      let seconds = [head, body].compactMap(\.self).first(where: { $0 > 0 })
+    else { return nil }
     return .seconds(seconds)
   }
 }

@@ -135,8 +135,8 @@ private final class StubProtocol: URLProtocol {
     #expect(try await sender().send(batch) == .later("http 401: unknown ingest key"))
   }
 
-  /// A 429 and a 503 may name the time to wait: by the header, a proxy's too, or by vigil's own field. No other status
-  /// does, and what is no number of seconds is none.
+  /// A 429 and a 503 may name the time to wait: by the header, a proxy's too, or, where that is no number of seconds past 0,
+  /// by vigil's own field. No other status does.
   @Test func theTimeToWaitIsTheAnswers() async throws {
     let detail = { (status: Int, seconds: String) in
       #"{"errors":[{"code":"CODE","detail":"wait","status":"\#(status)","title":"Title","#
@@ -153,6 +153,11 @@ private final class StubProtocol: URLProtocol {
       (429, "0", refusal(429, "wait"), nil),
       (429, "-7", refusal(429, "wait"), nil),
       (429, "Wed, 21 Oct 2026 07:28:00 GMT", refusal(429, "wait"), nil),
+      (429, "0", detail(429, "9"), .seconds(9)),
+      (503, "-7", detail(503, "9"), .seconds(9)),
+      (429, "Wed, 21 Oct 2026 07:28:00 GMT", detail(429, "9"), .seconds(9)),
+      (429, "0", detail(429, "0"), nil),
+      (429, "7", detail(429, "0"), .seconds(7)),
       (401, "7", refusal(401, "wait"), nil),
       (502, "7", "<html>Bad Gateway</html>", nil),
     ]
