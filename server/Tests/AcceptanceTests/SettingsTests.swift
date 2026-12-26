@@ -730,11 +730,9 @@ func everyCommandRefusesALogWithoutItsDatabaseAndKeepsIt(
       lost.stderr.firstMatch(of: /`(runuser -u <user> -- [^`]+)`/), "\(lost.stderr)")
     // root's program, which runs what is given to it as the user: the tests' account stands for vigil's here
     let bin = elsewhere.appending(path: "bin")
-    try files.createDirectory(at: bin, withIntermediateDirectories: false)
-    let runuser = bin.appending(path: "runuser").path
-    try Data("#!/bin/sh\n[ \"$1 $2 $3\" = '-u vigil --' ] || exit 9\nshift 3\nexec \"$@\"\n".utf8)
-      .write(to: URL(filePath: runuser))
-    try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: runuser)
+    try writeProgram(
+      "#!/bin/sh\n[ \"$1 $2 $3\" = '-u vigil --' ] || exit 9\nshift 3\nexec \"$@\"\n",
+      to: bin.appending(path: "runuser"))
     let ran = try run(
       "/bin/sh", ["-c", String(command.1).replacing("<user>", with: "vigil")],
       environment: ["PATH=\(bin.path):/usr/bin:/bin"], in: elsewhere)
