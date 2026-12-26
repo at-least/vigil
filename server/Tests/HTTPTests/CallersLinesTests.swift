@@ -19,21 +19,21 @@ private func registered(commits: Int, of project: String = "shop") -> Registered
     deploy: nil)
 }
 
-/// Brings `shop` to its bound in `second`, and leaves `waiting` more lines of one commit each.
-private func pastTheBound(_ lines: inout LinesOfASecond, at second: Int64, waiting: Int) {
-  for _ in 0..<linesOfAKindPerSecond {
+/// Brings `shop` to its bound in `second` and has `more` lines of one commit each wait, as they have to: answers how many calls had a
+/// line of their own.
+private func callsWithALine(_ lines: inout LinesOfASecond, at second: Int64, more: Int) -> Int {
+  var written = 0
+  for _ in 0..<linesOfAKindPerSecond + more {
     let line = lines.take(registered(commits: 1), of: shop, at: second)
-    #expect(line != nil && line?.calls == nil)
+    if let line, line.calls == nil { written += 1 }
   }
-  for _ in 0..<waiting {
-    let line = lines.take(registered(commits: 1), of: shop, at: second)
-    #expect(line == nil)
-  }
+  return written
 }
 
 @Test func aWaitingLineGoesWithTheNextCallOfItsKindInANewSecond() throws {
   var lines = LinesOfASecond()
-  pastTheBound(&lines, at: 10, waiting: 3)
+  let written = callsWithALine(&lines, at: 10, more: 3)
+  #expect(written == linesOfAKindPerSecond)
   // another kind's goes by itself, and takes nothing of what waits
   let ofAnother = lines.take(
     registered(commits: 7, of: "bank"), of: .ofProject("bank"), at: 10)
@@ -50,7 +50,8 @@ private func pastTheBound(_ lines: inout LinesOfASecond, at second: Int64, waiti
 
 @Test func aWaitingLineIsDueOnceItsSecondHasPassedAndIsOneOfTheNextOnes() throws {
   var lines = LinesOfASecond()
-  pastTheBound(&lines, at: 10, waiting: 3)
+  let written = callsWithALine(&lines, at: 10, more: 3)
+  #expect(written == linesOfAKindPerSecond)
   let early = lines.due(at: 10)
   #expect(early.isEmpty)
   let due = lines.due(at: 11)
@@ -61,7 +62,8 @@ private func pastTheBound(_ lines: inout LinesOfASecond, at second: Int64, waiti
   let taken = (1...linesOfAKindPerSecond).map { _ in
     lines.take(registered(commits: 1), of: shop, at: 11) != nil
   }
-  #expect(taken.count { $0 } == linesOfAKindPerSecond - 1 && taken.last == false)
+  #expect(taken.count { $0 } == linesOfAKindPerSecond - 1)
+  #expect(taken.last == false)
   let left = [lines.takeAll().count, lines.takeAll().count]
   #expect(left == [1, 0])
 }
@@ -95,20 +97,20 @@ private func numbers(_ line: some CallersLine) -> [(name: String, value: Int64)]
   }
 }
 
-/// Every number of a line is the sum of the two that it stands for, but those of `newest`. A new one that `takeIn` leaves out fails this,
-/// and so does one that the test gives no value.
-private func expectSums<Line: CallersLine>(_ line: Line, _ earlier: Line, newest: [String] = []) {
+/// What is wrong of a line that stands for two: every number of it is the sum of theirs, but those of `newest`. A new one that `takeIn`
+/// leaves out is named, and so is one that the test gives no value.
+private func wrongSums<Line: CallersLine>(_ line: Line, _ earlier: Line, newest: [String] = [])
+  -> [String]
+{
   var together = line
   together.takeIn(earlier)
   let (ofLine, ofEarlier, ofBoth) = (numbers(line), numbers(earlier), numbers(together))
-  #expect(!ofLine.isEmpty)
-  for (place, one) in ofBoth.enumerated() {
-    #expect(ofLine[place].value > 0 && ofEarlier[place].value > 0, "\(one.name) has no value here")
-    #expect(
-      one.value
-        == (newest.contains(one.name)
-          ? ofLine[place].value : ofLine[place].value + ofEarlier[place].value),
-      "\(one.name)")
+  guard !ofLine.isEmpty else { return ["the line has no number"] }
+  return zip(zip(ofLine, ofEarlier), ofBoth).compactMap { given, both in
+    let (one, other) = given
+    guard one.value > 0, other.value > 0 else { return "\(one.name) has no value here" }
+    let wanted = newest.contains(one.name) ? one.value : one.value + other.value
+    return both.value == wanted ? nil : "\(one.name) is \(both.value), not \(wanted)"
   }
 }
 
@@ -146,7 +148,7 @@ private func expectSums<Line: CallersLine>(_ line: Line, _ earlier: Line, newest
     line.calls = one
     return line
   }
-  expectSums(line(1), line(100))
+  #expect(wrongSums(line(1), line(100)) == [])
 }
 
 @Test func eachNumberOfARegistrationsLineIsAddedUpButItsDeploy() {
@@ -156,7 +158,7 @@ private func expectSums<Line: CallersLine>(_ line: Line, _ earlier: Line, newest
     line.calls = one
     return line
   }
-  expectSums(line(1), line(100), newest: ["deploy"])
+  #expect(wrongSums(line(1), line(100), newest: ["deploy"]) == [])
   var without = line(1)
   without.deploy = nil
   without.takeIn(line(100))
@@ -172,14 +174,14 @@ private func expectSums<Line: CallersLine>(_ line: Line, _ earlier: Line, newest
     line.calls = one
     return line
   }
-  expectSums(line(1), line(100))
+  #expect(wrongSums(line(1), line(100)) == [])
 }
 
 @Test func eachNumberOfALeftFilesLineIsAddedUp() {
   func line(_ one: Int) -> ReplacedSymbolFileLeft {
     ReplacedSymbolFileLeft(project: "shop", file: "f", error: "e", files: one)
   }
-  expectSums(line(1), line(100))
+  #expect(wrongSums(line(1), line(100)) == [])
 }
 
 /// A line that stands for an upload near the limit says so, whatever came after that one.

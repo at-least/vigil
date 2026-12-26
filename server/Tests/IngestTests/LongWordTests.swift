@@ -27,13 +27,18 @@ private let span = "00f067aa0ba902b7"
 private let arrival = Timestamp(rawValue: 1_765_400_000_000_000)
 private let id = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
 
-/// The refusal of `body`, nil where it refuses nothing, in the time that a plan may take.
-private func refusal(_ body: () throws -> Void) -> IngestRefusal? {
+/// A plan took more than `mostTime`.
+private struct TookTooLong: Error {
+  var time: Duration
+}
+
+/// The refusal of `body`, nil where it refuses nothing; throws where that took longer than a plan may.
+private func refusal(_ body: () throws -> Void) throws -> IngestRefusal? {
   var refusal: IngestRefusal?
   let time = processorTime {
     do { try body() } catch { refusal = error as? IngestRefusal }
   }
-  #expect(time < mostTime)
+  guard time < mostTime else { throw TookTooLong(time: time) }
   return refusal
 }
 
@@ -54,15 +59,15 @@ private func isOfAWord(_ refusal: IngestRefusal?, _ parameter: String) -> Bool {
     API.SwiftSite(fileID: marked("a"), function: marked("f"), line: 1))
   var threshold = androidBatch()
   threshold.launch.threshold = API.LogSeverity(rawValue: marked("error"))
-  #expect(isOfAWord(refusal { _ = try plan(threshold) }, "launch.threshold"))
+  #expect(isOfAWord(try refusal { _ = try plan(threshold) }, "launch.threshold"))
 
   var outcome = androidBatch()
   outcome.records = [operation(outcome: API.OperationOutcome(rawValue: marked("ok")))]
-  #expect(isOfAWord(refusal { _ = try plan(outcome) }, "records[0].operation.outcome"))
+  #expect(isOfAWord(try refusal { _ = try plan(outcome) }, "records[0].operation.outcome"))
 
   var severity = androidBatch()
   severity.records = [loggedError(API.LogSeverity(rawValue: marked("error")), site: site)]
-  #expect(isOfAWord(refusal { _ = try plan(severity) }, "records[0].loggedError.severity"))
+  #expect(isOfAWord(try refusal { _ = try plan(severity) }, "records[0].loggedError.severity"))
 
   // a line's costs the line alone, and an environment counts nothing; the names and the site are cut
   var taken = androidBatch()
@@ -72,7 +77,7 @@ private func isOfAWord(_ refusal: IngestRefusal?, _ parameter: String) -> Bool {
     operation(marked("checkout")), loggedError(site: site),
   ]
   var planned: IngestPlan?
-  #expect(refusal { planned = try plan(taken) } == nil)
+  #expect(try refusal { planned = try plan(taken) } == nil)
   #expect(planned?.unreadable == 1)
   #expect(planned?.counts == false)
   #expect(planned?.operations.map { isCut($0.name) } == [true])
@@ -110,7 +115,7 @@ private func isOfAWord(_ refusal: IngestRefusal?, _ parameter: String) -> Bool {
       run(.ok, name: marked("checkout")), error(.fatal),
     ])
   var planned: TimedBatch?
-  #expect(refusal { planned = try plan(batch, arrival: arrival) } == nil)
+  #expect(try refusal { planned = try plan(batch, arrival: arrival) } == nil)
   #expect(planned?.leftOut.unreadable == 3)
   #expect(planned?.leftOut.droppedLines == 0)
   #expect(planned?.leftOut.linesBefore == 2)
@@ -146,14 +151,16 @@ private func isOfAWord(_ refusal: IngestRefusal?, _ parameter: String) -> Bool {
         ], lines: []))
   }
   let long = API.ServerSeverity(rawValue: marked("error"))
-  let ofAWord = refusal { _ = try plan(batch([trace(API.SpanOutcome(rawValue: marked("ok")))])) }
+  let ofAWord = try refusal {
+    _ = try plan(batch([trace(API.SpanOutcome(rawValue: marked("ok")))]))
+  }
   #expect(isOfAWord(ofAWord, "records[0].trace.spans[0].outcome"))
-  let ofALine = refusal {
+  let ofALine = try refusal {
     _ = try plan(
       batch([.line(API.LooseLine(line: line(long), errorSite: site, sampledAt: nil, before: []))]))
   }
   #expect(isOfAWord(ofALine, "records[0].line.line.severity"))
-  let ofACount = refusal {
+  let ofACount = try refusal {
     _ = try plan(
       batch([
         .counted(
@@ -164,7 +171,7 @@ private func isOfAWord(_ refusal: IngestRefusal?, _ parameter: String) -> Bool {
   #expect(isOfAWord(ofACount, "records[0].counted.of.loggedError.severity"))
 
   var planned: ServerPlan?
-  let taken = refusal {
+  let taken = try refusal {
     planned = try plan(
       batch(
         [
@@ -183,7 +190,8 @@ private func isOfAWord(_ refusal: IngestRefusal?, _ parameter: String) -> Bool {
     Issue.record("no operation was counted")
     return
   }
-  #expect(isCut(name) && isCut(origin))
+  #expect(isCut(name))
+  #expect(isCut(origin))
 }
 
 @Test func aLongWordOfAServersTimedBatchIsUnknownWithoutAComparison() throws {
@@ -234,7 +242,7 @@ private func isOfAWord(_ refusal: IngestRefusal?, _ parameter: String) -> Bool {
       error(.fatal),
     ])
   var planned: TimedBatch?
-  #expect(refusal { planned = try plan(batch, arrival: arrival) } == nil)
+  #expect(try refusal { planned = try plan(batch, arrival: arrival) } == nil)
   #expect(planned?.leftOut.unreadable == 6)
   #expect(planned?.leftOut.linesBefore == 1)
   #expect(planned?.counts == false)

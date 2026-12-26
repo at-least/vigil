@@ -197,7 +197,7 @@ let package = Package(
       name: "HTTPTests",
       dependencies: [
         "HTTP", "AcceptanceFixtures", "Blobs", "Budget", "CraftedInputs", "Domain", "Ingest",
-        "Service", "Store", "Symbolicate", "VigilHarness",
+        "Journal", "Service", "Store", "Symbolicate", "Tools", "VigilHarness",
         .product(name: "VigilWire", package: "swift"),
         .product(name: "HTTPTypes", package: "swift-http-types"),
         .product(name: "HummingbirdCore", package: "hummingbird"),
