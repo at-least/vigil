@@ -166,13 +166,8 @@ public struct CallersText: Encodable {
 private func cut(_ text: String) -> String {
   func lost(_ bytes: Int) -> String { "…+\(bytes) bytes" }
   guard text.utf8.count > maxCutTextBytes else { return text }
-  // no number of lost bytes has more digits than the text's own; a character in the cut's midst is left out whole
-  let most = maxCutTextBytes - lost(text.utf8.count).utf8.count
-  var end = text.utf8.index(text.startIndex, offsetBy: most)
-  while end.samePosition(in: text.unicodeScalars) == nil {
-    end = text.utf8.index(before: end)
-  }
-  let kept = text[..<end]
+  // no number of lost bytes has more digits than the text's own
+  let kept = beginning(of: text, atMost: maxCutTextBytes - lost(text.utf8.count).utf8.count)
   return kept + lost(text.utf8.count - kept.utf8.count)
 }
 
