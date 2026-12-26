@@ -23,6 +23,10 @@ error the app logs with where it was logged, and operations: a named piece of
 work (a purchase, a sign-in) with its outcome and duration. An app's log lines
 stay on the device, and are sent with a problem they came before, or as its user
 writes to support.
+An app says that second sending beside the button that opens the support mail, in
+Traditional Chinese by this sentence: 「開啟這封信時，App 會把這支裝置上最近的使用紀錄傳給我們，用來查明問題。」
+("As this mail opens, the app sends us the latest records of its use on this device, to
+find out what went wrong."). How long they are kept stands in the app's privacy policy.
 Servers carry the servers' SDK (`sdk/swift-server`), which sends the same vigil
 every request with how it ended, and each error they log with the lines of its
 request before it, and a request an app makes carries its trace, so the app's

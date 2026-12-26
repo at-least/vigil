@@ -50,7 +50,7 @@ An agent configuring an app follows this; `vigil-admin project create` prints th
   line.
 - An app that lets its user write to support calls `Vigil.sendLines()` as it opens the mail, and writes
   `Vigil.installID` (`installId` in Kotlin) into the mail: the lines on the device are sent then alone, but for the few before a problem, and
-  the id is what they are found by.
+  the id is what they are found by. Beside the button that opens the mail it shows the sentence that README.md gives.
 - vigil takes the platform's report as correct and runs nothing beside it, and it reaches as far back as the
   platform's own reporting: a collector of its own for an older system is not one a project this size keeps stable.
 
