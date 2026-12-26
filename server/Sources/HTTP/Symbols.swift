@@ -146,9 +146,12 @@ extension Routes {
     }
     let ids = stored.ids
     for left in stored.replacedLeft {
-      journal(ReplacedSymbolFileLeft(project: slug, file: left.file, error: left.error))
+      await callersLines.say(
+        ReplacedSymbolFileLeft(project: slug, file: left.file, error: left.error),
+        of: .ofProject(slug))
     }
-    journal(SymbolFileStored(project: slug, symbolFiles: ids.map(StoredID.init)))
+    await callersLines.say(
+      SymbolFileStored(project: slug, symbolFiles: ids.map(StoredID.init)), of: .ofProject(slug))
     return jsonResponse(.ok, encoded(SymbolFileAnswer(symbolFiles: ids.map(StoredID.init))))
   }
 }
@@ -173,15 +176,21 @@ extension APIError {
 
 /// The upload is stored, and a file it replaced could not be deleted: a line for each. The next start of serve tries again,
 /// and says so where it cannot either.
-struct ReplacedSymbolFileLeft: JournalEvent {
+struct ReplacedSymbolFileLeft: JournalEvent, CallersLine {
   var level: JournalLevel { .error }
   var msg = "symbols: replaced file not deleted"
   var project: String
   var file: String
   var error: String
+  /// How many such files the line stands for (`CallersLines`), as one upload may leave several; nil of one.
+  var files: Int?
+
+  mutating func takeIn(_ earlier: Self) {
+    files = together(files, earlier.files)
+  }
 }
 
-struct StoredID: Encodable {
+struct StoredID: Encodable, Sendable {
   var kind: String
   var debugID: String
 
@@ -204,14 +213,20 @@ struct SymbolFileAnswer: Encodable {
   }
 }
 
-struct SymbolFileStored: JournalEvent {
+struct SymbolFileStored: JournalEvent, CallersLine {
   var level: JournalLevel { .info }
   var msg = "symbols: stored"
   var project: String
   var symbolFiles: [StoredID]
+  /// How many calls the line stands for (`CallersLines`); nil of a call's own.
+  var calls: Int?
+
+  mutating func takeIn(_ earlier: Self) {
+    calls = together(calls, earlier.calls)
+  }
 
   enum CodingKeys: String, CodingKey {
-    case msg, project
+    case msg, project, calls
     case symbolFiles = "symbol_files"
   }
 }

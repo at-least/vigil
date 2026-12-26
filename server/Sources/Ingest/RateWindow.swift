@@ -1,4 +1,4 @@
-/// One project's requests in the current second.
+/// One caller's requests, or the journal's lines of one kind, in the current second.
 public struct RateWindow: Equatable, Sendable {
   public var second: Int64
   public var admitted: Int
@@ -31,8 +31,8 @@ public struct RateWindow: Equatable, Sendable {
   }
 }
 
-/// The refusals of one kind the journal has not yet said: it says a line a second at most, holding how many were
-/// answered since the line before.
+/// How often something came to pass at the connections, before any call is read, that the journal has not yet said: it says a line
+/// a second at most, holding how often since the line before.
 public struct RefusalTally: Equatable, Sendable {
   var lastLineSecond: Int64?
   var unsaid = 0

@@ -43,6 +43,12 @@ RestartSec=2s
 # looks first, by the refusal's words
 RestartPreventExitStatus=66
 TimeoutStopSec=45s
+# journald's last bound on this unit's lines, in place of the machine's own, which may be lower: 1,000 a second, as many as 200
+# kinds of the calls' lines write that are all at their bound at once (linesOfAKindPerSecond in
+# server/Sources/HTTP/CallersLines.swift). Past it, times a factor that journald takes by the disk's free space, journald drops
+# whichever lines come until the interval is over, a verdict's and an error's too, and says how many
+LogRateLimitIntervalSec=30s
+LogRateLimitBurst=30000
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=read-only

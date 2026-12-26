@@ -18,6 +18,8 @@ public func serve(
 ) async throws {
   let api = Routes(
     service: service, version: version, reportsStored: reportsStored, clock: clock)
+  // it is cancelled as this function ends
+  async let _: Void = api.callersLines.keepSaying()
   do {
     try await listen(
       host: host, port: port, most: maxConnections, idleTimeout: idleTimeout, clock: clock,
@@ -30,6 +32,7 @@ public func serve(
         }
         listening()
       })
+    await api.callersLines.sayAll()
   } catch let error as IOError where error.errnoCode == EADDRINUSE {
     throw ListenFailure.addressInUse
   } catch let error as IOError where error.errnoCode == EADDRNOTAVAIL {

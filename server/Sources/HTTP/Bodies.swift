@@ -215,7 +215,7 @@ private func whose(_ isProjectAtItsHalf: Bool) -> String {
 
 /// A body whose caller did not send it whole. One line a second at most of each `msg`, as whoever has an app's key makes as
 /// many as they like.
-struct BodyNotRead: JournalEvent {
+struct BodyNotRead: JournalEvent, CallersLine {
   enum Message: String, Encodable {
     case cutOff = "body: cut off"
     case tooSlow = "body: too slow"
@@ -227,12 +227,16 @@ struct BodyNotRead: JournalEvent {
   /// Those read of it.
   var bytes: Int
   /// How many ended so since the line before this one, this one among them: the path and the bytes are the newest's.
-  var calls: Int
+  var calls = 1
+
+  mutating func takeIn(_ earlier: Self) {
+    calls += earlier.calls
+  }
 }
 
 /// A body that gave way to another: it was the slowest of those that count to the bound that is met. One line a second at most
 /// of each share.
-struct BodyGaveWay: JournalEvent {
+struct BodyGaveWay: JournalEvent, CallersLine {
   var level: JournalLevel { .notice }
   var msg = "body: gave way"
   var path: String
@@ -247,7 +251,11 @@ struct BodyGaveWay: JournalEvent {
   /// The token's name.
   var token: String?
   /// How many gave way since the line before this one, this one among them: the rest is the newest's.
-  var calls: Int
+  var calls = 1
+
+  mutating func takeIn(_ earlier: Self) {
+    calls += earlier.calls
+  }
 
   enum CodingKeys: String, CodingKey {
     case msg, path, bytes, share, project, token, calls
@@ -256,7 +264,7 @@ struct BodyGaveWay: JournalEvent {
 }
 
 /// A body there was no room for, as bodies that give way to none hold it (`BodyEnd.noRoom`). One line a second at most of each share.
-struct BodyNoRoom: JournalEvent {
+struct BodyNoRoom: JournalEvent, CallersLine {
   var level: JournalLevel { .notice }
   var msg = "body: no room"
   var path: String
@@ -271,7 +279,11 @@ struct BodyNoRoom: JournalEvent {
   /// The token's name.
   var token: String?
   /// How many had none since the line before this one, this one among them: the rest is the newest's.
-  var calls: Int
+  var calls = 1
+
+  mutating func takeIn(_ earlier: Self) {
+    calls += earlier.calls
+  }
 
   enum CodingKeys: String, CodingKey {
     case msg, path, bytes, share, project, token, calls

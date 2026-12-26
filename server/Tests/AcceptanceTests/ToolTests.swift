@@ -102,12 +102,16 @@ import VigilWire
         sent += 1
       }
     }
+    let kinds = 7
     try await refuse(10)
     try server.clock.advance(seconds: 1)
+    // those that waited are said once their second has passed, and that is the line of the next one
+    try await waitForJournal(server, "refused", count: 2 * kinds)
     try await refuse(10)
+    try server.clock.advance(seconds: 1)
+    try await waitForJournal(server, "refused", count: 3 * kinds)
     let lines = try server.journal().filter { $0.contains("refused") }
       .map { try JSONDecoder().decode(Line.self, from: Data($0.utf8)) }
-    // the first of the second's: its words are its own, and it counts those of the second before that had no line
     let ofASecond = { (calls: Int, newest: Int) in
       [
         Line(msg: "ingest: refused", status: 401, path: sendRecords, calls: calls),
@@ -125,7 +129,7 @@ import VigilWire
         Line(msg: "api: refused", status: 404, path: "/nothing/\(newest)", calls: calls),
       ]
     }
-    #expect(lines == ofASecond(1, 0) + ofASecond(10, 10), "\(lines)")
+    #expect(lines == ofASecond(1, 0) + ofASecond(9, 9) + ofASecond(10, 19), "\(lines)")
   }
 }
 
