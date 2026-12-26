@@ -220,7 +220,7 @@ private func errors(_ answer: Response) throws -> [API.ErrorEntry] {
     buildless.build = ""
     var ofNoInstall = appLaunch()
     ofNoInstall.installID = "a phone"
-    func cdiagnosed(_ field: String, to value: String) throws -> Data {
+    func changed(_ field: String, to value: String) throws -> Data {
       let whole = String(decoding: try appBatch([]), as: UTF8.self)
       let found = try #require(try whole.firstMatch(of: Regex("\"\(field)\":(\"[^\"]*\"|[0-9]+)")))
       return Data(whole.replacingCharacters(in: found.range, with: "\"\(field)\":\(value)").utf8)
@@ -229,8 +229,8 @@ private func errors(_ answer: Response) throws -> [API.ErrorEntry] {
       (try appBatch([], launch: nameless), "launch.version"),
       (try appBatch([], launch: buildless), "launch.build"),
       (try appBatch([], launch: ofNoInstall), "launch.installID"),
-      (try cdiagnosed("batchID", to: "\"seven\""), "batchID"),
-      (try cdiagnosed("sentAt", to: "\"soon\""), "sentAt"),
+      (try changed("batchID", to: "\"seven\""), "batchID"),
+      (try changed("sentAt", to: "\"soon\""), "sentAt"),
     ] {
       let refused = try await sendAppBatch(server, key: key, batch)
       #expect(refused.status == 400, "\(parameter)")
