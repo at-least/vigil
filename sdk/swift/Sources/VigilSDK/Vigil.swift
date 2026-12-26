@@ -196,7 +196,7 @@ public enum Vigil: Sendable {
     let exists = FileManager.default.fileExists(atPath: idFile.path)
     if exists, try idFile.resourceValues(forKeys: [.isDirectoryKey]).isDirectory != true {
       let text = String(decoding: try Data(contentsOf: idFile), as: UTF8.self)
-      if UUID(uuidString: text)?.uuidString.lowercased() == text {
+      if isLowercaseUUID(text) {
         return (text, false)
       }
     }

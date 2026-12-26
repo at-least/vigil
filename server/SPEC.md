@@ -541,7 +541,7 @@ the id of the next batch of lines in `current.batch`, a file of the id alone and
 order: the ring, the batch, the current files emptied, a new id in `current.batch`, and only then is anything
 appended. What a killed launch left had been sealed where a batch of the id kept is in the folder, and the next launch empties it; else it seals
 it, under that id. A line equal in every field to one just sealed is so another line, and sent. A folder with no
-`current.batch`, an older SDK's, is sealed under a new id, and so is, on Android, one whose file holds no UUID, said in one line.
+`current.batch`, an older SDK's, is sealed under a new id, and so is one whose file holds no lowercase UUID, said in one line.
 A trim on either platform deletes log batches before starts and crash reports, oldest first within each, and says
 what it deleted in one `warn` line of the same words on both, so one query reads both platforms' trims:
 `vigil.queue status=full dropped_lines=N dropped_payloads=M dropped_starts=K`, a payload being a MetricKit

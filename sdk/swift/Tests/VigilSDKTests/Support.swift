@@ -148,6 +148,11 @@ func files(in dir: URL, endingIn suffix: String) throws -> [String] {
     .sorted()
 }
 
+/// The names of the batches in a queue's folder, in order: `current.batch` holds the next one's id.
+func batchNames(in dir: URL) throws -> [String] {
+  try files(in: dir, endingIn: ".batch").filter { $0 != "current.batch" }
+}
+
 func sealed(_ queue: LogQueue) throws -> [API.SendRecords.Input] {
   try queue.batches().map { try #require(try queue.read($0)) }
 }

@@ -5,10 +5,13 @@ import VigilWire
 ///
 /// The running launch's lines are appended to `current.items`, one `API.LogLine` JSON line each, and `seal` takes them
 /// out: a sampled launch's into a `.batch` file, an `API.SendRecords.Input` as JSON, which never changes again; its
-/// `batchID` is fixed then, so every retry is the same batch to vigil. Every launch's lines also go, as they leave
-/// `current.items`, to `ring.lines`, the last `contextLines` the device kept, this launch's and the ones' before: a
-/// launch outside the sample sends them with each of its problems alone, as the problem's context, which counts
-/// nothing.
+/// `batchID` is fixed then, so every retry is the same batch to vigil. The id of the batch the lines are sealed in is kept
+/// before the first of them, in `current.batch`, and a new one is written there once they are sealed and the current files
+/// emptied: what a killed launch left had been sealed where a batch of that id is in the folder.
+///
+/// Every launch's lines also go, as they leave `current.items`, to `ring.lines`, the last `contextLines` the device kept,
+/// this launch's and the ones' before: a launch outside the sample sends them with each of its problems alone, as the
+/// problem's context, which counts nothing.
 ///
 /// A sampled launch's operations, once ended, are appended to `current.operations` and sealed with its lines. The
 /// operations running are kept in `operations.running`, written again at each end: one a killed process left there is
@@ -54,10 +57,13 @@ final class LogQueue {
   private let current: URL
   private let currentLaunch: URL
   private let currentOperations: URL
+  private let currentBatch: URL
   private let ring: URL
   private let running: URL
   private var out: FileHandle?
   private var launch: API.Launch?
+  /// The id that the next batch of lines has, as `current.batch` keeps it.
+  private var nextBatchID = LogQueue.newBatchID()
   /// The lines and operations `seal` would take.
   private(set) var pendingRecords = 0
   private var pendingBytes = 0
@@ -83,24 +89,32 @@ final class LogQueue {
     current = dir.appendingPathComponent("current.items")
     currentLaunch = dir.appendingPathComponent("current.launch")
     currentOperations = dir.appendingPathComponent("current.operations")
+    currentBatch = dir.appendingPathComponent("current.batch")
     ring = dir.appendingPathComponent("ring.lines")
     running = dir.appendingPathComponent("operations.running")
   }
 
-  /// Opens the queue for `launch`, which every batch of this launch names, and answers how many lines a previous
-  /// launch left that could not be read (a partial last line, the process died writing it, or every line when the
-  /// launch they were written under cannot be read; the operations running then count among them) and how many it left past a batch's limit, never
-  /// written. A killed launch's held problems are released as they were written, its lines sealed under it, and the
-  /// operations it never ended recorded.
-  func open(launch: API.Launch) throws -> (unreadable: Int, tooLarge: Int) {
+  /// What `open` found of the launch before.
+  struct Opened {
+    /// The lines that could not be read: a partial last line (the process died writing it), or every line when the launch
+    /// they were written under cannot be read; the operations running then count among them.
+    var unreadable = 0
+    /// The lines it left past a batch's limit, never written.
+    var tooLarge = 0
+    /// Whether `current.batch` held no lowercase UUID, so that what it left was sealed under a new id.
+    var isBatchIDUnreadable = false
+  }
+
+  /// Opens the queue for `launch`, which every batch of this launch names. A killed launch's held problems are released
+  /// as they were written, its lines sealed under it, and the operations it never ended recorded.
+  func open(launch: API.Launch) throws -> Opened {
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     let queued = try (batches() + heldFiles()).compactMap(Self.number)
     nextNumber = (queued.max() ?? 0) + 1
     for held in try heldFiles() {
       try release(held, count: 1)
     }
-    var unreadable = 0
-    var tooLarge = 0
+    var opened = Opened()
     var before: API.Launch?
     if FileManager.default.fileExists(atPath: currentLaunch.path) {
       let left = try readLines(current)
@@ -108,27 +122,38 @@ final class LogQueue {
       let written = try Data(contentsOf: currentLaunch)
       if let written = try? JSONDecoder().decode(API.Launch.self, from: written) {
         before = written
-        unreadable = left.unreadable + leftOperations.unreadable
-        if try !wereSealed(left.lines, leftOperations.operations, under: written) {
-          tooLarge = try seal(
+        opened.unreadable = left.unreadable + leftOperations.unreadable
+        let isSealed: Bool
+        switch try keptBatchID() {
+        case .none:
+          isSealed = false
+        case .unreadable:
+          opened.isBatchIDUnreadable = true
+          isSealed = false
+        case .id(let id):
+          nextBatchID = id
+          isSealed = try holdsBatch(id)
+        }
+        if !isSealed {
+          opened.tooLarge = try seal(
             lines: left.lines, operations: leftOperations.operations, under: written)
         }
       } else {
-        unreadable =
+        opened.unreadable =
           left.lines.count + left.unreadable + leftOperations.operations.count
           + leftOperations.unreadable
       }
     }
     // emptied at once, as a seal does: a kill after this point finds no line or operation of the launch before to seal
     // again, and vigil keeps no line once
-    try removeIfPresent(currentOperations)
     try openCurrent()
     self.launch = launch
     // before this launch is kept as current: a kill between the batch and the running file's deletion records them
     // again under the same launch before, and vigil keeps the first of one span it is sent
-    unreadable += try recordNotEnded(under: Self.underTheLaunchBefore(before, running: launch))
+    opened.unreadable += try recordNotEnded(
+      under: Self.underTheLaunchBefore(before, running: launch))
     try json(launch).write(to: currentLaunch, options: .atomic)
-    return (unreadable, tooLarge)
+    return opened
   }
 
   /// Appends `line` to `current.items`, sealing the records before it first when they would pass a batch's share; the
@@ -177,34 +202,43 @@ final class LogQueue {
     let tooLarge = try seal(
       lines: try readLines(current).lines, operations: try readOperations().operations,
       under: launch)
-    try removeIfPresent(currentOperations)
     try openCurrent()
     return tooLarge
   }
 
-  /// Whether the launch before, `under`, sealed `lines` and `operations` and was killed before it emptied the current files
-  /// of them: nothing is sealed between the two, so the newest batch begins with them. Sealed again they would have
-  /// another batchID, and vigil would store both.
-  private func wereSealed(
-    _ lines: [API.LogLine], _ operations: [API.Operation], under: API.Launch
-  ) throws -> Bool {
-    let records = lines.map { API.BatchRecord.line($0) } + operations.map { .operation($0) }
-    guard !records.isEmpty, let newest = try batches().last, let batch = try read(newest) else {
-      return false
-    }
-    return batch.launch == under && batch.records.starts(with: records)
+  /// What `current.batch` holds.
+  private enum KeptBatchID {
+    /// There is no such file, as an older SDK left the folder.
+    case none
+    /// No lowercase UUID, and vigil refuses a batch of any other id.
+    case unreadable
+    case id(String)
   }
 
+  private func keptBatchID() throws -> KeptBatchID {
+    guard FileManager.default.fileExists(atPath: currentBatch.path) else { return .none }
+    let text = String(decoding: try Data(contentsOf: currentBatch), as: UTF8.self)
+    return isLowercaseUUID(text) ? .id(text) : .unreadable
+  }
+
+  /// Whether the folder has the batch of `id`, which its name ends with.
+  private func holdsBatch(_ id: String) throws -> Bool {
+    try batches().contains { $0.lastPathComponent.hasSuffix("-\(id).batch") }
+  }
+
+  private static func newBatchID() -> String { UUID().uuidString.lowercased() }
+
   /// Takes `lines` and `operations` of `under`: every launch's lines into the ring, a sampled launch's into a batch
-  /// with its operations. Answers the records of a batch past its limit, never written.
+  /// of `nextBatchID` with its operations. Answers the records of a batch past its limit, never written.
   private func seal(lines: [API.LogLine], operations: [API.Operation], under: API.Launch) throws
     -> Int
   {
     // the ring first: a kill past it repeats the lines in the ring alone, which count nothing, where one between the batch
-    // and the ring would leave them out of it, as `wereSealed` finds them sealed
+    // and the ring would leave them out of it, as the next launch finds them sealed
     try roll(lines)
     guard under.sampled, !lines.isEmpty || !operations.isEmpty else { return 0 }
-    let written = try write(logs: lines, operations: operations, under: under)
+    let written = try write(
+      logs: lines, operations: operations, under: under, id: nextBatchID)
     return written == nil ? lines.count + operations.count : 0
   }
 
@@ -373,7 +407,10 @@ final class LogQueue {
   /// The batches waiting to be sent, oldest first.
   func batches() throws -> [URL] {
     try list(dir)
-      .filter { $0.pathExtension == "batch" }
+      .filter {
+        // `current.batch` is no batch, but the id of the next
+        $0.pathExtension == "batch" && $0.lastPathComponent != currentBatch.lastPathComponent
+      }
       .sorted { $0.lastPathComponent < $1.lastPathComponent }
   }
 
@@ -442,8 +479,9 @@ final class LogQueue {
     return dropped
   }
 
-  /// Writes a `.batch` file under a new id, unless it would pass a batch's limit: its records are `logs` as lines, then a
-  /// sampled launch's `operations`, then `reports`, its records of a report's kind (a problem operation among them).
+  /// Writes a `.batch` file under `id`, a new one but for a seal of lines, unless it would pass a batch's limit: its records are
+  /// `logs` as lines, then a sampled launch's `operations`, then `reports`, its records of a report's kind (a problem
+  /// operation among them).
   /// Its name holds its number, which only grows, so `batches()` is oldest first, whatever the device's clock was set to
   /// meanwhile, then the lines (an operation counted with them), payloads and starts it holds, which
   /// `trim` orders and counts by, and its id. A `held` batch is named so no send reads it until `release`. Answers the
@@ -454,7 +492,8 @@ final class LogQueue {
   /// problem's context.
   private func write(
     logs: [API.LogLine] = [], operations: [API.Operation] = [], reports: [API.BatchRecord] = [],
-    start: Bool = false, under launch: API.Launch, held: Bool = false
+    start: Bool = false, under launch: API.Launch, held: Bool = false,
+    id: String = LogQueue.newBatchID()
   ) throws -> URL? {
     guard launch.sampled || !start else {
       throw Unsendable(description: "a launch outside the sample sealed its start")
@@ -465,10 +504,9 @@ final class LogQueue {
           ? "a sampled launch sealed a line as context"
           : "a launch outside the sample sealed a line of itself")
     }
-    let id = UUID()
     let body = try json(
       API.SendRecords.Input(
-        batchID: id.uuidString.lowercased(), launch: launch, launchStart: start,
+        batchID: id, launch: launch, launchStart: start,
         records: logs.map { .line($0) } + operations.map { .operation($0) } + reports))
     // a held report's count, written 1, may grow to an Int's widest at its release, which rewrites the batch: room is
     // left for it here, so the release never carries it past the limit
@@ -478,7 +516,7 @@ final class LogQueue {
       lines: logs.count + operations.count, payloads: reports.count, starts: start ? 1 : 0)
     let name =
       "\(zeroPadded(nextNumber, to: Self.numberDigits))-"
-      + "\(kinds.lines)-\(kinds.payloads)-\(kinds.starts)-\(id.uuidString.lowercased()).batch"
+      + "\(kinds.lines)-\(kinds.payloads)-\(kinds.starts)-\(id).batch"
       + (held ? ".held" : "")
     nextNumber += 1
     let file = dir.appendingPathComponent(name)
@@ -554,10 +592,15 @@ final class LogQueue {
     }
   }
 
+  /// Empties the current files and then keeps the next batch's id, in this order: a kill before the id is written leaves
+  /// the sealed batch's beside what is left of its records, and nothing is appended until it is.
   private func openCurrent() throws {
     try out?.close()
+    try removeIfPresent(currentOperations)
     try Data().write(to: current)
     out = try FileHandle(forWritingTo: current)
+    nextBatchID = Self.newBatchID()
+    try Data(nextBatchID.utf8).write(to: currentBatch, options: .atomic)
     pendingRecords = 0
     pendingBytes = 0
   }
@@ -567,4 +610,9 @@ final class LogQueue {
 func zeroPadded(_ value: some BinaryInteger, to width: Int, radix: Int = 10) -> String {
   let digits = String(value, radix: radix)
   return String(repeating: "0", count: max(0, width - digits.count)) + digits
+}
+
+/// Whether `text` is an id as vigil takes one, an install's or a batch's.
+func isLowercaseUUID(_ text: String) -> Bool {
+  UUID(uuidString: text)?.uuidString.lowercased() == text
 }

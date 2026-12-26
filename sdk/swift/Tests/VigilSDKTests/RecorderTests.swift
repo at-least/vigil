@@ -153,7 +153,7 @@ extension String {
   #expect(payload.batch?.payloads == [crash])
   payload.answer(storedAtOne)
   await recorder.settle()
-  #expect(try files(in: dir, endingIn: ".batch") == [])
+  #expect(try batchNames(in: dir) == [])
 }
 
 /// One send at a time: a tick while one is under way makes its batch and leaves the sending to it, so no batch is sent
@@ -178,7 +178,7 @@ extension String {
   }
   await recorder.settle()
   #expect(sender.count == 4, "the settings, the start and the two lines, once each")
-  #expect(try files(in: dir, endingIn: ".batch") == [])
+  #expect(try batchNames(in: dir) == [])
 }
 
 /// While a send is under way each tick still holds the queue to its limit: the oldest batches go but the one being sent,
@@ -199,7 +199,7 @@ extension String {
   recorder.log(.info, "line 1 \(filler)", site: site)
   await recorder.tickWrites()
   let first = try await sender.next()
-  let file = try #require(try files(in: dir, endingIn: ".batch").first)
+  let file = try #require(try batchNames(in: dir).first)
   for n in 2...5 {
     recorder.log(.info, "line \(n) \(filler)", site: site)
     await recorder.tickWrites()
@@ -209,12 +209,12 @@ extension String {
   await recorder.tickWrites()
   let full = "vigil.queue status=full dropped_lines=1 dropped_payloads=0 dropped_starts=0"
   #expect(try left() == [["line 1"], ["line 4"], ["line 5"], [full, "line 6"]])
-  #expect(try files(in: dir, endingIn: ".batch").first == file)
+  #expect(try batchNames(in: dir).first == file)
   first.answer(storedAtOne)
   for messages in [["line 4"], ["line 5"], [full, "line 6"]] {
     let sent = try await sender.next()
     #expect(sent.batch?.messages.map(\.shortened) == messages)
-    #expect(try !files(in: dir, endingIn: ".batch").contains(file), "deleted by its answer")
+    #expect(try !batchNames(in: dir).contains(file), "deleted by its answer")
     sent.answer(storedAtOne)
   }
   await recorder.settle()
@@ -598,6 +598,24 @@ extension String {
       ["nav login"], [], ["vigil.queue status=unreadable dropped_lines=1"],
     ])
   #expect(sent.last?.logs.map(\.severity) == [.warn])
+}
+
+/// A `current.batch` that holds no id is said in one line, and the launch records on.
+@Test(.ownFolder) func aBatchIDThatCannotBeReadIsSaidInOneLine() async throws {
+  let dir = try temporaryDirectory()
+  let killed = LogQueue(dir: dir)
+  _ = try killed.open(launch: launch("2.1"))
+  _ = try killed.append(line("nav login"))
+  try Data("batch-1".utf8).write(to: dir.appending(path: "current.batch"))
+  let recording = Recording()
+  let recorder = try recording.recorder(dir: dir)
+  recorder.start()
+  await recorder.settle()
+  #expect(recording.sender.sent.map(\.messages) == [["nav login"], []])
+  #expect(
+    recording.said.lines == [
+      "vigil read no batch id in current.batch: what the launch before left is sealed under a new one"
+    ])
 }
 
 /// Lines past the queue's limit, logged while vigil cannot take them: once it can, the launch's start and the newest lines

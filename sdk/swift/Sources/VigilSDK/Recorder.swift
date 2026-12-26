@@ -87,15 +87,20 @@ final class Recorder: Sendable {
         timer.setCancelHandler(handler: self.timerIsCancelled)
         timer.resume()
         $0.timer = timer
-        let (unreadable, tooLarge) = try $0.items.open(launch: $0.launch)
+        let before = try $0.items.open(launch: $0.launch)
         $0.opened = true
-        try $0.sayTooLarge(tooLarge)
+        if before.isBatchIDUnreadable {
+          $0.say(
+            "vigil read no batch id in current.batch: what the launch before left is sealed under a new one"
+          )
+        }
+        try $0.sayTooLarge(before.tooLarge)
         if $0.launch.sampled {
           try $0.items.sealStart()
         }
-        if unreadable > 0 {
+        if before.unreadable > 0 {
           try $0.append(
-            .warn, "vigil.queue status=unreadable dropped_lines=\(unreadable)", at: at)
+            .warn, "vigil.queue status=unreadable dropped_lines=\(before.unreadable)", at: at)
         }
         try self.tick($0)
       }
