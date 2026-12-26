@@ -77,19 +77,24 @@ struct AnswersUnderWay {
   {
     look(left: left, at: time)
     return state.map {
-      SeenConnection(number: number, requests: requests, answers: answers, state: $0)
+      SeenConnection(number: number, requests: requests, state: $0)
     }
   }
 
-  /// Whether the connection does at `time` what it was `chosen` for. One that is slow does while the same answer is under way:
-  /// the bytes taken since are what a slow one takes, and they would else spare it, as would a request that its caller sends
-  /// before it took the answer. Any other does where nothing came and nothing was taken since.
+  /// Whether the connection does at `time` what it was `chosen` for. One that is slow does until its caller has taken all that
+  /// was left, which begins its pace anew: the bytes taken since are what a slow one takes, and they would else spare it, as
+  /// would a request that its caller sends, or an answer that begins, before that. Any other does where nothing came and
+  /// nothing was taken since.
   mutating func doesStill(_ chosen: GivesWay, left: Int, at time: ContinuousClock.Instant)
     -> Bool
   {
     look(left: left, at: time)
     let seen = chosen.connection
-    if chosen.isSlow { return left > 0 && answers == seen.answers }
+    if chosen.isSlow {
+      guard case .answering(_, let pace) = state, case .answering(_, let seenPace) = seen.state
+      else { return false }
+      return pace.began == seenPace.began
+    }
     return requests == seen.requests && state == seen.state
   }
 
@@ -176,10 +181,9 @@ final class AnswerWatch: ChannelDuplexHandler, RemovableChannelHandler {
 struct SeenConnection {
   /// Its number among all that were opened, in the order they came.
   let number: Int
-  /// The requests that had come on it: with another's it is not the one that was seen.
+  /// The requests that had come on it: one more spares one that was chosen as nothing happens on it, and none that was chosen
+  /// as slow.
   let requests: Int
-  /// The answers that had begun on it: with another's it is not the same answer that is under way.
-  let answers: Int
   let state: ConnectionState
 }
 
@@ -280,9 +284,10 @@ actor OpenConnections {
       while missing > 0, !Task.isCancelled {
         rounds += 1
         let now = ContinuousClock.now
-        for chosen in giveWay(missing, of: await seen(), at: now)
-        where await close(chosen) {
-          say(chosen.connection.state)
+        for chosen in giveWay(missing, of: await seen(), at: now) {
+          // one that ended by itself since the count, or since the close before, freed its place
+          guard missing > 0 else { break }
+          if await close(chosen) { say(chosen.connection.state) }
         }
         // a stop ends the wait, and then the loop
         try? await Task.sleep(for: roundEvery)

@@ -5,6 +5,7 @@ import HTTPTypes
 import HummingbirdCore
 import NIOCore
 import NIOEmbedded
+import NIOHTTPTypes
 import Store
 import Testing
 import VigilHarness
@@ -15,7 +16,7 @@ import VigilHarness
 private let start = ContinuousClock.now
 
 private func seen(_ number: Int, _ state: ConnectionState) -> SeenConnection {
-  SeenConnection(number: number, requests: 1, answers: 1, state: state)
+  SeenConnection(number: number, requests: 1, state: state)
 }
 
 /// An answer that began `spans` before `start`, of which `lately` bytes were taken in all, the last `takenAgo` before `start`.
@@ -45,7 +46,7 @@ private func numbers(_ count: Int, of seen: [SeenConnection]) -> [Int] {
 @Test func anAnswerThatIsYoungOrAConnectionThatWasOpenedAMomentAgoGivesWayToNone() {
   let almost = stillFor - .milliseconds(1)
   let all = [
-    SeenConnection(number: 1, requests: 0, answers: 0, state: .silent(since: start - almost)),
+    SeenConnection(number: 1, requests: 0, state: .silent(since: start - almost)),
     seen(2, answering(spansAgo: 0, lately: 0, takenAgo: .zero)),
   ]
   #expect(numbers(9, of: all).isEmpty)
@@ -121,8 +122,9 @@ func aConnectionIsClosedOnlyWhereItDoesStillWhatWasSeen(hasAnotherRequest: Bool)
   #expect(!isTheSameOnceTaken)
 }
 
-/// One that is chosen as slow takes a little all the time, and no byte that it takes before its close spares it: only the whole of
-/// the answer does, or the next one begun. One that is chosen as nothing was taken for `stillFor` is spared by a byte.
+/// One that is chosen as slow takes a little all the time, and no byte that it takes before its close spares it, nor an
+/// answer that begins behind the one it takes: only that its caller took all that was left does. One that is chosen as nothing was
+/// taken for `stillFor` is spared by a byte.
 @Test func aSlowAnswerIsClosedThoughAByteOfItWasTakenSinceTheLook() throws {
   func chosen(at time: ContinuousClock.Instant) throws -> (AnswersUnderWay, GivesWay) {
     var answers = AnswersUnderWay(openedAt: start)
@@ -138,12 +140,15 @@ func aConnectionIsClosedOnlyWhereItDoesStillWhatWasSeen(hasAnotherRequest: Bool)
   }
   func isClosed(
     _ found: (AnswersUnderWay, GivesWay), left: Int, hasAnotherRequest: Bool = false,
-    isTheNextBegun: Bool = false
+    leftAsTheNextBegan: Int? = nil
   ) -> Bool {
     var answers = found.0
     if hasAnotherRequest { answers.requestCame() }
     let time = start + paceSpan + stillFor + .milliseconds(1)
-    if isTheNextBegun { answers.answerBegan(at: time) }
+    if let leftAsTheNextBegan {
+      answers.look(left: leftAsTheNextBegan, at: time)
+      answers.answerBegan(at: time)
+    }
     return answers.doesStill(found.1, left: left, at: time)
   }
   let slow = try chosen(at: start + paceSpan + .milliseconds(1))
@@ -151,7 +156,8 @@ func aConnectionIsClosedOnlyWhereItDoesStillWhatWasSeen(hasAnotherRequest: Bool)
   #expect(isClosed(slow, left: 999))
   #expect(isClosed(slow, left: 999, hasAnotherRequest: true))
   #expect(!isClosed(slow, left: 0))
-  #expect(!isClosed(slow, left: 1_000, isTheNextBegun: true))
+  #expect(isClosed(slow, left: 1_000, leftAsTheNextBegan: 1_000))
+  #expect(!isClosed(slow, left: 1_000, leftAsTheNextBegan: 0))
   let untaken = try chosen(at: start + paceSpan + stillFor)
   #expect(isClosed(untaken, left: 1_000))
   #expect(!isClosed(untaken, left: 1_000, hasAnotherRequest: true))
@@ -161,7 +167,7 @@ func aConnectionIsClosedOnlyWhereItDoesStillWhatWasSeen(hasAnotherRequest: Bool)
 /// Callers that each ask for something every now and then are never silent for long.
 @Test func thoseThatWereAnsweredAMomentAgoGiveWayLastTheLongestSilentFirst() {
   func seen(_ number: Int, _ requests: Int, _ state: ConnectionState) -> SeenConnection {
-    SeenConnection(number: number, requests: requests, answers: requests, state: state)
+    SeenConnection(number: number, requests: requests, state: state)
   }
   let all = [
     seen(1, 3, .silent(since: start - .milliseconds(100))),
@@ -189,6 +195,47 @@ func aConnectionIsClosedOnlyWhereItDoesStillWhatWasSeen(hasAnotherRequest: Bool)
     #expect(Double(rounds) <= most)
     keeping.cancel()
     await keeping.value
+  }
+}
+
+/// The round counts the kept places that are taken before it asks the connections what they do: here one of the two ends while the
+/// loop of the other is held, so the place is free by the time that the other, the one chosen, answers.
+@Test func noConnectionIsClosedForAPlaceThatAnotherFreedByItselfMeanwhile() async throws {
+  let connections = OpenConnections(most: placesKept + 1, clock: { Timestamp(rawValue: 0) })
+  let (untilItEnds, ending) = AsyncStream.makeStream(of: Void.self)
+  let other = Task {
+    await connections.holding(NIOAsyncTestingChannel()) { for await _ in untilItEnds {} }
+  }
+  let answered = try await NIOAsyncTestingChannel { channel in
+    try channel.pipeline.syncOperations.addHandler(AnswerWatch())
+  }
+  try await answered.connect(to: SocketAddress(ipAddress: "127.0.0.1", port: 1))
+  try await answered.writeInbound(
+    HTTPRequestPart.head(
+      HTTPRequest(method: .get, scheme: "http", authority: "vigil", path: "/health")))
+  try await answered.writeOutbound(HTTPResponsePart.head(HTTPResponse(status: .ok)))
+  await connections.holding(answered) {
+    let (untilHeld, held) = AsyncStream.makeStream(of: Void.self)
+    let goesOn = DispatchSemaphore(value: 0)
+    let holding = Task {
+      try await answered.testingEventLoop.executeInContext {
+        held.finish()
+        goesOn.wait()
+      }
+    }
+    for await _ in untilHeld {}
+    let keeping = Task { await connections.keepPlaces() }
+    // once it is seen from here that the round began, it waits for the loop that is held
+    let hasBegun = (try? await becomesTrue { await connections.rounds == 1 }) ?? false
+    #expect(hasBegun)
+    ending.finish()
+    await other.value
+    // the round under way goes on to its end, and is the last
+    keeping.cancel()
+    goesOn.signal()
+    await keeping.value
+    _ = await holding.result
+    #expect(answered.isActive)
   }
 }
 
