@@ -109,6 +109,15 @@ let at = Timestamp(rawValue: 1_765_400_000_000_000)
       choice([method("add", [1, 2, 3, 4], leftOut: 1)]),
       "shop.Cart.add (Cart.kt at one of 5 lines: 1, 2, 3, 4 or 1 other)", "shop.Cart.add"
     ),
+    // which no reader makes, and a stored report's JSON may say
+    (
+      choice([method("add", [], leftOut: 1)]),
+      "shop.Cart.add (Cart.kt at 1 line that is left out)", "shop.Cart.add"
+    ),
+    (
+      choice([method("add", [], leftOut: 3)]),
+      "shop.Cart.add (Cart.kt at one of 3 lines: 3 others)", "shop.Cart.add"
+    ),
     (
       choice([method("add", [7, 8, 9]), method("save", [4])]),
       "one of 2 methods: shop.Cart.add (Cart.kt at one of 3 lines: 7, 8 or 9) or shop.Cart.save (Cart.kt:4)",
