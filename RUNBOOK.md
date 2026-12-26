@@ -167,9 +167,96 @@ journalctl --disk-usage
 ```
 DATABASE_PATH=/var/lib/vigil/vigil.db
 PUBLIC_URL=https://vigil.example.com
+CALLER_ADDRESS_HEADER=Vigil-Caller
 ```
 
-- *Unchecked from here*: the box's Caddyfile forwards vigil.example.com to 127.0.0.1:9003.
+- *Unchecked from here*: the box's Caddyfile forwards vigil.example.com to 127.0.0.1:9003, by one of the two site blocks of
+  `CALLER_ADDRESS_HEADER` below.
+- `CALLER_ADDRESS_HEADER` names the header in which the proxy in front writes a caller's address. By it one address has
+  `callsPerAddressPerSecond` (server/Sources/Domain/Ingest.swift) of the calls that a project's app keys make in a second, so that one machine with a
+  key taken out of an app does not use up the calls of all its phones (server/SPEC.md 6.1). Without the setting calls are counted
+  by project alone, and each start says so (`serve: calls counted by project alone`). The proxy writes the header on every
+  request, in place of what the caller sent under that name. vigil reads it on a connection from 127.0.0.0/8 or ::1 alone, so the proxy
+  runs on the box and reaches vigil at 127.0.0.1 or ::1. From a proxy elsewhere, or one on the box that reaches vigil by another address
+  of the box, all callers count as the one address that the proxy calls from, and no line of the journal says so: check b below shows it. Change the site block first and
+  the setting after it, as calls that come without the header share the part of one address. Both forms change one site, and no
+  global option of Caddy's.
+
+  Where callers reach Caddy directly, `header_up` sets the header to the address of the connection:
+
+  ```caddyfile
+  vigil.example.com {
+  	reverse_proxy 127.0.0.1:9003 {
+  		header_up Vigil-Caller {remote_host}
+  	}
+  }
+  ```
+
+  Behind a content network that address is the network's, which many callers share. The network says who called in a header of
+  its own (Cloudflare's is `CF-Connecting-IP`), which is taken on connections from the network's published addresses alone:
+  whoever reaches Caddy past the network could write that header, and counts by `{remote_host}`. With Cloudflare's addresses of
+  2026-12-26; https://www.cloudflare.com/ips/ has today's, and a caller through one that is missing here counts as that address:
+
+  ```caddyfile
+  vigil.example.com {
+  	@network remote_ip 173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13 131.0.72.0/22 2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32
+  	handle @network {
+  		reverse_proxy 127.0.0.1:9003 {
+  			header_up Vigil-Caller {header.CF-Connecting-IP}
+  		}
+  	}
+  	handle {
+  		reverse_proxy 127.0.0.1:9003 {
+  			header_up Vigil-Caller {remote_host}
+  		}
+  	}
+  }
+  ```
+
+  Once vigil runs and has a project (step 6), two checks show that the setting is in force and that a value sent from outside does not
+  count. Each sends calls that store nothing, with a value that is no address, in bash.
+
+  a. The setting is in force. On the box, as root, past the proxy, to vigil's own port. The cursor is the place in the journal where the
+     look begins, so no line of a call before is in it; the first `sleep` lets such a line, which may come a second late, be written:
+
+  ```bash
+  sleep 2; seen=$(mktemp); journalctl -u vigil -n 1 --cursor-file="$seen" > /dev/null
+  curl -sS -o /dev/null -w '%{http_code}\n' -H 'Vigil-Caller: rubbish' -H @<(printf 'Authorization: Bearer <the app ingest key>\n') -d '{}' http://127.0.0.1:9003/v1/SendRecords
+  sleep 2; journalctl -u vigil --cursor-file="$seen" -o cat | grep '"found":"noAddress"'; rm "$seen"
+  ```
+
+     It prints 400 and a line with `"found":"noAddress"` and `"header":"Vigil-Caller"`. No line means that the setting is not in force: it is
+     not in vigil.env, or vigil was not started again since. Another header in the line is the one that the proxy has to write. A 401 or 403 says
+     that the key is no app's key of this vigil, a 429 that the second's calls were used up: neither shows anything, so mend the key or
+     give it again.
+
+  b. What the proxy writes. On the box, as root (`tcpdump` is of debian/packages.txt's `# server`), this shows the header as it goes to vigil
+     over loopback. It shows the addresses of all callers on the terminal, so its output is kept nowhere, and it is ended (Ctrl-C)
+     after the one call:
+
+  ```bash
+  tcpdump -l -i lo -A 'tcp dst port 9003 and (src net 127.0.0.0/8 or src host ::1)' | grep --line-buffered -aiE '^(user-agent: header-check|vigil-caller:)'
+  ```
+
+     While it runs, one call is sent from another machine whose public address is known (with `-4` or `-6` where that is known of one
+     kind alone):
+
+  ```bash
+  curl -sS -o /dev/null -w '%{http_code}\n' -A header-check -H 'Vigil-Caller: rubbish' -H @<(printf 'Authorization: Bearer <the app ingest key>\n') -d '{}' https://vigil.example.com/v1/SendRecords
+  ```
+
+     curl prints 400, and the box shows `User-Agent: header-check` and beside it `Vigil-Caller:` once, with that machine's address. Else:
+     - nothing at all, though curl printed 400: the proxy does not reach vigil from 127.0.0.0/8 or ::1, so all callers count as one. Have its
+       `reverse_proxy` name 127.0.0.1:9003;
+     - `rubbish`, or no `Vigil-Caller:` beside it: the site block that took the call has no `header_up` of that header;
+     - `Vigil-Caller:` twice: the header is added (`+Vigil-Caller`) and not set;
+     - an address of the content network: the first site block is used where the second belongs, or the network's addresses in the second are
+       not today's;
+     - an empty `Vigil-Caller:`: the network does not send the header that the second site block names.
+
+     Behind a content network it is done once more past the network, with `-H 'CF-Connecting-IP: rubbish' --resolve
+     vigil.example.com:443:<the box's address>` after `curl`: it shows that machine's address again. `rubbish` there means that the
+     network's header is taken from anybody.
 - A proxy in front of vigil may take smaller bodies than vigil does, and then answers a large symbol file with a 413
   before vigil has seen it: curl prints the proxy's page, and the journal says nothing. Cloudflare's limit is 100 MB on
   its Free and Pro plans, 200 MB on Business
@@ -786,6 +873,10 @@ made, and all else is the newest call's. The lines of the server's own work (`ve
   answered: `serve: pass running long` and `/health` say whether they wait for the database's writer. At most one line a second,
   `times` how often it came to that since the line before. `ss -Htnp state established '( sport = :9003 )'` names who holds
   them: Caddy, for its callers, whose addresses are Caddy's to say.
+- `ingest: caller's address not named` (`header`, `found`, `fix`, `calls`): calls with an app's key came through the proxy, and
+  `header`, which `CALLER_ADDRESS_HEADER` names, did not name their address: it was `missing`, there `moreThanOnce`, or
+  `noAddress`, something other than one address alone. The value is not said. All such calls share the part of one address, so phones are answered 429 until
+  the proxy writes it as step 4 of Install has it. One line a second at most for each `found`.
 - `serve: test levers set` (`levers`): vigil.env holds a setting only tests give; remove it.
 
 **notice**: a client or a person was refused, or a day is full.
@@ -805,7 +896,10 @@ made, and all else is the newest call's. The lines of the server's own work (`ve
   `tooManyNewReleases` of it. The later batches of an install that is answered so wait behind the refused one, and nothing is
   lost where the real releases are registered.
 - `ingest: refused` (`project`, `key`, `limit`, `detail`): a 429, past the requests a second with the project's keys of
-  that kind (`key`, `app` or `server`). A second's first is written, the rest of that second are not.
+  that kind (`key`, `app` or `server`), or past the part of them that one address has, or past that same part of all callers
+  together whose address the proxy did not name (`ingest: caller's address not named` says why): `detail` says which, and
+  `limit` is that one's number. An address's line does not say whose, as vigil writes no caller's address. A second's
+  first of each is written, the rest of that second are not.
 - `ingest: old format refused` (`path`, `status`, `answered`): installed builds of an SDK from before `SendRecords`
   are sending to `/v1/batches`; each is answered 400 so the build drops the batch and stops. Where vigil closes the
   connection while the build still writes, as behind a body that stalls, that gave way or that a stop meets, the answer does not reach it, and
@@ -993,6 +1087,8 @@ made, and all else is the newest call's. The lines of the server's own work (`ve
 - `service: set` (`project`, `service`, `old`, `new`): serve saw `vigil-admin service set` change a service's settings.
   These three are written within a second; a change made while serve is stopped has systemd-run's line alone.
 - `database: copying` (`file`): a copy of the lost database was begun, which has this name once it is whole.
+- `serve: calls counted by project alone` (`fix`): serve started with no `CALLER_ADDRESS_HEADER`, so one machine with an app's key can use up
+  the calls of all phones of its project: step 4 of Install has the setting and the proxy's side of it.
 - `serve: listening` (`host`, `port`?, `version`): serve takes calls from here on, with the commit the binary was built from.
 - `serve: caught up`: the start's passes ran; of more deploys due than `looksPerPass`, the next ticks look at the rest.
 - `serve: interrupted uploads deleted` (`files`): the symbol files that the database did not name, deleted at the start: of uploads a

@@ -510,19 +510,4 @@
         """)
     }
   }
-
-  /// Writes the program `text` to `file`, its folder made with it. A child writes it: a file this process has open for
-  /// writing is open in each child another test starts at that moment too, until that child's exec, and the kernel runs
-  /// no program that is open for writing ("Text file busy").
-  private func writeProgram(_ text: String, to file: URL) throws {
-    let folder = file.deletingLastPathComponent()
-    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    let written = try run(
-      "/bin/sh", ["-c", #"printf '%s' "$1" >"$2" && chmod 755 "$2""#, "sh", text, file.path],
-      environment: ["PATH=/usr/bin:/bin"], in: folder)
-    guard written.end == .exited(0) else {
-      throw HarnessError(
-        description: "writing the program \(file.path): \(written.end)\n\(written.text)")
-    }
-  }
 #endif

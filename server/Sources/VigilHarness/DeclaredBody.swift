@@ -220,6 +220,20 @@ public func status(ofHead head: String, toPort port: Int) throws -> Int {
   return try statusAnswered(toHead: Array(head.utf8), on: connection)
 }
 
+/// Sends the head of a request to the port of this machine, and resets the connection once `isHeard` returns: neither side keeps a
+/// half of it, as after a close that leaves nothing to be taken.
+public func reset(ofHead head: String, toPort port: Int, once isHeard: () async -> Void)
+  async throws
+{
+  let connection = try connected(toPort: port)
+  defer { close(connection) }
+  try sendWhole(Array(head.utf8), on: connection)
+  await isHeard()
+  var atOnce = linger(l_onoff: 1, l_linger: 0)
+  unsafe setsockopt(
+    connection, SOL_SOCKET, SO_LINGER, &atOnce, socklen_t(MemoryLayout<linger>.size))
+}
+
 /// The server closed the connection before all was sent, or before an answer came.
 struct ServerClosed: Error, CustomStringConvertible {
   var description: String

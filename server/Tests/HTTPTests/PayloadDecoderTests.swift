@@ -68,7 +68,9 @@ private func planned(_ id: String) -> IngestPlan {
     try await Store.make(at: path)
     let service = Service(store: try await Store(path: path), blobs: Blobs(root: folder))
     let now = Timestamp(rawValue: 1_765_400_000_000_000)
-    let routes = Routes(service: service, version: "test", reportsStored: {}, clock: { now })
+    let routes = Routes(
+      service: service, version: "test", callerAddressHeader: nil, reportsStored: {}, clock: { now }
+    )
     let (project, key) = try await service.createProject(slug: "shop", now: now)
     let (full, _) = try await service.createProject(slug: "full", now: now)
     try await service.store.write { tx in
@@ -90,7 +92,7 @@ private func planned(_ id: String) -> IngestPlan {
     async let bringing = {
       let answer = await routes.respond(
         to: call(#"{"metricKitDiagnostic":{"payloadJSON":"{}"}}"#, key: key),
-        on: CallersConnection(channel: NIOAsyncTestingChannel()))
+        on: CallersConnection(channel: NIOAsyncTestingChannel(), from: anyAddress))
       isAnswered.withLock { $0 = true }
       return answer.status
     }()
@@ -104,7 +106,8 @@ private func planned(_ id: String) -> IngestPlan {
     }()
     #expect(
       await routes.respond(
-        to: call("", key: key), on: CallersConnection(channel: NIOAsyncTestingChannel())
+        to: call("", key: key),
+        on: CallersConnection(channel: NIOAsyncTestingChannel(), from: anyAddress)
       ).status == .ok)
     // time for an answer that would come at once were its payload decoded beside the other
     try await Task.sleep(for: .milliseconds(200))

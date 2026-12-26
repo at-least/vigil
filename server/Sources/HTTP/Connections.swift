@@ -109,6 +109,9 @@ struct BodyGivesWay: Error {}
 /// The connection that a request came on.
 struct CallersConnection: Sendable {
   let channel: any Channel
+  /// The address it comes from, read as it was accepted (`AcceptedConnection`): the channel forgets it once the connection is closed,
+  /// which a caller may do while its call is answered.
+  let from: SocketAddress
 
   /// Ends the body of the request that is being answered, and has the connection close behind its answer: `BodyTime` does it.
   /// It is done before anything that is written after this call.

@@ -3,6 +3,7 @@ import Domain
 import Foundation
 import HTTPTypes
 import HummingbirdCore
+import Logging
 import NIOCore
 import NIOEmbedded
 import NIOHTTPTypes
@@ -185,7 +186,7 @@ func aConnectionIsClosedOnlyWhereItDoesStillWhatWasSeen(hasAnotherRequest: Bool)
 @Test func theConnectionsAreLookedOverNoOftenerThanEveryRound() async throws {
   let connections = OpenConnections(most: placesKept, clock: { Timestamp(rawValue: 0) })
   let channel = NIOAsyncTestingChannel()
-  await connections.holding(channel) {
+  await connections.holding(channel, from: anyAddress) {
     let began = ContinuousClock.now
     let keeping = Task { await connections.keepPlaces() }
     let goesOn = (try? await becomesTrue { await connections.rounds >= 10 }) ?? false
@@ -204,7 +205,9 @@ func aConnectionIsClosedOnlyWhereItDoesStillWhatWasSeen(hasAnotherRequest: Bool)
   let connections = OpenConnections(most: placesKept + 1, clock: { Timestamp(rawValue: 0) })
   let (untilItEnds, ending) = AsyncStream.makeStream(of: Void.self)
   let other = Task {
-    await connections.holding(NIOAsyncTestingChannel()) { for await _ in untilItEnds {} }
+    await connections.holding(NIOAsyncTestingChannel(), from: anyAddress) {
+      for await _ in untilItEnds {}
+    }
   }
   let answered = try await NIOAsyncTestingChannel { channel in
     try channel.pipeline.syncOperations.addHandler(AnswerWatch())
@@ -214,7 +217,7 @@ func aConnectionIsClosedOnlyWhereItDoesStillWhatWasSeen(hasAnotherRequest: Bool)
     HTTPRequestPart.head(
       HTTPRequest(method: .get, scheme: "http", authority: "vigil", path: "/health")))
   try await answered.writeOutbound(HTTPResponsePart.head(HTTPResponse(status: .ok)))
-  await connections.holding(answered) {
+  await connections.holding(answered, from: anyAddress) {
     let (untilHeld, held) = AsyncStream.makeStream(of: Void.self)
     let goesOn = DispatchSemaphore(value: 0)
     let holding = Task {
@@ -273,7 +276,8 @@ private func withListener(
     let service = Service(store: try await Store(path: path), blobs: Blobs(root: folder))
     let clock = { @Sendable () -> Timestamp in Timestamp(rawValue: 1_765_400_000_000_000) }
     let (_, key) = try await service.createProject(slug: "shop", now: clock())
-    let routes = Routes(service: service, version: "test", reportsStored: {}, clock: clock)
+    let routes = Routes(
+      service: service, version: "test", callerAddressHeader: nil, reportsStored: {}, clock: clock)
     let (ports, bound) = AsyncStream.makeStream(of: Int.self)
     try await withThrowingTaskGroup(of: Void.self) { group in
       group.addTask {
@@ -362,4 +366,68 @@ func aCallFindsAPlaceWhileAnswersAreNotTaken(bytesASecond: Int) async throws {
       to: askForALargeOne, onPort: port, bytesASecond: 200, slowly: .seconds(10 * time))
     #expect(taken < largeAnswer.readableBytes, "\(taken)")
   }
+}
+
+/// A caller that closes its connection while its call is answered is counted by its own address all the same: the call here goes on once
+/// the connection is closed at the server and its channel has forgotten the address.
+@Test func aCallerThatClosesItsConnectionMeanwhileIsKnownByItsAddress() async throws {
+  let (ports, bound) = AsyncStream.makeStream(of: Int.self)
+  let (untilHeard, heard) = AsyncStream.makeStream(of: Void.self)
+  let (addresses, known) = AsyncStream.makeStream(of: SocketAddress.self)
+  try await withThrowingTaskGroup(of: Void.self) { group in
+    group.addTask {
+      try await listen(
+        host: "127.0.0.1", port: 0, most: most, idleTimeout: .hours(1),
+        clock: { Timestamp(rawValue: 0) },
+        answering: { _, connection in
+          heard.finish()
+          let isForgotten =
+            (try? await becomesTrue { connection.channel.remoteAddress == nil }) ?? false
+          #expect(isForgotten)
+          known.yield(connection.from)
+          known.finish()
+          return Response(status: .ok)
+        },
+        listening: { channel in
+          if let port = channel.localAddress?.port { bound.yield(port) }
+        })
+    }
+    var iterator = ports.makeAsyncIterator()
+    let port = try #require(await iterator.next())
+    try await reset(ofHead: "GET /health HTTP/1.1\r\nHost: vigil\r\n\r\n", toPort: port) {
+      for await _ in untilHeard {}
+    }
+    var found = addresses.makeAsyncIterator()
+    let address = await found.next()
+    #expect(address?.ipAddress == "127.0.0.1")
+    group.cancelAll()
+  }
+}
+
+/// Where a connection comes from is read as it is accepted: a call whose head comes once the channel has forgotten it is counted by it. A
+/// connection that was reset before it was accepted has none, and what its caller sent may still be read: no call on it is answered.
+@Test(arguments: ["198.51.100.9", nil])
+func aConnectionIsKnownByTheAddressThatItHadAsItWasAccepted(address: String?) async throws {
+  let connections = OpenConnections(most: most, clock: { Timestamp(rawValue: 0) })
+  let (calls, answered) = AsyncStream.makeStream(of: String?.self)
+  let watched = WatchedHTTP1(
+    http: HTTP1Channel(responder: { _, writer, channel in
+      answered.yield(await connections.callers(channel).from.ipAddress)
+      try await writer.writeResponse(HTTPResponse(status: .ok))
+    }), connections: connections)
+  let channel = NIOAsyncTestingChannel()
+  let logger = Logger(label: "test")
+  try await channel.connect(to: anyAddress)
+  channel.remoteAddress = try address.map { try SocketAddress(ipAddress: $0, port: 50_000) }
+  let accepted = try await channel.eventLoop.flatSubmit {
+    watched.setup(channel: channel, logger: logger)
+  }.get()
+  channel.remoteAddress = nil
+  let serving = Task { await watched.handle(value: accepted, logger: logger) }
+  try await channel.writeInbound(
+    ByteBuffer(string: "GET /health HTTP/1.1\r\nHost: vigil\r\nConnection: close\r\n\r\n"))
+  await serving.value
+  answered.finish()
+  let from = await calls.reduce(into: [String?]()) { $0.append($1) }
+  #expect(from == (address.map { [$0] } ?? []))
 }

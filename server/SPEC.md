@@ -621,8 +621,8 @@ that names such a release with 400, every batch of it, which nobody at the app w
   text of a symbol file whose length nothing bounds is the key of a table or a set by its bytes (MarkRuns'
   `TextByItsBytes`), as a mapping's names are (Retrace's `Names`), so a look for it costs what the steps drawn for its
   bytes stand for, and two names of other bytes are two. A URL holds none, as NIO's parser refuses
-  one that is not ASCII. Of a request's headers vigil reads three, each by its bytes: `Authorization`, before any key is
-  known, and once the caller's is, a batch's `Content-Encoding` and a symbol file's `Content-Length`. **One header's run
+  one that is not ASCII. Of a request's headers vigil reads four, each by its bytes: `Authorization`, before any key is
+  known, and once the caller's is, the one that `CALLER_ADDRESS_HEADER` names (6.1), a batch's `Content-Encoding` and a symbol file's `Content-Length`. **One header's run
   is not cut**: after each request Hummingbird compares `Connection` with `close` as a String, at whatever length a header
   may have. vigil relies on the proxy in front of it to drop a client's `Connection`, which is for one hop alone, as Caddy
   does. JSON in UTF-16 or UTF-32, which Foundation's decoder takes and the cut does not read, is refused, and so is a
@@ -1318,7 +1318,7 @@ or away; a `BLOB_DIR` that does not exist
 so a batch never meets it first as a 500), or that `serve` cannot lock or another `serve` holds; a `LISTEN_ADDR` that is
 not `<host>:<port>` split at its last colon (an IPv6 host stands in brackets), whose port is past 65535, where another
 process listens or whose host is none of the machine's (HTTP hands the entry a `ListenFailure`, so NIO's errors stay in
-HTTP); a `PUBLIC_URL` or a `VIGIL_URL` that is no http or https URL with a host. What stands at a path is named before
+HTTP); a `CALLER_ADDRESS_HEADER` that is no header's name, or is `X-Forwarded-For` (6.1); a `PUBLIC_URL` or a `VIGIL_URL` that is no http or https URL with a host. What stands at a path is named before
 who may write it, as a chown is the wrong fix for a device. It reads `DATABASE_PATH`, `BLOB_DIR`, `CLOCK_FILE` (the
 acceptance tests' lever on time, a path: every vigil process's clock stands at the instant the file holds, in
 microseconds since the epoch, until the test writes another, so a restart is a later hour or day and nothing a test
@@ -1333,7 +1333,8 @@ stopped, but for what the stop itself stores (6.2); so a test sees a running ser
 `READING_HELD_WHILE` (an absolute path: while a file is there each reading of a report waits once it is stored that it
 began, so a test ends or stops serve in the middle of one; never set on the box),
 `LISTEN_ADDR` (its default is `defaultListenAddress`; port 0 takes a free one, which the journal's `serve: listening`
-line names), `PUBLIC_URL` (which `project create` prints the SDKs' and CI's calls with, and `key list` the SDKs') and
+line names), `CALLER_ADDRESS_HEADER` (the header in which the proxy in front writes a caller's address, 6.1; without it calls are
+counted by project alone, and each start says so, `serve: calls counted by project alone`), `PUBLIC_URL` (which `project create` prints the SDKs' and CI's calls with, and `key list` the SDKs') and
 `NOTIFY_SOCKET` (systemd's: `READY=1` once serve listens, `WATCHDOG=1` after each step of the daily pass and each tick's passes, which
 `WatchdogSec` waits for; while a lost database is copied, or its copy is left for the stop, `EXTEND_TIMEOUT_USEC=` with it each second, which
 `TimeoutStopSec` waits for too, so a stop waits for the copy). `/health` answers `ok` with the backlog (reports waiting, and failed reads), and
@@ -1408,7 +1409,26 @@ none).
   registered, before its first call or after a refusal: the release step alone keeps a real one free of what a stranger
   named. A server's release is not counted, as an app's key names none.
 - 429 (`BUSY`) past `callsPerProjectPerSecond` requests a second per project and kind of key (a flood with the key any
-  app binary holds shuts out no server), from an actor `serve` owns; the first refusal of a second is logged.
+  app binary holds shuts out no server), from an actor `serve` owns; the first refusal of a second past each bound is logged: the project's,
+  an address's part, and the part of the callers whose address is not known (below). A call's second is read before its key is looked
+  up, so one of the second before that comes after one of the next counts in the next's window; any other second begins anew.
+  - Of an app's key's calls one address takes `callsPerAddressPerSecond` of these at the most, so one machine with a key taken out
+    of an app does not use up the calls of the project's phones. A call past the part is answered 429 as one past the bound is, in
+    words that say which it was, and takes nothing of the bound. A server's key has no such part.
+  - The address is the one that the proxy in front writes in the header which `CALLER_ADDRESS_HEADER` names (5.5), in place of
+    whatever the caller sent under that name. The header is read on a connection from this machine alone (127.0.0.0/8, ::1); on
+    any other the address is the connection's own, as that caller could write the header. That one is read as the connection is
+    accepted and kept with it, so a caller that closes it meanwhile is counted by it too; a connection that was reset before it was accepted has
+    none, and is closed with no call answered. Calls whose header is missing, there more
+    than once or not one address and nothing else share one part, are told so in words of their own, and the journal says what was wrong without the value (`ingest: caller's address not
+    named`). `X-Forwarded-For` is not read, and is refused as the setting: behind a content network its last address is that network's,
+    which many callers share, and the ones before it may be the caller's own words.
+  - An IPv6 address counts by its /64, which is what one line is given, and an IPv4 one written as IPv6 is that IPv4 address.
+  - An address is held in memory alone, by `IngestLimiter`, for the second of its calls (and a connection's own with the connection). Only an admitted call has its address held, so
+    they are no more than the project's calls a second. It is in no row, no line of the journal, no answer and no error's words, and its
+    type (`CallersAddress`) gives no text of it.
+  - What is left to a stranger with many addresses (many machines, or many /64s): each has a part of its own, so as many parts as make
+    up `callsPerProjectPerSecond` use up the project's calls as before. A stranger behind an address that phones share uses up those phones' part.
 - One type reads every request's body (`Bodies` in server/Sources/HTTP/Bodies.swift), up to the bound of its route, whose
   words name it, and ends it in one of six ways: its bytes, past the bound (400), cut off, too slow, it gave way to another, or no
   room for it.
@@ -1446,10 +1466,10 @@ none).
     leaves a body one stretch more, a symbol file too, so it ends within the unit's `TimeoutStopSec`; what still comes of a
     body whose request is answered has as long.
   - What a stranger can still do: hold room by bodies that are whole, gzipped ones that inflate to much among them, for as long as their
-    answers take to make, so that a body which asks for more in that moment is answered 429; use up `callsPerProjectPerSecond` of a project whose app's key they have; send, on many connections, bodies
+    answers take to make, so that a body which asks for more in that moment is answered 429; use up `callsPerProjectPerSecond` of a project whose app's key they have: from many addresses, or from one where `CALLER_ADDRESS_HEADER` is not set; send, on many connections, bodies
     that come faster than others' and so outlast them; and with no key, by `mostWaitingForHealth` calls of `/health` while a write runs,
     have the box's own check answered 429 (RUNBOOK.md, of `/health`, says how that is told from a writer that is stuck). What the bounds
-    save is the server's memory, its other callers and what is stored; an address that sends too much is the proxy's to refuse.
+    save is the server's memory, its other callers and what is stored. What one address sends past its part of the calls with an app's key vigil refuses (above); one that sends too much of anything else is the proxy's to refuse.
   - An SDK drops a batch on 400 alone, so it keeps one answered 429 or 408 and sends it again by its backoff, but at a
     server's own stop: its SDK then sends what is left once more, within `Vigil.stopTimeout`, gives up what does not go, and says on
     standard error how much that was. A CI step's
