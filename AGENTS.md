@@ -1,6 +1,8 @@
 # vigil
 
-server/SPEC.md is the server's design and DESIGN.md an app's and a server's setup, both for agents; README.md is for people. This file
+NEXT.md says what vigil is being made into, with the forms on the wire and in the database that every change of the
+server and the SDKs is written to: read it before server/SPEC.md. server/SPEC.md is the design of what main does today, and
+DESIGN.md an app's and a server's setup, both for agents; README.md is for people. This file
 holds only what the maintainer's global ~/.claude/CLAUDE.md asks of every repo. boss, a Linux
 worker (both Debian 13) and the mini (a Mac) are the maintainer's machines that this file names: on others, read Linux for
 a worker and macOS for the mini, and run a command there without the `on-worker` or `on-mini` before it.

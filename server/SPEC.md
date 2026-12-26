@@ -8,6 +8,9 @@ disagree, one of them is a bug, and the change that settles it corrects both; wh
 this file's until that stage is built. "The Go server" in it is the first vigil, which this one replaces; its code
 is not in this repository.
 
+NEXT.md, at the root, holds what is decided and not built yet: sampling, settings, a deploy's verdict, findings, briefs,
+servers' ordinary lines and MCP, which this file describes, go by it. Nothing new is built on them.
+
 ## 1. What vigil is for
 
 vigil tells a coding agent what a project's apps and servers did in production, so that it can find what broke,
