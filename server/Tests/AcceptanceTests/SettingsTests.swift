@@ -184,7 +184,7 @@ let noDatabaseIsThere = ChildEnd.exited(66)
         ["BLOB_DIR=\(folder.path)/absent-blobs"],
         [
           "BLOB_DIR is \(folder.path)/absent-blobs", "does not exist", "vigil-admin init",
-          "`install -d -o <user> -g <group> -m 0750 \(folder.path)/absent-blobs`",
+          "`runuser -u <user> -- mkdir -p -m 0750 \(folder.path)/absent-blobs`",
         ]
       ),
       (
@@ -692,8 +692,57 @@ func everyCommandRefusesALogWithoutItsDatabaseAndKeepsIt(
     #expect(refused.end == .exited(2), "\(refused.stderr)")
     #expect(
       refused.stderr.contains(
-        "`install -d -o <user> -g <group> -m 0750 '\(folder.path)/its blobs'`"),
+        "`runuser -u <user> -- mkdir -p -m 0750 '\(folder.path)/its blobs'`"),
       "\(refused.stderr)")
+  }
+}
+
+/// Vigil's user can write the database's folder, so root makes nothing in it, where that user could have left a link: the
+/// command gives the work to that user. A directory that stands elsewhere is made by root.
+@Test func aLostBlobDirectoryInTheDatabasesFolderIsMadeByVigilsOwnUser() async throws {
+  try await withServer { server in
+    let files = FileManager.default
+    let own = server.folder.appending(path: "own")
+    let elsewhere = server.folder.appending(path: "elsewhere")
+    for folder in [own, elsewhere] {
+      try files.createDirectory(at: folder, withIntermediateDirectories: false)
+    }
+    let besideIt = ["DATABASE_PATH=\(own.path)/vigil.db", "BLOB_DIR="]
+    #expect(try await server.run(["init"], environment: besideIt).end == .exited(0))
+    let blobs = "\(own.path)/blobs"
+    try files.removeItem(atPath: blobs)
+
+    let apart = try await server.run(
+      ["token", "list"],
+      environment: ["DATABASE_PATH=\(own.path)/vigil.db", "BLOB_DIR=\(elsewhere.path)/bodies"])
+    #expect(apart.end == .exited(2), "\(apart.stderr)")
+    #expect(
+      apart.stderr.contains(
+        "make an empty one as root, with the user and the group vigil runs as: "
+          + "`install -d -o <user> -g <group> -m 0750 \(elsewhere.path)/bodies`; "),
+      "\(apart.stderr)")
+    #expect(!apart.stderr.contains("runuser"), "\(apart.stderr)")
+
+    let lost = try await server.run(["token", "list"], environment: besideIt)
+    #expect(lost.end == .exited(2), "\(lost.stderr)")
+    #expect(!lost.stderr.contains("install -d"), "\(lost.stderr)")
+    let command = try #require(
+      lost.stderr.firstMatch(of: /`(runuser -u <user> -- [^`]+)`/), "\(lost.stderr)")
+    // root's program, which runs what is given to it as the user: the tests' account stands for vigil's here
+    let bin = elsewhere.appending(path: "bin")
+    try files.createDirectory(at: bin, withIntermediateDirectories: false)
+    let runuser = bin.appending(path: "runuser").path
+    try Data("#!/bin/sh\n[ \"$1 $2 $3\" = '-u vigil --' ] || exit 9\nshift 3\nexec \"$@\"\n".utf8)
+      .write(to: URL(filePath: runuser))
+    try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: runuser)
+    let ran = try run(
+      "/bin/sh", ["-c", String(command.1).replacing("<user>", with: "vigil")],
+      environment: ["PATH=\(bin.path):/usr/bin:/bin"], in: elsewhere)
+    #expect(ran.end == .exited(0), "\(ran.text)")
+    let mode = try files.attributesOfItem(atPath: blobs)[.posixPermissions] as? Int
+    #expect(mode == 0o750)
+    let mended = try await server.run(["token", "list"], environment: besideIt)
+    #expect(mended.end == .exited(0), "\(mended.stderr)")
   }
 }
 

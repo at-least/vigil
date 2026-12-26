@@ -8,7 +8,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.TemporaryFolder
 import vigil.sdk.api.BatchRecord
 import vigil.sdk.api.JVMFrame
 import vigil.sdk.api.JVMSite
@@ -16,8 +15,7 @@ import vigil.sdk.api.LogSite
 import vigil.sdk.api.LoggedError
 
 class LogQueueTest {
-    /** The test's own folder, deleted with all it holds at its end, passed or failed. */
-    @get:Rule val folder: TemporaryFolder = TemporaryFolder.builder().assureDeletion().build()
+    @get:Rule val folder = LaunchFolder()
 
     private val dir: File
         get() = folder.root

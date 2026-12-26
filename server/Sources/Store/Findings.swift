@@ -262,15 +262,23 @@ func releasesAsked(_ asked: ReleasesAsked, of service: ServiceID) throws -> SQL 
   }
 }
 
+/// When the service's newest deploy was made: the one of the greatest id, as a clock that was set back gives a later one an
+/// earlier time. SQLite takes `at` from the row that has the MAX. Null of a service with no deploy.
+private func newestDeployQuery(of service: ServiceID) -> SQL {
+  """
+  SELECT deploys.at AS at, MAX(deploys.id) FROM releases INDEXED BY releases_registered
+  JOIN deploys ON deploys.release_id = releases.id
+  WHERE \(sql: isRegisteredOrAServers) AND releases.service_id = \(service.rawValue)
+  """
+}
+
 /// The read of `ReadTx.releasesUnread`.
 func releasesUnreadQuery(of service: ServiceID, newest most: Int, keptFrom: Int64) -> SQL {
   """
   SELECT (SELECT COUNT(*) FROM (SELECT build, seen_day FROM releases INDEXED BY releases_registered
     WHERE \(sql: isRegisteredOrAServers) AND service_id = \(service.rawValue) AND seen_day >= \(keptFrom)
     ORDER BY id DESC LIMIT -1 OFFSET \(most))
-    WHERE build <> '' OR seen_day >= (SELECT MAX(deploys.at) / 86400000000 FROM releases INDEXED BY releases_registered
-      JOIN deploys ON deploys.release_id = releases.id
-      WHERE \(sql: isRegisteredOrAServers) AND releases.service_id = \(service.rawValue)))
+    WHERE build <> '' OR seen_day >= (SELECT at / 86400000000 FROM (\(sql: newestDeployQuery(of: service)))))
   + MAX(0, (SELECT COUNT(*) FROM releases INDEXED BY releases_unregistered_by_day WHERE \(sql: isUnregistered)
     AND service_id = \(service.rawValue) AND seen_day >= \(keptFrom)) - \(most))
   """
@@ -283,9 +291,7 @@ func productionReleasesQuery(
 ) -> SQL {
   """
   WITH asked AS MATERIALIZED (\(sql: asked)),
-  newest AS MATERIALIZED (SELECT MAX(deploys.at) AS at FROM releases INDEXED BY releases_registered
-    JOIN deploys ON deploys.release_id = releases.id
-    WHERE \(sql: isRegisteredOrAServers) AND releases.service_id = \(service.rawValue))
+  newest AS MATERIALIZED (\(sql: newestDeployQuery(of: service)))
   SELECT releases.id, services.name AS service, releases.version, releases.build,
   releases.registered_at IS NOT NULL AS is_registered,
   deploys.id IS NOT NULL OR releases.live_at IS NOT NULL AS is_live,

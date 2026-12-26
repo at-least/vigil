@@ -12,12 +12,23 @@ struct Routes: Sendable {
   let limiter = IngestLimiter()
   let bodies = Bodies()
   let uploads = Uploads()
-  let strangersCalls = StrangersCalls()
+  let callersLines: CallersLines
   let healthAnswers = HealthAnswers()
   let version: String
   let reportsStored: @Sendable () -> Void
   /// The time now: main reads the clock and hands it here.
   let clock: @Sendable () -> Timestamp
+
+  init(
+    service: Service, version: String, reportsStored: @escaping @Sendable () -> Void,
+    clock: @escaping @Sendable () -> Timestamp
+  ) {
+    self.service = service
+    self.version = version
+    self.reportsStored = reportsStored
+    self.clock = clock
+    callersLines = CallersLines(clock: clock)
+  }
 
   /// The routes of one fixed path, the tools' apart, which the table holds: another method on one is answered 405.
   static let routes: [(method: HTTPRequest.Method, path: String)] = [
@@ -152,34 +163,30 @@ struct Routes: Sendable {
   /// The journal's line of a body that was not read whole, of the project or the token it came with. One past its route's
   /// limit has none here: it is refused for what it is, as `Refused` says.
   func say(_ end: BodyEnd, path: String, project: String? = nil, token: String? = nil) async {
-    let second = clock().rawValue / 1_000_000
     switch end {
     case .pastLimit:
       return
     case .cutOff(let read):
-      guard let calls = await strangersCalls.count(.body(.cutOff), at: second) else { return }
-      journal(BodyNotRead(msg: .cutOff, path: path, bytes: read, calls: calls))
+      await callersLines.say(
+        BodyNotRead(msg: .cutOff, path: path, bytes: read), of: .body(.cutOff))
     case .tooSlow(let read):
-      guard let calls = await strangersCalls.count(.body(.tooSlow), at: second) else { return }
-      journal(BodyNotRead(msg: .tooSlow, path: path, bytes: read, calls: calls))
+      await callersLines.say(
+        BodyNotRead(msg: .tooSlow, path: path, bytes: read), of: .body(.tooSlow))
     case .gaveWay(let read, let share, let isProjectAtItsHalf):
-      guard let calls = await strangersCalls.count(.gaveWay(share), at: second) else { return }
-      journal(
+      await callersLines.say(
         BodyGaveWay(
           path: path, bytes: read, share: share, isProjectAtItsHalf: isProjectAtItsHalf,
-          project: project, token: token, calls: calls))
+          project: project, token: token), of: .gaveWay(share))
     case .noRoom(let asked, let share, let isProjectAtItsHalf):
-      guard let calls = await strangersCalls.count(.noRoom(share), at: second) else { return }
-      journal(
+      await callersLines.say(
         BodyNoRoom(
           path: path, bytes: asked, share: share, isProjectAtItsHalf: isProjectAtItsHalf,
-          project: project, token: token, calls: calls))
+          project: project, token: token), of: .noRoom(share))
     }
   }
 
-  /// The journal's line of a refusal, but of one for a lost database, which `database: lost` says once. One that whoever
-  /// likes makes as many of as they like has one a second at most, as journald drops every line of the unit past its rate,
-  /// the server's own verdicts among them.
+  /// The journal's line of a refusal, but of one for a lost database, which `database: lost` says once. A
+  /// failure of the server's has its cause in place of it.
   func refused(_ request: Request, _ error: APIError) async {
     // every call that writes is refused so until vigil is started anew
     guard !error.isOfALostDatabase else { return }
@@ -189,12 +196,15 @@ struct Routes: Sendable {
       return
     }
     let project = error.project ?? request.parameter("project")
+    let ownPath = ownPaths.contains(path) ? path : nil
     if let cause = error.cause {
-      journal(
+      await callersLines.say(
         Unexpected(
           method: request.method.rawValue, path: CallersText(path), error: cause,
           project: project.map(CallersText.init),
-          token: error.token))
+          token: error.token),
+        of: .failure(
+          path: ownPath, project: error.project, token: error.token, isOfACount: false))
       return
     }
     // the rate limit's, which has a line of its own (`RateLimited`)
@@ -207,16 +217,18 @@ struct Routes: Sendable {
       detail: error.detail,
       project: project.map(CallersText.init),
       token: error.token)
-    if error.isAStrangers {
-      guard
-        let calls = await strangersCalls.count(
-          .refused(
-            line.msg, status: line.status, path: ownPaths.contains(path) ? path : nil,
-            project: error.project), at: clock().rawValue / 1_000_000)
-      else { return }
-      line.calls = calls
+    guard error.isAStrangers else {
+      await callersLines.say(
+        line,
+        of: .refusal(
+          line.msg, status: line.status, path: ownPath, project: error.project, token: error.token))
+      return
     }
-    journal(line)
+    line.calls = 1
+    await callersLines.say(
+      line,
+      of: .strangersRefusal(
+        line.msg, status: line.status, path: ownPath, project: error.project))
   }
 }
 
@@ -228,7 +240,7 @@ private let ingestPaths = [
 /// The paths of vigil's own routes, the tools' among them.
 private let ownPaths = Routes.routes.map(\.path) + tools.map(\.path)
 
-struct Refused: JournalEvent {
+struct Refused: JournalEvent, CallersLine {
   /// Whose call it was: an app's or a server's, or an agent's or CI's.
   enum Message: String, Encodable {
     case ingest = "ingest: refused"
@@ -247,13 +259,16 @@ struct Refused: JournalEvent {
   var project: CallersText?
   /// The token's name.
   var token: String?
-  /// On the lines of a caller that may be anybody (`APIError.isAStrangers`): how many calls of one kind
-  /// (`StrangersCalls.Kind.refused`) were refused since the line before this one, this one among them. The rest says the
-  /// newest.
+  /// How many calls the line stands for (`CallersLines`). A line of a caller that may be anybody (`APIError.isAStrangers`)
+  /// says it of one call too; that of a call with a key or a token which vigil knows is nil of its own.
   var calls: Int?
+
+  mutating func takeIn(_ earlier: Self) {
+    calls = together(calls, earlier.calls)
+  }
 }
 
-struct Unexpected: JournalEvent {
+struct Unexpected: JournalEvent, CallersLine {
   var level: JournalLevel { .error }
   var msg = "api: unexpected"
   var method: String
@@ -262,4 +277,10 @@ struct Unexpected: JournalEvent {
   /// As `Refused`'s: the project the key is of or the request named, and the token's name once it was read.
   var project: CallersText?
   var token: String?
+  /// How many calls the line stands for (`CallersLines`); nil of a call's own.
+  var calls: Int?
+
+  mutating func takeIn(_ earlier: Self) {
+    calls = together(calls, earlier.calls)
+  }
 }

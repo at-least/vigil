@@ -366,6 +366,41 @@ func findingOneOfTwo(
   #expect(seen == ["pass", "1", nil, "1"])
 }
 
+/// The journal says at a look, and at the verdict, how many of the new errors it saw no finding names: 2.0 brings 15, of which
+/// a look names 10, and the verdict's look finds no room for more.
+@Test func aLooksLineAndAVerdictsSayHowManyNewErrorsNoFindingNames() async throws {
+  let credentials = Credentials()
+  var seen: [String] = []
+  func lines(_ server: Server, _ message: String) throws -> [String] {
+    try server.journal().filter { $0.contains("\"msg\":\"\(message)\"") }
+  }
+  try await timeline([
+    (
+      0,
+      { server in
+        let key = try await createProject(server, "shop")
+        await credentials.set(key: key, ci: "", agent: "")
+        try await launches(server, key: key, version: "1.0", count: 4)
+      }
+    ),
+    (
+      hourSeconds,
+      { server in
+        try await launches(
+          server, key: await credentials.key, version: "2.0", count: 18,
+          exits: (1...15).map { javaCrash(pid: $0, message: "empty", method: "load\($0)") })
+      }
+    ),
+    (2 * hourSeconds, { server in seen += try lines(server, "verify: found") }),
+    (16 * 24 * hourSeconds, { server in seen += try lines(server, "verdict").suffix(1) }),
+  ])
+  try #require(seen.count == 2, "\(seen)")
+  #expect(
+    seen[0].contains(#""deploy":2,"findings":[1,2,3,4,5,6,7,8,9,10],"left_out":5,"#), "\(seen)")
+  #expect(seen[1].contains(#""deploy":2,"findings":[],"left_out":5,"#), "\(seen)")
+  #expect(seen[1].contains(#""regressions":15,"#), "\(seen)")
+}
+
 actor Folder {
   var url: URL?
 

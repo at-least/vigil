@@ -299,6 +299,26 @@ private func changed(_ text: String, _ old: String, _ new: String) -> String {
     ),
     (binary, "chown --from=root vigil:vigil /opt/vigil/bin/vigil", ["the option --from=root"]),
     (binary, "chown vigil:vigil", ["names vigil:vigil alone"]),
+    (
+      binary, "sudo ssh root@vigil.example.com chown vigil:vigil /opt/vigil/bin/vigil",
+      ["write `chown root:root`"]
+    ),
+    (
+      binary, "sudo ssh root@vigil.example.com sudo chown vigil:vigil /opt/vigil/bin/vigil",
+      ["write `chown root:root`"]
+    ),
+    (
+      binary, "sudo ssh -p 22 root@vigil.example.com chown vigil:vigil /opt/vigil/bin/vigil",
+      ["the option -p after ssh"]
+    ),
+    (
+      database, database + "; `install /root/copy.db /var/lib/vigil/vigil.db`",
+      ["gives /var/lib/vigil/vigil.db to whoever runs it"]
+    ),
+    (
+      database, database + "; sudo install copy.db /var/lib/vigil/vigil.db",
+      ["gives /var/lib/vigil/vigil.db to whoever runs it"]
+    ),
   ] {
     let findings = runbook(files(runbook: changed(catalog, old, new)))
     #expect(findings.map(\.place) == said.map { _ in "RUNBOOK.md:2" }, "\(new): \(findings)")
@@ -306,8 +326,17 @@ private func changed(_ text: String, _ old: String, _ new: String) -> String {
       #expect(finding.message.contains(words), "\(new): \(finding)")
     }
   }
-  // the program's name in a sentence, and options of a command that gives no file
-  for text in ["`chown`", "`ssh -t`", "`sudo -n true`", "ssh -p 22 root@vigil.example.com ls"] {
+  let inABlock = runbook(
+    files(runbook: "\(catalog)\n```\ninstall vigil.new /opt/vigil/bin/vigil\n```\n"))
+  #expect(inABlock.map(\.place) == ["RUNBOOK.md:21"], "\(inABlock)")
+  #expect(
+    inABlock.first?.message.contains("gives /opt/vigil/bin/vigil to whoever runs it") == true,
+    "\(inABlock)")
+  // the program's name or its word in a sentence, and options of a command that gives no file
+  for text in [
+    "`chown`", "`ssh -t`", "`sudo -n true`", "ssh -p 22 root@vigil.example.com ls", "`install`",
+    "install the binary into /opt/vigil/bin", "a code (install /opt/vigil/bin by hand)",
+  ] {
     let findings = runbook(files(runbook: changed(catalog, binary, "\(binary); \(text)")))
     #expect(findings == [], "\(text)")
   }

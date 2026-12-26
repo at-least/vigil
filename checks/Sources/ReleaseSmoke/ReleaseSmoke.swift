@@ -232,8 +232,9 @@ struct Box {
 /// that systemd may read otherwise, by a quote, a `\` or a `%` or as several, is refused.
 private func variables(givenByTheUnit text: String) throws -> [String: String] {
   let given = text.matches(of: /(?m)^[ \t]*Environment[ \t]*=.*$/).map(\.output)
-  if let line = given.first(where: { $0.wholeMatch(of: /Environment=[^\s=]+=[^\s"'\\%]*/) == nil })
-  {
+  if let line = given.first(where: {
+    $0.wholeMatch(of: /Environment=[^\s="'\\%]+=[^\s"'\\%]*/) == nil
+  }) {
     throw Refused(
       "deploy/vigil.service has the line \(line), want one assignment in each `Environment=`, with no space, quote, "
         + "`\\` or `%` in it, as the smoke reads no other: write a line for each, or have `variables(givenByTheUnit:)` in "

@@ -94,7 +94,8 @@ private let saysItsVariables = """
 /// read as it stands, a good server would get a value that it has nowhere.
 @Test(arguments: [
   "Environment=\"ONE=a\"", "Environment=ONE='a'", "Environment=ONE=a TWO=b", "Environment=ONE=%n",
-  "Environment=ONE=a\\", "Environment = ONE=a", "Environment=",
+  "Environment=ONE=a\\", "Environment = ONE=a", "Environment=", "Environment=\"ONE\"=a",
+  "Environment='ONE'=a", "Environment=O\\NE=a", "Environment=ONE%n=a",
 ])
 func aLineOfTheUnitThatIsNoPlainAssignmentIsRefused(_ line: String) throws {
   let refused = #expect(throws: Refused.self) {

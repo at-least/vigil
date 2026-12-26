@@ -15,6 +15,7 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Instant
+import org.junit.rules.TemporaryFolder
 import vigil.sdk.api.AndroidBuild
 import vigil.sdk.api.AndroidExit
 import vigil.sdk.api.BatchRecord
@@ -49,25 +50,49 @@ internal fun saidOnSystemErr(body: () -> Unit): String {
     return said.toString()
 }
 
+/** The two threads of a launch, as `Vigil.start` makes them: [LaunchFolder] makes and ends them. */
+class LaunchThreads(val writing: ScheduledExecutorService, val sending: ExecutorService)
+
 /**
- * The two threads of a launch a test makes, as `Vigil.start` makes them. What [writing] is given
- * once it has ended is dropped, as when a process died.
+ * The test's own folder, deleted with all it holds at its end, passed or failed, and the threads of
+ * the launches over it. An app has one launch at a time, so a launch's threads end before the next
+ * launch opens the folder, and the last one's before the folder is deleted: one that ran on would
+ * write into it meanwhile.
  */
-internal class LaunchThreads(
-    val writing: ScheduledExecutorService =
-        ScheduledThreadPoolExecutor(1, ThreadPoolExecutor.DiscardPolicy()),
-) {
-    val sending: ExecutorService = Executors.newSingleThreadExecutor()
+class LaunchFolder : TemporaryFolder(builder().assureDeletion()) {
+    private var launch: LaunchThreads? = null
 
     /**
-     * Ends both, a send under way too, and waits until each has ended: one that still writes would
-     * write into the test's folder as it is deleted. The one that writes ends first, as a send that
-     * is refused would stop its recorder, which deletes the operations running.
+     * The threads of the next launch, once the launch before has ended. What [writing] is given
+     * once it has ended is dropped, as when a process died.
      */
-    fun end() {
-        for (thread in listOf(writing, sending)) {
+    fun nextLaunch(
+        writing: ScheduledExecutorService =
+            ScheduledThreadPoolExecutor(1, ThreadPoolExecutor.DiscardPolicy()),
+    ): LaunchThreads {
+        endTheLaunch()
+        return LaunchThreads(writing, Executors.newSingleThreadExecutor()).also { launch = it }
+    }
+
+    /**
+     * Ends the launch as its process dies, a send under way too, and waits until both its threads
+     * have ended: what a test wants done by then it waits for before. The one that writes ends
+     * first, as a send that is refused would stop its recorder, which deletes the operations
+     * running.
+     */
+    fun endTheLaunch() {
+        for (thread in launch?.let { listOf(it.writing, it.sending) }.orEmpty()) {
             thread.shutdownNow()
             check(thread.awaitTermination(10, TimeUnit.SECONDS)) { "a launch's thread runs on" }
+        }
+        launch = null
+    }
+
+    override fun after() {
+        try {
+            endTheLaunch()
+        } finally {
+            super.after()
         }
     }
 }

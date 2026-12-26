@@ -69,16 +69,21 @@ extension Routes {
     let time = clock()
     var answer: ToolAnswer
     var refused: APIError?
+    func say(_ error: String, isOfACount: Bool) async {
+      await callersLines.say(
+        Unexpected(
+          method: tool.method.rawValue, path: CallersText(tool.path), error: error,
+          project: arguments["project"].map(CallersText.init), token: token.name.rawValue),
+        of: .failure(
+          path: tool.path, project: nil, token: token.name.rawValue, isOfACount: isOfACount))
+    }
     do {
       try check(arguments, of: tool)
       answer = try await run(tool.name, arguments, token: token.name, now: time)
     } catch {
       let refusal = APIError(of: error)
       if let cause = refusal.cause {
-        journal(
-          Unexpected(
-            method: tool.method.rawValue, path: CallersText(tool.path), error: cause,
-            project: arguments["project"].map(CallersText.init), token: token.name.rawValue))
+        await say(cause, isOfACount: false)
       }
       refused = refusal
       answer = ToolAnswer(
@@ -93,11 +98,7 @@ extension Routes {
       } catch is DatabaseLost {
         // the journal says it once, as it was found
       } catch {
-        journal(
-          Unexpected(
-            method: tool.method.rawValue, path: CallersText(tool.path),
-            error: "not counted: \(error)",
-            project: arguments["project"].map(CallersText.init), token: token.name.rawValue))
+        await say("not counted: \(error)", isOfACount: true)
       }
     }
     // after the count, whose write may be the first to find it: nothing that is read is news from then on, and a refusal, which
@@ -105,10 +106,11 @@ extension Routes {
     if refused == nil, let lost = service.databaseLost {
       answer.body = Data("\(lost.told)\n".utf8) + answer.body
     }
-    journal(
-      ToolCalled(
-        tool, arguments, token: token.name, took: ContinuousClock.now - started, refused: refused,
-        bytes: answer.body.count))
+    let called = ToolCalled(
+      tool, arguments, token: token.name, took: ContinuousClock.now - started, refused: refused,
+      bytes: answer.body.count)
+    await callersLines.say(
+      called, of: .tool(tool.name, outcome: called.outcome, token: called.token))
     return answer
   }
 
@@ -288,7 +290,7 @@ extension Routes {
   }
 }
 
-struct ToolCalled: JournalEvent {
+struct ToolCalled: JournalEvent, CallersLine {
   var level: JournalLevel { .info }
   var msg = "tool"
   var tool: String
@@ -309,6 +311,14 @@ struct ToolCalled: JournalEvent {
   var to: CallersText?
   /// Of a refused call, the arguments given that search for a text, by name: the text itself is in no line.
   var searchedTextLeftOut: [String]?
+  /// How many calls the line stands for (`CallersLines`); nil of a call's own.
+  var calls: Int?
+
+  mutating func takeIn(_ earlier: Self) {
+    calls = together(calls, earlier.calls)
+    durationMs += earlier.durationMs
+    bytes += earlier.bytes
+  }
 
   init(
     _ tool: Tool, _ arguments: Arguments, token: TokenName, took duration: Duration,
@@ -333,7 +343,8 @@ struct ToolCalled: JournalEvent {
   }
 
   enum CodingKeys: String, CodingKey {
-    case msg, tool, token, outcome, bytes, detail, parameter, project, service, from, to
+    case msg, tool, token, outcome, bytes, detail, parameter, project, service, from, to,
+      calls
     case durationMs = "duration_ms"
     case searchedTextLeftOut = "searched_text_left_out"
   }

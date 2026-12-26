@@ -779,6 +779,35 @@ private func week(_ group: Int64, events: Int, installs: Int) -> Untracked {
       + "where none will, vigil dismiss closes the finding.")
 }
 
+/// Each kind of reason has its sentence, in one order whatever order the deploys came in.
+@Test func theWordsOfAnUnsettledFixSayEachKindOfReasonInOneOrder() {
+  let reasons: [UnsettledFix.Why] = [
+    .decidedBefore, .tooCloseToTell, .tooFewRunsInItsDay, .noWholeDay, .tooFewOperations,
+    .tooFewUnits(of: .server, have: 7, need: 100), .pendingReports(2),
+    .pastTheDaysGroups(errors: 1),
+    .unsymbolicated(errors: 1),
+  ]
+  let unsettled = zip(1..., reasons).map { UnsettledFix(deploy: DeployID(rawValue: $0), why: $1) }
+  #expect(
+    unsettledFixWords(unsettled, project: "shop", naming: maxListedNumbers)
+      == "Deploy 9 held the commit, but its window held unsymbolicated errors (a symbol file was missing or could not be "
+      + "read, \(orOnAFullDay)), any of which may be the error it fixed: vigil brief --id setup-shop lists what the release "
+      + "steps left out. Deploy 8 held the commit, but its window held errors that are in no group, as the project's day had "
+      + "made its 1000 new groups, any of which may be the error it fixed. Deploy 7 held the commit, but decided with "
+      + "reports still to be read (2), any of which may be of the error it fixed: one read since is an event of its group, "
+      + "which vigil groups --group lists, and while reads fail vigil status has a reportsFailed line. Deploy 6 held the "
+      + "commit, but decided on too few root operations to judge this fix on (7 of 100). Deploy 5 held the commit, but "
+      + "decided on too few runs of its operation to judge this fix on, or on a window between what a fix leaves and what "
+      + "reopens it. Deploy 4 held the commit, but served no whole day, which a fix of a fall in runs is judged on alone: the "
+      + "next deploy, or a share of the runs answered by another release, came within it. Deploy 3 held the commit, but "
+      + "served a day with too few runs of its operation to judge this fix on, or with a count between what a fix leaves and "
+      + "what reopens it. To dismiss the finding accepts the level its runs had fallen to: a later fall reopens it only at "
+      + "half of that level or less, and no fall does where that level was under 20 runs. Deploy 2 held the commit, but "
+      + "decided on a window between what a fix leaves and what reopens it. Deploy 1 was registered with the commit after "
+      + "its verdict, which judged no fix. A later deploy that holds the commit can settle it; where none will, vigil "
+      + "dismiss closes the finding.")
+}
+
 @Test func theWordsOfAFixWithNoWholeDaySayWhatCutIt() {
   let unsettled = [3, 5].map { UnsettledFix(deploy: DeployID(rawValue: $0), why: .noWholeDay) }
   #expect(

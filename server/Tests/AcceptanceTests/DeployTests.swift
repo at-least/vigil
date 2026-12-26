@@ -230,12 +230,13 @@ func deployAndWaitPastTheDeadline(start: Bool) async throws -> [StoredDeploy] {
   try await withServer { server in
     let key = try await createProject(server, "shop")
     let ci = try await createToken(server, "release-step", scope: "ci")
-    func register(_ version: String, _ commits: [String]) async throws -> Int {
-      try await server.send(
+    func register(_ version: String, _ commits: [String]) async throws -> String {
+      let answer = try await server.send(
         .post, "/api/v1/releases?project=shop&service=android&version=\(version)&build=\(version)",
         headers: [(name: "Authorization", value: "Bearer \(ci)")],
         body: Data(commits.joined(separator: "\r\n").utf8)
-      ).status
+      )
+      return "\(answer.status) \(String(decoding: answer.body, as: UTF8.self))"
     }
     #expect(
       try await register(
@@ -243,7 +244,7 @@ func deployAndWaitPastTheDeadline(start: Bool) async throws -> [StoredDeploy] {
         [
           c3, c2,
           c1,
-        ]) == 200)
+        ]) == #"200 {"commits":3}"#)
     try await launches(server, key: key, version: "1.0", count: 3)
     let agent = try await createToken(server, "daily-agent")
     try await launchesUnregistered(server, key: key, version: "2.0")
@@ -259,7 +260,7 @@ func deployAndWaitPastTheDeadline(start: Bool) async throws -> [StoredDeploy] {
         [
           c5, c4,
           c3,
-        ]) == 200)
+        ]) == #"200 {"commits":3,"deploy":2}"#)
     let rows = try deploys(server)
     #expect(
       rows.map(\.range.commits) == [

@@ -765,7 +765,7 @@ private final class Checker: SyntaxVisitor {
     let type = node.parent?.parent?.parent?.parent
     let isBudgets =
       type?.as(StructDeclSyntax.self)?.name.text == "WorkBudget"
-      || type?.as(ExtensionDeclSyntax.self)?.extendedType.trimmedDescription == "WorkBudget"
+      || type?.as(ExtensionDeclSyntax.self).flatMap { typeName($0.extendedType) } == "WorkBudget"
     guard isBudgets else { return .visitChildren }
     guard let label = node.signature.parameterClause.parameters.first?.firstName.text, label != "_"
     else {

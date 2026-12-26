@@ -6,12 +6,13 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.PrintStream
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.serialization.serializer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.TemporaryFolder
 import org.junit.rules.Timeout
 import vigil.sdk.Vigil.Severity
 import vigil.sdk.api.LogLine
@@ -22,8 +23,7 @@ import vigil.sdk.api.oneRPCRead
  * What the recorder does while a call to vigil is under way, whose answer comes when the test says.
  */
 class SendUnderWayTest {
-    /** The test's own folder, deleted with all it holds at its end, passed or failed. */
-    @get:Rule val folder: TemporaryFolder = TemporaryFolder.builder().assureDeletion().build()
+    @get:Rule val folder = LaunchFolder()
 
     /** A call that no test answers would otherwise be waited for without end. */
     @get:Rule val timeout: Timeout = Timeout.seconds(120)
@@ -31,7 +31,6 @@ class SendUnderWayTest {
     private val dir: File
         get() = folder.root
 
-    private val threads = mutableListOf<LaunchThreads>()
     private val held = HeldSender()
 
     @Volatile private var nowMs = 1_000_000L
@@ -45,8 +44,7 @@ class SendUnderWayTest {
         sender: Sender = held,
         limits: LogQueue.Limits = LogQueue.Limits.APP,
     ): Recorder {
-        val own = LaunchThreads()
-        threads += own
+        val own = folder.nextLaunch()
         return Recorder(
             dir,
             launchOf("219"),
@@ -70,9 +68,8 @@ class SendUnderWayTest {
     }
 
     @After
-    fun restoreSystemErrAndEndTheLaunches() {
+    fun restoreSystemErr() {
         System.setErr(systemErr)
-        threads.forEach { it.end() }
     }
 
     private fun errLines() = err.toString().lines().filter { it.isNotEmpty() }
@@ -88,8 +85,7 @@ class SendUnderWayTest {
      * launch sends.
      */
     private fun sentByTheNextLaunch(): List<SendRecords.Input> {
-        threads.last().end()
-        val sent = mutableListOf<SendRecords.Input>()
+        val sent = CopyOnWriteArrayList<SendRecords.Input>()
         val next =
             launch(
                 pid = 2,
@@ -204,12 +200,15 @@ class SendUnderWayTest {
      */
     @Test
     fun aBatchThatCannotBeDeletedIsSentOnce() {
-        var sent = 0
+        val sent = AtomicInteger()
         val sender = senderOf {
             dir.setWritable(false)
-            sent++
             // a second send would go on without end
-            if (sent == 1) Sent.Refused("no such release") else Sent.Later("sent again")
+            if (sent.incrementAndGet() == 1) {
+                Sent.Refused("no such release")
+            } else {
+                Sent.Later("sent again")
+            }
         }
         val recorder = launch(sender = sender)
         try {
@@ -218,7 +217,7 @@ class SendUnderWayTest {
         } finally {
             dir.setWritable(true)
         }
-        assertEquals(1, sent)
+        assertEquals(1, sent.get())
         assertEquals(
             listOf("vigil stopped recording: java.io.IOException: delete ${queuedFile()}"),
             errLines().filter { it.startsWith("vigil stopped") },

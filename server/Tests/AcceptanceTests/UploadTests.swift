@@ -87,6 +87,40 @@ private func lines(_ server: Server, _ msg: String) throws -> [String] {
   }
 }
 
+/// A release step's upload that finds no place has a line of its own, with no `calls`, as its caller's token is known, up to
+/// the bound of its kind (`linesOfAKindPerSecond` in HTTP); past it one line counts the rest.
+@Test func eachUploadThatFindsNoPlaceHasItsOwnLineUpToTheBound() async throws {
+  struct Line: Decodable, Equatable {
+    var status: Int
+    var token: String?
+    var calls: Int?
+  }
+  try await withUploads { server, ci in
+    try await whileUploading(server, ci: ci, count: mostUploads, beginning: mapping("0a")) {
+      func refuse(_ count: Int) async throws {
+        for _ in 0..<count {
+          let answer = try await uploadSymbolFile(server, ci: ci, project: "shop", mapping("0b"))
+          #expect(answer.status == 429)
+        }
+      }
+      func said() throws -> [Line] {
+        try lines(server, "api: refused").map {
+          try JSONDecoder().decode(Line.self, from: Data($0.utf8))
+        }
+      }
+      let own = Line(status: 429, token: "release-step")
+      try await refuse(2)
+      #expect(try said() == [own, own])
+      try await refuse(5)
+      let ofTheSecond = Array(repeating: own, count: 5)
+      #expect(try said() == ofTheSecond)
+      try server.clock.advance(seconds: 1)
+      try await waitForJournal(server, #""msg":"api: refused""#, count: 6)
+      #expect(try said() == ofTheSecond + [Line(status: 429, token: "release-step", calls: 2)])
+    }
+  }
+}
+
 /// The bodies of a few uploads come whole once vigil was told to stop, all at once: one is read, and stored, while the others
 /// wait for it, which are told to come again.
 @Test func aStopEndsTheWaitsOfTheUploadsAndStoresTheOneThatIsRead() async throws {
@@ -125,6 +159,36 @@ private func lines(_ server: Server, _ msg: String) throws -> [String] {
     #expect(said.count == refused, "\(said)")
     // each has the id of the one before it, whose file it deletes
     #expect(try blobFiles(server).count == 1)
+  }
+}
+
+/// The file that an upload took the place of may not go: the upload is stored and answered so, and a line names what is left.
+@Test func anUploadWhoseReplacedFileStaysIsAnswered200AndTheFileIsNamed() async throws {
+  try await withUploads { server, ci in
+    #expect(
+      try await uploadSymbolFile(server, ci: ci, project: "shop", mapping("0a")).status == 200)
+    let files = FileManager.default
+    let replaced = try theSymbolFile(in: server.folder)
+    // a folder in its place, whose own folder gives nothing up
+    let held = replaced.appending(path: "held")
+    try files.removeItem(at: replaced)
+    try files.createDirectory(at: held.appending(path: "in"), withIntermediateDirectories: true)
+    try files.setAttributes([.posixPermissions: 0o555], ofItemAtPath: held.path)
+    defer { try? files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: held.path) }
+    let answer = try await uploadSymbolFile(server, ci: ci, project: "shop", mapping("0a"))
+    #expect(answer.status == 200)
+    #expect(
+      try JSONDecoder().decode(Uploaded.self, from: answer.body).symbolFiles == [
+        .init(kind: "r8Mapping", debugID: "0a")
+      ])
+    let said = try lines(server, "symbols: replaced file not deleted")
+    #expect(said.count == 1, "\(said)")
+    for part in [
+      #""level":"error""#, #""project":"shop""#, replaced.lastPathComponent, "Permission denied",
+    ] {
+      #expect(said.first?.contains(part) == true, "\(said)")
+    }
+    #expect(try lines(server, "symbols: stored").count == 2)
   }
 }
 

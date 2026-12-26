@@ -290,3 +290,15 @@ func aBodyIsEndedAtItsWholeTimeHoweverMuchItBrings(_ path: String, _ wholeTime: 
   let waits = try #require(unit.firstMatch(of: /\nTimeoutStopSec=([0-9]+)s\n/)?.1)
   #expect(Int64(waits).map { TimeAmount.seconds($0) } == bodyStretch * 3)
 }
+
+/// journald drops whichever lines come past the unit's rate, so that is far above what the bound of the calls' lines lets through:
+/// a hundred kinds of them at their bound at once.
+@Test func theUnitsRateOfLinesIsFarAboveTheBoundOfTheCallsLines() throws {
+  let unit = try String(
+    contentsOf: URL(filePath: #filePath).deletingLastPathComponent()
+      .appending(path: "../../../deploy/vigil.service"), encoding: .utf8)
+  let seconds = try #require(unit.firstMatch(of: /\nLogRateLimitIntervalSec=([0-9]+)s\n/)?.1)
+  let lines = try #require(unit.firstMatch(of: /\nLogRateLimitBurst=([0-9]+)\n/)?.1)
+  let perSecond = try #require(Int(lines)) / #require(Int(seconds))
+  #expect(perSecond >= 100 * linesOfAKindPerSecond)
+}

@@ -296,7 +296,7 @@ private func deployNamed(by entry: FindingLogEntry) -> DeployID? {
 }
 
 /// The newest kept unsymbolicated reports a setup brief searches for those that lacked each missing file: at
-/// `maxReadReportBytes` each 100 MiB of a service's, and as much again of each other service of the project.
+/// `maxReadReportBytes` each 100 MiB, however many services the project has.
 let lackingSearchLimit = 200
 
 /// For each missing symbol file of `gaps`, the newest `maxLackingReports` of `kept` (newest first) one of whose

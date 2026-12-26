@@ -1,6 +1,7 @@
 import Domain
 import Foundation
 import OneSQLite
+import OneSQLiteTesting
 import Synchronization
 import Testing
 import VigilHarness
@@ -1067,6 +1068,47 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
   }
 }
 
+/// The newest deploy is the one made last, though a clock set back since gave it the earlier time: a release that went live
+/// after it is none that it replaced, and one that a call named on its day is none of those before it.
+@Test func aReleaseIsReplacedByTheDeployMadeLastThoughTheClockWasSetBack() async throws {
+  try await withStore { store, _ in
+    let day: Int64 = 86_400_000_000
+    let (replaced, unread) = try await store.write { tx in
+      _ = try tx.insertProject(slug: "a")
+      let app = try tx.ensureService(project: project, name: "android").id
+      let server = try tx.ensureService(project: project, name: "api").id
+      // the second deploy of each is made two days before the first, by its clock
+      for (service, build) in [(app, "1"), (server, "")] {
+        for (version, at) in [("1", now), ("2", now.adding(-2 * day))] {
+          let release = try tx.register(
+            service: service, version: version, build: build, commits: [], at: at)
+          _ = try tx.insertDeploy(
+            of: release, at: at, range: .unknown(reason: .notRegistered),
+            verification: .made(firstLookAt: now))
+        }
+      }
+      for (version, live) in [("3", -3 * day), ("4", -day)] {
+        let release = try tx.ensureRelease(service: app, version: version, build: "1", at: now)
+        _ = try tx.addInstall(1, to: release, at: now)
+        try tx.db.execute(
+          ofATest(
+            "UPDATE releases SET live_at = \(now.adding(live).rawValue) WHERE id = \(release.rawValue)"
+          ))
+      }
+      let releases = try tx.read.productionReleases(
+        .newest(9, keptFrom: now.day - 9), of: app, project: project, missing: 3,
+        seenFrom: now.day)
+      return (
+        releases.filter { !$0.isRegistered }.map { "\($0.version) \($0.isReplaced)" },
+        try tx.read.releasesUnread(of: server, newest: 0, keptFrom: now.day - 9)
+      )
+    }
+    #expect(replaced == ["3 true", "4 false"])
+    // both of the server's were named on the day of the newest deploy or later
+    #expect(unread == 2)
+  }
+}
+
 /// Any copy of an app sends any text as its OS version and its device model, each a row of the group: the first
 /// `maxShareValues` of each are counted by themselves, also when they come again, and every other one together.
 @Test func aGroupHoldsAMostOfValuesOfADimensionAndCountsTheOthersTogether() async throws {
@@ -1528,6 +1570,55 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
   }
 }
 
+/// A server's key names any number of services, and what is read of one report is up to 5 MB: the services are asked for ids,
+/// which the index holds, and what was read is asked of the reports that are answered alone.
+@Test func theKeptReportsInNoGroupAreReadWholeOfThoseAnsweredAloneHoweverManyServicesThereAre()
+  async throws
+{
+  try await withFolder { folder in
+    let path = folder.appending(path: "vigil.db").path
+    try await Store.make(at: path)
+    let store = try await Store(path: path)
+    let (services, limit) = (50, 3)
+    try await store.write { tx in
+      _ = try tx.insertProject(slug: "a")
+      let done = try storedJSON(
+        Symbolication.done(Resolved(outcome: .crash, unreadTrace: nil, exceptions: [])))
+      for index in 0..<services {
+        let service = try tx.ensureService(project: project, name: "s\(index)").id
+        let release = try tx.ensureRelease(service: service, version: "1", build: "", at: now)
+        for _ in 0..<limit {
+          try tx.db.execute(
+            ofATest(
+              """
+              INSERT INTO reports (service_id, release_id, instance, received_at, kind, dedupe_key, blob_key, symbolication,
+              counts) VALUES (\(service.rawValue), \(release.rawValue), 'i', 1, 'androidExit',
+              (SELECT COUNT(*) FROM reports), 'k', \(done), 1)
+              """))
+        }
+      }
+    }
+    var answered: [Int64] = []
+    let ran = try await statementsWithPlans(runOn: store.database) {
+      answered = try await store.read { tx in
+        try tx.keptUngroupedReports(project: project, limit: limit).map(\.id.rawValue)
+      }
+    }
+    await store.close()
+    let last = Int64(services * limit)
+    #expect(answered == [last, last - 1, last - 2])
+    // each statement on the reports: of a service the index alone, and of the answered ones their rows by their ids
+    let plans = try ran.filter { $0.sql.contains("FROM reports") }.map { statement in
+      try statement.plan.filter { $0.contains(" reports ") }
+    }
+    #expect(
+      plans == [
+        ["SEARCH reports USING COVERING INDEX reports_ungrouped (service_id=?)"],
+        ["SEARCH reports USING INTEGER PRIMARY KEY (rowid=?)"],
+      ])
+  }
+}
+
 /// `status` leads to it, so it is one whose frame says that its file could not be read: not one whose file was missing,
 /// whatever words an app sent with it, the stored JSON's own among them, nor one from before the errors it tells of.
 @Test func theNewestReportOfAnUnreadableFileIsFoundByItsFramesNaming() async throws {
@@ -1576,13 +1667,14 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
 @Test func theReportsABriefReadsAreReadInTheirIndexsOrder() async throws {
   try await withStore { store, _ in
     let read = sampleReportsQueries(of: GroupID(rawValue: 1), newest: 2)
-    let ungrouped = keptUngroupedReportsQuery(service: ServiceID(rawValue: 1), limit: 10)
+    let ungrouped = newestKeptUngroupedQuery(service: ServiceID(rawValue: 1), limit: 10)
     let unreadable = newestReportOfAnUnreadableFileQuery(
       service: ServiceID(rawValue: 1), since: 1)
     let now = Timestamp(rawValue: 1_765_400_000_000_000)
     let lines = lastLinesQuery(
       service: ServiceID(rawValue: 1), instance: "i", from: now, to: now, limit: 10)
-    for query in [read.first, read.newest, ungrouped, unreadable, lines] {
+    let symbolications = try symbolicationsQuery(of: [1, 2])
+    for query in [read.first, read.newest, ungrouped, symbolications, unreadable, lines] {
       let plan = try await store.storedValues(["detail"], "EXPLAIN QUERY PLAN \(sql: query)")
         .flatMap { $0 }
       let sorts = plan.contains { $0.contains("TEMP B-TREE") }
@@ -2528,7 +2620,7 @@ private let storedLook = (
 /// Two services may run an operation of one name, and a finding is of one of them.
 @Test func aFindingOfAnotherServicesOperationHidesNothingAtTheDailyPass() async throws {
   try await withStore { store, _ in
-    let (named, unnamed) = try await store.write { tx in
+    let (services, before, after) = try await store.write { tx in
       _ = try tx.insertProject(slug: "a")
       let services = try ["ios", "android"].map {
         try tx.ensureService(project: project, name: $0).id
@@ -2552,10 +2644,10 @@ private let storedLook = (
         Untracked(
           subject: .operation(service: services[0], name: "pay"), events: 1, exposure: .whole(1),
           from: now, to: now), by: "vigil", at: now)
-      return (before == services, try weeks() == [services[1]])
+      return (services, before, try weeks())
     }
-    #expect(named, "each has a week no finding names")
-    #expect(unnamed, "the other's alone, once one has a finding")
+    #expect(before == services, "each has a week no finding names")
+    #expect(after == [services[1]], "the other's alone, once one has a finding")
   }
 }
 

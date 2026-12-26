@@ -29,6 +29,8 @@ record() {
 record libnames.so "" 4
 record libnames-zlib.so "" 4
 record libnames-zstd.so "" 4
+record libnames-thumb.so "" 2
+record libandroidx.graphics.path.so "" 2
 record relocated-arm64.o "" 4
 record relocated-arm.o "" 2
 record relocated-x86.o "" 1

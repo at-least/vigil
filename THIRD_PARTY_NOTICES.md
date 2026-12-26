@@ -16,6 +16,7 @@ listed: its licence is in its own repository.
 | [ianlancetaylor/demangle](https://github.com/ianlancetaylor/demangle), `ast.go`, `demangle.go`, `ast_test.go`, `demangle_test.go`, `expected_test.go`, `fuzz_test.go`, `cases_test.go` | v0.0.0-20261012173340-cbb8aaea4290 | `server/Sources/CxxDemangle/*.swift`, `server/Tests/CxxDemangleTests/{CxxDemangleTests,GoTables}.swift` | BSD-3-Clause |
 | [GCC](https://gcc.gnu.org/)'s `libiberty/testsuite/demangle-expected`, by way of ianlancetaylor/demangle's `testdata/` | as ianlancetaylor/demangle v0.0.0-20261012173340-cbb8aaea4290 holds it; it names no GCC version | `server/testdata/cxxdemangle/demangle-expected` | none stated in the file |
 | [LLVM](https://github.com/llvm/llvm-project)'s `libcxxabi/test/DemangleTestCases.inc`, by way of ianlancetaylor/demangle's `testdata/` | as ianlancetaylor/demangle v0.0.0-20261012173340-cbb8aaea4290 holds it; it names no LLVM version | `server/testdata/cxxdemangle/DemangleTestCases.inc` | none stated in the file; LLVM's is Apache-2.0 with LLVM Exceptions (https://llvm.org/LICENSE.txt), as ianlancetaylor/demangle's `cases_test.go` says |
+| [AndroidX](https://developer.android.com/jetpack/androidx), the Maven package `androidx.graphics:graphics-path`, `jni/armeabi-v7a/libandroidx.graphics.path.so` | 1.0.1 | `server/testdata/debuginfo/libandroidx.graphics.path.so`, unchanged | Apache-2.0 |
 
 The answers of tools recorded in server/testdata (R8's retrace, llvm-symbolizer, c++filt, atos, swift-demangle)
 are the output of running them on vigil's own fixtures, not copies of the tools.
@@ -238,6 +239,11 @@ notice). The Swift repository has no NOTICE file at this tag.
     you may redistribute such product without providing attribution as would
     otherwise be required by Sections 4(a), 4(b) and 4(d) of the License.
 ```
+
+## AndroidX graphics-path: Apache License 2.0
+
+Copyright The Android Open Source Project. The licence is the Apache License 2.0 printed above, without the Runtime Library
+Exception after it. The package has no NOTICE file.
 
 ## getsentry/symbolic: MIT
 

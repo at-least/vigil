@@ -38,11 +38,20 @@ extension Settings {
     let place = blobPlace(beside: path)
     guard files.fileExists(atPath: place.root.path) else {
       try refuseObstacle(at: place)
+      let folder = URL(filePath: path).deletingLastPathComponent().standardizedFileURL
+      let isInTheDatabases = place.root.standardizedFileURL.pathComponents.starts(
+        with: folder.pathComponents)
+      let making =
+        isInTheDatabases
+        // root would follow a link that this user made there, and give its target away
+        ? "as the user vigil runs as, who can write \(folder.path), so that root writes nothing there; from a root shell: "
+          + "`runuser -u <user> -- mkdir -p -m 0750 \(shellWord(place.root.path))`"
+        : "as root, with the user and the group vigil runs as: "
+          + "`install -d -o <user> -g <group> -m 0750 \(shellWord(place.root.path))`"
       throw Mistake(
         words:
           "\(place.setting), which does not exist, while the database does: give the directory `vigil-admin init` made "
-          + "with the database, or, where that one is gone, make an empty one as root, with the user and the group vigil "
-          + "runs as: `install -d -o <user> -g <group> -m 0750 \(shellWord(place.root.path))`; no command makes "
+          + "with the database, or, where that one is gone, make an empty one \(making); no command makes "
           + "it beside a database that is there, so a path written wrong is not taken for an empty blob directory"
       )
     }

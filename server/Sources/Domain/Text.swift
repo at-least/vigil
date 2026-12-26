@@ -150,7 +150,7 @@ private let listsWhatTheStepsLeftOut = "lists what the release steps left out"
 /// The deploys `unsettledFixWords` names: the first `naming` of each kind.
 public func deploysNamed(_ unsettled: [UnsettledFix], naming: Int) -> [DeployID] {
   var named: [DeployID] = []
-  var seen: [(kind: UnsettledFix.Why, count: Int)] = []
+  var seen: [(kind: UnsettledFix.Why.Kind, count: Int)] = []
   for one in unsettled {
     let kind = one.why.kind
     let place = seen.firstIndex { $0.kind == kind } ?? seen.endIndex
@@ -170,86 +170,62 @@ public func unsettledFixWords(
   guard !unsettled.isEmpty else {
     return "No deploy's release registered the commit. Was it merged and released?"
   }
-  func deploys(_ ids: [DeployID]) -> String {
-    (ids.count == 1 ? "Deploy " : "Deploys ")
-      + listed(ids.map { String($0.rawValue) }, naming: naming)
-  }
-  var sentences: [String] = []
-  let unread = unsettled.filter { if case .unsymbolicated = $0.why { true } else { false } }
-  if !unread.isEmpty {
-    sentences.append(
-      "\(deploys(unread.map(\.deploy))) held the commit, but \(unread.count == 1 ? "its window" : "their windows") "
-        + "held unsymbolicated errors (a symbol file was missing or could not be read, \(orOnAFullDay)), any of which may be "
-        + "the error it fixed: vigil brief --id \(setupPrefix)\(project) \(listsWhatTheStepsLeftOut)."
-    )
-  }
-  let ungrouped = unsettled.filter {
-    if case .pastTheDaysGroups = $0.why { true } else { false }
-  }
-  if !ungrouped.isEmpty {
-    sentences.append(
-      "\(deploys(ungrouped.map(\.deploy))) held the commit, but \(ungrouped.count == 1 ? "its window" : "their windows") "
-        + "held errors that are in no group, \(asTheDayHadMadeItsGroups), any of which may be the error it fixed."
-    )
-  }
-  let pending = unsettled.compactMap { one -> (DeployID, Int)? in
-    if case .pendingReports(let reports) = one.why { (one.deploy, reports) } else { nil }
-  }
-  if !pending.isEmpty {
-    sentences.append(
-      "\(deploys(pending.map(\.0))) held the commit, but decided with reports still to be read "
-        + "(\(listed(pending.map { String($0.1) }, naming: naming))), any of which may be of the error it fixed: one read since is an event "
-        + "of its group, which vigil groups --group lists, and while reads fail vigil status has a reportsFailed line."
-    )
-  }
-  let few = unsettled.compactMap { one -> (DeployID, units: String, words: String)? in
-    if case .tooFewUnits(let kind, let have, let need) = one.why {
-      (one.deploy, kind.units, "\(have) of \(need)")
-    } else {
-      nil
-    }
-  }
-  // every deploy here is of the finding's one service
-  if let units = few.first?.units {
-    sentences.append(
-      "\(deploys(few.map(\.0))) held the commit, but decided on too few \(units) to judge this "
-        + "fix on (\(listed(few.map(\.words), naming: naming)))."
-    )
-  }
-  let fewRuns = unsettled.filter { $0.why == .tooFewOperations }
-  if !fewRuns.isEmpty {
-    sentences.append(
-      "\(deploys(fewRuns.map(\.deploy))) held the commit, but decided on too few runs of its operation to judge this "
-        + "fix on, or on a window between what a fix leaves and what reopens it.")
-  }
-  let underADay = unsettled.filter { $0.why == .noWholeDay }
-  if !underADay.isEmpty {
-    sentences.append(
-      "\(deploys(underADay.map(\.deploy))) held the commit, but served no whole day, which a fix of a fall in runs is "
-        + "judged on alone: the next deploy, or a share of the runs answered by another release, came within it."
-    )
-  }
-  let quietDay = unsettled.filter { $0.why == .tooFewRunsInItsDay }
-  if !quietDay.isEmpty {
-    sentences.append(
-      "\(deploys(quietDay.map(\.deploy))) held the commit, but served a day with too few runs "
-        + "of its operation to judge this fix on, or with a count between what a fix leaves and what reopens it. To "
-        + "dismiss the finding accepts the level its runs had fallen to: a later fall reopens it only at half of that "
-        + "level or less, and no fall does where that level was under \(Int(holding: fellMinExpected)) runs."
-    )
-  }
-  let close = unsettled.filter { $0.why == .tooCloseToTell }
-  if !close.isEmpty {
-    sentences.append(
-      "\(deploys(close.map(\.deploy))) held the commit, but decided on a window between what a fix leaves and "
-        + "what reopens it.")
-  }
-  let before = unsettled.filter { $0.why == .decidedBefore }
-  if !before.isEmpty {
-    sentences.append(
-      "\(deploys(before.map(\.deploy))) \(before.count == 1 ? "was" : "were") registered with the commit after "
-        + "\(before.count == 1 ? "its verdict" : "their verdicts"), which judged no fix.")
+  let sentences = UnsettledFix.Why.Kind.allCases.compactMap { kind -> String? in
+    let ofKind = unsettled.filter { $0.why.kind == kind }
+    guard let first = ofKind.first else { return nil }
+    let deploys =
+      (ofKind.count == 1 ? "Deploy " : "Deploys ")
+      + listed(ofKind.map { String($0.deploy.rawValue) }, naming: naming)
+    return "\(deploys) \(words(first.why, of: ofKind, project: project, naming: naming))."
   }
   return sentences.joined(separator: " ") + " A later deploy that holds the commit can settle it; "
     + "where none will, vigil dismiss closes the finding."
+}
+
+/// What `unsettledFixWords` says of `those`, the deploys that `why` and others of its kind kept from judging a fix, after
+/// their numbers.
+private func words(
+  _ why: UnsettledFix.Why, of those: [UnsettledFix], project: String, naming: Int
+) -> String {
+  let isOne = those.count == 1
+  switch why {
+  case .unsymbolicated:
+    return "held the commit, but \(isOne ? "its window" : "their windows") "
+      + "held unsymbolicated errors (a symbol file was missing or could not be read, \(orOnAFullDay)), any of which may be "
+      + "the error it fixed: vigil brief --id \(setupPrefix)\(project) \(listsWhatTheStepsLeftOut)"
+  case .pastTheDaysGroups:
+    return "held the commit, but \(isOne ? "its window" : "their windows") "
+      + "held errors that are in no group, \(asTheDayHadMadeItsGroups), any of which may be the error it fixed"
+  case .pendingReports:
+    let reports = those.compactMap {
+      if case .pendingReports(let count) = $0.why { String(count) } else { nil }
+    }
+    return "held the commit, but decided with reports still to be read "
+      + "(\(listed(reports, naming: naming))), any of which may be of the error it fixed: one read since is an event "
+      + "of its group, which vigil groups --group lists, and while reads fail vigil status has a reportsFailed line"
+  // every deploy here is of the finding's one service
+  case .tooFewUnits(let service, _, _):
+    let held = those.compactMap {
+      if case .tooFewUnits(_, let have, let need) = $0.why { "\(have) of \(need)" } else { nil }
+    }
+    return "held the commit, but decided on too few \(service.units) to judge this "
+      + "fix on (\(listed(held, naming: naming)))"
+  case .tooFewOperations:
+    return "held the commit, but decided on too few runs of its operation to judge this "
+      + "fix on, or on a window between what a fix leaves and what reopens it"
+  case .noWholeDay:
+    return "held the commit, but served no whole day, which a fix of a fall in runs is "
+      + "judged on alone: the next deploy, or a share of the runs answered by another release, came within it"
+  case .tooFewRunsInItsDay:
+    return "held the commit, but served a day with too few runs "
+      + "of its operation to judge this fix on, or with a count between what a fix leaves and what reopens it. To "
+      + "dismiss the finding accepts the level its runs had fallen to: a later fall reopens it only at half of that "
+      + "level or less, and no fall does where that level was under \(Int(holding: fellMinExpected)) runs"
+  case .tooCloseToTell:
+    return "held the commit, but decided on a window between what a fix leaves and "
+      + "what reopens it"
+  case .decidedBefore:
+    return "\(isOne ? "was" : "were") registered with the commit after "
+      + "\(isOne ? "its verdict" : "their verdicts"), which judged no fix"
+  }
 }
