@@ -273,7 +273,7 @@ final class Recorder: Sendable {
       var next: Call? = first
       while let call = next {
         let answer = await call.answer(of: self.sender)
-        next = recording.next(after: answer, to: call)
+        next = recording.takeAnswerThenNextCall(answer, to: call)
       }
     }
   }
@@ -335,8 +335,8 @@ private actor Recording {
   var opened = false
   /// The send under way, nil while there is none. One the recorder stopped under stays, and ends with its answer.
   var sending: Task<Void, Never>?
-  /// The batch of the call `nextCall` answered last, which no trim deletes: nil for a settings call, while a failure's
-  /// backoff waits, and once nothing is left to send.
+  /// The batch of the call `nextCall` answered last, which no trim deletes: nil for a settings call, and from a call's
+  /// answer to the next call.
   var beingSent: URL?
   var failures = 0
   /// When a failure's backoff ends, by `elapsedMs`: waited out by `now`, a device's date set back a day would hold every
@@ -477,7 +477,6 @@ private actor Recording {
   /// sealed while a send was under way among them. nil while a failure's backoff waits, and once nothing is left, which
   /// ends the streak of failures.
   func nextCall() throws -> Call? {
-    beingSent = nil
     guard !backsOff else { return nil }
     if settingsDue {
       return .ask(
@@ -500,12 +499,15 @@ private actor Recording {
     return nil
   }
 
-  /// Takes vigil's `answer` to `call`, and answers the call to make after it: nil once nothing is left to send, a
-  /// failure's backoff waits or the recorder stopped.
-  func next(after answer: Sent, to call: Call) -> Call? {
+  /// Takes vigil's `answer` to `call`, and answers the call to make after it: nil after a failure, once nothing is left to
+  /// send, and where the recorder stopped.
+  func takeAnswerThenNextCall(_ answer: Sent, to call: Call) -> Call? {
     let next = run { recording -> Call? in
       try recording.take(answer, to: call)
-      let next = try recording.nextCall()
+      // after a failure the next call is the next tick's, which lists the queue anew: read again here, the clock of a
+      // device that slept may be past the wait, and the batch that failed is no longer among those listed
+      let isFailed = if case .later = answer { true } else { false }
+      let next = isFailed ? nil : try recording.nextCall()
       if next == nil {
         recording.sending = nil
       }
@@ -518,6 +520,7 @@ private actor Recording {
   /// running launch's release: kept under an older release (a batch a launch before left), they would have the next
   /// launch ask again. A batch vigil refuses is said once a launch for each reason.
   func take(_ answer: Sent, to call: Call) throws {
+    beingSent = nil
     switch (call, answer) {
     case (.ask, .stored(let settings)):
       try keep(settings)

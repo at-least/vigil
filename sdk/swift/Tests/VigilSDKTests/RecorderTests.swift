@@ -704,6 +704,38 @@ extension String {
   }
 }
 
+/// A device that sleeps through the whole wait as a send fails sends no later batch before the one that failed: the next
+/// call is the next tick's, and is the first batch's.
+@Test(.ownFolder) func aSendThatFailedIsFollowedByNoCallUntilTheNextTick() async throws {
+  let dir = try temporaryDirectory()
+  let before = LogQueue(dir: dir)
+  _ = try before.open(launch: launch("2.1"))
+  for message in ["first", "second"] {
+    _ = try before.append(line(message))
+    _ = try before.seal()
+  }
+  let recording = Recording()
+  let uptimeMs = Mutex<Int64>(0)
+  // 30 s pass between two readings, the whole of the first wait
+  let recorder = try recording.recorder(
+    dir: dir,
+    elapsedMs: {
+      uptimeMs.withLock {
+        $0 += 30_000
+        return $0
+      }
+    })
+  recording.sender.answer = .later("offline")
+  recorder.start()
+  await recorder.settle()
+  #expect(recording.sender.sent.map(\.messages) == [["first"]], "the calls before the next tick")
+  recording.sender.answer = storedAtOne
+  await recorder.tickNow()
+  #expect(
+    recording.sender.sent.map(\.messages) == [["first"], ["first"], ["second"], []],
+    "with the start's batch, the last")
+}
+
 @Test(.ownFolder) func aBatchVigilCannotTakeNowWaitsItsBackoffAndIsSentAgainWhole() async throws {
   let recording = Recording()
   let recorder = try recording.recorder()
