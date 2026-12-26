@@ -46,14 +46,17 @@ private let making = """
   """
 
 /// Runs the smoke in `folder` with those two, whose status runs `status`. This process's PATH has them first from then on.
-private func smoke(in folder: URL, secret: String, status: String) throws {
+private func smoke(
+  in folder: URL, secret: String, status: String, timeToRun: Duration = programTimeBound
+) throws {
   try run(
     ["bash", "-c", making, "bash", folder.path, secret, status], output: .ofThisProcess,
     errors: .ofThisProcess)
   let path = try #require(ProcessInfo.processInfo.environment["PATH"])
   unsafe setenv("PATH", "\(folder.path):\(path)", 1)
   try smoke(
-    Box(here: folder.appending(path: "vigil").path, data: folder.path, unit: ""),
+    Box(
+      here: folder.appending(path: "vigil").path, data: folder.path, unit: "", timeToRun: timeToRun),
     version: "test",
     journal: Journal(path: folder.appending(path: "journal").path),
     errors: folder.appending(path: "stderr").path)
@@ -95,6 +98,27 @@ func aWarningDoesNotSpoilTheStatusAndAStatusThatIsNoneIsToldWhole() async {
             It ended with exit status \(end)
             """)
       }
+    } catch {
+      Issue.record("\(error)")
+    }
+  }
+}
+
+/// As of the other commands in aCommandThatIsStoppedPastItsBoundIsSaidWithNoArgumentOfACall. The bound is `init`'s too, which
+/// ends at once.
+@Test(.enabled(if: isLinux, whyLinuxAlone))
+func aStatusThatIsStoppedPastItsBoundIsSaidWithNoArgumentOfACall() async {
+  await #expect(processExitsWith: .success) {
+    do {
+      let refused = try withFolder { folder in
+        #expect(throws: Refused.self) {
+          try smoke(
+            in: folder, secret: "x", status: "echo status; exec sleep 600", timeToRun: .seconds(5))
+        }
+      }
+      let end = Stop(after: .seconds(5), isKilled: false).whatHappened
+      let said = try #require(refused).description
+      #expect(said.hasSuffix("Its answer: status\nIt ended with \(end)"), "\(said)")
     } catch {
       Issue.record("\(error)")
     }

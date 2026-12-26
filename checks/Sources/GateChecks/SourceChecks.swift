@@ -237,18 +237,24 @@ private final class WallClockReads: SyntaxVisitor {
       case "Date", "Date.init", "NSDate", "NSDate.init":
         first == nil || first?.label?.text == "timeIntervalSinceNow"
       case "CFAbsoluteTimeGetCurrent": true
-      case "time": first != nil && first?.label == nil
+      case "time", "Darwin.time": first != nil && first?.label == nil
       default: false
       }
     if isRead { refuse(node) }
     return .visitChildren
   }
 
-  /// `.now` with no type before it is a `Date`'s where it is no call: DispatchTime's is one, `.now()`.
+  /// `.now` with no type before it is a `Date`'s where it is no call, as DispatchTime's is (`.now()`), and no case that a
+  /// pattern matches (`case .now:`).
   override func visit(_ node: MemberAccessExprSyntax) -> SyntaxVisitorContinueKind {
     let isCalled = node.parent?.as(FunctionCallExprSyntax.self)?.calledExpression.id == node.id
-    let reads = ["Date.now", "Date.timeIntervalSinceReferenceDate"]
-    if reads.contains(withoutModule(node)) || (node.trimmedDescription == ".now" && !isCalled) {
+    let isMatched = node.parent?.is(ExpressionPatternSyntax.self) == true
+    let reads = [
+      "Date.now", "Date.timeIntervalSinceReferenceDate", "NSDate.timeIntervalSinceReferenceDate",
+    ]
+    if reads.contains(withoutModule(node))
+      || (node.trimmedDescription == ".now" && !isCalled && !isMatched)
+    {
       refuse(node)
     }
     return .visitChildren
@@ -298,6 +304,11 @@ private final class CharacterCuts: SyntaxVisitor {
   }
 }
 
+/// The recorder's methods that the refusals of `BlockingCalls` name as what to do instead of a wait: the one that awaits an
+/// answer in a Task beside the queue, and the one that awaits what the queue has done.
+let recorderAwaitsInATask = "send"
+let recorderAwaitsItsQueue = "settleWrites"
+
 private final class BlockingCalls: SyntaxVisitor {
   let path: String
   let converter: SourceLocationConverter
@@ -316,7 +327,7 @@ private final class BlockingCalls: SyntaxVisitor {
         "\(called) blocks its thread, and nothing in the apps' SDK waits for another: on the recorder's queue it "
           + "keeps what the app logs meanwhile off the disk, and an app that dies then loses it. Make what it waits "
           + "for `async`, `await` it in a Task beside the queue and give the answer to the queue, as Recorder's "
-          + "tick and takeOnQueue do; for a delay, take a timer on the queue or `Task.sleep`")
+          + "\(recorderAwaitsInATask) does; for a delay, take a timer on the queue or `Task.sleep`")
     } else if let member = node.calledExpression.as(MemberAccessExprSyntax.self),
       member.base != nil,
       ["sync", "asyncAndWait"].contains(member.declName.baseName.text)
@@ -326,7 +337,8 @@ private final class BlockingCalls: SyntaxVisitor {
         "\(member.declName.baseName.text) holds its caller's thread until the queue has done all it was given "
           + "before, and nothing in the apps' SDK waits for another: the app's own thread would stand still through a trim's deletes, and on the "
           + "recorder's queue itself it never ends. Give the queue the work with `async`; where its answer is "
-          + "wanted, `await` it by `withCheckedContinuation`, as Recorder's takeOnQueue does")
+          + "wanted, `await` it by `withCheckedContinuation`, as Recorder's \(recorderAwaitsItsQueue) does"
+      )
     }
     return .visitChildren
   }
@@ -619,7 +631,8 @@ private final class Checker: SyntaxVisitor {
           + "withBody(of:upTo:owner:pastLimit:_:), or, a body that goes to the disk as it comes, by bodies.read(_:upTo:_:) "
           + "within wordingItsEnd(pastLimit:_:)")
     }
-    if isSource, file.target == Role.http, base == "OneRPCWire", name == "read",
+    if isSource, file.target == Role.http, name == "read",
+      node.base.flatMap(typeName) == "OneRPCWire",
       !file.path.hasSuffix("/\(callersFile)")
     {
       refuse(

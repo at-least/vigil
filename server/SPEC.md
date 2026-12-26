@@ -397,7 +397,7 @@ has the reasons.
   process's own lines, which come whatever the rate, nor a problem operation from outside the sample with its context,
   which come only while the keep rule keeps them (6.3). A lower rate leaves out its share of them, but for the few
   problems an hour of each name that the keep rule then keeps from outside. A debug build's are counted as any other's,
-  as the Swift SDK samples it at the same rate. A line's row holds no origin and no rate, so both are counted when it is
+  as `SendRecords`' launches are sampled whatever their build. A line's row holds no origin and no rate, so both are counted when it is
   stored.
 - `findings(id, project_id, subject JSON, state JSON, opened_at, evidence JSON)`, indexed by project_id, as are the open ones alone,
   the fixed ones by id and a group's by the group's id, `evidence` a `FindingEvidence` (the deploy whose look opened it with the regression it found
@@ -442,31 +442,25 @@ sweep deletes a day as one directory, which also takes a body nothing names.
 
 ### 5.1 The apps' SDKs and their API
 
-The Android SDK sends everything by `SendBatch` (6.7) and keeps the app's lines on the device; the Swift SDK samples, and
-sends by `SendRecords` and `GetSettings`, until it does so too (NEXT.md). What is here of the apps' SDKs holds for both but where it
-names one.
+The apps' SDKs send everything by `SendBatch` (6.7) and keep the app's lines on the device. What is here of them holds for both
+but where it names one. The two methods of before, `SendRecords` and `GetSettings`, no SDK sends any more, and the server takes them still (NEXT.md); what they
+say is below, by their names.
 
 The SDK's surface: `Vigil.start(url, key)` (Android also takes `context`), first
 thing at launch; `Vigil.log(severity, message, attributes)` with four severities: info, warn, error, fatal; `Vigil.installId`; and
-`Vigil.operation(name)` (Swift's also takes attributes), which begins an operation and answers it: its `traceparent`, the header the
+`Vigil.operation(name)`, which begins an operation and answers it: its `traceparent`, the header the
 app puts on each request the operation makes, so the server's side of it is the same trace, and its `end(outcome)`,
-which records it with its duration (a second `end` records nothing). Android's outcome is `ok`, `refused` or `failed`, each with a word
-that is a constant of the app's (`Vigil.Word`) and that `ok` alone may lack: a word is counted, so a free text cannot be given
-where one is wanted. Swift's is `ok` or `failed(reason)`. Android's `Vigil.sendLines()` sends the lines on the device. The gate holds the
-two surfaces to each other but for the names that one alone has (`namesOfOneSDK`). What is logged while an
+which records it with its duration (a second `end` records nothing). The outcome is `ok`, `refused` or `failed`, each with a word
+that is a constant of the app's (`Vigil.Word`, which a Swift enum of Strings is by its raw values) and that `ok` alone may lack: a word is counted, so a free text cannot be given
+where one is wanted. `Vigil.sendLines()` sends the lines on the device. The gate holds the two surfaces to each other. An error logged while an
 operation runs has its trace and span: the operation begun last and not yet ended, whatever thread or task logs
 it, as neither a thread nor a task is the same thing on both platforms. An operation the launch never ended is
 recorded at the launch's next start as `failed`, as a process that died inside it is a failure its user met; its duration runs to the last line its launch wrote, or is 0 if it wrote none
-after the start. Android's has the word `not_ended` and is under the launch that began it. The Swift SDK's has the reason `not ended`, and is under that launch where that one was
-outside the sample or the running launch is sampled at the same rate, else under the running launch (vigil refuses a sampled batch at a rate replaced longer ago than `rateHeldFor`, and the
-record with it, and the running launch cannot know which rates vigil still holds). An operation named "" is not recorded, said in a `warn` line,
+after the start. It has the word `not_ended` and is under the launch that began it. An operation named "" is not recorded, said in a `warn` line,
 `vigil.operation status=refused reason=empty_name`, as vigil refuses one; nor one begun while `maxRunningOperations` others run (a guess,
 measured on no app), `reason=too_many_running`, as an app that never ends one would grow what the SDK keeps of them
-past any bound; nor, on Android, one whose word is "", `reason=empty_word`. A line's message is cut at `maxMessageBytes`, and its logged error's with it. A message, a value, a reason or a description that an SDK cuts, a server's too, ends in how many bytes went, `+N_bytes`, within its bound, as the server's own cut of one (`sdk/testdata/cuts.json` holds all four to it); a name (an operation's, an attribute's key, a process's) is cut with nothing after it. A line or an operation keeps its first `maxAttributes` attributes ordered by key (by its Unicode scalars as sent, unnormalized: Swift's `<` on a String compares them normalized), as a Swift dictionary keeps no order. An operation's `traceparent` is
-`00-<trace id>-<span id>-<flags>`, the ids random, the flags `01` on Android, which sends every one, and on iOS `01` for a sampled launch and `00` for any other. An iOS app's
-operation also has a `tracestate`: `vigil=s:<service>;r:<rate>` (an app's service is its platform, `ios` or `android`), the rate written as the shortest decimal that reads back as it, in
-plain digits with no trailing zero (`1`, `0.5`, `0.0001`), as `sdk/testdata/sampling.json` holds each SDK to, and it
-is none for a launch with no settings, whose rate is no rate vigil set. It brings
+past any bound; nor one whose word is "", `reason=empty_word`. A line's message is cut at `maxMessageBytes`, and its logged error's with it. A message, a value or a description that an SDK cuts, a server's too, ends in how many bytes went, `+N_bytes`, within its bound, as the server's own cut of one (`sdk/testdata/cuts.json` holds all four to it); a name (an operation's, an attribute's key, a process's) is cut with nothing after it. A line keeps its first `maxAttributes` attributes ordered by key (by its Unicode scalars as sent, unnormalized: Swift's `<` on a String compares them normalized), as a Swift dictionary keeps no order. An operation's `traceparent` is
+`00-<trace id>-<span id>-<flags>`, the ids random, the flags `01`, as each one is sent. It brings
 no dependency that pulls further libraries into an app, since it serves other apps too (a Connect client once brought
 okhttp, moshi, coroutines, ktor-http and kotlin-reflect into one); the one allowed is Kotlin's own serialization
 (kotlinx-serialization-json, which depends only on the Kotlin standard library, and its compiler plugin at the app's
@@ -474,8 +468,7 @@ Kotlin version, 2.2 or later, which that library and the plugin need; the
 generated file and each of the SDK's files that names `kotlin.time.Instant` opt into `kotlin.time.ExperimentalTime`
 themselves, so an app's build sets nothing). An app takes it at a tag of this repository (`v<major>.<minor>.<patch>`,
 one tag for both platforms). `start` never fails the app: a disk failure stops recording for the launch with one line
-(Android `System.err`, iOS `os.Logger`), but on iOS for the settings of an install id before a new one, which a launch takes
-none of whether or not they could be deleted, said in that line alone; a line logged before `start` is dropped with one line; a failed send is
+(Android `System.err`, iOS `os.Logger`); a line logged before `start` is dropped with one line; a failed send is
 reported once per failure streak. A null where an app's Java gives one for a text is written as `null`, and one for the attributes is none, as an exception's message is often null in the app's own `catch` block. What the device does never fails the app; a mistake in the app's own code or build
 does, at its first run: `installID` before `start`, a release that vigil refuses (below), on Android 11 and later a Context with no ActivityManager, and a second `start` end the app (Android throws IllegalStateException, iOS traps), the last since a second
 recorder on the queue would seal the first's lines and count a second session. Only a disk that fails stops recording: one that cannot be written, a file of the SDK's it cannot delete, as one left would be
@@ -489,48 +482,37 @@ a `warn` line, `vigil.install status=unreadable_id action=new_install`, since th
 names none and stopping would stop every later launch. One process records, the app's own: an Android app's other
 processes and an iOS app extension record nothing (below).
 
-**What an Android install sends** is everything: its launch, each operation that ends, each error's site once a launch, and
-every exit record that Android gives, whatever its reason. A line under `ERROR` stays on the device, in one file over launches
-(`ring.lines`, Ring.kt), the oldest out as the bytes of it pass `RING_BYTES`: sent, the lines would be most of an app's bytes, and are read only
+**What an install sends** is everything: its launch, each operation that ends, each error's site once a launch, and
+what the platform says of a launch's end: every exit record that Android gives, whatever its reason, and every diagnostic payload of MetricKit's. A line under `ERROR` stays on the device, in one file over launches
+(`ring.lines`; Ring.kt, Ring.swift), the oldest out as the bytes of it pass `ringBytes` (`RING_BYTES`; a guess, measured on no app): sent, the lines would be most of an app's bytes, and are read only
 where something went wrong. The file is cut to that bound once it is a quarter past it, so that a line costs its own writing and not the
 ring's. A line is with the system as it is written, which outlives the process, and an empty line begins each launch's, by which the last
-lines of the launch that ended are told from what the next one logs. The last `LINES_BEFORE` lines come with an error,
-a failed operation and an exit record of the process before, whose own they are. A person who writes to support has met what no rule finds, so there
+lines of the launch that ended are told from what the next one logs. The last `linesBefore` (`LINES_BEFORE`) lines come with an error,
+a failed operation and an exit record of the process before, whose own they are. A MetricKit payload comes some time after the launch it tells of and names none, so with it go the
+last lines that were logged before its `timeStampEnd`, by the device's clock as both are, as far as the ring still has them. That end may be hours after a crash, and the lines
+then those of a launch between: nothing in the payload tells. A person who writes to support has met what no rule finds, so there
 the app calls `sendLines`: the whole ring is sealed as one record, alone in its batch, and goes at once; one that still waits gives its place to it, as the
 newer holds what it held. vigil finds them by the install's id, which the app writes into the mail.
 
 An error is held until the next tick, with how often its site came meanwhile. The first batch of a launch is its start and goes
 at once, with no record in it.
 A batch is a file: its head, then one record a line, and a rename seals it, so a kill leaves a record in one batch and in no two. Each try of it has the same `batchID` and its own `sentAt`,
-the device's clock as the call is made, which the file never holds, as vigil sets the times in it right by that. A batch that began longer ago than vigil takes a record of (`OLDEST_TAKEN_MS`) is
+the device's clock as the call is made, which the file never holds, as vigil sets the times in it right by that. A batch that began longer ago than vigil takes a record of (`oldestTakenMs`, `OLDEST_TAKEN_MS`) is
 deleted unsent. What the SDK throws away is counted in a record `dropped`, by what it was: such a batch, one trimmed as the queue was full or that does not read
-(`batches`, with what the counts in it had said), a record or an operation that a kill cut and a call of an error or an operation dropped as too much waited (`records`), and a line of either kind (`lines`).
+(`batches`, with what the counts in it had said), a record or an operation that a kill cut, a call of an error or an operation dropped as too much waited and a
+MetricKit payload past a batch's limit (`records`; in the Swift SDK also an operation never ended that began longer ago than vigil takes, whose batch would go with it), and a line that a kill cut or that was dropped so (`lines`).
 
-**What an iOS install sends.** An install is sampled when the first 8 bytes of the SHA-256 of its install id, read as a
-fraction, are under its service's rate; the trace ids it makes carry that as their sampled flag, and its rate in
-vigil's `tracestate` entry with its service (`vigil=s:<service>;r:<rate>`), so a server follows it (5.4). A sampled install sends everything: its launch (a session), its lines, its operations and its problems. Any other
-install sends its problems alone: a diagnostic of MetricKit's, a logged error, a failed operation and one
-past its time budget, each with the last `contextLines` lines the device kept before it (a ring of the last lines,
-which the SDK keeps on disk whether or not it sends them), and those lines count nothing (`weight` 0): they are there for the agent who reads the
-problem; a context that would carry its problem's batch past its limit is left out, as the problem is worth more. The
-SDK's own lines (a trim, a refusal) of a launch outside the sample go the same way, as a later problem's context. A site's logged error is sent once a launch, by every install, and an
-operation's problem (a failure, or a run past its name's budget) once a launch for each name by an install not
-sampled (a sampled one sends every operation), the first with how many times it came in the launch until it was sent, at the SDK's next tick (`tickInterval`; as the process crashes it is made a batch, which the next launch sends; a
-launch killed before it sends it at the next launch with the count it had when written): an app's event is the launch that met it, and the `count` is shown in the brief and
+**What `SendRecords` and `GetSettings` say.** An install is sampled or not, at its service's rate. A sampled one's launch is a session, and it sends its lines, its operations and its
+problems. Any other sends its problems alone: a platform's report, a logged error, a failed operation and one
+past its time budget, each with the lines the device kept before it (`contextOf`), and those lines count nothing (`weight` 0): they are there for the agent who reads the
+problem. An operation's problem comes once a launch for each name from an install not sampled. An app's event is the launch that met it, and a logged error's `count` is shown in the brief and
 feeds no count, as an app that fails in a loop would send thousands and one device's loop would outweigh every other
 install's launches. A server counts occurrences instead (5.4), as its process lives for days. The settings come from vigil in every answer (`settings`: the rate, the threshold, each operation's
-time budget), kept when the batch answered is the running launch's release (one an older release's launch left would
-stamp them with that release, and the next launch would ask again), and `start` asks for them (`GetSettings`) when the last answer is older than the SDK's `maxAge` (a guess, measured on no app), is
-in the clock's future, or was given to another release, naming the launch's release, environment and install, which the deploy rule reads (6.1),
-so every install, sampled or not, tells vigil once of each release it runs. A launch's sampling is fixed at its
-start by the settings kept then: an install that has none yet (a new install id, made for one that could not be
-read, takes none of the id before it), or whose last answer is older than vigil holds a rate
-(`rateHeldFor`) or in the clock's future, or kept in a file it cannot read, samples by none and sends its
-problems alone, at the rate 1 and the threshold `error`, so a large app taking the SDK cannot flood vigil before it
-has answered once.
+time budget), and `GetSettings` asks for them, naming the launch's release, environment and install, which the deploy rule reads (6.1),
+so every install, sampled or not, tells vigil once of each release it runs. An install that has none sends at the rate 1 and the threshold `error`.
 
-Android's batches go to `POST /v1/SendBatch`, iOS's to `POST /v1/SendRecords`, whose settings come from `POST /v1/GetSettings`, each with the project's `app`
-ingest key as `Authorization: Bearer`, answered 200 and the batch's `batchID` (`SendRecords`' with the settings), or a status and the error
+The batches go to `POST /v1/SendBatch`, with the project's `app`
+ingest key as `Authorization: Bearer`, answered 200 and the batch's `batchID`, or a status and the error
 shape, where a 400 that reads as the error shape alone tells each of the three SDKs to drop the batch, as each of the server's
 own to a batch does (the 400 its HTTP library gives a head that is no HTTP has none, and is no word on a
 batch). An answer that does not read is not vigil's, whatever its status: a captive portal's page,
@@ -538,14 +520,15 @@ or that of a proxy whose TLS or `Host` is set up wrong, whose 400 taken for vigi
 batch goes again by its backoff, as behind a 5xx, so while such a proxy stands nothing behind the oldest batch goes
 either. None of the SDKs follows a redirect, as what answers at vigil's
 address may name any other, which would be sent the device's lines and the project's key: it is an answer that
-stored nothing, and the batch goes again. A 429 or a 503 that names a time to wait (`Retry-After`, or `retry_after_seconds` in its error) has the Android SDK try again after
+stored nothing, and the batch goes again. A 429 or a 503 that names a time to wait (`Retry-After`, or `retry_after_seconds` in its error) has the apps' SDKs try again after
 that time and not at a tick, at most after its longest backoff: vigil's own says a second, and a queue that waited half a minute for each would take an hour to go.
 
 **An answer before the body is read.** A server that answers without reading the body, as Caddy does by `respond` and as its proxy does where vigil refuses at once,
 closes the connection once some hundred KB of it are left unread, and the write of the rest breaks. On the JVM HttpURLConnection reads the
 answer all the same (200 KB and 5 MB); on Android (API 34) it reads that to 200 KB, and that to 5 MB is lost, also when it is asked for after the
-broken write or by `Expect: 100-continue`. The SDK takes such a call for a failed send, which waits by the backoff, and asks for the answer by no other call:
-a batch is sealed at `SEAL_BYTES` and gzipped, so hardly one is past what such a server reads of it, and all that the answer could tell is the wait that a 429
+broken write or by `Expect: 100-continue`. URLSession gives the answer to 5 MB in most calls and loses it in the others (macOS 27.3): the reset may take it where the server closes as it
+has answered, and some calls whose connection stands, the body unread, never give it and end by their time. An SDK takes a call whose answer is lost for a failed send, which waits by the backoff, and asks for the answer by no other call:
+a batch is sealed at `sealBytes` (`SEAL_BYTES`), Android's gzipped, so few are past what such a server reads of it, and all that the answer could tell is the wait that a 429
 names. Caddy gives the answer to any caller where it reads the body first: `vars read {http.request.body}` before a `respond`, `request_buffers` with a batch's size in a
 `reverse_proxy` (seen with Caddy 2.7.6).
 
@@ -564,34 +547,21 @@ back holds no send up, and makes no further call in the turn that took the failu
 an operation's begin and end and a platform's report that come while a send is under way are on the disk before its
 answer (hazard 17), and a batch sealed meanwhile goes after it without waiting for the next tick. The SDKs' limit of a batch and
 ingest's body limit are one number (`batchLimitBytes` in VigilWire), on the body as sent and as inflated; a
-body past it is answered 400, since it will never fit, and the SDK drops it. The Swift SDK seals lines at `maxLinesPerBatch`, or sooner
-before they pass half the limit, so long lines make more batches instead of one past it; a batch that would still pass
-it (one line or one MetricKit payload past the limit) is never written, and a `warn` line of its own says what went.
-Android's seals at `MAX_RECORDS_PER_BATCH`, what vigil keeps of one, and past `SEAL_BYTES`, so far under the limit that the largest last
-record leaves the batch within it.
+body past it is answered 400, since it will never fit, and the SDK drops it.
+Both seal at `maxRecordsPerBatch` (`MAX_RECORDS_PER_BATCH`), what vigil keeps of one, and past `sealBytes` (`SEAL_BYTES`), so far under the limit that the largest last
+record leaves the batch within it. A MetricKit payload is a batch of its own; one that has no room there for the lines before it goes without them, as it is worth more, and one that has none by itself is
+never written, and counted (`dropped`).
 Batches are oldest first by a number that only grows, which a launch counts on from the largest in the folder: a device's
-clock set right after it was ahead sends none early and has no trim delete the newer. On iOS a launch killed after it wrote a batch and before it
-emptied the current files leaves the same records in both, and under another batchID vigil would store them twice. So the Swift SDK keeps
-the id of the next batch of lines in `current.batch`, a file of the id alone and no batch itself, and a seal gives its batch that id. A seal writes in this
-order: the ring, the batch, the current files emptied, a new id in `current.batch`, and only then is anything
-appended. What a killed launch left had been sealed where a batch of the id kept is in the folder, and the next launch empties it; else it seals
-it, under that id. A line equal in every field to one just sealed is so another line, and sent. A folder with no
-`current.batch`, an older SDK's, is sealed under a new id, and so is one whose file holds no lowercase UUID, said in one line.
-A trim on Android deletes the oldest batches, whatever they hold, as no batch is of lines alone but the one for support. One on iOS deletes log batches before starts and crash reports, oldest first within each, and says
-what it deleted in one `warn` line:
-`vigil.queue status=full dropped_lines=N dropped_payloads=M dropped_starts=K`, a payload being a MetricKit
-payload, a logged error or a problem operation. That line is a log line
-of the app like any other and goes with the oldest batches too: the trim that takes it counts it as one line, and the
-numbers it carried are told no more. So what these lines say together is the least that was lost. The same line says, among its
-`dropped_lines`, the calls of the app's (a line, an operation's begin) that either SDK drops as more than `maxWaitingBytes` of them waited for the
+clock set right after it was ahead sends none early and has no trim delete the newer.
+A trim deletes the oldest batches, whatever they hold, as no batch is of lines alone but the one for support.
+A call of the app's (a line, an operation's begin) is dropped, and counted, where more than `maxWaitingBytes` of them wait for the
 disk: an app that logs faster than it writes would else hold its lines in memory until the system ends it. An operation's end is
-dropped by no bound, nor is a crash's own line, a MetricKit payload, an exit record or a call of `sendLines`. An iOS launch's `warn` line also says the lines a previous launch left unreadable (a
-last line cut by a kill, a launch file it cannot decode), and among them the operations it was running. An iOS executable linked without an LC_UUID ends the app at `start`, as an Info.plist without
+dropped by no bound, nor is a crash's own line, a MetricKit payload, an exit record or a call of `sendLines`. An iOS executable linked without an LC_UUID ends the app at `start`, as an Info.plist without
 a version or a build, or with an empty one or one past `maxReleaseTextBytes`, does: no dSYM could be found for its frames, and vigil refuses a launch
 that names such a release with 400, every batch of it, which nobody at the app would be told. An Android app with no `versionName`, or an empty one or one past
 `MAX_RELEASE_TEXT_BYTES`, throws at `start` for the same refusal; its build is a number.
 
-- **One source.** The API is a OneRPC schema under sdk/swift/Schema/v1, plain Swift no target compiles: `SendRecords`'
+- **One source.** The API is a OneRPC schema under sdk/swift/Schema/v1, plain Swift no target compiles: `SendBatch`'s, `SendRecords`'
   and `GetSettings`' inputs and outputs, the types their fields hold, and the error shape (`ErrorBody`). checks/'s
   GenerateAPI writes from it, with OneRPC at an exact tag and sdk/swift the root its paths follow from,
   `API.generated.swift` in VigilWire (the types and the client the Swift SDK calls; a target of sdk/swift/Package.swift
@@ -606,7 +576,7 @@ that names such a release with 400, every batch of it, which nobody at the app w
   written the same way as VigilServerWire, which the root Package.swift holds too, for the servers' SDK, and no product
   of an app takes, and VigilServerWireServer, a target of sdk/swift/Package.swift alone; each module has an `API` of
   its own, so a file imports one of them alone.
-- **The batch.** `batchID` and the launch's `installID` are lowercase UUIDs; `launch` holds `version` and `build`,
+- **A batch of `SendRecords`** (`SendBatch`'s is section 6.7's). `batchID` and the launch's `installID` are lowercase UUIDs; `launch` holds `version` and `build`,
   `environment`, `osVersion`, `deviceModel`, `sampled` with the `rate` it was decided at, the `threshold` its logged
   errors were sent at, and `platform`, which is `ios` or `android` with what that platform alone has, and which names
   the service; `records` is the batch's records, each a `line`, an `operation` or a report (an `androidExit`, a
@@ -672,11 +642,10 @@ that names such a release with 400, every batch of it, which nobody at the app w
   it is decoded: one nested deep, and one with a long number with an exponent. No SDK sends either: a batch's types nest a
   few levels, what an app or a platform wrote stands in it as text, and an encoder writes a number in a few digits.
 - **The answer** to a stored batch, now or before, is 200 with its `batchID` and the settings, `SendBatch`'s with the `batchID` alone. An SDK takes nothing
-  else for stored: a 200 without the `batchID`, for Android's with another's too, is the answer of something in front of vigil (Caddy gives an empty
+  else for stored: a 200 without the `batchID`, for the apps' with another's too, is the answer of something in front of vigil (Caddy gives an empty
   one where no route matches), which stored nothing, and the batch waits as after a 5xx. Deleting it would lose every
   report while one line of the Caddyfile is wrong.
-- **A sampled launch is a session.** A sampled install's SDK seals a batch at `start` with `launchStart` true, whatever
-  else the launch does; later batches of the launch have it false. The server counts a session, of weight `1/rate`,
+- **A sampled launch is a session.** The first batch of a sampled install's launch has `launchStart` true; later batches of the launch have it false. The server counts a session, of weight `1/rate`,
   when it first stores a production batch with `launchStart`, so a retry (same `batchID`) counts nothing; an install
   not sampled sends no `launchStart`, and its crash is counted for its group and for no session's rate, as crash_rate
   reads the sampled installs alone, whose sessions and crashes are one population.
@@ -687,14 +656,14 @@ that names such a release with 400, every batch of it, which nobody at the app w
   that crashes there is at times counted two sessions and two crashes for one tap, which is what its user saw.
 - **A logged error** is `at`, `severity`, `message`, `count` (its site's times in the launch) and `site`: `swift`
   (`fileID`, `function`, `line`) or `jvm` (`frames`, innermost first, at most `maxSiteFrames`, each `className`, `method`, `file?`,
-  `line?`). Each SDK sends one a launch for each site, the first logged there at `ERROR` or above on Android and at or above the threshold on iOS, where it is a batch of
-  its own; the line itself is a line as any other. Swift's `log` takes `#fileID`, `#function` and `#line` as default
+  `line?`). Each SDK sends one a launch for each site, the first logged there at `error`
+  or above; the line itself is a line of the ring as any other. Swift's `log` takes `#fileID`, `#function` and `#line` as default
   arguments, which a logger of the app's own forwards (DESIGN.md); Kotlin's takes `Throwable().stackTrace` at
   `ERROR` and above alone, past the frames of the SDK's class by its name at run time (R8 may rename it), so a
   logger of the app's own is a frame of the site. The SDK's own lines (the `vigil.*` lines, and the crash handler's
   `fatal` where an exit record or a MetricKit payload reports the crash) send none; on Android before 11, which keeps
   no exit record, the handler's `fatal` is a logged error at the throwable's frames (none for a throwable with none).
-- **An operation** is `name`, `traceID`, `spanID`, `parentSpanID?`, `start`, `durationMs`, `outcome`, `reason?`,
+- **An operation** of `SendRecords` is `name`, `traceID`, `spanID`, `parentSpanID?`, `start`, `durationMs`, `outcome`, `reason?`,
   `attributes` and `count`; an app's operation is a root, as no request reaches an app. Its name is the app's own words,
   at most the SDK's `maxNameBytes`, as is an attribute's key; a value at most `maxValueBytes` (both a guess, measured on
   no app). A service has at most `maxOperationNames` (a guess, measured on no app) names, an app's and a server's
@@ -719,7 +688,7 @@ that names such a release with 400, every batch of it, which nobody at the app w
   of them. A native crash's trace that is no tombstone is not stored at all, the record saying why
   (`trace_left_out`), since it may hold the same. An ANR's text dump, every thread's stack, is kept but for its long runs of combining marks.
 - Once the API is frozen (stage 27), a released method takes no field more, a `T?` neither, and none is renamed or
-  retyped (`generate` refuses each): a new kind of record is a case of its enum, and any other change a method of
+  retyped (`GenerateAPI` refuses each): a new kind of record is a case of its enum, and any other change a method of
   another name, as a release sends what it was built with for years.
 
 The SDKs differ where the platforms do. Android reads `getHistoricalProcessExitReasons` at `start` on its own thread
@@ -735,7 +704,7 @@ and keeps an uncaught exception's stack in the main process's directory under it
 launch joins to Android's record of it, and drops its lines with one line; two processes on one queue would delete
 each other's files and count two sessions a launch. Only an iOS app records, for the same reason: in an app extension
 (a `.appex`, whose container is not the app's) `start` records nothing, said in one line, and its lines are dropped, said
-once. iOS subscribes to MetricKit and sends each diagnostic payload; its environment is `debug` where the app's
+once. iOS subscribes to MetricKit and sends each diagnostic payload at once; its environment is `debug` where the app's
 build compiles the package with `DEBUG` set (the doc comment of `Vigil` says which builds do), else `production`;
 it sends its executable's LC_UUID and the bundle's binaries (`platform.ios.appBinaries`), since a payload names a
 frame's binary but not whose it is. Android's debuggable build is `debug`, any other `production`.
@@ -757,12 +726,9 @@ break, a permission) is a failed send, said once a streak, and a batch refused w
 `vigil.send status=refused` line once a launch for each reason (a launch vigil refuses would otherwise send that line,
 refused in turn, at every tick), and a URL that is none or not http's or https's fails no
 `start`: every send waits; whatever else is thrown on the SDK's thread that writes or on the one that sends (Android's
-exceptions across IPC, an Error as the heap has no room left), stops recording for the launch with one line, as a disk failure does. A sealed batch file the SDK cannot decode is deleted unsent, on iOS said in
-a `vigil.send status=refused` line, as a settings call refused with 400 is in a `vigil.settings status=refused` line
-(asked again at the next launch); an iOS launch or line file it cannot decode is read as nothing, counted in the next
-launch's line. OneRPC decodes a file as it does a body, so one that lacks a field not written `T?` (an older SDK's) is
-such a file. The Android SDK reads each of its files by `oneRPCRead`, which refuses one nested past 64 levels before it
-is decoded and throws one kind of error for whatever does not read, and says on `System.err` where and why it does not,
+exceptions across IPC, an Error as the heap has no room left), stops recording for the launch with one line, as a disk failure does. A sealed batch file the SDK cannot decode is deleted unsent and counted. OneRPC decodes a file as it does a body, so one that lacks a field not written `T?` (an older SDK's) is
+such a file. The Android SDK reads each of its files by `oneRPCRead` and the Swift SDK by `OneRPCWire.read`, which refuse one nested past 64 levels before it
+is decoded and throw one kind of error for whatever does not read, and each says where and why it does not (Android on `System.err`, iOS by `os.Logger`),
 with none of its text.
 
 
@@ -1177,8 +1143,8 @@ among them, each record counted at no less than the bytes it is sent as. Past it
 that is the held traces, those held longest are released (below), one after another, until the two are under the limit or
 the held ones are no larger than the queue. One of the sample only moves to the queue by it, which makes no room, so one
 record past the limit may release up to half of the limit in traces, and then drop the queue's oldest. Where it is the
-queue, its oldest records go, and a `warn` line of its own at the head of the next batch says what went in the apps' words,
-`vigil.queue status=full dropped_lines=N dropped_payloads=M dropped_starts=0`, so one query reads every SDK's trims.
+queue, its oldest records go, and a `warn` line of its own at the head of the next batch says what went,
+`vigil.queue status=full dropped_lines=N dropped_payloads=M`, a payload being a logged error or a problem's span.
 No trim takes that line, as it is in no queue, but it goes with its batch where vigil refuses that or a stop loses it, so
 here too the numbers are the least that was lost. A
 refused batch, and a refused call for the settings, is such a line too, in the apps' words; a batch's with how many were
@@ -1241,7 +1207,7 @@ app's, as any app binary holds an app key and one forged record would make a ser
 - **Sampling** is decided once, where a trace begins, and followed at the rate it was made at by every service the trace
   reaches: nothing samples twice. A trace an app began comes with the app's decision, the `traceparent`'s sampled flag
   and vigil's own `tracestate` entry, `vigil=s:<service>;r:<rate>` (the app's service and its rate as a decimal
-  fraction, which an app's SDK writes), so a sampled install's request is sampled on every server it reaches, at the
+  fraction, which the apps' SDKs that sampled wrote; today's writes no entry and the flag 1), so a sampled install's request is sampled on every server it reaches, at the
   app's rate and with the app's service as its origin, and a flag of 0 sends its problems alone there too. The entry is
   followed only when its rate is one that service of the project held in the last `rateHeldFor`, as vigil's last answer
   said: any caller can send headers, and a forged rate would be a forged weight. A true rate is no proof of who wrote it,
@@ -1754,7 +1720,7 @@ installs.
   exposure alone, and a rate changed between the windows biases neither. `crash_rate` reads the sampled installs'
   sessions and their crashes (an Android crash weighed by the sampling of the launch it ended, but across a change of
   rate; an iOS crash by the launch that sends it, the next one, as a MetricKit payload names no launch it came from: so
-  an iOS install's first launch, which has no settings yet and counts no session, and around a change of rate an install
+  an install's first launch, which has no settings yet and counts no session, and around a change of rate an install
   whose sample changed between the two, counts one crash where its session was not counted, or not where it was, a cost
   stated), and `failure_rate`, `duration` and `volume` the sampled operations (a failure an install or a trace outside
   the sample sent is in its name's `problems`, never in theirs, 6.1), each origin's a population of its own: whether an
@@ -1773,7 +1739,7 @@ installs.
   why the rule is kept). The cost, stated: a change that leaves no problem (an operation slower but within its budget, a
   feature used less) shows only in sampled records, so at a low rate it is seen later or not at all.
 - **A problem is kept with its context.** A problem's report or operation is kept by the rule below, and with it the
-  lines that led to it (an app's ring of `contextLines` lines, a guess, measured on no app; on a server its whole trace); past the
+  lines that led to it (an app's as its batch says, `contextOf`; on a server its whole trace); past the
   rule it is counted, and its body, its context and its rows are not stored.
 - **A project's day has room for so much.** An app's key is in every copy of the app, and a loop in a service logs without
   end, while the disk is every project's: so a project, its apps and its servers together, stores at most
@@ -1992,8 +1958,8 @@ installs.
 - A deploy's range is computed when it is made, and again when its release or the previous deploy's release is
   registered; a release never deployed has no range.
 - `rose(count, expected)`: count ≥ `roseMinCount`, count ≥ `roseRatio` × expected, and the Poisson tail P(X ≥ count |
-  expected) < `roseP`. `fell(count, expected)`: expected ≥ `fellMinExpected`, count ≤ expected / 2, and P(X ≤ count
-  | expected) < 0.001 (the least and the half are guesses, measured on no app). `count` and `expected` are of one population, the
+  expected) < `roseP`. `fell(count, expected)`: expected ≥ `fellMinExpected`, count ≤ `fellShare` × expected, and P(X ≤ count
+  | expected) < `roseP` (the least and the share are guesses, measured on no app). `count` and `expected` are of one population, the
   rule's (6.3). A look asks such chances inside its write, those of a fix's fall sixty times over: a tail is summed term
   by term up to `maxSummedVariance`, and past it is the normal chance, asked at once, so no count holds the database.
 - The rules, each opening a finding at a look, never at ingest: new_error and error_returned at the first look that
@@ -2115,15 +2081,15 @@ installs.
     changed or not. So `duration` is verified when its p95 is also nearer, as a ratio, the one before than the one
     opened at, over `minOperationsToTellAP95` runs sampled where the one opened at is under `clearlySlowerRatio` times
     the one before (a p95 brought half the way back settles nothing, at any size), and `volume` when its count shows a
-    rise from the one opened at, by `fallenP`'s test, over sessions of which half would still be `fellMinExpected`; a
+    rise from the one opened at, by `fallenP`'s test, over sessions of which `fellShare` would still be `fellMinExpected`; a
     verdict waits for it until a return would show though it ran a little under (`predictedRunsThatShowAReturn`). A
     server's `volume` is judged on a whole day its release served, by `dayCompared` against the day before the
-    regression, over the origins alone that had fallen to half or less of what each is estimated to have run
+    regression, over the origins alone that had fallen to `fellShare` or less of what each is estimated to have run
     (`fallenOrigins`), as the runs of one that never
     fell are no return of another's, and its rise against what the level it was opened at leaves there. A server's
     `failure_rate` opened at five or six failures of a whole day's runs is verified by no day of the same traffic, as a
     fall from so few shows only over more of it: it stays fixed, and `status` says why. The cost, stated: one that fell
-    by less than the half the rule looks for is verified unchanged up to 6 times in a hundred (simulated).
+    by less than the fall the rule looks for is verified unchanged up to 6 times in a hundred (simulated).
   - A deploy that held the fix and whose verdict finds the fault again, in a window that cannot judge the fix by its
     own rule, reopens it; so does one whose own look found what the fix was for, its release registered only later.
   - Any of these in a window with unsymbolicated errors, or with reports still to be read at the verdict
@@ -2214,7 +2180,7 @@ write their lines.
 ### 6.7 A batch that says its own time
 
 `SendBatch`, an app's, and `SendServerBatch`, a server's, send everything: no rate, no weight, no settings and no estimate stands
-between what happened and what is counted. The Android SDK sends by the first (5.1). They go beside today's two methods until every SDK sends them (NEXT.md), and what they
+between what happened and what is counted. The apps' SDKs send by the first (5.1). They go beside today's two methods until every SDK sends them (NEXT.md), and what they
 bring goes into tables of its own (`runs`, `run_names`, `run_ends`, `run_hours`, `group_hours`, `launch_hours`, `sender_days`) and into
 `groups`, `reports`, `batch_launches`, `instances` and `releases`. It is in no count of today's: a rule that added a counted run to an
 estimated one would be of neither. Nothing is asked of the new tables yet; the tests ask them by SQL. Three of today's answers show a report that it brought,
@@ -2446,12 +2412,13 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     its offset, `stepsPerLookup`, `stepsPerRelocation`, `stepsPerJSONDecoded`, the bytes of names that are sorted), so that a step takes some
     10 ns of a release build, as it was measured to in the crafted files; `ReaderFuzz`'s bound of an input's time
     alone is held. Iteration by another closure (`map`, `filter`) or by recursion is held by the crafted inputs' tests
-    and by `ReaderFuzz`, an executable target the gate runs after the tests: the crafted inputs, then 5 s of random mutations of server/testdata's fixtures (a bit, a byte, a large integer, an inflated
+    and by `ReaderFuzz`, an executable target the gate runs after the tests: the crafted inputs, then, for the seconds that one-gate.json gives it, random mutations of server/testdata's fixtures (a bit, a byte, a large integer, an inflated
     LEB128, a cut, a repeated run, and in a payload or a mapping a number that ends a decoder, hazard 19), each through the entries the worker and the upload call (a mapping also through
     `symbolicate`, with a report of 64 causes naming it), a new seed each run, with `SWIFT_DETERMINISTIC_HASHING` set so
-    one repeats; its watchdog fails the gate when one input takes more than 20 s of processor time or the process grows past `maxBytes` and 512
-    MiB resident (checked after each input as well), leaving the input; on Linux it caps its own address space at
-    4 GiB, and the gate its run at 120 s. Some of its inputs are C++ and Swift names, recorded and crafted ones with a part
+    one repeats; its watchdog fails the gate when one input takes more processor time than `secondsPerInput` or the process grows past
+    `maxResidentBytes` (checked after each input as well), leaving the input; on Linux it caps its own address space
+    (`addressSpaceBytes`). The three stand in its main.swift, and the bound of its whole run in one-gate.json, the `stops-after` of the
+    step `fuzz`. Some of its inputs are C++ and Swift names, recorded and crafted ones with a part
     repeated, each repeat naming what the one before it added.
     What a C++ or a Swift name costs does not follow from its length: a substitution names a part again, so a walk of a
     few nodes visits 2^depth of them, and a repeat count makes up to `maxRepeatCount` of one. Each name is therefore read within a budget
@@ -2623,7 +2590,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
   hold its wire format on Linux's and Apple's Foundation and in Kotlin; `Ingest.plan`'s unit tests hold what ingest
   refuses, skips and counts; MacAcceptanceTests (the SDK is Apple's alone) runs the Swift SDK's real queue and
   sender against a harness server of its own: what it stores, what it refuses, and the recorded iPhone payload passed
-  through the subscriber's path, a new error whose brief names the frames of the fixture dSYM.
+  through the subscriber's path, a crash whose report names the frames of the fixture dSYM and has the lines before it.
 - **The status**: the `status` tool and the head of `findings` through the CLI and MCP (AcceptanceTests), its lines
   decided from values (FindingsTests). No page is served, so no test opens a browser, and every test of the server is
   Swift.
@@ -2666,11 +2633,11 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
   `ios-app-begun` and `ios-app-built`, which keep the time at which that began. An app that is not
   there or is older than its sources fails the test. The test runs its release step (e2e/ios/release.sh: the
   dSYM's DWARF uploaded, the release registered) against a harness server on the Mac, installs it on the simulator
-  `VIGIL_SIMULATOR` names, launches it, and reads its lines back, the error it logged as a group of its `#fileID` and
-  `#function` that crashed no session, and no setup gap. The gate's `tests-on-macos` step makes that simulator for the
+  `VIGIL_SIMULATOR` names, launches it twice, and reads the counts back: each launch and each operation that ended, the error it logged as a group of its `#fileID` and
+  `#function` with the line before it, that crashed no launch, and the lines that the app sent. The gate's `tests-on-macos` step makes that simulator for the
   run and deletes it after (one-gate.json's `simulator`); run by hand with none, the test fails with the command that
   gives it one, and it says on standard output how long each of its stages took; the recorded iPhone payload goes through the SDK's subscriber path in
-  `aMetricKitCrashSentByTheSwiftSDKIsBriefedWithItsFrames`. A person checks a real device's crash after each SDK
+  `aMetricKitCrashSentByTheSwiftSDKIsReportedWithItsFramesAndLines`. A person checks a real device's crash after each SDK
   release, and its payload is recorded as new testdata.
 - **The release binary**: checks/'s ReleaseSmoke builds what the box runs (scripts/release-build.sh: the release configuration
   with `--static-swift-stdlib`, since the plain release build needs 13 libraries of the toolchain that no Debian
@@ -2742,7 +2709,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     checks/Package.swift takes swift-syntax, OneRPC and ProcessRunner alone. The packages server/Package.swift names are
     held by the manifest check against the list of section 10, by URL (its direct ones: what they bring is theirs).
   - The two SDKs offer one surface: every declaration an app can name (Swift read with swift-syntax, Kotlin by its
-    declarations' keywords) has the same name on both, letter case apart, but for those that `namesOfOneSDK` lists as offered by one alone, and both have the severities info, warn,
+    declarations' keywords) has the same name on both, letter case apart, and both have the severities info, warn,
     error and fatal; and the Swift SDK's queues hold a batch to VigilWire's limit unless a test gives another: each
     argument `batch:` in that SDK is `batchLimitBytes`.
   - The servers' SDK shows a server the declarations of its set-up alone, a type's members and what an extension adds to
@@ -2756,8 +2723,8 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     too; each it lists is declared in that file and says its `commandName`.
   - A value two languages or two programs must each write is one in all of them, read in its own unit: the table
     `sharedValues` of checks/Sources/GateChecks/SharedValues.swift names each with what breaks when one differs. The
-    lines an SDK writes of its own (`vigil.queue status=full`) have the same words in both of the apps', but for those that
-    `linesOfOneSDK` lists as written by one alone, and each of the servers' SDK's is one of theirs.
+    lines an SDK writes of its own (`vigil.send status=refused`) have the same words in both of the apps', and each of the servers' SDK's is
+    one of theirs but for those that `linesOfServers` lists, of what no app's SDK does.
   - No document gives the value of a constant of the server or the SDKs beside its name: the code alone says it. Nor does the doc comment
     of what an app or a server calls in an SDK give a number, but a version after its system's or tool's name or in code.
   - RUNBOOK.md lists each journal line with its level and fields as the `JournalEvent` types have them, and the
@@ -3058,8 +3025,7 @@ What the server or an SDK needs is taken in this order:
     `theDailyPassOpensAMixedWeekThreeAtATimeByKindThenByEvents`, `aLoggedErrorIsGroupedByItsSiteAloneAndEndsNoSession`,
     `aLoggedErrorsJVMSiteIsGroupedByItsRetracedFramesAndLacksItsMapping`, `aLoggedErrorsSiteIsPastTheKotlinSDKsFrames`,
     `aLoggedErrorIsAReportOfTheLaunchsReleaseWithItsSite`, `aLoggedErrorUnderItsLaunchsThresholdOrWithNoFrameIsRefused`,
-    `aLoggedErrorIsOneExceptionOfItsSeverityWhoseFramesAreItsSite`, `aSiteLoggedManyTimesInOneLaunchIsOneEvent` (both
-    SDKs), `anErrorsSiteIsTheCallersStackPastTheSDK`; the two end-to-end tests of section 8.
+    `aLoggedErrorIsOneExceptionOfItsSeverityWhoseFramesAreItsSite`, `aSiteLoggedManyTimesInOneLaunchIsOneErrorWithItsCount`, `anErrorsSiteIsTheCallersStackPastTheSDK`; the two end-to-end tests of section 8.
 22. **The person's parts removed.** The `attention` tool, `escalate`, `waiting` and `AgentWait`, the dismissed list,
     `PersonReason` and the findings' `escalation` column go, with the tests that held them, and those of a stale fix
     asked of a person become its status line's; `standingNotices` becomes
@@ -3073,18 +3039,11 @@ What the server or an SDK needs is taken in this order:
     reports; a problem's context by `contextOf`), the settings in every answer, a settings call counting its install
     toward the deploy rule; the
     `services` table and `service set|list`; ingest keys of kind `app` and `server`, each taken for its own platforms; ingest's weights and `Sampled` beside `Estimated` in every count sampling makes an estimate of; lines
-    as rows, the line bodies gone. The apps' SDKs, of which the Swift one alone still does so (5.1): sampling by install, the settings kept and asked for, the device's
-    ring of lines sent with a problem, `Vigil.operation` with its `traceparent`, its `tracestate`'s
-    `vigil=s:<service>;r:<rate>` and `end`, a site's logged error
-    and an operation's problem (a failure or a run past its budget) sent once a launch a name with its count; operations as rows; a problem's context lines
+    as rows, the line bodies gone. The apps' SDKs: `Vigil.operation` with its `traceparent` and `end`; operations as rows; a problem's context lines
     deleted with its body; and ingest's refusal of a rate its service has not held in the last `rateHeldFor`. Depends on 22. Tests:
-    `aSampledInstallSendsItsLaunchLinesAndOperations`, `anInstallNotSampledSendsItsProblemsWithTheirContextAlone`,
-    `anOperationsProblemOutsideTheSampleIsSentOnceALaunchWithItsCount`, `aRateIsWrittenInPlainDigitsInTheTracestate`,
-    `anOperationWithNoSettingsCarriesNoRate`,
-    `anInstallWithNoSettingsYetSendsItsProblemsAlone`, `theSettingsReachAnInstallInEveryAnswer`,
-    `aSessionCountsByItsInstallsRate`, `aContextLineCountsNothing`, `anOperationsLinesAreInItsTrace`,
+    `aSessionCountsByItsInstallsRate`, `aContextLineCountsNothing`, `anErrorIsInTheTraceOfTheOperationThatRuns`,
     `anOperationNotEndedIsAFailureAtTheNextStart`, `aBatchWhoseRateIsNoFractionIsRefused`,
-    `theTwoSDKsSampleTheSameInstalls`, `aServiceIsMadeByItsFirstRecordAndSetByTheAdminAlone`,
+    `aServiceIsMadeByItsFirstRecordAndSetByTheAdminAlone`,
     `anAppsBatchWithAServerKeyIsRefused`, `aServicesDeploysAreItsOwn`, `aServicesWindowsAndFixesAreItsOwn`,
     `aServicesKindIsToldByItsName`, `theCrashRateReadsTheSessionsAndCrashesSampled`,
     `anErrorRateReadsTheEstimatedSessions`, `aReleaseWaitsForSessionsSampled`, `aFixIsJudgedByItsRulesPopulation`,
@@ -3171,7 +3130,7 @@ What the server or an SDK needs is taken in this order:
     - Before the first app build that sends `SendRecords` goes to review, the API is frozen, since that build stays
       installed for years: `GenerateAPI release` is a step that tagging the SDK runs, and the API.released.txt it writes
       into each folder of sdk/swift/Schema is committed; and `aBatchOfTheKeysInstalledAppsSendIsStillTaken` goes, as
-      `generate` then refuses every field added to a released method, a `T?` too. From then on a new kind of record is a
+      `GenerateAPI` then refuses every field added to a released method, a `T?` too. From then on a new kind of record is a
       case more of its enum, its server deployed before the SDK that sends it (an older server answers the case 400, and
       the SDK deletes the batch), and any other change is a method of another name or a `v2` beside `v1`. Until then the
       schema changes freely, as no installed app sends it.

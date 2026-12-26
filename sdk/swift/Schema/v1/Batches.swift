@@ -2,7 +2,7 @@
 // VigilWireServer's API.server.generated.swift and the Android SDK's Api.generated.kt from it (checks/'s
 // GenerateAPI). No target compiles it.
 // Until the API is frozen (server/SPEC.md section 10, stage 27) it changes freely, as no installed app sends it; from
-// then a released method takes no field more, a `T?` neither (`generate` refuses it): a new kind of record is a case
+// then a released method takes no field more, a `T?` neither (`GenerateAPI` refuses it): a new kind of record is a case
 // of `BatchRecord`, and any other change a method of another name.
 import Foundation
 

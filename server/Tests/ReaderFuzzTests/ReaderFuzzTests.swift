@@ -24,7 +24,7 @@ private func readerFuzz(seed: [String], environment: [String]) throws -> (
     let input = try #require(
       first.wholeMatch(of: /ReaderFuzz: seed 7, .+; the input being read is (\/.+)/)?.1, "\(first)")
     #if os(Linux)
-      #expect(first.contains("its address space held to 4096 MiB"))
+      #expect(first.contains("its address space held to 2048 MiB"))
     #endif
     let ofTheInput = URL(filePath: String(input)).deletingLastPathComponent()
     #expect(FileManager.default.fileExists(atPath: ofTheInput.path))

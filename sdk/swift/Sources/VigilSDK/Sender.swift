@@ -1,32 +1,27 @@
 import Foundation
 import VigilWire
 
-/// What vigil said to a batch, or to a call for the settings.
+/// What vigil said to a batch.
 enum Sent: Equatable {
-  /// Stored, or answered: the service's settings, which every answer carries.
-  case stored(API.Settings)
-  /// A 400 with vigil's error body: vigil never stores this batch, which is deleted; or never answers this settings
-  /// call, asked again at the next launch.
+  /// Stored, now or before.
+  case stored
+  /// A 400 with vigil's error body: vigil never stores this batch, which is deleted.
   case refused(String)
   /// Every other answer (a 401, a 429, a 503, and whatever does not read as vigil's, a 200 and a 400 among them) and the
-  /// network: the same batch, later.
-  case later(String)
+  /// network: the same batch, later. `after` is the time to wait that a 429 or a 503 named, nil where none did.
+  case later(String, after: Duration? = nil)
 }
 
 protocol Sender: Sendable {
-  /// Sends `batch`, a sealed batch as LogQueue read it back, and answers what vigil said to it.
-  func send(_ batch: API.SendRecords.Input) async -> Sent
-
-  /// Asks for the install's settings, naming the release it runs.
-  func ask(_ call: API.GetSettings.Input) async -> Sent
+  /// Sends `batch`, and answers what vigil said to it.
+  func send(_ batch: API.SendBatch.Input) async -> Sent
 }
 
 /// The most bytes of a reason a line carries: a proxy's page is said as it is, cut short. Of bytes, as one Character may be a
 /// letter with any number of marks.
 private let maxReasonBytes = 200
 
-/// Sends a batch with the API's `sendRecords`, and asks for the settings with its `getSettings`, over URLSession,
-/// plain: Foundation deflates and has no gzip frame.
+/// Sends a batch with the API's `sendBatch` over URLSession, plain: Foundation deflates and has no gzip frame.
 struct HTTPSender: Sender {
   let url: URL
   let key: String
@@ -44,60 +39,73 @@ struct HTTPSender: Sender {
     return URLSession(configuration: configuration)
   }
 
-  func send(_ batch: API.SendRecords.Input) async -> Sent {
-    await answer { (transport) async throws(Call) in
-      try await transport.sendRecords(batch).settings
-    }
-  }
-
-  func ask(_ call: API.GetSettings.Input) async -> Sent {
-    await answer { (transport) async throws(Call) in
-      try await transport.getSettings(call).settings
-    }
-  }
-
-  /// What a call of the API throws.
-  private typealias Call = OneRPCCallError<Transport.Failure>
-
-  /// What vigil said to `call`.
-  private func answer(
-    _ call: @Sendable (Transport) async throws(Call) -> API.Settings
-  ) async -> Sent {
+  func send(_ batch: API.SendBatch.Input) async -> Sent {
+    let transport = Transport(base: url, key: key, session: session)
     do {
-      return .stored(try await call(Transport(base: url, key: key, session: session)))
+      let stored = try await transport.sendBatch(batch).batchID
+      return stored == batch.batchID
+        ? .stored : .later("http 200: not vigil's answer: it names another batch")
     } catch {
       switch error {
       case .sendFailed(_, let failure):
+        // among them a call that broke as what answered closed before it had read the body: no other call asks for its
+        // answer, as all it could tell is the time to wait that a 429 names
         return .later(failure.description)
       case .unwritableInput(_, let why):
-        // a call JSON cannot hold is one it never will
+        // a batch JSON cannot hold is one it never will
         return .refused(why.description)
       case .refused(_, let status, let error):
-        let detail = error.errors.first?.detail ?? ""
+        let first = error.errors.first
+        let detail = first?.detail ?? ""
         let said = detail.isEmpty ? "no detail" : cutBytes(detail, to: maxReasonBytes)
-        return status == 400 ? .refused(said) : .later("http \(status): \(said)")
+        return status == 400
+          ? .refused(said)
+          : .later(
+            "http \(status): \(said)",
+            after: Self.timeToWait(
+              namedBy: status, seconds: await transport.retryAfter ?? first?.meta?.retryAfterSeconds
+            ))
       case .unreadableAnswer(_, let response, _):
         // a proxy's or a captive portal's, whose 200 stored no batch and whose 400 refused none: taken for vigil's, it
         // would delete the whole queue in one tick
         let page = String(decoding: response.body, as: UTF8.self)
         let said = page.isEmpty ? "an empty body" : cutBytes(page, to: maxReasonBytes)
-        return .later("http \(response.status): not vigil's answer: \(said)")
+        return .later(
+          "http \(response.status): not vigil's answer: \(said)",
+          after: Self.timeToWait(namedBy: response.status, seconds: await transport.retryAfter))
       }
     }
   }
+
+  /// The time that a `status` which means later names by `seconds`: nil where that is no time to wait. One longer than any
+  /// backoff is cut to one by who waits.
+  private static func timeToWait(namedBy status: Int, seconds: Int?) -> Duration? {
+    // too many requests, and unavailable
+    guard status == 429 || status == 503, let seconds, seconds > 0 else { return nil }
+    return .seconds(seconds)
+  }
 }
 
-/// The API's requests, POSTed to the server at `base` with the ingest key as a bearer.
-private struct Transport: OneRPCSignedInTransport {
-  let base: URL
-  let key: String
-  let session: URLSession
+/// One call of the API, POSTed to the server at `base` with the ingest key as a bearer. An actor, as it keeps what the
+/// answer's head says, which the API's client gives on to nobody.
+private actor Transport: OneRPCSignedInTransport {
+  private let base: URL
+  private let key: String
+  private let session: URLSession
+  /// What the answer's `Retry-After` says, where it is a number of seconds.
+  private(set) var retryAfter: Int?
+
+  init(base: URL, key: String, session: URLSession) {
+    self.base = base
+    self.key = key
+    self.session = session
+  }
 
   struct Failure: Error, CustomStringConvertible {
     let description: String
   }
 
-  /// The most bytes of an answer that are read: vigil's settings are far under it, and whatever else answers at its
+  /// The most bytes of an answer that are read: vigil's own is far under it, and whatever else answers at its
   /// address would be held whole in the app's memory.
   private static let maxAnswerBytes = 64 << 10
 
@@ -112,13 +120,15 @@ private struct Transport: OneRPCSignedInTransport {
       guard let response = answer as? HTTPURLResponse else {
         throw Failure(description: "no HTTP response")
       }
+      retryAfter = response.value(forHTTPHeaderField: "Retry-After").flatMap {
+        Int($0.trimmingCharacters(in: .whitespaces))
+      }
       var body = Data()
       for try await byte in bytes {
+        // what is past it is left unread: an answer so cut does not read, and is taken for none of vigil's
         guard body.count < Self.maxAnswerBytes else {
           bytes.task.cancel()
-          throw Failure(
-            description:
-              "http \(response.statusCode): not vigil's answer: past \(Self.maxAnswerBytes) bytes")
+          break
         }
         body.append(byte)
       }

@@ -53,7 +53,7 @@ public struct IngestPlan: Equatable, Sendable {
 }
 
 /// The most reports of an app's batch that are kept, the first it lists: each has a body, a file flushed to the disk by
-/// itself. An app's SDK puts one into a batch, on Android as on iOS. A guess, measured on no app.
+/// itself. The apps' SDKs seal a batch at as many records. A guess, measured on no app.
 public let maxReportsPerBatch = 100
 
 /// The most binaries of its own an iOS app's launch is kept with, the first it lists: the SDK lists the executable, then

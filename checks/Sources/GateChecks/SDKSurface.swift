@@ -11,25 +11,6 @@ let serverSDKFolder = "sdk/swift-server/Sources/VigilServer/"
 /// them), so what is written about one SDK is true of the other: the surface is every declaration an app can name in
 /// any source file of the SDK, and the severities are info, warn, error and fatal on both.
 func sdkSurfaces(_ files: [RepositoryFile]) -> [Finding] {
-  sdkSurfaces(files, alone: namesOfOneSDK)
-}
-
-/// The names that one app's SDK offers and the other does not, each sorted.
-struct NamesOfOneSDK: Sendable {
-  var android: [String] = []
-  var ios: [String] = []
-}
-
-/// Android's SDK sends by `SendBatch` and the Swift one by `SendRecords` still (NEXT.md): these are what an app calls
-/// otherwise of the two until it sends by `SendBatch` too, and the lists are then empty.
-private let namesOfOneSDK = NamesOfOneSDK(
-  android: [
-    "vigil.outcome.failed.word", "vigil.outcome.ok.word", "vigil.outcome.refused",
-    "vigil.outcome.refused.word", "vigil.sendlines", "vigil.word", "vigil.word.word",
-  ],
-  ios: ["vigil.operation.tracestate", "vigil.outcome.failed.reason"])
-
-func sdkSurfaces(_ files: [RepositoryFile], alone: NamesOfOneSDK) -> [Finding] {
   let kotlinFiles = files.filter {
     $0.path.hasPrefix(kotlinSDKFolder) && $0.fileExtension == ".kt"
   }
@@ -50,15 +31,14 @@ func sdkSurfaces(_ files: [RepositoryFile], alone: NamesOfOneSDK) -> [Finding] {
   let ios = Set(swiftFiles.flatMap { swiftSurface($0.text) }).sorted()
   let androidOnly = android.filter { !ios.contains($0) }
   let iosOnly = ios.filter { !android.contains($0) }
-  if !android.contains("vigil.start") || androidOnly != alone.android || iosOnly != alone.ios {
+  if !android.contains("vigil.start") || !androidOnly.isEmpty || !iosOnly.isEmpty {
     findings.append(
       Finding(
         place: "sdk",
         message:
           "Android's SDK alone offers \(androidOnly) and iOS's alone \(iosOnly), of \(android.count) and "
-          + "\(ios.count) names, want \(alone.android) and \(alone.ios) (namesOfOneSDK), else the same names on both, "
-          + "vigil.start among them: give the other SDK each name, or keep it from an app (Kotlin's internal or private; "
-          + "no public in Swift), and take a name that both offer out of namesOfOneSDK"))
+          + "\(ios.count) names, want the same names on both, vigil.start among them: give the other SDK each name, or "
+          + "keep it from an app (Kotlin's internal or private; no public in Swift)"))
   }
   let androidSeverities = files.first { $0.path.hasSuffix("/vigil/sdk/Vigil.kt") }.map {
     kotlinSeverities($0.text)
@@ -180,7 +160,7 @@ func serverSDKSurface(_ files: [RepositoryFile], setUp: [String]) -> [Finding] {
 
 /// An SDK seals no batch past ingest's limit, or every such batch is refused and its lines are lost: the Swift SDK holds
 /// one to VigilWire's own constant, and the Android SDK's number is compared with it (`sharedValues`). The SDK's tests give
-/// limits of their own, so none fails when an app's batch is held to another number. A value of `LogQueue.Limits` is made by
+/// limits of their own, so none fails when an app's batch is held to another number. A value of `BatchQueue.Limits` is made by
 /// its initializer alone, so it is enough that each argument `batch:` in the SDK is that constant, wherever a value goes from
 /// there. Not seen are another initializer of the type, which assigns `self.batch` itself, a `batch` that is a `var`, which
 /// may have a default or be assigned later, the initializer called by its full name, `Limits.init(batch:queue:)`, and a
@@ -249,7 +229,8 @@ func kotlinSurface(_ source: String) -> [String] {
 }
 
 /// Every declaration of `source` an app can name, by its enclosing types' names and its own, in lower case, with its
-/// line: public unless it or a declaration around it says otherwise.
+/// line, that of its first modifier for a property of a constructor: public unless it or a declaration around it says
+/// otherwise.
 func kotlinDeclarations(_ source: String) -> [(name: String, line: Int)] {
   // a line that declares: its annotations and modifiers, then `object`, which may take no name, or a keyword and the
   // name it declares, with the type parameters before a function's name or after a class's (two levels of brackets
@@ -283,7 +264,8 @@ func kotlinDeclarations(_ source: String) -> [(name: String, line: Int)] {
     guard type.isOpen, let close = closingParenthesis(rest) else { return }
     for property in rest[..<close].matches(of: constructorProperty)
     where property.output.1.firstMatch(of: hidden) == nil {
-      names.append(("\(type.name).\(property.output.2.lowercased())", number))
+      let line = number + rest[..<property.range.lowerBound].count { $0 == "\n" }
+      names.append(("\(type.name).\(property.output.2.lowercased())", line))
     }
   }
   for line in code.split(separator: "\n", omittingEmptySubsequences: false) {
@@ -471,11 +453,13 @@ func swiftSurface(_ source: String) -> [String] {
 
 /// Every declaration of `source` that who takes the package can name, by its enclosing types' names and its own, with its
 /// line: one that says `public` or `open`, or sits in a public extension or protocol, and a public enum's cases with the
-/// labels of their values, as Kotlin's enum entries and a sealed type's classes with their properties are. A module
+/// names of their values, as Kotlin's enum entries and a sealed type's classes with their properties are. A module
 /// imported by `@_exported`, whose every name is given on, is one by its own name. `conformances` are what each type, public
-/// or not, and each extension names after its colon, as it is written there.
+/// or not, and each extension names after its colon, as it is written there. `docs` are the doc comments of `names`, each
+/// with the line it begins on.
 func swiftDeclarations(_ source: String) -> (
-  names: [(name: String, line: Int)], conformances: [(type: String, name: String, line: Int)]
+  names: [(name: String, line: Int)], conformances: [(type: String, name: String, line: Int)],
+  docs: [(name: String, text: String, line: Int)]
 ) {
   let tree = Parser.parse(source: source)
   let surface = SwiftSurface(viewMode: .sourceAccurate)
@@ -483,12 +467,17 @@ func swiftDeclarations(_ source: String) -> (
   let converter = SourceLocationConverter(fileName: "", tree: tree)
   return (
     surface.names.map { ($0.name, converter.location(for: $0.position).line) },
-    surface.conformances.map { ($0.type, $0.name, converter.location(for: $0.position).line) }
+    surface.conformances.map { ($0.type, $0.name, converter.location(for: $0.position).line) },
+    surface.names.compactMap { name in
+      name.declaration.flatMap { swiftDoc(of: $0, by: converter) }
+        .map { (name.name, $0.text, $0.line) }
+    }
   )
 }
 
 private final class SwiftSurface: SyntaxVisitor {
-  var names: [(name: String, position: AbsolutePosition)] = []
+  /// `declaration` is the whole one that a name stands in, a case's for the label of its value.
+  var names: [(name: String, position: AbsolutePosition, declaration: DeclSyntax?)] = []
   var conformances: [(type: String, name: String, position: AbsolutePosition)] = []
   /// The enclosing types' names, whether a member that says no access is public there, and whether the type is a
   /// public enum, whose cases are.
@@ -504,10 +493,12 @@ private final class SwiftSurface: SyntaxVisitor {
 
   /// Adds the member `name` of the enclosing types, which `token` declares.
   func append(_ name: String, at token: TokenSyntax) {
+    var declaration = token.parent
+    while let node = declaration, !node.is(DeclSyntax.self) { declaration = node.parent }
     names.append(
       (
         (scopes.map(\.name) + [name]).joined(separator: "."),
-        token.positionAfterSkippingLeadingTrivia
+        token.positionAfterSkippingLeadingTrivia, declaration?.as(DeclSyntax.self)
       ))
   }
 
@@ -544,8 +535,10 @@ private final class SwiftSurface: SyntaxVisitor {
     for element in node.elements {
       append(element.name.text, at: element.name)
       for value in element.parameterClause?.parameters ?? [] {
-        if let label = value.firstName, label.tokenKind != .wildcard {
-          append("\(element.name.text).\(label.text)", at: label)
+        // `_ word:` gives a value without a label, and a name to what an app reads of it, as Kotlin's property has one
+        let names = [value.firstName, value.secondName].compactMap { $0 }
+        if let name = names.first(where: { $0.tokenKind != .wildcard }) {
+          append("\(element.name.text).\(name.text)", at: name)
         }
       }
     }

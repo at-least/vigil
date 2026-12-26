@@ -25,6 +25,10 @@ import VigilWire
 let secondsPerInput: Double = 20
 /// The process may grow this far: a budget's bytes, and room for what the readers keep beside them.
 let maxResidentBytes = maxBytes + 512 << 20
+#if os(Linux)
+  /// An allocation past this fails at once, before the watchdog looks; macOS sets no such bound.
+  let addressSpaceBytes: rlim_t = 2 << 30
+#endif
 
 /// Ends the process at once, the watchdog's thread not waiting for the input the main thread is reading.
 @Sendable func fail(_ message: String) -> Never {
@@ -59,8 +63,7 @@ do {
 let pending = output.appending(path: "input")
 
 #if os(Linux)
-  // an allocation past 2 GiB fails at once, before the watchdog looks; macOS sets no such bound
-  var addressSpace = rlimit(rlim_cur: 2 << 30, rlim_max: 2 << 30)
+  var addressSpace = rlimit(rlim_cur: addressSpaceBytes, rlim_max: addressSpaceBytes)
   let addressSpaceLimit = __rlimit_resource_t(RLIMIT_AS.rawValue)
   guard unsafe setrlimit(addressSpaceLimit, &addressSpace) == 0,
     unsafe getrlimit(addressSpaceLimit, &addressSpace) == 0

@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import VigilHarness
+import VigilWire
 
 @testable import AcceptanceFixtures
 
@@ -609,7 +610,11 @@ func aCopyIsInDoubtByAFileThatComesOnceTheLossWasFound(
         let key = try await createProject(server, "shop")
         try await waitForTheStartPasses(server)
         let headers = [(name: "Authorization", value: "Bearer \(key)")]
-        try await server.whilePosting("/v1/SendRecords", declaringBytes: 1_000, headers: headers) {
+        // fed, as the server ends a body that brings nothing for its `bodyStretch`, which this machine may take to the stop
+        try await server.whilePosting(
+          "/v1/SendRecords", declaringBytes: batchLimitBytes, headers: headers,
+          fedUpTo: batchLimitBytes - 1
+        ) {
           try run(
             "head -c $(stat -c %s vigil.db) /dev/urandom > noise; cp noise vigil.db", in: folder)
           #expect(try await sendRecords(server, key: key, crash(4)).status == 503)

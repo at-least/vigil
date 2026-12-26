@@ -32,8 +32,7 @@ An agent configuring an app follows this; `vigil-admin project create` prints th
 - An error the app caught and cannot recover from is logged at `error` (or `fatal`): a request that failed for good, a
   purchase or a save that did not go through, a response it could not decode. vigil groups it by where it was logged and
   gives an agent a finding of it, as of a crash, which its fix closes by bringing its rate down; a condition the app
-  handles as designed (the user offline, a cancel) is logged under `error` (on iOS under the service's threshold, `error` unless
-  `vigil-admin service set` sets another), a line alone, or it opens findings no fix can close. The message names what
+  handles as designed (the user offline, a cancel) is logged under `error`, a line alone, or it opens findings no fix can close. The message names what
   failed and why, never an id or the user's data: the title quotes its first line, and the group is the site's whatever
   the message.
 - A logger of the app's own that calls `Vigil.log` makes every error its own site unless it passes the caller's
@@ -42,16 +41,15 @@ An agent configuring an app follows this; `vigil-admin project create` prints th
   forwarded: the logger and its caller are both frames of the site.
 - A piece of work the user waits on (a purchase, a sign-in, a sync) is a `Vigil.operation(name)`, ended once on every
   path, a thrown one too: one never ended is a failure at the next launch. Its name is a fixed word, never an id or a
-  path, as each name is counted apart. Each request it makes carries its `traceparent` as a header, on iOS its
-  `tracestate` too, so a server's lines and spans of that request are its trace.
-- How an operation ended is said by who has to act. On Android `ok` is that the user got what they asked for; `refused`
+  path, as each name is counted apart. Each request it makes carries its `traceparent` as a header, so a server's lines and spans of that request are its trace.
+- How an operation ended is said by who has to act. `ok` is that the user got what they asked for; `refused`
   that a rule said no and the user knows it (no stock, a wrong password, a declined card); `failed` that the app, or a
   service it needs, could not (no answer, one that does not decode, a full disk). A refusal called a failure is a fault
   that no fix ends; a failure called a refusal is a fault that nobody sees. The last two take a word, as `ok` may where it has kinds: a constant of an enum of the
-  app's that is a `Vigil.Word`, as each word is counted apart, never an id or an exception's text, which is logged as a
-  line. On iOS an operation ends with `ok` or `failed(reason)`.
-- On Android an app that lets its user write to support calls `Vigil.sendLines()` as it opens the mail, and writes
-  `Vigil.installId` into the mail: the lines on the device are sent then alone, but for the few before a problem, and
+  app's that is a `Vigil.Word` (in Swift an enum of Strings, by its raw values), as each word is counted apart, never an id or an exception's text, which is logged as a
+  line.
+- An app that lets its user write to support calls `Vigil.sendLines()` as it opens the mail, and writes
+  `Vigil.installID` (`installId` in Kotlin) into the mail: the lines on the device are sent then alone, but for the few before a problem, and
   the id is what they are found by.
 - vigil takes the platform's report as correct and runs nothing beside it, and it reaches as far back as the
   platform's own reporting: a collector of its own for an older system is not one a project this size keeps stable.

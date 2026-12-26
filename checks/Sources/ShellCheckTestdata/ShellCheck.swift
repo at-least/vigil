@@ -1,12 +1,13 @@
+import ListedFiles
 import ProcessRunner
 
-/// Refuses what ShellCheck finds in the scripts git lists in the testdata folders of `repository`, with its text;
-/// answers how many it read. git is started with `environment`.
+/// Refuses what ShellCheck finds in the scripts of the testdata folders of `repository` that git has or that are not added
+/// yet, with its text; answers how many it read. git is started with `environment`.
 func shellCheckTestdata(of repository: String, environment: ProgramEnvironment) throws -> Int {
-  let scripts = try answer(
-    ["git", "ls-files", "server/testdata/*.sh", "sdk/testdata/*.sh"], in: repository,
+  let scripts = try listedFiles(
+    in: repository, matching: ["server/testdata/*.sh", "sdk/testdata/*.sh"],
     environment: environment
-  ).split(separator: "\n").map(String.init)
+  ).map(\.path)
   guard !scripts.isEmpty else {
     throw Refused(
       "git lists no script in server/testdata or sdk/testdata: delete this check, which reads none")

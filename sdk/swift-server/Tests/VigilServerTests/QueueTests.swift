@@ -24,7 +24,7 @@ private let now = Date(timeIntervalSince1970: 1_765_400_000)
   }
   let sent = recorder.sent()
   #expect(
-    sent.own == ["vigil.queue status=full dropped_lines=0 dropped_payloads=2 dropped_starts=0"])
+    sent.own == ["vigil.queue status=full dropped_lines=0 dropped_payloads=2"])
   #expect(sent.loose.map(\.line.message) == ["2", "3", "4", "5"])
   if case .own(let line) = sent.first {
     #expect(line.severity == .warn)

@@ -25,8 +25,7 @@ private let heedsNoSignal = """
   await #expect(processExitsWith: .success) {
     try withFolder { folder in
       let program = folder.appending(path: "vigil").path
-      try Data(heedsNoSignal.utf8).write(to: URL(fileURLWithPath: program))
-      try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program)
+      try writeProgram(heedsNoSignal, to: URL(fileURLWithPath: program))
 
       let journal = Journal(path: folder.appending(path: "journal").path)
       Thread.detachNewThread {
@@ -66,8 +65,7 @@ private let saysItsVariables = """
   await #expect(processExitsWith: .success) {
     try withFolder { folder in
       let program = folder.appending(path: "vigil").path
-      try Data(saysItsVariables.utf8).write(to: URL(fileURLWithPath: program))
-      try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program)
+      try writeProgram(saysItsVariables, to: URL(fileURLWithPath: program))
       unsafe setenv("LD_PRELOAD", "/nonexistent/one.so", 1)
       let unit = "[Service]\nEnvironment=ONE=a=b\n#Environment=TWO=c\nUser=vigil\n"
       let errors = folder.appending(path: "stderr")
@@ -124,8 +122,7 @@ private let hangsLater = """
   ) {
     try withFolder { folder in
       let docker = folder.appending(path: "docker").path
-      try Data(hangsLater.utf8).write(to: URL(fileURLWithPath: docker))
-      try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: docker)
+      try writeProgram(hangsLater, to: URL(fileURLWithPath: docker))
       let path = try #require(ProcessInfo.processInfo.environment["PATH"])
       unsafe setenv("PATH", "\(folder.path):\(path)", 1)
       let box = try Box(container: "/nonexistent/vigil", packages: [], timeToAnswer: .seconds(1))
@@ -168,8 +165,7 @@ private let writesDownTheRemoval = """
   await #expect(processExitsWith: .success) {
     try withFolder { folder in
       let docker = folder.appending(path: "docker").path
-      try Data(writesDownTheRemoval.utf8).write(to: URL(fileURLWithPath: docker))
-      try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: docker)
+      try writeProgram(writesDownTheRemoval, to: URL(fileURLWithPath: docker))
       let path = try #require(ProcessInfo.processInfo.environment["PATH"])
       unsafe setenv("PATH", "\(folder.path):\(path)", 1)
       let box = try Box(container: "/nonexistent/vigil", packages: [])
@@ -217,8 +213,7 @@ private func hasEnded(theProcessOf number: URL) throws -> Bool {
         esac
 
         """
-      try Data(script.utf8).write(to: URL(fileURLWithPath: program))
-      try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program)
+      try writeProgram(script, to: URL(fileURLWithPath: program))
       let refused = #expect(throws: Refused.self) {
         try smoke(
           Box(here: program, data: folder.path, unit: ""), version: "test",
@@ -446,6 +441,38 @@ private let refusesTheRemoval = """
 
   """
 
+/// Whoever runs the smoke writes no call of ProcessRunner's, whose own words name the argument that gives a program longer.
+@Test func aCommandThatIsStoppedPastItsBoundIsSaidWithNoArgumentOfACall() async {
+  await #expect(processExitsWith: .success) {
+    try withFolder { folder in
+      let end = Stop(after: .seconds(1), isKilled: false).whatHappened
+      let hangs =
+        "#!/bin/sh\ncase \"$*\" in\nversion) echo 'vigil test' ;;\ninit | 'exec '*) exec sleep 600 ;;\nesac\n"
+      for name in ["vigil", "docker"] {
+        try writeProgram(hangs, to: folder.appending(path: name))
+      }
+      let ofInit = #expect(throws: Refused.self) {
+        try smoke(
+          Box(
+            here: folder.appending(path: "vigil").path, data: folder.path, unit: "",
+            timeToRun: .seconds(1)), version: "test",
+          journal: Journal(path: folder.appending(path: "journal").path),
+          errors: folder.appending(path: "stderr").path)
+      }
+      #expect(ofInit?.description == "\ninit did not make the database: it ended with \(end)")
+      let path = try #require(ProcessInfo.processInfo.environment["PATH"])
+      unsafe setenv("PATH", "\(folder.path):\(path)", 1)
+      let ofTheInstall = #expect(throws: Refused.self) {
+        try Box(container: "/nonexistent/vigil", packages: [], timeToRun: .seconds(1))
+      }
+      #expect(
+        ofTheInstall?.description
+          == "\nthe run section's packages did not install in debian:trixie: docker exec ended with \(end)"
+      )
+    }
+  }
+}
+
 /// Docker answered here, so that what it said is what is to be mended, before the container is removed by hand.
 @Test func aRemovalThatDockerRefusesSaysWhatItSaid() async throws {
   let ended = await #expect(
@@ -453,8 +480,7 @@ private let refusesTheRemoval = """
   ) {
     try withFolder { folder in
       let docker = folder.appending(path: "docker").path
-      try Data(refusesTheRemoval.utf8).write(to: URL(fileURLWithPath: docker))
-      try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: docker)
+      try writeProgram(refusesTheRemoval, to: URL(fileURLWithPath: docker))
       let path = try #require(ProcessInfo.processInfo.environment["PATH"])
       unsafe setenv("PATH", "\(folder.path):\(path)", 1)
       try Box(container: "/nonexistent/vigil", packages: []).remove()
