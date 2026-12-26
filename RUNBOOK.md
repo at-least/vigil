@@ -759,8 +759,7 @@ made, and all else is the newest call's. The lines of the server's own work (`ve
   answers each batch and /health 503 from then on and says none of them here, and its passes stop without a line. "A log without
   its database" says what is done.
 - `database: not copied` (`error`, `fix`, `duration_ms`): no whole copy of the lost database was made or has its name, or one was
-  asked for by SIGUSR1 while nothing was found lost. Or a read or a write failed as on a file that was written over or cut, with
-  SQLite's words for it in `error`, maybe
+  asked for by SIGUSR1 while nothing was found lost. Or a read or a write failed as on a file that was written over or cut, maybe
   after a copy was made, which then does not go back: vigil makes none by itself while it runs then, as it would let go of rows that
   its memory alone may have. SIGUSR1 has it make one, which its maintainer asks for once the rows were read.
 - `systemd: notify failed` (`state`, `socket`, `error`): serve could not reach systemd's socket; the watchdog will
