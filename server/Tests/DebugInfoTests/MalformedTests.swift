@@ -136,7 +136,8 @@ func locationMap(of functions: [FunctionBuilder], budget: inout WorkBudget) thro
 /// A line table of `version` whose header, after its length, is `header`, then `program`; `headerLength` where the file
 /// says another length than the header's own.
 private func lineTable(
-  version: UInt16, header: [UInt8], program: [UInt8] = [], headerLength: UInt32? = nil
+  version: UInt16, compDir: String = "/src/app", header: [UInt8], program: [UInt8] = [],
+  headerLength: UInt32? = nil
 ) throws -> LineTable? {
   // version 5 has the address and segment selector sizes before the header's length
   let body =
@@ -150,7 +151,7 @@ private func lineTable(
   var budget = WorkBudget(reading: body.count)
   return try LineTable(
     DWARF(sections, budget: &budget),
-    key: LineTable.Key(offset: 0, compDir: TextByItsBytes("/src/app"), addressSize: 8),
+    key: LineTable.Key(offset: 0, compDir: TextByItsBytes(compDir), addressSize: 8),
     isRelocatable: true,
     budget: &budget)
 }
@@ -196,6 +197,8 @@ private let lineHeader: [UInt8] =
   ("/src/", "./a//b.c", "/src/a/b.c"),
   ("src", "../../b.c", "../b.c"), ("src", "../a/./b.c", "a/b.c"),
   ("/", "<compiler-generated>", "<compiler-generated>"),
+  // a build at the root of a container, or one whose compiler was told to write its folder as "/"
+  ("/", "src/app/main.c", "/src/app/main.c"),
   ("//src", "b.c", "/src/b.c"), (#"C:\src"#, #"..\..\b.c"#, #"C:\b.c"#),
   (#"C:/src/"#, "a/b.c", #"C:\src\a\b.c"#),
   (#"C:\src"#, #"D:\b.c"#, #"D:\b.c"#), (#"\\host\share\src"#, #"..\..\b.c"#, #"\\host\share\b.c"#),
@@ -209,6 +212,22 @@ func aPathIsOneTextHoweverItsLineTableHoldsIt(directory: String, name: String, p
     lineHeader + [1] + text + [1] + Array(directory.utf8) + [0]
     + [2] + text + directoryIndex + [1] + Array(name.utf8) + [0, 0]
   #expect(try #require(try lineTable(version: 5, header: header)).file(0) == path)
+}
+
+/// A directory of a line table is put under the compilation's, and a file under that: neither join puts a second separator
+/// after a directory that ends with one, which would make the first two names of the path a host and its share.
+@Test func aFileUnderAnIncludeDirectoryOfTheRootIsFromTheRoot() throws {
+  let four: [UInt8] =
+    lineHeader + Array("src/app".utf8) + [0, 0] + Array("main.c".utf8) + [0, 1, 0, 0] + [0]
+  #expect(
+    try #require(try lineTable(version: 4, compDir: "/", header: four)).file(1)
+      == "/src/app/main.c")
+  let text: [UInt8] = [1, 0x08]
+  let directoryIndex: [UInt8] = [2, 0x0b]
+  let five =
+    lineHeader + [1] + text + [2] + Array("/".utf8) + [0] + Array("src/app".utf8) + [0]
+    + [2] + text + directoryIndex + [1] + Array("main.c".utf8) + [0, 1]
+  #expect(try #require(try lineTable(version: 5, header: five)).file(0) == "/src/app/main.c")
 }
 
 /// A line that 32 bits do not hold is no line a tool writes, and none is shown: cut to them it would be another line.

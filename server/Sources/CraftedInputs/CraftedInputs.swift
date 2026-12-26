@@ -265,6 +265,15 @@ public enum Crafted {
       children: { _ in [] }, line: lineProgram(directory: directory, rows: 0))
   }
 
+  /// An ELF library whose line program has one file, in a directory of `count` segments of one letter.
+  public static func elfFileOfManySegments(count: Int) -> [UInt8] {
+    elfOfOneUnit(
+      rootAttributes: (specs: [0x10, 0x17], values: le32(0)), abbreviations: [],
+      children: { _ in [] },
+      line: lineProgram(directory: Array(String(repeating: "/a", count: count).utf8) + [0], rows: 0)
+    )
+  }
+
   /// An ELF object of `symbols` symbols whose `.debug_info` has `count` relocation sections, all over the bytes of the
   /// symbol table. The same 24 bytes are a symbol (its name, type and section, then its value and its size) and a
   /// relocation (its offset, then its symbol's number with its type, and its addend), so each symbol but the first two is

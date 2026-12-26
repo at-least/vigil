@@ -539,19 +539,24 @@ func symbolsSharingANameAreSortedWithoutComparingItForEach() throws {
   #expect(budget.stepsSpent >= 2 * symbols.reduce(0) { $0 + $1.name.utf8.count })
 }
 
-/// A path is put together through copies of its bytes: they are drawn while it is made, and given back.
-@Test func aPathIsDrawnForTheCopiesItIsMadeThrough() throws {
-  let length = 1_000_000
-  let bytes = Crafted.elfFileOfALongDirectory(length: length)
-  // the section, the directory's name in it and the file's path are held together
-  let limit = 7 * length / 2
-  var small = WorkBudget(bytes: limit, steps: .max)
-  #expect(throws: SymbolFileError.tooMuchWork(TooMuchWork(resource: .bytes, limit: limit))) {
-    try readTable(bytes, budget: &small)
+/// A path is cleaned in one buffer, however many segments it has: the buffer is drawn before it is made and given back, and
+/// so much stays drawn as a new string holds, nothing where the path is clean already.
+@Test func aPathIsCleanedInOneBufferThatIsDrawn() throws {
+  let clean = String(repeating: "/a", count: 1_000)
+  for (path, cleaned) in [
+    (clean, clean), (clean + "/../b/./", clean.dropLast(2) + "/b"),
+    ("\(clean)\(String(repeating: "/..", count: 1_001))/b", "/b"),
+  ] {
+    let buffer = path.utf8.count + bytesPerObject
+    let new = path == cleaned ? 0 : inString(cleaned.utf8.count)
+    var budget = WorkBudget(bytes: buffer + new, steps: 0)
+    let got = try cleanPath(path, budget: &budget)
+    #expect(got == cleaned)
+    #expect(budget.bytesSpent == new)
+    unsafe #expect((storage(got) == storage(path)) == (path == cleaned))
+    var small = WorkBudget(bytes: buffer + new - 1, steps: 0)
+    #expect(throws: ParseError.self) { try cleanPath(path, budget: &small) }
   }
-  var budget = WorkBudget(reading: bytes.count)
-  try readTable(bytes, budget: &budget)
-  #expect(budget.bytesSpent < limit)
 }
 
 /// An id is kept as text, each byte of it once a string of its own.

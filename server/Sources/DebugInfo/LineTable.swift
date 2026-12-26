@@ -78,7 +78,12 @@ struct LineTable {
     for file in files {
       try budget.draw(steps: 1 + (file?.utf8.count ?? 0))
       try budget.draw(bytes: inArray(String?.self))
-      paths.append(file.map { cleanPath(lineFilePath($0)) }.flatMap { $0.isEmpty ? nil : $0 })
+      guard let file else {
+        paths.append(nil)
+        continue
+      }
+      let path = try cleanPath(try lineFilePath(file, budget: &budget), budget: &budget)
+      paths.append(path.isEmpty ? nil : path)
     }
     sequences = try sequencesOfRows(
       entries, files: paths, isRelocatable: isRelocatable, budget: &budget)
@@ -181,13 +186,18 @@ private func sequencesOfRows(
 
 /// Undoes the join for a name like "<compiler-generated>" (Swift, directory "/"); the line program does not keep the
 /// name apart, so a name holding "/" before such a last component is cut too.
-private func lineFilePath(_ path: String) -> String {
-  let bytes = Array(path.utf8)
-  let last = bytes[(bytes.lastIndex(of: UInt8(ascii: "/")).map { $0 + 1 } ?? 0)...]
-  if last.first == UInt8(ascii: "<") && last.last == UInt8(ascii: ">") {
-    return String(decoding: last, as: UTF8.self)
+private func lineFilePath(_ path: String, budget: inout WorkBudget) throws(ParseError) -> String {
+  guard path.utf8.last == UInt8(ascii: ">"),
+    let slash = path.utf8.lastIndex(of: UInt8(ascii: "/"))
+  else {
+    return path
   }
-  return path
+  let last = path[path.utf8.index(after: slash)...]
+  guard last.utf8.first == UInt8(ascii: "<") else {
+    return path
+  }
+  try budget.draw(bytes: inString(last.utf8.count))
+  return String(last)
 }
 
 extension RandomAccessCollection {
@@ -580,23 +590,30 @@ private func lineEntries(of program: ByteCursor, header: LineTableHeader, budget
   return (rows, files)
 }
 
-/// A relative `path` under `directory`, cleaned by who keeps it. Draws the joined path's bytes, and those of the copies it
-/// is made through while it is made.
+/// A relative `path` under `directory`, cleaned by who keeps it. Draws the bytes of the joined path, which is made in place.
 private func joinDWARFPath(_ directory: String, _ path: String, budget: inout WorkBudget)
   throws(ParseError) -> String
 {
   if directory.isEmpty || path.isEmpty {
     return directory + path
   }
-  let count = directory.utf8.count + 1 + path.utf8.count
-  try budget.draw(bytes: inString(count) + 2 * count)
-  defer { budget.letGo(2 * count) }
-  let (drive, rest) = splitDrive(Array(path.utf8))
-  if drive.isEmpty {
-    return "\(directory)/\(path)"
+  let drive = path.utf8.prefix(driveLength(of: path.utf8Span.span))
+  if !drive.isEmpty {
+    let own = directory.utf8.prefix(driveLength(of: directory.utf8Span.span))
+    // a path of another drive has no use for the directory
+    guard own.elementsEqual(drive, by: { lowercased($0) == lowercased($1) }) else {
+      return path
+    }
   }
-  let own = splitDrive(Array(directory.utf8)).drive
-  // a path of another drive has no use for the directory
-  return own.map(lowercased) == drive.map(lowercased)
-    ? "\(directory)/\(String(decoding: rest, as: UTF8.self))" : path
+  let rest = path[drive.endIndex...]
+  // after `/` a second one would make what follows a host and its share
+  let separator = directory.utf8.last.map(isPathSeparator) == true ? "" : "/"
+  let count = directory.utf8.count + separator.utf8.count + rest.utf8.count
+  try budget.draw(bytes: inString(count))
+  var joined = ""
+  joined.reserveCapacity(count)
+  joined += directory
+  joined += separator
+  joined += rest
+  return joined
 }

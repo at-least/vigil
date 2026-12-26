@@ -275,6 +275,10 @@ func crafted() -> [Input] {
     Input(
       kind: .symbolFile, name: "elf-file-of-a-long-directory",
       bytes: Crafted.elfFileOfALongDirectory(length: 5_000_000)),
+    // a list of its segments, of 32 bytes for each two of the path's, passes the process's bound
+    Input(
+      kind: .symbolFile, name: "elf-file-of-many-segments",
+      bytes: Crafted.elfFileOfManySegments(count: 28_000_000)),
     Input(
       kind: .symbolFile, name: "elf-compressed-symtab",
       bytes: Crafted.elfCompressedRelocations(count: 1, claim: 240_000_000)),
