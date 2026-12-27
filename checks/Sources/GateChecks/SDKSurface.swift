@@ -78,7 +78,8 @@ let serverSDKDeclarations = [
   "SetUpRefusal.description",
   "SetUpRefusal.Setting", "SetUpRefusal.Setting.key", "SetUpRefusal.Setting.version",
   "SetUpRefusal.Setting.host",
-  "Flow", "Flow.name", "Flow.rule", "FlowRule", "FlowRule.init",
+  "Flow", "Flow.Result", "Flow.Refusal", "Flow.Failure", "Flow.Part", "Flow.name", "Flow.rule",
+  "FlowRule", "FlowRule.init",
   "Word", "Word.word", "Word.word", "Never.word", "NoWord", "NoWord.none", "NoWord.word",
   "Ended", "Ended.ok", "Ended.ok", "Ended.ok.detail", "Ended.ok.subject",
   "Ended.refused", "Ended.refused.detail", "Ended.refused.subject",
@@ -633,6 +634,12 @@ private final class SwiftSurface: SyntaxVisitor {
       $0.as(AttributeSyntax.self)?.attributeName.trimmedDescription == "_exported"
     }
     if isGivenOn { append(node.path.trimmedDescription, at: node.importKeyword) }
+    return .skipChildren
+  }
+
+  // a public protocol's, which who conforms to it writes by name
+  override func visit(_ node: AssociatedTypeDeclSyntax) -> SyntaxVisitorContinueKind {
+    if isPublic(node.modifiers) { append(node.name.text, at: node.name) }
     return .skipChildren
   }
 

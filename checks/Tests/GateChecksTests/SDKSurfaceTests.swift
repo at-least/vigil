@@ -328,6 +328,18 @@ private let wantsTheSame =
   #expect(swiftSurface(source) == ["logging", "said"])
 }
 
+@Test func aPublicProtocolsAssociatedTypesAreNamesWithTheirDocComments() {
+  let source = """
+    public protocol Flow {
+      /// How it ended.
+      associatedtype Result: Word = NoWord
+    }
+    protocol Hidden { associatedtype Other }
+    """
+  #expect(swiftSurface(source) == ["flow", "flow.result"])
+  #expect(swiftDeclarations(source).docs.map(\.text) == ["How it ended."])
+}
+
 /// The Swift SDK's tests give limits of their own, so none fails when an app's batch is held to another number.
 @Test func aSwiftBatchHeldToAnotherNumberThanTheWiresIsRefused() {
   let queue = "sdk/swift/Sources/VigilSDK/BatchQueue.swift"
