@@ -245,15 +245,14 @@ private final class WallClockReads: SyntaxVisitor {
   }
 
   /// `.now` with no type before it is a `Date`'s where it is no call, as DispatchTime's is (`.now()`), and no case that a
-  /// pattern matches (`case .now:`).
+  /// pattern matches (`case .now:`, `case (.now, _):`, `case .some(.now):`).
   override func visit(_ node: MemberAccessExprSyntax) -> SyntaxVisitorContinueKind {
     let isCalled = node.parent?.as(FunctionCallExprSyntax.self)?.calledExpression.id == node.id
-    let isMatched = node.parent?.is(ExpressionPatternSyntax.self) == true
     let reads = [
       "Date.now", "Date.timeIntervalSinceReferenceDate", "NSDate.timeIntervalSinceReferenceDate",
     ]
     if reads.contains(withoutModule(node))
-      || (node.trimmedDescription == ".now" && !isCalled && !isMatched)
+      || (node.trimmedDescription == ".now" && !isCalled && !isMatched(node))
     {
       refuse(node)
     }
@@ -265,9 +264,29 @@ private final class WallClockReads: SyntaxVisitor {
     return .visitChildren
   }
 
+  /// Whether a pattern matches `node`, alone or as a part of what it is built of: a tuple, an optional's `?` and a case's
+  /// values. A case is what is called as a member (`.some(…)`, `Turn.later(…)`): a function called by its name is given a value.
+  private func isMatched(_ node: some SyntaxProtocol) -> Bool {
+    var part = Syntax(node)
+    while let parent = part.parent {
+      if parent.is(ExpressionPatternSyntax.self) { return true }
+      let call = parent.as(FunctionCallExprSyntax.self)
+      guard
+        parent.is(LabeledExprSyntax.self) || parent.is(LabeledExprListSyntax.self)
+          || parent.is(TupleExprSyntax.self) || parent.is(OptionalChainingExprSyntax.self)
+          || call?.calledExpression.is(MemberAccessExprSyntax.self) == true
+      else { return false }
+      part = parent
+    }
+    return false
+  }
+
   private func withoutModule(_ node: some ExprSyntaxProtocol) -> String {
     let text = node.trimmedDescription
-    return text.hasPrefix("Foundation.") ? String(text.dropFirst("Foundation.".count)) : text
+    for module in ["Foundation.", "CoreFoundation."] where text.hasPrefix(module) {
+      return String(text.dropFirst(module.count))
+    }
+    return text
   }
 
   private func refuse(_ node: some SyntaxProtocol) {
