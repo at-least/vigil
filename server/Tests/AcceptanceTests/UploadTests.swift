@@ -270,19 +270,32 @@ private func lines(_ server: Server, _ msg: String) throws -> [String] {
     }
   }
 
-  /// Uploads sent at once take the memory of one: twice that of a body's bytes would be two of them.
+  /// Uploads sent at once take the memory of one: twice that of a body's bytes would be two of them. Each is a native
+  /// library with zeros behind it, which is whole in memory while its ids are read and of which only what names it is read,
+  /// so the turns they wait for are as long as taking the bytes from the disk, and none comes near the longest that one
+  /// waits (`longestWaitToBeRead` in Service). The last byte of each is sent once all else is on the disk, so they are
+  /// whole together.
   @Test func uploadsSentAtOnceTakeTheMemoryOfOne() async throws {
     try await withUploads { server, ci in
-      let before = try server.peakMemory()
       let bytes = 64 * mebibyte
-      async let first = uploadSymbolFile(
-        server, ci: ci, project: "shop", largeMapping("0a", bytes))
-      async let second = uploadSymbolFile(
-        server, ci: ci, project: "shop", largeMapping("0b", bytes))
-      async let third = uploadSymbolFile(
-        server, ci: ci, project: "shop", largeMapping("0c", bytes))
-      let statuses = try await [first, second, third].map(\.status)
-      #expect(statuses == [200, 200, 200])
+      var body = try fixture("debuginfo/libnames.so")
+      body.append(Data(count: bytes - body.count))
+      let count = 3
+      let before = try server.peakMemory()
+      let statuses = try await server.statuses(
+        ofPostsAtOnce: count, symbolsPath,
+        headers: [[(name: "Authorization", value: "Bearer \(ci)")]], body: body
+      ) {
+        let areOnTheDisk = try await becomesTrue {
+          let sizes = try blobFiles(server).map {
+            try FileManager.default.attributesOfItem(
+              atPath: server.folder.appending(path: "blobs/\($0)").path)[.size] as? Int
+          }
+          return sizes == Array(repeating: bytes - 1, count: count)
+        }
+        try #require(areOnTheDisk)
+      }
+      #expect(statuses == Array(repeating: 200, count: count))
       let peak = try server.peakMemory()
       #expect(peak - before < bytes * 2, "\(before) then \(peak)")
     }
