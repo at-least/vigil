@@ -679,6 +679,16 @@ func theTimesOfTheDiskAreThoseOfTheAPI(time: Int64, beside: Int64) throws {
   #expect(try none.trim(beingSent: nil) == [.lines: .max, .batches: 1])
 }
 
+/// Nor does a batch that is thrown away with a count of batches in it, beside which it is one more.
+@Test(.ownFolder) func aBatchBesideTheMostBatchesAnIntHoldsIsNoOneMore() throws {
+  let queue = try opened(try temporaryDirectory())
+  try queue.count(.batches, .max)
+  try queue.append("a")
+  try queue.seal()
+  let batch = try #require(try queue.batches().last)
+  #expect(try queue.throwAway(batch) == [.batches: .max])
+}
+
 /// A count under 0 is none: it does not read, as it would take from the others.
 @Test(.ownFolder) func aCountUnderNoneDoesNotRead() throws {
   let dir = try temporaryDirectory()

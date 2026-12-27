@@ -172,6 +172,19 @@ private func contents(of dir: URL) throws -> [String: Data] {
   }
 }
 
+/// What came, went or changed in a folder from `before` to `after`, each file by its name and with its bytes.
+private func changes(from before: [String: Data], to after: [String: Data]) -> [String] {
+  Set(before.keys).union(after.keys).sorted().compactMap { name in
+    switch (before[name], after[name]) {
+    case (nil, let came?): "\(name) came, of \(came.count) bytes"
+    case (let gone?, nil): "\(name) went, of \(gone.count) bytes"
+    case (let old?, let new?) where old != new:
+      "\(name) changed, from \(old.count) bytes to \(new.count)"
+    default: nil
+    }
+  }
+}
+
 /// A queue that holds a few batches of one operation each.
 private let fewBatches = BatchQueue.Limits(batch: batchLimitBytes, queue: 3_000)
 
@@ -198,9 +211,9 @@ private func offlineWithAFullQueue(_ device: Device, _ dir: URL) async throws ->
     device.clock.now += 30
     await recorder.tickNow()
   }
-  // compared outside the macro, which would print every file
-  let isUnchanged = try contents(of: dir) == before
-  #expect(isUnchanged)
+  // reckoned outside the macro, which would print every file
+  let changed = changes(from: before, to: try contents(of: dir))
+  #expect(changed == [])
   let kept = try batchNames(in: dir).count
   device.sender.forget()
   device.sender.answer = .stored
@@ -248,6 +261,27 @@ func countsSealedAloneAreOfWhenTheyAreSealed(suspended: TimeInterval) async thro
   #expect(sent.map(\.what) == [.lines])
   #expect(sent.map(\.at) == [device.clock.now])
   #expect(device.said.lines == [])
+}
+
+/// Counts of several batches that are thrown away one after another, as they are too old, end no process where no Int holds
+/// their sum: they are the most that one holds.
+@Test(.ownFolder) func countsOfBatchesTooOldAreTheMostAnIntHolds() async throws {
+  let dir = try temporaryDirectory()
+  let device = Device()
+  let killed = BatchQueue(dir: dir, say: { Issue.record("\($0)") })
+  let then = device.clock.now
+  #expect(try killed.open(launch: launch("2.1"), at: then) == 0)
+  for _ in 0..<2 {
+    try killed.append(
+      .dropped(API.Dropped(at: then, what: .lines, count: .max)), at: then, now: then)
+    try killed.seal()
+  }
+  device.clock.now += 8 * 24 * 60 * 60
+  let recorder = try device.recorder(dir: dir)
+  recorder.start()
+  await recorder.settle()
+  await recorder.tickNow()
+  #expect(device.sent.dropped == ["batches 1", "lines \(Int.max)"])
 }
 
 /// A process may stand still for days, its app suspended, with an operation that no tick has sealed yet: that one is too old
