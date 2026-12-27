@@ -373,6 +373,17 @@ internal class BatchQueue(
         if (pendingRecords >= MAX_RECORDS_PER_BATCH || pendingBytes >= SEAL_BYTES) seal()
     }
 
+    /**
+     * Makes what is pending a batch, as [seal] does, and counts alone as of [nowMs]: ones that
+     * waited for days, as the process stood still, would be deleted as too old, or left out by
+     * vigil where they came a moment before that. Ones that do not read are sealed as they are, and
+     * counted as the batch is read to be sent.
+     */
+    fun sealAsOf(nowMs: Long) {
+        if (holdsCountsAlone()) writeCounts(emptyList(), nowMs, under = opened())
+        seal()
+    }
+
     /** Makes what is pending a batch, each logged error with the times its site came. */
     fun seal() {
         if (pendingBytes == 0L) return

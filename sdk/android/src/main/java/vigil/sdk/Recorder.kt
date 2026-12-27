@@ -475,13 +475,14 @@ internal class Recorder(
     }
 
     /**
-     * Seals the launch's records. Counts of what was thrown away are no reason alone to seal a
-     * batch while the last call failed or the queue has no room for it: each would push out a
-     * batch, which is counted in turn, and an app that does nothing offline would lose them all.
+     * Seals the launch's records, counts alone as of now ([BatchQueue.sealAsOf]). Counts of what
+     * was thrown away are no reason alone to seal a batch while the last call failed or the queue
+     * has no room for it: each would push out a batch, which is counted in turn, and an app that
+     * does nothing offline would lose them all.
      */
     private fun sealUnlessCountsWait() {
         val waits = queue.holdsCountsAlone() && (failures > 0 || !queue.hasRoomForPending())
-        if (!waits) queue.seal()
+        if (!waits) queue.sealAsOf(now())
     }
 
     /**
