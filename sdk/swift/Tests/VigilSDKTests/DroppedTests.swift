@@ -225,6 +225,31 @@ private func offlineWithAFullQueue(_ device: Device, _ dir: URL) async throws ->
   #expect(counts(device.sent) == [.batches: 21], "all the others and the start")
 }
 
+private let aSecondUnderSevenDays: TimeInterval = 604_799
+private let eightDays: TimeInterval = 691_200
+
+/// Counts that no record joins are of the time that they are sealed at: the batch of ones that waited as the app was
+/// suspended for days is not deleted as too old, and vigil, which takes no record of more than 7 days ago, takes them.
+@Test(.ownFolder, arguments: [aSecondUnderSevenDays, eightDays])
+func countsSealedAloneAreOfWhenTheyAreSealed(suspended: TimeInterval) async throws {
+  let device = Device()
+  let recorder = try device.recorder()
+  recorder.start()
+  await recorder.settle()
+  recorder.whileHeld {
+    for _ in 0..<10_000 { recorder.log(.info, String(repeating: "x", count: 1_024), site: site) }
+  }
+  // a send's trim records what was thrown away, which waits for the tick
+  recorder.report(diagnostics: [])
+  await recorder.settle()
+  device.clock.now += suspended
+  await recorder.tickNow()
+  let sent = device.sent.flatMap(\.records).compactMap(\.dropped)
+  #expect(sent.map(\.what) == [.lines])
+  #expect(sent.map(\.at) == [device.clock.now])
+  #expect(device.said.lines == [])
+}
+
 /// A process may stand still for days, its app suspended, with an operation that no tick has sealed yet: that one is too old
 /// for vigil, and takes with it no operation, no error and no count that comes after it.
 @Test(.ownFolder) func whatStoodStillForDaysTakesNothingNewWithIt() async throws {

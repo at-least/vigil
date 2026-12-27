@@ -329,6 +329,14 @@ final class BatchQueue {
     if pendingRecords >= Self.maxRecordsPerBatch || pendingBytes >= Self.sealBytes { try seal() }
   }
 
+  /// Makes what is pending a batch, as `seal` does, and counts alone as of `now`: ones that waited for days, the app
+  /// suspended, would be deleted as too old, or left out by vigil a moment before that. Ones that do not read are sealed as
+  /// they are, and counted as the batch is read to be sent.
+  func sealAsOf(_ now: Date) throws {
+    if holdsCountsAlone { _ = try writeCounts([], at: now, under: opened()) }
+    try seal()
+  }
+
   /// Makes what is pending a batch, each logged error with the times its site came.
   func seal() throws {
     guard pendingBytes > 0 else { return }

@@ -464,14 +464,15 @@ private actor Recording {
     try batches.sealIfFull()
   }
 
-  /// Seals the launch's records. Counts of what was thrown away are no reason alone to seal a batch while the last call
-  /// failed or the queue has no room for it: each would push out a batch, which is counted in turn, and an app that does
-  /// nothing offline would lose them all. Only a tick comes here: `BatchQueue.open` leaves counts alone waiting, and, unlike
-  /// the Android SDK's drain at a crash, nothing seals as the process ends, as this SDK sets no handler for a crash
-  /// (MetricKit reports one at a later launch) and stops for a disk failure alone, after which nothing is written.
+  /// Seals the launch's records, counts alone as of now (`BatchQueue.sealAsOf`). Counts of what was thrown away are no
+  /// reason alone to seal a batch while the last call failed or the queue has no room for it: each would push out a batch,
+  /// which is counted in turn, and an app that does nothing offline would lose them all. Only a tick comes here:
+  /// `BatchQueue.open` leaves counts alone waiting, and, unlike the Android SDK's drain at a crash, nothing seals as the
+  /// process ends, as this SDK sets no handler for a crash (MetricKit reports one at a later launch) and stops for a disk
+  /// failure alone, after which nothing is written.
   func sealUnlessCountsWait() throws {
     let waits = try batches.holdsCountsAlone && (failures > 0 || !batches.hasRoomForPending())
-    if !waits { try batches.seal() }
+    if !waits { try batches.sealAsOf(now()) }
   }
 
   /// Counts what was thrown away, until `recordThrownAway`.
