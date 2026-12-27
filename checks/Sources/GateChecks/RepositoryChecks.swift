@@ -50,7 +50,7 @@ public func check(_ files: [RepositoryFile]) async -> [Finding] {
     constantsInDocuments, numbersInPublicDocs, danglingPointers, runbook,
     { serverSDKSurface($0, setUp: serverSDKDeclarations) }, adminCommands,
     testFolders, swiftSDKWaits, cutsByCharacters, silentFileCalls, wallClocksInTheSDKs,
-    hazardNumbers, keysInWords,
+    { hazardNumbers($0, gone: goneHazards) }, keysInWords,
     testsThatRunNowhere, buildOfTheIOSApp, limitsNoTestMeets,
   ]
   // side by side: one after another they took 1.6 s of the gate

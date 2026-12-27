@@ -4,6 +4,7 @@ import Domain
 import Foundation
 import Symbolicate
 import Testing
+import VigilHarness
 
 @testable import Service
 @testable import Store
@@ -116,8 +117,7 @@ private func deleteInterruptedUploads(_ service: Service) async throws -> Int {
     let ids = try await store(mapping("0a", "# first"), in: service)
     _ = try service.blobs.deleteSymbolFiles(of: shop)
     let stored = try await service.storeSymbolFile(
-      project: shop, now: now, receiving: { append in try append(mapping("0a", "# second")) },
-      readingAlone: { read in try read() })
+      project: shop, now: now, receiving: { append in try append(mapping("0a", "# second")) })
     #expect(stored.replacedLeft == [])
     #expect(try await read(ids, in: service) == [mapping("0a", "# second")])
   }
@@ -146,8 +146,7 @@ private func deleteInterruptedUploads(_ service: Service) async throws -> Int {
       }
     }
     let stored = try await service.storeSymbolFile(
-      project: shop, now: now, receiving: { append in try append(whole) },
-      readingAlone: { read in try read() })
+      project: shop, now: now, receiving: { append in try append(whole) })
     #expect(stored.replacedLeft.map(\.file).sorted() == old.sorted())
     #expect(try await read(stored.ids, in: service) == [whole, whole])
   }
@@ -162,9 +161,36 @@ private func deleteInterruptedUploads(_ service: Service) async throws -> Int {
     }
     let ids = try await service.storeSymbolFile(
       project: shop, now: now,
-      receiving: { append in for byte in body(sent) { try append(Data([byte])) } },
-      readingAlone: { read in try read() }
+      receiving: { append in for byte in body(sent) { try append(Data([byte])) } }
     ).ids
     #expect(try await read(ids, in: service) == [body(kept)])
+  }
+}
+
+/// A symbol file whose row could not be written replaces nothing and leaves nothing.
+@Test func anUploadThatFailsKeepsTheFileItWouldHaveReplaced() async throws {
+  try await withFolder { folder in
+    let path = folder.appending(path: "vigil.db").path
+    let lever = folder.appending(path: "database-fails")
+    try await Store.make(at: path)
+    let blobs = Blobs(root: folder.appending(path: "blobs"))
+    let service = Service(
+      store: try await Store(path: path, failingWhileFileAt: lever.path), blobs: blobs)
+    do {
+      _ = try await service.store.write { tx in try tx.insertProject(slug: "shop") }
+      try await store(mapping("abc", "# first"), in: service)
+      let stored = try symbolFiles(service)
+      #expect(stored.count == 1)
+      try Data("writes".utf8).write(to: lever)
+      await #expect(throws: StoreError.self) {
+        try await store(mapping("abc", "# second"), in: service)
+      }
+      #expect(try symbolFiles(service) == stored)
+      #expect(try blobs.read(BlobKey(rawValue: stored[0])) == mapping("abc", "# first"))
+    } catch {
+      await service.close()
+      throw error
+    }
+    await service.close()
   }
 }

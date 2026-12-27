@@ -104,24 +104,21 @@ private func escaped(_ text: String) -> String {
         javaStackTrace: "app.shop.E\(run): \(run)\n\tat app.shop.\(run).load(Cart.kt:8)\n")
       stack.releaseVersion = text.name
       stack.releaseBuild = "9"
-      let batch = try makeBatch(
-        logs: [
-          log(
-            runStartMilliseconds, .info, run + text.restOfNames(2),
-            attributes: [.init(key: run, value: run)])
-        ],
-        operations: [operation(run, span: 1, outcome: .failed, reason: run)],
-        exits: [
-          stack, exitRecord(reason: 6, pid: 2, trace: Data(threads.utf8)),
-          exitRecord(reason: 5, pid: 3, trace: tombstone),
-        ], diagnostics: [payload],
-        logged: [
-          API.LoggedError(
-            at: at(runStartMilliseconds), severity: .error, message: run, count: 1,
-            site: .swift(API.SwiftSite(fileID: run, function: run, line: 3)))
-        ], version: text.name)
+      let batch = try appBatch(
+        [
+          appRun(run, .failed, word: run), appExit(stack),
+          appExit(exitRecord(reason: 6, pid: 2, trace: Data(threads.utf8))),
+          appExit(exitRecord(reason: 5, pid: 3, trace: tombstone)), appDiagnostic(payload),
+          appError(
+            run, attributes: [.init(key: run, value: run)],
+            site: .swift(API.SwiftSite(fileID: run, function: run, line: 3)),
+            before: [
+              lineBefore(
+                run + text.restOfNames(2), attributes: [.init(key: run, value: run)])
+            ]),
+        ], launch: appLaunch(version: text.name))
       #expect(batch.count > 2 << 20)
-      #expect(try await sendRecords(server, key: key, batch, gzipped: true).status == 200)
+      #expect(try await sendAppBatch(server, key: key, batch, gzipped: true).status == 200)
       try await waitForTheWorker(server)
       let groups = try await groups(server, token: token, project)
       // the native crash names a library no symbol file was uploaded for, and is in none
@@ -132,10 +129,6 @@ private func escaped(_ text: String) -> String {
       for report in first..<first + 5 {
         #expect(try await answeredReport(server, token: token, report).isRead)
       }
-      let messages = try await messages(server, token: token, project)
-      let isShown = messages.count == 1 && messages[0].contains(text.shown)
-      #expect(isShown)
-      if text == .marked { #expect(messages == [text.shown]) }
     }
     #expect(times.areOfTheSize, "\(times)")
   }
@@ -146,36 +139,28 @@ private func serversBatch(of text: Text, service: String) throws -> Data {
   let run = text.run
   typealias Wire = VigilServerWire.API
   let site = Wire.ServerSite(fileID: run, function: run, line: 3)
-  func line(_ severity: Wire.ServerSeverity, _ rest: String = "") -> Wire.ServerLine {
-    Wire.ServerLine(
-      at: at(runStartMilliseconds), severity: severity, message: run + rest,
-      attributes: [Wire.ServerAttribute(key: run, value: run)])
-  }
-  let span = Wire.Span(
-    spanID: "00f067aa0ba902b7", name: run, start: at(runStartMilliseconds),
-    durationMicroseconds: 1_500, outcome: .failed, reason: run, isPastBudget: false,
-    attributes: [])
-  return try VigilServerWire.OneRPCWire.json(
-    of: Wire.SendServerRecords.Input(
-      batchID: UUID().uuidString.lowercased(),
-      process: Wire.ServerProcess(
-        service: service, version: text.name, environment: .production,
-        instance: UUID().uuidString.lowercased(), host: text.name),
-      records: [
-        .trace(
-          Wire.TracePart(
-            traceID: "4bf92f3577b34da6a3ce929d0e0e4736", origin: run, spans: [span], lines: []
-          )),
-        .line(Wire.LooseLine(line: line(.error), errorSite: site, before: [])),
-        .counted(
-          Wire.CountedProblems(
-            of: .loggedError(Wire.CountedError(site: site, severity: .error, message: run)),
-            count: 2)),
-        .counted(
-          Wire.CountedProblems(
-            of: .operation(Wire.CountedOperation(name: run, origin: run)), count: 2)),
-        .own(line(.warn, text.restOfNames(2))),
-      ]), nameOfTheWhole: "the batch")
+  let attributes = [Wire.ServerAttribute(key: run, value: run)]
+  var operation = serverOperation(.request, run, part: run, .failed, word: run)
+  operation.detail = run
+  operation.requestID = run
+  operation.calls = [Wire.CallsMade(to: .database, name: run, count: 1, microseconds: 1)]
+  return try serverBatch(
+    [
+      .operation(operation),
+      .loggedError(
+        Wire.ServerError(
+          at: at(runStartMilliseconds), severity: .error, message: run, attributes: attributes,
+          site: site,
+          before: [
+            Wire.LineBefore(
+              at: at(runStartMilliseconds), severity: .info,
+              message: run + text.restOfNames(2), attributes: attributes)
+          ])),
+      .moreErrors(
+        Wire.MoreErrors(
+          at: at(runStartMilliseconds), site: site, severity: .error, message: run, count: 2)),
+      .flow(Wire.FlowRule(name: run, faults: [run], repeatedAfter: 3, followedBy: [])),
+    ], process: serverRun(service: service, version: text.name, host: text.name))
 }
 
 /// Such a batch, stored, and one that is refused as its service's name is a run.
@@ -184,14 +169,10 @@ private func serversBatch(of text: Text, service: String) throws -> Data {
     let token = try await createToken(server, "daily-agent")
     _ = try await createProject(server, "shop")
     let key = try await createServerKey(server, "shop")
-    func send(_ batch: Data) async throws -> Response {
-      try await server.send(
-        .post, "/" + VigilServerWire.API.SendServerRecords.path,
-        headers: [(name: "Authorization", value: "Bearer \(key)")], body: batch)
-    }
     let ofStored = try await Times(server) { text in
       let service = "shop-\(text)"
-      let answer = try await send(try serversBatch(of: text, service: service))
+      let answer = try await sendServerBatch(
+        server, key: key, try serversBatch(of: text, service: service))
       #expect(answer.status == 200, "\(String(decoding: answer.body.prefix(400), as: UTF8.self))")
       try await waitForTheWorker(server)
       let groups = try await groups(server, token: token, service: service)
@@ -200,52 +181,48 @@ private func serversBatch(of text: Text, service: String) throws -> Data {
     }
     #expect(ofStored.areOfTheSize, "\(ofStored)")
     let ofRefused = try await Times(server) { text in
-      let answer = try await send(try serversBatch(of: text, service: text.run))
+      let answer = try await sendServerBatch(
+        server, key: key, try serversBatch(of: text, service: text.run))
       #expect(answer.status == 400, "\(String(decoding: answer.body.prefix(400), as: UTF8.self))")
     }
     #expect(ofRefused.areOfTheSize, "\(ofRefused)")
   }
 }
 
-/// A tool's call whose value of a body holds a run.
+/// A tool's call by MCP whose value holds a run.
 @Test func aToolsCallOfMarkRunsTakesWhatItsSizeDoes() async throws {
   try await withServer { server in
     let token = try await createToken(server, "daily-agent")
     let times = try await Times(server) { text in
-      let body = #"{"id":"\#(text.run)","text":"x"}"#
-      for _ in 0..<8 {
-        for said in try await refusals(server, token: token, ofNote: body) {
-          #expect(said.contains("no finding"), "\(said.prefix(400))")
-        }
+      let arguments = #"{"id":"\#(text.run)"}"#
+      for _ in 0..<16 {
+        let said = try await refusal(server, token: token, ofReport: arguments)
+        #expect(said.contains("not a whole number"), "\(said.prefix(400))")
       }
     }
     #expect(times.areOfTheSize, "\(times)")
   }
 }
 
-/// A name of a tool's body is cut before OneRPC reads it, which refuses a body with such a run in one: so the answer says which
+/// A name of a call's arguments is cut before OneRPC reads it, which refuses a body with such a run in one: so the answer says which
 /// names the tool takes.
 @Test func aToolsNameOfMarkRunsIsToldTheNamesItTakes() async throws {
   try await withServer { server in
     let token = try await createToken(server, "daily-agent")
-    let body = #"{"\#(escaped(Text.marked.run))":"x"}"#
-    for said in try await refusals(server, token: token, ofNote: body) {
-      #expect(said.contains("it takes id, text"), "\(said.prefix(400))")
-    }
+    let arguments = #"{"\#(escaped(Text.marked.run))":"x"}"#
+    let said = try await refusal(server, token: token, ofReport: arguments)
+    #expect(said.contains("it takes id, skip"), "\(said.prefix(400))")
   }
 }
 
-/// What the tool `note` answers `body` by its route and by MCP, which is a refusal by each.
-private func refusals(_ server: Server, token: String, ofNote body: String) async throws
-  -> [String]
+/// What the tool `report` refuses these arguments with, by MCP.
+private func refusal(_ server: Server, token: String, ofReport arguments: String) async throws
+  -> String
 {
-  let answer = try await server.send(
-    .post, "/api/v1/findings/note",
-    headers: [(name: "Authorization", value: "Bearer \(token)")], body: Data(body.utf8))
-  let called = try await mcpCall(server, token: token, #"{"name":"note","arguments":\#(body)}"#)
-  try #require(answer.status >= 400)
+  let called = try await mcpCall(
+    server, token: token, #"{"name":"report","arguments":\#(arguments)}"#)
   try #require(called.isError)
-  return [String(decoding: answer.body, as: UTF8.self), called.text]
+  return called.text
 }
 
 /// A request's head, as long as one may be: the path and `Authorization`, read before any key is known, and a batch's
@@ -264,7 +241,7 @@ private func refusals(_ server: Server, token: String, ofNote body: String) asyn
           ("POST /mcp HTTP/1.1\r\nAuthorization: B\(long)\r\n", 401),
           ("POST /mcp HTTP/1.1\r\nAuthorization: Bearer B\(long)\r\n", 401),
           (
-            "POST /\(API.SendRecords.path) HTTP/1.1\r\nAuthorization: Bearer \(key)\r\n"
+            "POST /\(API.SendBatch.path) HTTP/1.1\r\nAuthorization: Bearer \(key)\r\n"
               + "Content-Encoding: g\(long)\r\n", 415
           ),
         ] {
@@ -333,16 +310,16 @@ private func refusals(_ server: Server, token: String, ofNote body: String) asyn
     let long = "x" + String(repeating: "\u{301}", count: 31)
     for written in [long, escaped(long)] {
       let batch = String(
-        decoding: try makeBatch(exits: [javaCrash(pid: 1, message: long)]), as: UTF8.self)
+        decoding: try appBatch([appExit(javaCrash(pid: 1, message: long))]), as: UTF8.self)
       let withRuns =
         batch
         .replacing(#""launchStart":"#, with: #""\#(written)":1,"launchStart":"#)
         .replacing(#""environment":"production""#, with: #""environment":"\#(written)""#)
       #expect(withRuns.components(separatedBy: written).count >= 3)
-      let answer = try await sendRecords(server, key: key, Data(withRuns.utf8))
+      let answer = try await sendAppBatch(server, key: key, Data(withRuns.utf8))
       #expect(answer.status == 200, "\(String(decoding: answer.body, as: UTF8.self))")
     }
-    let stored = try server.journal().filter { $0.contains(#""msg":"ingest: stored""#) }
+    let stored = try server.journal().filter { $0.contains(#""msg":"ingest: batch stored""#) }
     #expect(stored.count == 2)
     let eachHoldsItsReport = stored.allSatisfy { $0.contains(#""reports":1"#) }
     #expect(eachHoldsItsReport, "\(stored)")
@@ -409,8 +386,8 @@ private func mcpError(_ server: Server, token: String, _ body: Data) async throw
 @Test func aBodyOfUTF16IsRefused() async throws {
   try await withServer { server in
     let key = try await createProject(server, "shop")
-    let batch = String(decoding: try makeBatch(), as: UTF8.self)
-    let answer = try await sendRecords(
+    let batch = String(decoding: try appBatch([]), as: UTF8.self)
+    let answer = try await sendAppBatch(
       server, key: key, try #require(batch.data(using: .utf16LittleEndian)))
     #expect(answer.status == 400)
     #expect(String(decoding: answer.body, as: UTF8.self).contains("send the same JSON in UTF-8"))
@@ -429,29 +406,23 @@ private func mcpError(_ server: Server, token: String, _ body: Data) async throw
   try await withServer { server in
     let key = try await createProject(server, "shop")
     let token = try await createToken(server, "daily-agent")
-    let batch = try gzip(makeBatch())
+    let batch = try gzip(appBatch([]))
     #expect(Array(batch.prefix(4)) == [0x1F, 0x8B, 8, 0])
-    let unnamed = try await sendRecords(server, key: key, batch)
+    let unnamed = try await sendAppBatch(server, key: key, batch)
     #expect(unnamed.status == 400)
     let ofBatch = String(decoding: unnamed.body, as: UTF8.self)
     #expect(
       ofBatch.contains(
         "the body is gzip and no Content-Encoding says so: send it with Content-Encoding: gzip, or send the JSON plain"
       ), "\(ofBatch)")
-    let twice = try await sendRecords(server, key: key, batch, gzipped: true)
+    let twice = try await sendAppBatch(server, key: key, batch, gzipped: true)
     #expect(twice.status == 400)
     let ofTwice = String(decoding: twice.body, as: UTF8.self)
     #expect(ofTwice.contains("the body is gzip within its gzip"), "\(ofTwice)")
-    let called = try await server.send(
-      .post, "/api/v1/findings/note", headers: [(name: "Authorization", value: "Bearer \(token)")],
-      body: try gzip(Data(#"{"id":"F1","text":"x"}"#.utf8)))
-    #expect(called.status == 400)
-    let ofCall = String(decoding: called.body, as: UTF8.self)
-    let words = "the body is gzip, which this route does not take: send the JSON plain"
-    #expect(ofCall.contains(words), "\(ofCall)")
     let (code, message) = try await mcpError(
       server, token: token, try gzip(Data(#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#.utf8)))
     #expect(code == -32_700)
+    let words = "the body is gzip, which this route does not take: send the JSON plain"
     #expect(message.contains(words), "\(message)")
   }
 }

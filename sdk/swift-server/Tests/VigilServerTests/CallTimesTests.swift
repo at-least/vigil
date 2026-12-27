@@ -1,5 +1,7 @@
 import AsyncHTTPClient
 import Foundation
+import Logging
+import Synchronization
 import Testing
 import Tracing
 import VigilServerWire
@@ -219,6 +221,110 @@ func aCallWithNoHostNeverSendsAURL(_ name: String, _ wanted: String) throws {
   // of no operation: nothing to count it in
   await calls.vigil.database("orders.byAccount") {}
   #expect(calls.recorder.sent().isEmpty)
+}
+
+/// Two threads read the clock side by side, and the one that read it first is the last to say so: its time is taken in the
+/// order of the calls all the same, and no part has what is another's.
+@Test func aCallThatEndsBesideAnothersBeginHasItsOwnTimeAlone() throws {
+  let calls = Calls()
+  let request = calls.tracer.startSpan("GET /orders", context: .topLevel, ofKind: .server)
+  let mail = RunningCall(.outside, in: request.context.localSpan) { "" }
+  calls.pass(5)
+  let statement = Mutex<RunningCall?>(nil)
+  calls.clock.besideTheNextReading {
+    calls.pass(85)
+    let begun = RunningCall(.database, in: request.context.localSpan) { "" }
+    statement.withLock { $0 = begun }
+  }
+  mail.end(named: "mail.example")
+  calls.clock.waitForWhatRanBeside()
+  calls.pass(400)
+  statement.withLock { $0 }?.end(named: "orders.byAccount")
+  request.end()
+  #expect(
+    split(try #require(calls.recorder.sent().operations.first))
+      == "490, 400, 5, database orders.byAccount 1x 400, outside mail.example 1x 5")
+}
+
+@Test func aCallThatBeginsBesideAnothersEndTakesNoneOfItsTime() throws {
+  let calls = Calls()
+  let request = calls.tracer.startSpan("GET /orders", context: .topLevel, ofKind: .server)
+  let statement = RunningCall(.database, in: request.context.localSpan) { "" }
+  calls.pass(10)
+  calls.clock.besideTheNextReading {
+    calls.pass(90)
+    statement.end(named: "orders.byAccount")
+  }
+  let mail = RunningCall(.outside, in: request.context.localSpan) { "" }
+  calls.clock.waitForWhatRanBeside()
+  calls.pass(5)
+  mail.end(named: "mail.example")
+  calls.pass(300)
+  request.end()
+  // the call began at 10
+  #expect(
+    split(try #require(calls.recorder.sent().operations.first))
+      == "405, 100, 5, database orders.byAccount 1x 100, outside mail.example 1x 95")
+}
+
+/// An operation ends as a call in it does: the call has no time after the end, be it a span's or a flow's.
+@Test(arguments: [false, true])
+func aCallThatEndsBesideItsOperationIsNoLongerThanThat(isAFlow: Bool) async throws {
+  enum Pay: Flow {
+    static let name = "pay"
+    static let rule = FlowRule<Self>()
+  }
+  let calls = Calls()
+  /// Runs as the operation is about to end.
+  @Sendable func begin(in place: LocalSpan?) {
+    let statement = RunningCall(.database, in: place) { "orders.byAccount" }
+    calls.pass(5)
+    calls.clock.besideTheNextReading {
+      calls.pass(400)
+      statement.end(named: "orders.byAccount")
+    }
+  }
+  if isAFlow {
+    await calls.vigil.flow(Pay.self, by: nil, logger: Logger(label: "shop")) {
+      begin(in: ServiceContext.current?.localSpan)
+      return .ok(())
+    }
+  } else {
+    let request = calls.tracer.startSpan("GET /orders", context: .topLevel, ofKind: .server)
+    begin(in: request.context.localSpan)
+    request.end()
+  }
+  calls.clock.waitForWhatRanBeside()
+  #expect(
+    split(try #require(calls.recorder.sent().operations.first))
+      == "5, 5, 0, database orders.byAccount 1x 5")
+}
+
+/// A call is in each operation around it, and each reads the clock by itself: the operation inside has no more of the call
+/// than the one around it, and in each the parts are no more than the whole.
+@Test func aCallIsNoLongerInTheOperationInsideThanInTheOneAround() async throws {
+  let clock = Clock()
+  // each reading is a millisecond after the one before, so a call that began first in the one around and ended last in it is
+  // the shorter one inside
+  let recorder = Recorder(
+    now: {
+      clock.advance(by: .milliseconds(1))
+      return clock.now
+    }, say: { _ in })
+  let tracer = VigilTracer(recorder: recorder)
+  let vigil = Vigil(recorder: recorder)
+  await tracer.withSpan("GET /orders", ofKind: .server) { _ in
+    await tracer.withSpan("orders.list") { _ in await vigil.database("orders.byAccount") {} }
+  }
+  let sent = recorder.sent().operations
+  #expect(sent.map(\.name) == ["orders.list", "GET /orders"])
+  let (inside, around) = (sent[0], sent[1])
+  #expect(inside.databaseMicroseconds < around.databaseMicroseconds)
+  #expect(inside.calls[0].microseconds < around.calls[0].microseconds)
+  for operation in sent {
+    #expect(operation.calls[0].microseconds == operation.databaseMicroseconds)
+    #expect(operation.databaseMicroseconds < operation.durationMicroseconds)
+  }
 }
 
 /// A request may ask many services and statements at once, from as many tasks.

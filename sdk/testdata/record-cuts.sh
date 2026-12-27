@@ -4,11 +4,12 @@
 # points, and after it how many bytes were left out, `+N_bytes`, all within the bound. The room for the note is that of
 # the longest it can be, the one of all the text's bytes, so a cut text may be some bytes under its bound. Python
 # computes it, apart from the server and from every SDK, whose tests read the file. Run from anywhere; it prints what
-# it wrote.
+# it wrote. The file is replaced once it is whole: where a step fails, it stays as it was.
 set -euo pipefail
-here=$(cd "$(dirname "$0")" && pwd)
-python3 -I - "$here/cuts.json" <<'PY'
-import json, os, sys
+cd "$(dirname "$0")"
+trap 'rm -f cuts.json.tmp' EXIT
+python3 -I - >cuts.json.tmp <<'PY'
+import json, sys
 
 def size(text):
     return len(text.encode("utf-8"))
@@ -39,14 +40,13 @@ cases = [
     # cut before: within the bound it is not cut again
     (cut("購" * 100, 30), 30),
 ]
-with open(f"{sys.argv[1]}.tmp", "w") as out:
-    json.dump({
-        "made": "sdk/testdata/record-cuts.sh: the beginning of a text past its bound and how many bytes were left out, "
-                "all within the bound, in bytes of UTF-8",
-        "cases": [{"text": text, "limit": limit, "cut": cut(text, limit)} for text, limit in cases],
-    }, out, indent=2)
-    out.write("\n")
-# the former file stays as it was where a step before this failed
-os.replace(f"{sys.argv[1]}.tmp", sys.argv[1])
-print(f"wrote {sys.argv[1]}: {len(cases)} texts")
+json.dump({
+    "made": "sdk/testdata/record-cuts.sh: the beginning of a text past its bound and how many bytes were left out, "
+            "all within the bound, in bytes of UTF-8",
+    "cases": [{"text": text, "limit": limit, "cut": cut(text, limit)} for text, limit in cases],
+}, sys.stdout, indent=2)
+print()
 PY
+texts=$(grep -c '"cut": ' cuts.json.tmp) || { echo "record-cuts.sh: no text was cut" >&2; exit 1; }
+mv cuts.json.tmp cuts.json
+echo "wrote cuts.json: $texts texts"

@@ -23,31 +23,13 @@ private func deepStack(root: String) -> String {
   return "app.shop.CheckoutFailed: 3\n" + frames.joined() + causes.joined()
 }
 
-private func batch(stack: String) throws -> IngestPlan {
-  try plan(
-    API.SendRecords.Input(
-      batchID: UUID().uuidString,
-      launch: API.Launch(
-        installID: UUID().uuidString, version: "1", build: "1", environment: .production,
-        osVersion: "16", deviceModel: "Pixel 10", platform: .android(API.AndroidBuild()),
-        sampled: false, rate: 1, threshold: .error),
-      launchStart: false,
-      records: [
-        .androidExit(
-          API.AndroidExit(
-            reason: 4, status: 0, importance: 100, pssKB: 0, rssKB: 0,
-            at: Date(timeIntervalSince1970: 1_765_400_000), processName: "p", pid: 1,
-            javaStackTrace: stack))
-      ]))
-}
-
 /// A stack of more frames than are kept of a read report is stored with every cause, each with its innermost frames, and
 /// with how many of each are not; and it is grouped by all it was read with, so another root is another group.
 @Test func aDeepStackKeepsItsRootCauseAndIsGroupedByAllItsFrames() async throws {
   try await withService { service, _, _ in
-    for root in ["java.net.SocketException", "java.io.EOFException"] {
-      _ = try await service.ingest(
-        try batch(stack: deepStack(root: root)), project: shop, now: now)
+    for (pid, root) in ["java.net.SocketException", "java.io.EOFException"].enumerated() {
+      let batch = try appBatch([exit(pid, stack: deepStack(root: root))])
+      _ = try await service.store(batch, of: shop, at: now)
       let step = try await service.symbolicateNext(now: now)
       guard case .symbolicated(_, let read, let kept)? = step else {
         Issue.record("\(String(describing: step))")

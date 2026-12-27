@@ -7,7 +7,7 @@ import Blobs
 #endif
 
 /// sd_notify(3)'s protocol: a datagram of `KEY=value` lines to the socket NOTIFY_SOCKET names (a path, or an abstract
-/// name after `@`); `READY=1` once serve listens, `WATCHDOG=1` each time the passes complete, which systemd's
+/// name after `@`); `READY=1` once serve listens, `WATCHDOG=1` each second and after each step of the sweep, which systemd's
 /// WatchdogSec waits for.
 struct SystemdNotifier: Sendable {
   let socketName: String

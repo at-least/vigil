@@ -24,14 +24,11 @@ import VigilWire
     let ofAServer = try await createServerKey(server, "shop")
     let agent = try await createToken(server, "daily-agent")
     let batch = String(
-      decoding: try makeBatch(operations: [operation(span: 1)]), as: UTF8.self)
+      decoding: try appBatch([appError()]), as: UTF8.self)
     let id = "\"jsonrpc\":\"2.0\",\"id\""
     let calls: [(path: String, secret: String, body: (String) -> String)] = [
-      ("/v1/SendRecords", app, { batch.replacing(#""count":1"#, with: #""count":\#($0)"#) }),
-      ("/v1/GetSettings", app, { #"{"rate":\#($0)}"# }),
-      ("/server-v1/SendServerRecords", ofAServer, { #"{"records":[{"count":\#($0)}]}"# }),
-      ("/server-v1/GetServerSettings", ofAServer, { #"{"at":\#($0)}"# }),
-      ("/api/v1/findings/note", agent, { #"{"id":\#($0),"text":"x"}"# }),
+      ("/v1/SendBatch", app, { batch.replacing(#""count":1"#, with: #""count":\#($0)"#) }),
+      ("/server-v1/SendServerBatch", ofAServer, { #"{"records":[{"count":\#($0)}]}"# }),
       ("/mcp", agent, { "{\(id):\($0),\"method\":\"ping\"}" }),
       ("/mcp", agent, { "{\(id):1,\"method\":\"initialize\",\"params\":{\"x\":\($0)}}" }),
       (
@@ -77,10 +74,11 @@ import VigilWire
       // each number that MetricKit writes, whether vigil reads its field today or not
       let everyNumber = String(decoding: try fixture("ios/crash-diagnostic.json"), as: UTF8.self)
         .replacing(/" : [0-9]+/, with: "\" : \(Crafted.numberThatEndsADecoder)")
-      let batch = try makeBatch(
-        exits: [javaCrash(pid: 1, message: "x")],
-        diagnostics: [payload, everyNumber, Crafted.metricKitPayload(frames: 253)])
-      #expect(try await sendRecords(server, key: key, batch).status == 200)
+      let batch = try appBatch([
+        appExit(javaCrash(pid: 1, message: "x")), appDiagnostic(payload),
+        appDiagnostic(everyNumber), appDiagnostic(Crafted.metricKitPayload(frames: 253)),
+      ])
+      #expect(try await sendAppBatch(server, key: key, batch).status == 200)
       let isHeld = try await becomesTrue { try isBeingRead(server, report: 1) }
       try #require(isHeld)
       // none was read yet: what stands is what ingest stored

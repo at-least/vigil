@@ -43,13 +43,10 @@ public struct Window: Equatable, Sendable {
     self.keptFrom = keptFrom
   }
 
-  /// The first time of the window that is kept, by the server's clock, which counts and what arrived are kept by. Not of
-  /// lines by their own time: that is their instance's clock's, so one is kept from its arrival however old it is.
+  /// The first time of the window that is kept, by the server's clock, which counts and what arrived are kept by.
   public var first: Timestamp { max(from, keptFrom ?? from) }
   /// The last microsecond of its last millisecond: what arrived within it is shown at it.
   public var last: Timestamp { to.adding(999) }
-  /// The minutes it touches, by which counts are kept.
-  public var minutes: ClosedRange<Int64> { first.minute...max(first, last).minute }
-  /// The hours it touches, by which installs are kept.
+  /// The hours it touches, by which counts are kept.
   public var hours: ClosedRange<Int64> { first.hour...max(first, last).hour }
 }

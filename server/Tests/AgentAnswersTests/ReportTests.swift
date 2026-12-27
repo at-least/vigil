@@ -14,13 +14,13 @@ private func java(_ naming: Naming, file: String? = "Cart.kt") -> Frame {
 
 private func answered(
   _ symbolication: Symbolication, body: String? = "a body\n", skipped: Int = 0,
-  kind: ReportKind = .androidExit, of service: String = "android", at time: Timestamp? = nil,
+  kind: ReportKind = .androidExit, of service: String = "android", at time: Timestamp = noon,
   texts: String? = nil, textsHoldTheError: Bool = false
 ) -> String {
   ReportAnswer(
     report: StoredReport(
       id: ReportID(rawValue: 9), project: "shop", service: service, version: "2.0", build: "212",
-      instance: "i-1", receivedAt: noon, loggedAt: nil, at: time, traceID: nil,
+      instance: "i-1", receivedAt: noon, at: time, traceID: nil,
       group: GroupID(rawValue: 3),
       kind: kind, blobKey: "r9", texts: texts, textsHoldTheError: textsHoldTheError,
       symbolication: symbolication),
@@ -51,7 +51,7 @@ private func crash(_ frames: [Frame], causes: Int = 0, message: String = "x") ->
         java(.unreadable(mapping, why: .pastItsBudget)),
       ])) == """
         report id=9 project=shop service=android release(untrusted)="2.0 (212)" kind=androidExit \
-        arrived=2026-12-22T12:00:00Z instance=i-1 trace=-; read as crash; \
+        arrived=2026-12-22T12:00:00Z happened=2026-12-22T12:00:00Z instance=i-1 trace=-; read as crash; \
         vigil groups --project shop --service android --group 3 has its group
         exceptions: e type(untrusted) message(untrusted)
         1 "java.lang.Error" "x"
@@ -223,12 +223,6 @@ func aReportShowsTheRootsInnermostFrameWhateverIsCut(count: Int) {
     !answered(crash([java(.asSent)])).contains("past what the app's SDK sends or vigil keeps"))
 }
 
-/// A brief says a state in a sentence.
-@Test func aFilesStateIsSaidInWords() {
-  #expect(LackedFile.State.pastItsBudget.words == "past its budget")
-  #expect(LackedFile.State.hasNoSliceOfItsID.words == "has no slice of its id")
-}
-
 @Test func aReportNotReadSaysWhy() {
   let failed = FailedRead(file: .symbolFile(library), earlierAttempts: 1, now: noon)
   for (symbolication, words) in [
@@ -321,7 +315,6 @@ func aReportShowsTheRootsInnermostFrameWhateverIsCut(count: Int) {
   for other in [
     answered(read, body: nil, kind: .loggedError, at: noon),
     answered(read, body: nil, kind: .androidExit, at: noon),
-    answered(read, body: nil, kind: .loggedError, of: "shop-api"),
   ] {
     #expect(other.contains("; its body is no longer kept"), "\(other)")
     #expect(!other.contains("it was sent with no more"), "\(other)")

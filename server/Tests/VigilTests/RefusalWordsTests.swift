@@ -50,3 +50,16 @@ func aStartWhoseOpenLostTheLogSaysWhatBecameOfItsWrites(
       + "RUNBOOK.md's \"A log without its database\" is read")
   #expect(refusal.exitStatus == noDatabaseExitStatus)
 }
+
+/// A start whose open saw its files change says so, and not that they may have: both end so that systemd makes no start after it.
+@Test(arguments: [(true, "something moved"), (false, "something may have moved")])
+func aStartWhoseOpenLostAFileSaysWhetherItSawThat(_ isSeen: Bool, _ said: String) throws {
+  let refusal = try Settings(environment: [:]).fileLostInTheOpen(
+    of: "/nowhere/vigil.db", isSeen: isSeen, found: "what SQLite said")
+  #expect(
+    refusal.words.hasPrefix(
+      "DATABASE_PATH is /nowhere/vigil.db, and as vigil opened it \(said), deleted or replaced the file or what is beside it. "
+        + "The next start would open what is there as if nothing was lost, so none is made"))
+  #expect(refusal.words.hasSuffix("What was found: what SQLite said"))
+  #expect(refusal.exitStatus == noDatabaseExitStatus)
+}

@@ -193,20 +193,20 @@ private let usersServers =
   let targets = [
     Target(name: "Store", type: .regular, dependencies: [.product("OneSQLite")]),
     Target(name: "Helpers", type: .regular, dependencies: [.byName("Store")]),
-    Target(name: "Verify", type: .regular, dependencies: [.byName("Helpers")]),
+    Target(name: "Grouping", type: .regular, dependencies: [.byName("Helpers")]),
   ]
   #expect(
     messages(targets) == [
-      "remove \"Helpers\" from Verify's dependencies in Package.swift: Verify is a decision target and reaches "
-        + "Store through Verify → Helpers → Store, and a decision takes values, with no storage or network",
-      "remove \"Helpers\" from Verify's dependencies in Package.swift: Verify is a decision target and reaches "
-        + "OneSQLite through Verify → Helpers → Store → OneSQLite, and a decision takes values, with no storage or "
+      "remove \"Helpers\" from Grouping's dependencies in Package.swift: Grouping is a decision target and reaches "
+        + "Store through Grouping → Helpers → Store, and a decision takes values, with no storage or network",
+      "remove \"Helpers\" from Grouping's dependencies in Package.swift: Grouping is a decision target and reaches "
+        + "OneSQLite through Grouping → Helpers → Store → OneSQLite, and a decision takes values, with no storage or "
         + "network",
     ])
   #expect(
     messages([
       Target(name: "Domain", type: .regular, dependencies: []),
-      Target(name: "Verify", type: .regular, dependencies: [.byName("Domain")]),
+      Target(name: "Grouping", type: .regular, dependencies: [.byName("Domain")]),
     ]) == [])
 }
 

@@ -435,8 +435,9 @@ private struct Box {
     let url = try #require(URL(string: "http://127.0.0.1:\(port.output.1)"))
     for _ in 0..<count {
       let answer = try await request(
-        .post, "/" + API.SendRecords.path, of: url,
-        headers: [(name: "Authorization", value: "Bearer \(key)")], body: try makeBatch(start: true)
+        .post, "/" + API.SendBatch.path, of: url,
+        headers: [(name: "Authorization", value: "Bearer \(key)")],
+        body: try appBatch([appRun()], launchStart: true)
       )
       guard answer.status == 200 else {
         throw HarnessError(description: "a batch was answered \(answer.status)")
@@ -556,8 +557,8 @@ private struct RunbookCommandsTests {
       try box.run("cp -p new opt/vigil/bin/vigil.new")
       try box.run(
         """
-        echo 'DROP INDEX findings_open;
-        CREATE INDEX findings_open ON findings(project_id) WHERE state IS NOT NULL;' > changes
+        echo 'DROP INDEX reports_failed;
+        CREATE INDEX reports_failed ON reports(next_try_at);' > changes
         """)
       #expect(try box.schemaLook(binary: "/opt/vigil/bin/vigil.new")?.last == "another schema")
       try box.stop()
@@ -597,21 +598,21 @@ private struct RunbookCommandsTests {
   @Test(arguments: [
     ("sqlite3 var/lib/vigil/vigil.db 'PRAGMA user_version = 2'", ["< 2", "> 1"]),
     (
-      "sqlite3 var/lib/vigil/vigil.db 'DROP INDEX findings_fixed'",
-      ["> CREATE INDEX \"findings_fixed\""]
+      "sqlite3 var/lib/vigil/vigil.db 'DROP INDEX reports_failed'",
+      ["> CREATE INDEX \"reports_failed\""]
     ),
     (
-      "sqlite3 var/lib/vigil/vigil.db 'CREATE INDEX by_hand ON lines(at)'",
-      ["< CREATE INDEX by_hand ON lines(at)"]
+      "sqlite3 var/lib/vigil/vigil.db 'CREATE INDEX by_hand ON runs(at)'",
+      ["< CREATE INDEX by_hand ON runs(at)"]
     ),
     (
-      "sqlite3 var/lib/vigil/vigil.db 'ALTER TABLE lines ADD COLUMN by_hand TEXT'",
-      ["< CREATE TABLE \"lines\"", "> CREATE TABLE \"lines\""]
+      "sqlite3 var/lib/vigil/vigil.db 'ALTER TABLE batches ADD COLUMN by_hand TEXT'",
+      ["< CREATE TABLE \"batches\"", "> CREATE TABLE \"batches\""]
     ),
     (
       """
-      cd var/lib/vigil && one=$(sqlite3 vigil.db "SELECT sql FROM sqlite_schema WHERE name = 'findings_fixed'") &&
-        sqlite3 vigil.db "DROP INDEX findings_fixed; $(echo "$one" | sed 's/ ON /  ON\\n\\n /')"
+      cd var/lib/vigil && one=$(sqlite3 vigil.db "SELECT sql FROM sqlite_schema WHERE name = 'reports_failed'") &&
+        sqlite3 vigil.db "DROP INDEX reports_failed; $(echo "$one" | sed 's/ ON /  ON\\n\\n /')"
       """, []
     ),
     ("rm opt/vigil/bin/vigil", nil),
@@ -1024,7 +1025,7 @@ private struct RunbookCommandsTests {
       try box.run(
         "cd var/lib && head -c $(stat -c %s lost.db) /dev/urandom > noise && cp noise lost.db")
       let read = try box.run(
-        "curl -sS -X POST -H @<(printf 'Authorization: Bearer %s' \(key)) http://127.0.0.1:9003/v1/SendRecords"
+        "curl -sS -X POST -H @<(printf 'Authorization: Bearer %s' \(key)) http://127.0.0.1:9003/v1/SendBatch"
       )
       #expect(read.text.contains("whose file was written over or cut"), "\(read.text)")
       try box.give("A stop", "systemctl stop")
@@ -1331,11 +1332,10 @@ private struct RunbookCommandsTests {
       try await box.store(2, key: key)
       // the end of vigil writes the log into the file
       try box.run("systemctl restart vigil")
-      // the file breaks at a page of the lost log that is not written again, and no batch writes a token's, or reads it, as
-      // it does a project's
+      // the lost log has a token's pages alone, which no batch writes again, or reads, as it does a project's and its day's:
+      // so the file breaks, and nothing has told vigil
       let made = try box.run("env $(cat settings) opt/vigil/bin/vigil token create claude")
       #expect(made.end == .exited(0), "\(made.text)")
-      try await box.store(1, key: key)
       try box.run("truncate -s 0 var/lib/vigil/vigil.db-wal")
       try await box.store(1, key: key)
       try box.requireTheWholeDatabaseOpen()
@@ -1392,7 +1392,7 @@ private struct RunbookCommandsTests {
       "Before anything is renamed, moved or put back, `df /var/lib/vigil` has to name the disk that belongs there",
       "Where /var/lib/vigil itself is missing, `df` is given the nearest folder above it that is there",
       "Where it is not mounted, the database is whole on it",
-      "**The copy goes back** where the journal's last `database:` line is `database: copied` with no `doubt`, no `serve: listening` stands after it, and no other file whose name begins with saved- lies in /var/lib/vigil: it has all that was answered 2xx",
+      "**The copy goes back** where the journal's last `database:` line is `database: copied` with no `doubt`, no `serve: listening` stands after it, no other file whose name begins with saved- lies in /var/lib/vigil, and whoever runs the box, its backups and its deploys, asked for each of these three, knows of none: another file that was at the database's path since the loss, not for a moment either; a vigil.db-wal or a vigil.db-shm that went while vigil.db still stood, not for a moment either; and a program that opened a moved vigil.db where it is now. By each of them another program can have taken rows of the log, or changed rows of the file, which the copy then lacks. vigil sees the first only while that file is there, the second only where it looks before vigil.db goes too, and the third never. The copy has then all that was answered 2xx",
       "It is brought to /root",
       "Then vigil is stopped: `\(stop)`",
       "the look above is given again, whose `curl` finds no vigil any more, and the page goes on only where the last `database:` line is still that same `database: copied` with no `doubt`, and no other file whose name begins with saved- lies there",

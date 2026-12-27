@@ -40,7 +40,7 @@ private let events = """
   }
   struct Pass: JournalEvent {
     var level: JournalLevel { .info }
-    var msg = "verify: pass"
+    var msg = "sweep: pass"
     var lookedAtMs: Int64
     var kept: Int = 0
     static let words = "none of a line's"
@@ -60,7 +60,7 @@ private let catalog = """
   ready=/var/lib/vigil-$(date +%Y) && install -d -o vigil -g vigil "$ready"; runuser -u vigil x; `install -d -o root -g root /opt/vigil/bin /etc/vigil`; chown root:root /opt/vigil/bin/vigil.new; sudo -u vigil x; /opt/vigil/bin/vigil version; init makes /var/lib/vigil (0750).
   ### 4. Settings: /etc/vigil/vigil.env (root, 0600)
   DATABASE_PATH and `LISTEN_ADDR` (default 127.0.0.1:9003) are set there, and QUERY_TIMEOUT is a code.
-  {"level":"info","looked_at_ms":1,"msg":"verify: pass","time":"2026-12-11T10:18:29.172Z"}
+  {"level":"info","looked_at_ms":1,"msg":"sweep: pass","time":"2026-12-11T10:18:29.172Z"}
   ## Diagnosis: the journal
   Watchdog timeout comes after 180 s without a tick, and systemd starts it again after 2 s.
   **notice**: refused.
@@ -70,7 +70,7 @@ private let catalog = """
   - `api: refused` (`status`,
     `token`?): a call refused.
   **info**: decided.
-  - `verify: pass` (`looked_at_ms`): a look.
+  - `sweep: pass` (`looked_at_ms`): a look.
   - `serve: caught up`: the passes ran.
   ## Diagnosis: the database
   - a bullet of another section
@@ -111,7 +111,7 @@ private func changed(_ text: String, _ old: String, _ new: String) -> String {
   #expect(renamed.map(\.place) == ["RUNBOOK.md:15"])
   #expect(
     renamed.first?.message.contains(
-      "the server writes - `verify: pass` (`looked_at_ms`): under **info**") == true, "\(renamed)")
+      "the server writes - `sweep: pass` (`looked_at_ms`): under **info**") == true, "\(renamed)")
   // a key a line may leave out is listed as one
   #expect(said("`token`?): a batch", "`token`): a batch").map(\.place) == ["RUNBOOK.md:10"])
   #expect(said("- `serve: caught up`: the passes ran.", "").map(\.place) == ["RUNBOOK.md"])
@@ -143,7 +143,7 @@ private func changed(_ text: String, _ old: String, _ new: String) -> String {
   let cut = said("\"looked_at_ms\":1,", "\"looked_at_ms\":,")
   #expect(cut.count == 1, "\(cut)")
   #expect(cut.first?.contains("is no JSON (") == true, "\(cut)")
-  let unnamed = said(",\"msg\":\"verify: pass\"", "")
+  let unnamed = said(",\"msg\":\"sweep: pass\"", "")
   #expect(unnamed.count == 1, "\(unnamed)")
   #expect(unnamed.first?.contains("without a msg") == true, "\(unnamed)")
   let level = said("{\"level\":\"info\",", "{\"level\":\"error\",")
@@ -382,7 +382,7 @@ private func changed(_ text: String, _ old: String, _ new: String) -> String {
       "server/SPEC.md:2"
     ])
   #expect(
-    runbook(files(runbook: catalog + "\nsee `verify: passed`")).map(\.place) == ["RUNBOOK.md:20"])
+    runbook(files(runbook: catalog + "\nsee `sweep: passed`")).map(\.place) == ["RUNBOOK.md:20"])
 }
 
 @Test func theRunbooksCheckSaysWhatItDidNotRead() {

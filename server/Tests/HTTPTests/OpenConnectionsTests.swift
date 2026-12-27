@@ -303,10 +303,10 @@ private func withListener(
 }
 
 private func statusOfABatch(toPort port: Int, key: String) throws -> Int {
-  let batch = aBatch(of: "")
+  let batch = try jsonOf(aBatch(of: []))
   return try status(
     ofHead:
-      "POST \(sendRecordsPath) HTTP/1.1\r\nHost: vigil\r\nAuthorization: Bearer \(key)\r\n"
+      "POST \(sendBatchPath) HTTP/1.1\r\nHost: vigil\r\nAuthorization: Bearer \(key)\r\n"
       + "Content-Length: \(batch.utf8.count)\r\n\r\n\(batch)", toPort: port)
 }
 

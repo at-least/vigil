@@ -5,9 +5,15 @@ import VigilServerWire
 /// The calls that ran in one operation: the time in which any of a database ran, that in which one to another service ran and
 /// none of a database, and what those of each name took. Calls side by side are no longer than the longest of them, so the
 /// two times and the rest make the operation's own.
+///
+/// The clock is read under the lock alone, as `Recorder.with` reads it, so a time is at or after the one that came before it
+/// here: read before the lock, the later of two threads' times may be the first to come, and the time between them is then
+/// taken from one part and given to another. The operation begins and ends by the same readings, so its two parts are never
+/// more than the whole.
 final class CallTimes: Sendable {
-  /// What the calls of an operation took, by its end.
+  /// What an operation took, by its end, and what its calls took of that.
   struct Split: Equatable, Sendable {
+    var whole: Duration = .zero
     var database: Duration = .zero
     var outside: Duration = .zero
     /// The `maxCallsNamed` names that took most, longest first.
@@ -47,6 +53,7 @@ final class CallTimes: Sendable {
     mutating func count(until now: ContinuousClock.Instant) {
       let time = now - counted
       counted = now
+      split.whole += time
       if databaseCalls > 0 {
         split.database += time
       } else if !running.isEmpty {
@@ -66,20 +73,22 @@ final class CallTimes: Sendable {
   }
 
   private let state: Mutex<State>
+  private let now: @Sendable () -> ContinuousClock.Instant
 
-  init(at now: ContinuousClock.Instant) {
-    state = Mutex(State(counted: now))
+  /// An operation begins.
+  init(now: @escaping @Sendable () -> ContinuousClock.Instant) {
+    self.now = now
+    state = Mutex(State(counted: now()))
   }
 
   var hasEnded: Bool { state.withLock { $0.hasEnded } }
 
   /// A call began, whose `name` is asked for at the operation's end where it still runs then: its number, nil where the
   /// operation has ended.
-  func begin(
-    _ to: API.CallTarget, at now: ContinuousClock.Instant, name: @escaping @Sendable () -> String
-  ) -> Int? {
+  func begin(_ to: API.CallTarget, name: @escaping @Sendable () -> String) -> Int? {
     state.withLock { state in
       if state.hasEnded { return nil }
+      let now = now()
       state.count(until: now)
       let number = state.nextCall
       state.nextCall += 1
@@ -89,10 +98,11 @@ final class CallTimes: Sendable {
     }
   }
 
-  func end(_ number: Int, named name: String, at now: ContinuousClock.Instant) {
+  func end(_ number: Int, named name: String) {
     // let go of outside the lock: its `name` may hold the last of what it asks
     let ended: Running? = state.withLock { state in
       guard let call = state.running[number] else { return nil }
+      let now = now()
       state.count(until: now)
       state.running[number] = nil
       if call.to == .database { state.databaseCalls -= 1 }
@@ -103,10 +113,10 @@ final class CallTimes: Sendable {
   }
 
   /// The operation ended: what still runs counts up to here, and nothing that comes later.
-  func close(at now: ContinuousClock.Instant) -> Split {
+  func close() -> Split {
     let left: [Running] = state.withLock { state in
       if state.hasEnded { return [] }
-      state.count(until: now)
+      state.count(until: now())
       state.hasEnded = true
       defer { state.running = [:] }
       return state.running.sorted { $0.key < $1.key }.map(\.value)
@@ -115,7 +125,8 @@ final class CallTimes: Sendable {
     let names = left.map { $0.name() }
     return state.withLock { state in
       for (call, name) in zip(left, names) {
-        state.add(call, named: name, until: now)
+        // nothing counts past the end
+        state.add(call, named: name, until: state.counted)
       }
       var split = state.split
       let sorted = state.taken.sorted {
@@ -136,31 +147,26 @@ final class CallTimes: Sendable {
 
 /// A call to a database or to another service while it runs, in each operation that it is part of: the one it is made in,
 /// and those around that one.
+///
+/// Each operation reads the clock by itself, as one reading for all would be older than what another call has told some of
+/// them meanwhile. The call begins in the outermost first and ends in it last, so an operation has no more of it than the one
+/// around it.
 final class RunningCall: Sendable {
+  /// The outermost first.
   private let operations: [(times: CallTimes, number: Int)]
-  private let recorder: Recorder
 
   /// `name` is asked for where an operation ends before the call does.
   init(
-    _ to: API.CallTarget, in place: LocalSpan?, by recorder: Recorder,
-    name: @escaping @Sendable () -> String
+    _ to: API.CallTarget, in place: LocalSpan?, name: @escaping @Sendable () -> String
   ) {
-    self.recorder = recorder
-    guard let place else {
-      operations = []
-      return
-    }
-    let now = recorder.now()
-    operations = place.times.compactMap { times in
-      times.begin(to, at: now, name: name).map { (times, $0) }
+    operations = (place?.times ?? []).compactMap { times in
+      times.begin(to, name: name).map { (times, $0) }
     }
   }
 
   func end(named name: String) {
-    if operations.isEmpty { return }
-    let now = recorder.now()
-    for (times, number) in operations {
-      times.end(number, named: name, at: now)
+    for (times, number) in operations.reversed() {
+      times.end(number, named: name)
     }
   }
 }
@@ -191,7 +197,7 @@ extension Vigil {
     _ body: () async throws -> Value
   ) async rethrows -> Value {
     let name = name.isEmpty ? unnamedWord : cutBytes(name, to: maxNameBytes)
-    let call = RunningCall(.database, in: ServiceContext.current?.localSpan, by: recorder) { name }
+    let call = RunningCall(.database, in: ServiceContext.current?.localSpan) { name }
     defer { call.end(named: name) }
     return try await body()
   }

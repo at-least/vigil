@@ -5,8 +5,7 @@ extension WriteTx {
   /// Deletes the next page of the project's rows, `rows` at the most, and answers how many it did: 0 once the project's
   /// own row alone is left, which `deleteProject` deletes. The ingest keys go with the first page, so no batch that asks
   /// after it is let in; one that was let in before may still be stored, and goes with a later page or with the project's
-  /// own row. Then go the findings, as a list of every project's reads the group or the service each is of; and then the
-  /// deploys, so no look judges a release by counts that are half gone. Each page begins at the first table again, so what
+  /// own row. Each page begins at the first table again, so what
   /// a pass of `serve` adds meanwhile goes with the next.
   ///
   /// What it reads is bounded too, as an app's key makes any number of groups and of releases: of a table that others
@@ -41,8 +40,6 @@ struct TableOfAProject: Sendable {
 
   enum RowsReferredTo {
     case project, services
-    /// Of `deploys`, which names a release: every project's are gone through, as they are few and the releases need not be.
-    case releases
     /// Of `run_ends`, which names one of `run_names`, of which a service has `maxRunNames` of production's, as many that debug
     /// builds alone ran, and `otherRuns`.
     case names
@@ -54,23 +51,14 @@ struct TableOfAProject: Sendable {
       switch among {
       case .project: "WHERE project_id = \(project.rawValue)"
       case .services: "WHERE service_id IN (\(sql: servicesOf(project)))"
-      case .releases:
-        """
-        CROSS JOIN releases ON releases.id = \(identifier: name).release_id
-        WHERE releases.service_id IN (\(sql: servicesOf(project)))
-        """
       case .names:
         """
         WHERE name_id IN (SELECT id FROM run_names WHERE service_id IN (\(sql: servicesOf(project))))
         """
       }
     return """
-      SELECT \(sql: qualifiedKey) FROM \(identifier: name) \(sql: rows) LIMIT \(count)
+      SELECT \(sql: key) FROM \(identifier: name) \(sql: rows) LIMIT \(count)
       """
-  }
-
-  private var qualifiedKey: SQL {
-    if case .releases = among { "\(identifier: name).id" } else { key }
   }
 
   /// Of rows that others refer to, those are the first of `first`, so none that a page left something of.
@@ -100,32 +88,17 @@ private func rowsDeleted(from table: String, key: SQL, that rows: SQL) -> SQL {
 }
 
 /// Every table with rows of a project, each before those its rows refer to: the foreign keys of a row that a page deletes
-/// take no other along, which its bound would not count, but for the ids a deploy's row has of the one before it.
+/// take no other along, which its bound would not count.
 let tablesOfAProject: [TableOfAProject] = [
   .init(name: "ingest_keys", among: .project),
-  .init(
-    name: "findings", among: .project,
-    referring: [.init(name: "finding_log", column: "finding_id")]),
-  .init(name: "deploys", among: .releases),
-  .init(name: "lines", among: .services),
   .init(name: "reports", among: .services),
   .init(name: "batch_launches", among: .services),
-  .init(name: "operations", among: .services),
   .init(name: "batches", among: .project),
-  .init(name: "exposure_minutes", among: .services),
   .init(
     name: "groups", among: .services,
     referring: [
-      .init(name: "error_minutes", column: "group_id"),
-      .init(name: "group_installs", column: "group_id"),
-      .init(name: "group_releases", column: "group_id"),
-      .init(name: "group_shares", column: "group_id"),
-      .init(name: "group_hours", column: "group_id", key: "group_id, release_id, hour"),
+      .init(name: "group_hours", column: "group_id", key: "group_id, release_id, hour")
     ]),
-  .init(
-    name: "operation_minutes", among: .services,
-    key: "service_id, name, minute, release_id, origin_service_id"),
-  .init(name: "operation_names", among: .services),
   .init(
     name: "run_ends", among: .names,
     referring: [
@@ -137,14 +110,10 @@ let tablesOfAProject: [TableOfAProject] = [
   .init(
     name: "releases", among: .services,
     referring: [
-      .init(name: "unsymbolicated_minutes", column: "release_id"),
-      .init(name: "release_installs", column: "release_id"),
       .init(
         name: "release_debug_ids", column: "release_id", key: "release_id, kind, debug_id"),
       .init(name: "launch_hours", column: "release_id", key: "release_id, hour"),
     ]),
-  .init(name: "service_days", among: .services),
-  .init(name: "project_days", among: .project),
   .init(name: "sender_days", among: .project),
   .init(name: "services", among: .project),
   .init(name: "symbol_files", among: .project),

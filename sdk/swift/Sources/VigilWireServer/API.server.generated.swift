@@ -21,15 +21,8 @@ public protocol OneRPCSignedInHandler: Sendable {
   /// What a method throws: a OneRPCFailure, answered as its status and body.
   associatedtype Failure: OneRPCFailure
 
-  /// A batch of one launch's records, sent with the project's `app` ingest key: answered once stored, or once stored
-  /// before (the same `batchID`).
-  func sendRecords(_ input: API.SendRecords.Input, as identity: Identity) async throws(Failure) -> API.SendRecords.Output
-  /// What an install is to send by, asked at `start` when its last answer is older than a day or was given to another
-  /// release. It names the release the install runs: a production install's call counts it among the release's
-  /// installs, which can make the release a deploy.
-  func getSettings(_ input: API.GetSettings.Input, as identity: Identity) async throws(Failure) -> API.GetSettings.Output
   /// A batch of one launch's records, sent with the project's `app` ingest key: answered once stored, or once stored before
-  /// (the same `batchID`). It asks for no setting and answers none: an app sends all that it has.
+  /// (the same `batchID`). An app sends all that it has.
   func sendBatch(_ input: API.SendBatch.Input, as identity: Identity) async throws(Failure) -> API.SendBatch.Output
 }
 
@@ -51,16 +44,6 @@ public func oneRPCAnswer<SignedOut: OneRPCSignedOutHandler, SignedIn: OneRPCSign
   typealias Failed = OneRPCAnswerError<SignedIn.Failure>
   do throws(Failed) {
     switch Failed.method(at: path, under: API.pathPrefix) {
-    case "SendRecords":
-      return try await Failed.answer("SendRecords", sent: verb, body, signedInCall) {
-        (input: API.SendRecords.Input, caller: SignedIn.Identity) throws(SignedIn.Failure) -> API.SendRecords.Output in
-        try await signedIn.sendRecords(input, as: caller)
-      }
-    case "GetSettings":
-      return try await Failed.answer("GetSettings", sent: verb, body, signedInCall) {
-        (input: API.GetSettings.Input, caller: SignedIn.Identity) throws(SignedIn.Failure) -> API.GetSettings.Output in
-        try await signedIn.getSettings(input, as: caller)
-      }
     case "SendBatch":
       return try await Failed.answer("SendBatch", sent: verb, body, signedInCall) {
         (input: API.SendBatch.Input, caller: SignedIn.Identity) throws(SignedIn.Failure) -> API.SendBatch.Output in

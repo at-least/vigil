@@ -38,14 +38,14 @@ func givesWay(among bodies: [HeldBody], at now: ContinuousClock.Instant) -> Held
 /// A bound of the room, and whose bodies count to it.
 enum RoomBound: Equatable {
   case share(BodyShare)
-  /// The half of the apps' share that one project's have.
-  case half(of: ProjectID)
+  /// The part of the apps' share that one project's have.
+  case part(of: ProjectID)
 
-  /// Those that a body of `owner` counts to. Its project's half is first: where that is full, what ends for it is of that project
+  /// Those that a body of `owner` counts to. Its project's part is first: where that is full, what ends for it is of that project
   /// alone, though the share be full too.
   static func all(of owner: BodyOwner) -> [RoomBound] {
     switch owner {
-    case .app(let project): [.half(of: project), .share(.apps)]
+    case .app(let project): [.part(of: project), .share(.apps)]
     case .keyed, .oldFormat: [.share(owner.share)]
     }
   }
@@ -53,28 +53,28 @@ enum RoomBound: Equatable {
   var most: Int {
     switch self {
     case .share(let share): share.most
-    case .half: appBytesHeldOfAProject
+    case .part: appBytesHeldOfAProject
     }
   }
 
   var share: BodyShare {
     switch self {
     case .share(let share): share
-    case .half: .apps
+    case .part: .apps
     }
   }
 
-  var isAProjectsHalf: Bool {
+  var isAProjectsPart: Bool {
     switch self {
     case .share: false
-    case .half: true
+    case .part: true
     }
   }
 
   func counts(_ owner: BodyOwner) -> Bool {
     switch self {
     case .share(let share): owner.share == share
-    case .half(let project): owner == .app(of: project)
+    case .part(let project): owner == .app(of: project)
     }
   }
 }
@@ -171,9 +171,11 @@ actor RoomOfAShare {
   /// Has the body hold `bytes` more. Where a bound that it counts to is met, as many bodies as it takes give way, by
   /// `givesWay`, the body that asks among them. None does where those that give way to none leave no room even so: that is said to
   /// the one that asks. Those are the bodies that are whole and, where the one that asks is whole itself, each that goes on: it asks
-  /// for the size that its gzip says, which cost its caller nothing to say. With every place of a share taken, which
-  /// for the largest is 256 bodies, it takes 0.03 ms to choose one that gives way, and 1.1 ms to choose 40 for one that asks for 5 MiB;
-  /// among the 32 of `/v1/batches`, which asks for no key, 0.004 ms: measured on the processor of a desktop, the code optimized.
+  /// for the size that its gzip says, which cost its caller nothing to say. With every place of the calls with a key taken, which is
+  /// `keyedBytesHeld / leastBytesHeld` bodies, as many as the apps' share has and the most of any, it takes 0.02 ms to choose one that gives
+  /// way, and 0.35 ms to choose the `batchLimitBytes / leastBytesHeld` that do for one that asks for a batch at its limit; among the
+  /// `oldFormatBytesHeld / leastBytesHeld` of `/v1/batches`, which asks for no key, 0.005 ms to choose one: measured on the processor of a
+  /// desktop, the code optimized.
   fileprivate func take(_ bytes: Int, for number: Int) async throws(BodyEnd) {
     guard let asking = bodies[number]?.held else { throw end(of: number) }
     let now = now()
@@ -188,7 +190,7 @@ actor RoomOfAShare {
       }
       let staying = counted.filter { !mayGiveWay($0) || $0.number == number }
       guard staying.reduce(bytes, { $0 + $1.bytes }) <= bound.most else {
-        throw .noRoom(asked: bytes, bound.share, isProjectAtItsHalf: bound.isAProjectsHalf)
+        throw .noRoom(asked: bytes, bound.share, isProjectAtItsPart: bound.isAProjectsPart)
       }
       while counted.reduce(bytes, { $0 + $1.bytes }) > bound.most,
         let slowest = givesWay(among: counted.filter(mayGiveWay), at: now)
@@ -226,7 +228,7 @@ actor RoomOfAShare {
     leaving[body.number] = Leaving(
       owner: body.owner, bytes: body.bytes,
       end: .gaveWay(
-        read: body.read, bound.share, isProjectAtItsHalf: bound.isAProjectsHalf))
+        read: body.read, bound.share, isProjectAtItsPart: bound.isAProjectsPart))
     connection?.endTheBody()
   }
 

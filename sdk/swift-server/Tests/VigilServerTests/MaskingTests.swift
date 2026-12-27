@@ -21,6 +21,43 @@ func aPlainMailAddressAndAPlainPhoneNumberAreMasked(_ text: String, _ wanted: St
   #expect(masked(text) == wanted)
 }
 
+/// A person's number is often the name of their address, or a part of it.
+@Test(arguments: [
+  ("ann.0912345678.lee@example.com", "[mail]"), ("ann-0912345678-lee@example.com", "[mail]"),
+  ("ann.+886912345678.lee@example.com", "[mail]"), ("0912345678@example.com", "[mail]"),
+  ("0912345678.lee@example.com", "[mail]"), ("+886912345678.lee@example.com", "[mail]"),
+  ("ann.0912345678@example.com", "[mail]"), ("0912-345-678@example.com", "[mail]"),
+  ("to ann.0912345678.lee@example.com, 0912345678", "to [mail], [phone]"),
+  ("a@example.com ann.0912345678@example.com", "[mail] [mail]"),
+])
+func anAddressIsMaskedWholeWhateverItsNameHolds(_ text: String, _ wanted: String) {
+  #expect(masked(text) == wanted)
+}
+
+/// Of a number with spaces the last digits may be an address's name: they go with the address, and those before them by
+/// themselves.
+@Test(arguments: [
+  ("0912 345 678@example.com", "[phone] [mail]"),
+  ("+886 912 345 678.lee@example.com", "[phone] [mail]"),
+  ("0912 345 678lee@example.com", "[phone] [mail]"),
+  ("0912 345 678-01@example.com", "[phone] [mail]"),
+  ("0912 345-678@example.com", "[phone] [mail]"),
+  ("+886 912 345 678 3rd@example.com", "[phone] [mail]"),
+])
+func aNumberThatEndsInAnAddresssNameLeavesNoDigit(_ text: String, _ wanted: String) {
+  #expect(masked(text) == wanted)
+}
+
+/// An @ with no host behind it makes no address, and hides no number before it.
+@Test(arguments: [
+  ("ann.0912345678.lee@b", "ann.[phone].lee@b"), ("0912345678@shop", "[phone]@shop"),
+  ("0912 345 678@shop", "[phone]@shop"), ("0912345678 ann@b", "[phone] ann@b"),
+  ("+886912345678 3rd@b", "[phone] 3rd@b"), ("ann.0912345678.lee", "ann.[phone].lee"),
+])
+func aNumberInNoAddressIsMaskedByItself(_ text: String, _ wanted: String) {
+  #expect(masked(text) == wanted)
+}
+
 @Test(arguments: [
   // numbers of orders, times, ids and amounts
   "order 20261226000123 paid", "order 2026-0912345678", "order 0912345678-01", "A0912345678",
@@ -35,11 +72,19 @@ func anOrdersNumberAndALongRunOfDigitsStay(_ text: String) {
   #expect(masked(text) == text)
 }
 
+private let longestPiece: String = {
+  let (name, host) = (String(repeating: "n", count: 254), String(repeating: "h", count: 252))
+  return "+8 8 6 9 1 2 3 4 5 6 7 8 9 0 1.\(name)@\(host).com"
+}()
+
 /// A text that is cut on a request's path before all of it is read: what stands at its end is what stands there with all of it
 /// read, and no part of an address or a number that begins before the cut.
 @Test(arguments: [
   "ann.lee+shop@mail.example.com", "+886 912-345-678", "0912 345 678", "ann@example.com.tw,",
   "a@b.co+886912345678", "+0000 2026-12-27", "é家族",
+  "ann.0912345678.lee@example.com", "0912 345 678@example.com",
+  // the furthest that one address or number is told by: the longest number, name and host
+  longestPiece,
   String(repeating: "n", count: 700) + "@example.com",
 ])
 func aTextsEndIsMaskedAsAllOfItWouldBe(_ piece: String) throws {
@@ -84,4 +129,31 @@ func theMasksTimeFollowsTheTextsLength(_ piece: String) {
   let (short, long) = (taken(20_000), taken(200_000))
   // a pass over all that is left at each place would take a hundred times as long
   #expect(long < short * 30, "\(short), then \(long) for ten times the bytes")
+}
+
+/// Bytes that count how often one of them is read.
+private struct CountedBytes: RandomAccessCollection {
+  final class Reads { var count = 0 }
+  let bytes: [UInt8]
+  let reads = Reads()
+  var startIndex: Int { bytes.startIndex }
+  var endIndex: Int { bytes.endIndex }
+  subscript(place: Int) -> UInt8 {
+    reads.count += 1
+    return bytes[place]
+  }
+}
+
+/// Numbers one behind the other are one run of the bytes that an address's name may have: were that run read again to its end
+/// at each number, the reads would grow with its square.
+@Test(
+  arguments: ["0912345678.", "+886912345678.", "a.0912345678.", "0912 345 678 "],
+  ["", "@", "@example.com"])
+func noByteIsReadMoreThanAFewTimes(_ number: String, _ end: String) {
+  for count in [100, 1_000] {
+    let text = String(repeating: number, count: count) + end
+    let bytes = CountedBytes(bytes: Array(text.utf8))
+    #expect(!masks(in: bytes, before: bytes.count).isEmpty)
+    #expect(bytes.reads.count < bytes.count * 10, "\(count) numbers")
+  }
 }

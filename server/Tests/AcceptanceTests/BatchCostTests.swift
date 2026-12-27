@@ -27,11 +27,11 @@ private func fullBatch(
 ) -> (body: Data, reports: Int) {
   var body = Data(
     """
-    {"batchID":"\(UUID().uuidString.lowercased())","launchStart":false,"launch":{"installID":\
-    "\(UUID().uuidString.lowercased())","version":"2","build":"2","environment":"production",\
-    "osVersion":"\(deviceText)","deviceModel":"\(deviceText)","platform":{"ios":{"executableUUID":\
-    "\(UUID().uuidString.lowercased())","appBinaries":["\(binaries.joined(separator: #"",""#))"]}},\
-    "sampled":true,"rate":1,"threshold":"error"},"records":[
+    {"batchID":"\(UUID().uuidString.lowercased())","sentAt":\(runStartMilliseconds),"launchStart":false,\
+    "launch":{"installID":"\(UUID().uuidString.lowercased())","version":"2","build":"2",\
+    "environment":"production","osVersion":"\(deviceText)","deviceModel":"\(deviceText)","platform":{"ios":{\
+    "executableUUID":"\(UUID().uuidString.lowercased())","appBinaries":["\(binaries.joined(separator: #"",""#))"]}},\
+    "startedAt":\(runStartMilliseconds)},"records":[
     """.utf8)
   let tail = Data("]}".utf8)
   var reports = 0
@@ -66,18 +66,19 @@ private func databaseBytes(_ server: Server) throws -> Int {
         let release =
           place.isMultiple(of: 2) ? "" : #""releaseVersion":"1","releaseBuild":"1","#
         return """
-          {"androidExit":{\(release)"reason":4,"status":0,"importance":100,"pssKB":0,"rssKB":0,\
-          "at":\(runStartMilliseconds),"description":"\(description)","processName":"","pid":\(place)}}
+          {"androidExit":{"before":[],"exit":{\(release)"reason":4,"status":0,"importance":100,"pssKB":0,"rssKB":0,\
+          "at":\(runStartMilliseconds),"description":"\(description)","processName":"","pid":\(place)}}}
           """
       }
       let bytes = try databaseBytes(server)
       #if os(Linux)
         let bytesWritten = try server.writtenBytes()
       #endif
-      let answer = try await sendRecords(server, key: key, body, gzipped: true)
+      let answer = try await sendAppBatch(server, key: key, body, gzipped: true)
       #expect(answer.status == 200, "\(String(decoding: answer.body.prefix(400), as: UTF8.self))")
       let written = try databaseBytes(server) - bytes
-      let stored = try server.journal().first { $0.contains(#""msg":"ingest: stored""#) } ?? ""
+      let stored =
+        try server.journal().first { $0.contains(#""msg":"ingest: batch stored""#) } ?? ""
       #expect(stored.contains(#""reports":\#(maxReportsKept),"#), "\(stored)")
       #expect(stored.contains(#""unreadable":\#(reports - maxReportsKept)"#), "\(stored)")
       #expect(stored.contains(#""app_binaries_left_out":\#(leftOut.count),"#), "\(stored)")
@@ -119,7 +120,8 @@ private func databaseBytes(_ server: Server) throws -> Int {
           + #""crashDiagnostics":[{"diagnosticMetaData":{"signal":11},"callStackTree":"#
           + #"{"callStacks":[{"threadAttributed":true,"callStackRootFrames":[\#(frames)]}]}}]}"#
         let escaped = payload.unicodeScalars.map { $0 == "\"" ? "\\\"" : String($0) }.joined()
-        return #"{"metricKitDiagnostic":{"payloadJSON":"\#(escaped)"}}"#
+        return
+          #"{"metricKitDiagnostic":{"at":\#(runStartMilliseconds),"diagnostic":{"payloadJSON":"\#(escaped)"},"before":[]}}"#
       }
       func read(batches: ClosedRange<Int>, beside binaries: [String]) async throws -> (
         written: Int, took: Duration
@@ -131,7 +133,7 @@ private func databaseBytes(_ server: Server) throws -> Int {
             crash(sent * maxReportsKept + $0)
           }
           #expect(held == maxReportsKept)
-          let answer = try await sendRecords(server, key: key, body, gzipped: true)
+          let answer = try await sendAppBatch(server, key: key, body, gzipped: true)
           #expect(
             answer.status == 200, "\(String(decoding: answer.body.prefix(400), as: UTF8.self))")
         }

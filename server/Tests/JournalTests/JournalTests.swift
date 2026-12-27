@@ -41,10 +41,10 @@ struct Stuck: JournalEvent {
 
 struct Long: JournalEvent {
   var level: JournalLevel { .info }
-  var msg = "settings: answered"
+  var msg = "releases: registered"
   var version: String
   var names: [String] = []
-  var deploy: Int64 = 9_007_199_254_740_993
+  var commits: Int64 = 9_007_199_254_740_993
 }
 
 /// The line in place of one that is not encoded.
@@ -73,13 +73,13 @@ private struct NotEncoded: Decodable {
 @Test func anEventThatJSONDoesNotHoldIsALineThatNamesItAndTheField() throws {
   struct Rated: JournalEvent {
     enum Message: String, Encodable {
-      case decided = "verify: decided"
+      case symbolicated = "worker: symbolicated"
     }
     struct Rates: Encodable {
       var before = Double.nan
     }
     var level: JournalLevel { .info }
-    var msg = Message.decided
+    var msg = Message.symbolicated
     var rates = Rates()
   }
   let bytes = writtenOrWhyNot(stamped(Rated(), time: Date(timeIntervalSince1970: 0)))
@@ -88,7 +88,7 @@ private struct NotEncoded: Decodable {
   #expect(line.level == "error")
   #expect(line.msg == "journal: line not encoded")
   #expect(line.time == "1970-01-01T00:00:00.000Z")
-  #expect(line.event == "verify: decided")
+  #expect(line.event == "worker: symbolicated")
   #expect(line.error.contains("rates.before"), "\(line.error)")
 }
 
@@ -98,7 +98,7 @@ private struct NotEncoded: Decodable {
   let bytes = try written(stamped(line, time: Date(timeIntervalSince1970: 0)))
   #expect(
     String(decoding: bytes, as: UTF8.self)
-      == #"{"deploy":9007199254740993,"level":"info","msg":"settings: answered","names":["?"],"time":"1970-01-01T00:00:00.000Z","version":"a?2J?b?[0m?é\tc"}"#
+      == #"{"commits":9007199254740993,"level":"info","msg":"releases: registered","names":["?"],"time":"1970-01-01T00:00:00.000Z","version":"a?2J?b?[0m?é\tc"}"#
       + "\n")
 }
 
@@ -176,7 +176,7 @@ private struct NotEncoded: Decodable {
   let long = try fitted(Long(version: "a" + String(repeating: "é", count: 2 << 20), names: ["b"]))
   #expect(
     String(decoding: long, as: UTF8.self)
-      == #"{"deploy":9007199254740993,"level":"info","msg":"settings: answered","names":["b"],"time":"1970-01-01T00:00:00.000Z","version":"a"#
+      == #"{"commits":9007199254740993,"level":"info","msg":"releases: registered","names":["b"],"time":"1970-01-01T00:00:00.000Z","version":"a"#
       + String(repeating: "é", count: 247) + "…+\(2 * ((2 << 20) - 247)) bytes\"}")
 
   let many = Long(version: "1.0", names: Array(repeating: "name", count: 10_000))
@@ -184,7 +184,7 @@ private struct NotEncoded: Decodable {
     of: stamped(many, time: Date(timeIntervalSince1970: 0)), nameOfTheWhole: "the line")
   #expect(
     String(decoding: try fitted(many), as: UTF8.self)
-      == #"{"level":"info","line_bytes":\#(uncut.count),"msg":"settings: answered","time":"1970-01-01T00:00:00.000Z"}"#
+      == #"{"level":"info","line_bytes":\#(uncut.count),"msg":"releases: registered","time":"1970-01-01T00:00:00.000Z"}"#
   )
 }
 

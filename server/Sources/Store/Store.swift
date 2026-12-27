@@ -38,13 +38,18 @@ public final class Store: Sendable {
     } catch .emptyFile {
       throw StoreError.emptyFile(path: path)
     } catch .cannotOpen(let opened, let log, let failure) {
-      if failure.isNotADatabase { throw StoreError.notADatabase(path: path) }
       if let lost = failure.lostLog {
         throw StoreError.logLostInTheOpen(path: path, log: lost.path, writes: .init(lost.writes))
       }
+      // before what else the failure is: beside a change of the files its code may be any other's
+      let nextOpen = StoreError.NextOpen(
+        filesChanged: failure.filesChangedDuringTheOpen, endsByItself: failure.endsByItself)
+      if nextOpen != .losesRows, failure.isNotADatabase {
+        throw StoreError.notADatabase(path: path)
+      }
       throw StoreError.cannotOpen(
         path: path, why: "\(SQLiteError.cannotOpen(path: opened, log: log, failure))",
-        endsByItself: failure.endsByItself)
+        nextOpen: nextOpen)
     }
     do {
       let version = try await database.read { tx in try tx.value("PRAGMA user_version") ?? 0 }
@@ -57,8 +62,8 @@ public final class Store: Sendable {
     }
   }
 
-  /// Makes a database at `path`, where no file is; one that fails leaves no file and no log, and a file already there is
-  /// never touched, so of two processes making one the second is refused. Nor is a log of a database whose file is missing
+  /// Makes a database at `path`, where no file is; one that fails leaves no file and no log, but where its files changed under it,
+  /// and a file already there is never touched, so of two processes making one the second is refused. Nor is a log of a database whose file is missing
   /// or empty, nor what stands at the path beside it.
   public static func make(at path: String) async throws {
     do {
@@ -79,17 +84,23 @@ public final class Store: Sendable {
       throw StoreError.fileExists(path: path)
     } catch SQLiteError.logWithoutDatabase(_, let log) {
       throw StoreError.logWithoutDatabase(path: path, log: log)
+    } catch SQLiteError.cannotOpen(let made, let log, let failure)
+      where failure.filesChangedDuringTheOpen
+    {
+      // what is at the path may be another's by now, so nothing is deleted
+      throw SQLiteError.cannotOpen(path: made, log: log, failure)
     } catch {
       deleteHalfMade(at: path)
       throw error
     }
   }
 
-  /// Deletes what a making that failed left: the file, and then the log, which the close may leave, as on a full disk. The
+  /// Deletes what a making that failed left: the file, and then the log, which the close may leave, as on a full disk. Where no file
+  /// is there none was made, as an open is refused before that for what lies beside the path: that stays. The
   /// log goes only once the file is gone: a log alone is refused by the next open, while a file whose log was deleted can
   /// open as if it were whole.
   static func deleteHalfMade(at path: String) {
-    guard unsafe unlink(path) == 0 || errno == ENOENT else { return }
+    guard unsafe unlink(path) == 0 else { return }
     unsafe unlink(path + "-wal")
   }
 
@@ -219,7 +230,7 @@ public final class Store: Sendable {
     }
   }
 
-  /// `write` for what a stop stores once it has cancelled the passes: the lever's `held` holds it not, as nothing
+  /// `write` for what a stop stores once it has cancelled the sweep and the worker: the lever's `held` holds it not, as nothing
   /// cancels a stop.
   public func writeAtAStop<T: Sendable>(_ body: @Sendable (WriteTx) throws -> T) async throws -> T {
     try failByLever(reading: false)
@@ -395,9 +406,7 @@ extension SQLiteFailure {
     isCorrupt || isNotADatabase || extendedCode == shortRead
   }
 
-  /// Whether the next open may well succeed though nobody does anything, of an open that this refused: another program held a lock,
-  /// or the machine had no memory or no thread to give. Every other may be of a file that was moved, deleted or replaced while the
-  /// open was under way, which the package tells from the rest by its words alone.
+  /// Whether another program held a lock, or the machine had no memory or no thread to give, of an open that this refused.
   fileprivate var endsByItself: Bool {
     busyTimeout != nil || code == noMemory || code == noLocks
       || (code == cannotBeOpened && step == .openCheck)

@@ -72,7 +72,7 @@ private func unquoted(_ field: Substring) -> String? {
   #expect(!written.unicodeScalars.contains(where: isActingCharacter))
 }
 
-/// The same texts where a head line, a list, an attribute, a word or a sentence the server took for its own holds them.
+/// The same texts where a head line, a list, a word or a sentence the server took for its own holds them.
 @Test(arguments: crafted) func clientTextEndsNoFieldWhereverAnAnswerHoldsIt(_ text: String) {
   var answer = Answer("report", [.untrusted("version", text)])
   answer.remark(text)
@@ -80,7 +80,6 @@ private func unquoted(_ field: Substring) -> String? {
     "rows", [text],
     [
       .untrusted("names", each: { [$0, $0] }, atMost: 1_000),
-      .untrusted("attributes", attributes: { [Attribute(key: $0, value: $0)] }, atMost: 1_000),
       .own("id") { $0 },
     ], sentence: (name: "what", words: { $0 })
   ) { "\($0) shown" }
@@ -94,8 +93,8 @@ private func unquoted(_ field: Substring) -> String? {
   #expect(
     answer.text(atMost: maxAnswerBytes) == """
       report version(untrusted)=\(one); \(sentence); cut: 0 of \(sentence)
-      rows: names(untrusted) attributes(untrusted) id what
-      \(one),\(one) \(one)=\(one) \(isBare ? shown : one) \(sentence)
+      rows: names(untrusted) id what
+      \(one),\(one) \(isBare ? shown : one) \(sentence)
       """)
 }
 
@@ -116,13 +115,13 @@ private func unquoted(_ field: Substring) -> String? {
 }
 
 @Test func aTablesRowsAreCutBeforeAnEarlierTables() {
-  var answer = Answer("trace")
-  for name in ["operations", "lines"] {
+  var answer = Answer("report")
+  for name in ["frames", "body"] {
     answer.add(name, Array(1...20), [.own("id") { "\($0)" }]) { "\($0) \(name) shown" }
   }
-  let cut = answer.text(atMost: 100)
-  #expect(cut.contains("cut: 0 lines shown"), "\(cut)")
-  #expect(!cut.contains("operations shown"), "\(cut)")
+  let cut = answer.text(atMost: 90)
+  #expect(cut.contains("cut: 0 body shown"), "\(cut)")
+  #expect(!cut.contains("frames shown"), "\(cut)")
 }
 
 @Test func aTextPastItsColumnsBoundSaysHowManyBytesItLeftOut() {
@@ -131,20 +130,14 @@ private func unquoted(_ field: Substring) -> String? {
   // no character is cut through
   #expect(quoted("ab😀", atMost: 5) == "\"ab\"+4_bytes")
   let zeros = String(repeating: "0", count: maxFieldBytes)
-  var answer = Answer("logs", [.own("id", zeros + "0")])
-  answer.add(
-    "lines", [(1...5).map { Attribute(key: "k\($0)", value: "v") }],
-    [.untrusted("attributes", attributes: { $0 }, atMost: 20)]
-  ) { "\($0) shown" }
+  var answer = Answer("report", [.own("id", zeros + "0")])
   answer.add("names", [["ab", "cd", "ef"]], [.untrusted("names", each: { $0 }, atMost: 12)]) {
     "\($0) shown"
   }
   // a word of the server's own is no way past the bound either
   #expect(
     answer.text(atMost: maxAnswerBytes) == """
-      logs id="\(zeros)"+1_bytes
-      lines: attributes(untrusted)
-      "k1"="v","k2"="v",+3_more
+      report id="\(zeros)"+1_bytes
       names: names(untrusted)
       "ab","cd",+1_more
       """)

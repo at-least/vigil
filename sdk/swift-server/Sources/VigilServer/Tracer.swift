@@ -15,7 +15,7 @@ struct VigilTracer: Tracer {
   ) -> VigilSpan {
     var context = context()
     let role = VigilSpan.Role(of: kind)
-    let begun = BegunOperation(role, in: context.trace, at: recorder.now(), by: recorder)
+    let begun = BegunOperation(role, in: context.trace, by: recorder)
     context.trace = .local(begun.place)
     return VigilSpan(
       operationName, kind: kind, role: role, context: context, begun: begun, recorder: recorder,
@@ -63,13 +63,8 @@ struct BegunOperation: Sendable {
   let place: LocalSpan
   /// Of this process or, where a request brought it, of another's.
   let parentSpanID: String?
-  let began: ContinuousClock.Instant
 
-  init(
-    _ role: VigilSpan.Role, in above: CarriedTrace?, at now: ContinuousClock.Instant,
-    by recorder: Recorder
-  ) {
-    began = now
+  init(_ role: VigilSpan.Role, in above: CarriedTrace?, by recorder: Recorder) {
     let request: ServedRequest?
     switch above {
     // it has no row that a parent could name, so what it brings about is of the operation it is made in
@@ -80,34 +75,36 @@ struct BegunOperation: Sendable {
       request = role == .operation(.request) ? ServedRequest(recorder: recorder) : above.request
       place = LocalSpan(
         traceID: above.traceID, spanID: randomID(words: 1), tracestate: above.tracestate,
-        request: request, times: above.times.filter { !$0.hasEnded } + [CallTimes(at: now)])
+        request: request,
+        times: above.times.filter { !$0.hasEnded } + [CallTimes(now: recorder.now)])
       parentSpanID = above.spanID
     case .remote(let caller):
       request = role == .operation(.request) ? ServedRequest(recorder: recorder) : nil
       place = LocalSpan(
         traceID: caller.traceparent.traceID, spanID: randomID(words: 1),
-        tracestate: caller.tracestate, request: request, times: [CallTimes(at: now)])
+        tracestate: caller.tracestate, request: request, times: [CallTimes(now: recorder.now)])
       parentSpanID = caller.traceparent.spanID
     case nil:
       request = role == .operation(.request) ? ServedRequest(recorder: recorder) : nil
       place = LocalSpan(
         traceID: randomID(words: 2), spanID: randomID(words: 1), tracestate: nil, request: request,
-        times: [CallTimes(at: now)])
+        times: [CallTimes(now: recorder.now)])
       parentSpanID = nil
     }
   }
 
-  /// What the calls in it took, as it ends: never asked of a call, whose place is another operation's.
-  func split(at now: ContinuousClock.Instant) -> CallTimes.Split {
-    place.times.last?.close(at: now) ?? CallTimes.Split()
+  /// It ends: what it took, and its calls of that. Never asked of a call, whose place is another operation's.
+  func close() -> CallTimes.Split {
+    place.times.last?.close() ?? CallTimes.Split()
   }
 }
 
 extension API.ServerOperation {
-  /// The operation with the time it took and what its calls took of that, as no part is longer than the whole.
-  func taking(_ duration: Duration, split: CallTimes.Split) -> API.ServerOperation {
+  /// The operation with the time it took and what its calls took of that. `shift` is what the instants that a library gave
+  /// for its start and its end add to the time by the process's clock: no part is longer than the whole of the two.
+  func taking(_ split: CallTimes.Split, shift: Duration = .zero) -> API.ServerOperation {
     var operation = self
-    let whole = max(0, duration.wholeMicroseconds)
+    let whole = max(0, (split.whole + shift).wholeMicroseconds)
     operation.durationMicroseconds = whole
     operation.databaseMicroseconds = min(whole, max(0, split.database.wholeMicroseconds))
     operation.outsideMicroseconds = min(
@@ -168,7 +165,7 @@ final class VigilSpan: Tracing.Span {
     self.startedAt = startedAt
     state = Mutex(State(name: name))
     guard role == .call else { return }
-    let running = RunningCall(.outside, in: begun.place, by: recorder) { [weak self] in
+    let running = RunningCall(.outside, in: begun.place) { [weak self] in
       self?.nameOfCall ?? unnamedWord
     }
     call.withLock { $0 = running }
@@ -213,8 +210,6 @@ final class VigilSpan: Tracing.Span {
   /// machine's time at each call, which is nothing but for a span made of work that ran before.
   func end<Instant: TracerInstant>(at instant: @autoclosure () -> Instant) {
     let endedAt = GivenInstant(instant)
-    let now = recorder.now()
-    let ran = now - begun.began
     let ended: State? = state.withLock {
       guard !$0.isEnded else { return nil }
       $0.isEnded = true
@@ -235,7 +230,7 @@ final class VigilSpan: Tracing.Span {
       durationMicroseconds: 0, outcome: end.outcome, word: end.word, detail: end.detail,
       caller: operationKind == .request ? names?.caller : nil,
       databaseMicroseconds: 0, outsideMicroseconds: 0, calls: [], callsLeftOut: 0
-    ).taking(ran + startedAt.age - endedAt.age, split: begun.split(at: now))
+    ).taking(begun.close(), shift: startedAt.age - endedAt.age)
     recorder.end(operation, of: names)
   }
 

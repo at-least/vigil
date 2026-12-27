@@ -259,7 +259,7 @@ func journalCatalog(_ runbook: RepositoryFile, _ files: [RepositoryFile]) -> [Fi
       findings.append(
         finding(
           runbookPath, line.number,
-          "is a bullet of the journal that begins with no line's words and keys: begin it \(written("verify: failed", ["deploy", "error"])) "
+          "is a bullet of the journal that begins with no line's words and keys: begin it \(written("worker: stopped", ["error"])) "
             + "under its level, or write it as a paragraph"))
       continue
     }

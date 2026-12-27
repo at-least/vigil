@@ -4,7 +4,6 @@ import Journal
 import Service
 import Store
 import Symbolicate
-import Verify
 
 /// The worker: reads the reports due at each of `wakes` until `stops` ends. First it counts the reading that the vigil
 /// before this one did not end, at the next of `wakes` again where the database fails, and none is read before that.
@@ -221,92 +220,20 @@ struct WorkerStopped: JournalEvent {
   var error: String
 }
 
-/// Looks at the deploys whose verification is due, as many as a pass takes, and journals each verdict, each finding it opened and each look
-/// that failed as it comes, so what one look committed is said whatever ends the pass after it.
-func verify(_ service: Service) async {
-  var looked = 0
+/// Sweeps what is past its keeping and journals what was deleted, whatever stopped it; false when the database or the blob directory
+/// did, or serve stops. `wentOn` is called after each of its steps.
+func sweep(_ service: Service, wentOn: () -> Void) async -> Bool {
   do {
-    try await service.verifyDue(now: now()) { outcome in
-      looked += 1
-      journal(outcome)
-    }
-  } catch is CancellationError {
-    return
-  } catch is DatabaseLost {
-    return
-  } catch {
-    journal(VerifyStopped(error: String(describing: error)))
-    return
-  }
-  if looked > 0 {
-    journal(VerifyPass(looked: looked))
-  }
-}
-
-private func journal(_ outcome: VerifyOutcome) {
-  switch outcome {
-  case .failed(let deploy, let error):
-    journal(VerifyFailed(deploy: deploy.rawValue, error: error))
-  case .looked(let one):
-    guard case .decide(let verdict, let evidence, _) = one.look else {
-      if !one.opened.isEmpty {
-        journal(
-          FoundAtOnce(
-            deploy: one.deploy.rawValue, findings: one.opened.map(\.rawValue),
-            leftOut: one.leftOut))
-      }
-      return
-    }
-    journal(
-      VerdictLine(
-        deploy: one.deploy.rawValue, verdict: verdict,
-        before: evidence.before.units.sampled, after: evidence.after.units.sampled,
-        of: evidence.service,
-        regressions: one.found, leftOut: one.leftOut,
-        unsymbolicated: evidence.unsymbolicated.errors, pendingReports: evidence.pendingReports,
-        findings: one.opened.map(\.rawValue)))
-  }
-}
-
-/// Opens the untracked findings and sweeps, journaling each finding and what the sweep deleted once it is so, whatever
-/// stops the pass after it; false when the database or the blob directory stopped it, or serve stops. `wentOn` is called
-/// after each of its steps.
-func daily(_ service: Service, wentOn: () -> Void) async -> Bool {
-  do {
-    try await service.dailyPass(now: now(), did: { journal($0) }, wentOn: wentOn)
+    try await service.sweep(now: now(), did: { journal(SweepLine($0)) }, wentOn: wentOn)
   } catch is CancellationError {
     return false
   } catch is DatabaseLost {
     return false
   } catch {
-    journal(DailyStopped(error: String(describing: error)))
+    journal(SweepStopped(error: String(describing: error)))
     return false
   }
   return true
-}
-
-private func journal(_ deed: DailyDeed) {
-  switch deed {
-  case .opened(let project, let finding, let subject):
-    var line = UntrackedLine(project: project, finding: finding.rawValue)
-    switch subject {
-    case .group(let group, _): line.group = group.rawValue
-    case .operation(_, let name): line.operation = name
-    }
-    journal(line)
-  case .swept(let sweep):
-    journal(SweepLine(sweep))
-  }
-}
-
-struct UntrackedLine: JournalEvent {
-  var level: JournalLevel { .info }
-  var msg = "untracked"
-  var project: String
-  var finding: Int64
-  /// The finding's group, or else its operation's name.
-  var group: Int64?
-  var operation: String?
 }
 
 /// What the sweep deleted, and how long it took: `longestStepMs` is the longest it went without feeding the watchdog, which
@@ -315,12 +242,7 @@ struct SweepLine: JournalEvent {
   var level: JournalLevel { .info }
   var msg = "sweep"
   var reports: Int
-  var operations: Int
-  var lines: Int
   var batches: Int
-  /// The counts a minute, and the installs that met a group in an hour.
-  var minutes: Int
-  var installs: Int
   var runs: Int
   /// The rows of an hour's counts that were added to their day's, and those of a day past `countedDays`.
   var hoursFolded: Int
@@ -338,8 +260,7 @@ struct SweepLine: JournalEvent {
   var longestStepMs: Int64
 
   enum CodingKeys: String, CodingKey {
-    case msg, reports, operations, lines, batches, minutes, installs, runs, releases, groups, pages,
-      days
+    case msg, reports, batches, runs, releases, groups, pages, days
     case durationMs = "duration_ms"
     case longestStepMs = "longest_step_ms"
     case hoursFolded = "hours_folded"
@@ -349,11 +270,7 @@ struct SweepLine: JournalEvent {
 
   init(_ sweep: Sweep) {
     reports = sweep.rows.reports
-    operations = sweep.rows.operations
-    lines = sweep.rows.lines
     batches = sweep.rows.batches
-    minutes = sweep.rows.minutes
-    installs = sweep.rows.installs
     runs = sweep.rows.runs
     hoursFolded = sweep.rows.hoursFolded
     countedDays = sweep.rows.countedDays
@@ -372,101 +289,9 @@ func milliseconds(_ duration: Duration) -> Int64 {
   return seconds * 1_000 + attoseconds / 1_000_000_000_000_000
 }
 
-/// The database or the blob directory failed: the pass runs again within the hour.
-struct DailyStopped: JournalEvent {
+/// The database or the blob directory failed: the sweep runs again within the hour.
+struct SweepStopped: JournalEvent {
   var level: JournalLevel { .error }
-  var msg = "daily: stopped"
+  var msg = "sweep: stopped"
   var error: String
-}
-
-/// A look before the verdict opened the findings of the new and returned errors it saw.
-struct FoundAtOnce: JournalEvent {
-  var level: JournalLevel { .info }
-  var msg = "verify: found"
-  var deploy: Int64
-  var findings: [Int64]
-  /// The new errors it saw that no finding names.
-  var leftOut: Int
-
-  enum CodingKeys: String, CodingKey {
-    case msg, deploy, findings
-    case leftOut = "left_out"
-  }
-}
-
-struct VerifyFailed: JournalEvent {
-  var level: JournalLevel { .error }
-  var msg = "verify: failed"
-  var deploy: Int64
-  var error: String
-}
-
-struct VerdictLine: JournalEvent {
-  var level: JournalLevel { .info }
-  var msg = "verdict"
-  var deploy: Int64
-  var verdict: Verdict
-  /// The units sampled, which decide (6.4): an app's sessions, or a server's root operations.
-  var beforeSessionsSampled: Int?
-  var afterSessionsSampled: Int?
-  var beforeRootOperationsSampled: Int?
-  var afterRootOperationsSampled: Int?
-  /// Of a server: whether its window was a whole day its release served, on which alone volume is judged.
-  var holdsAWholeDay: Bool?
-  var regressions: Int
-  /// Those of them that no finding names.
-  var leftOut: Int
-  /// The release's errors in the window that made no group.
-  var unsymbolicated: Int
-  /// The release's production reports in the window still to be read at the verdict.
-  var pendingReports: Int
-  var findings: [Int64]
-
-  enum CodingKeys: String, CodingKey {
-    case msg, deploy, verdict, regressions, unsymbolicated, findings
-    case leftOut = "left_out"
-    case beforeSessionsSampled = "before_sessions_sampled"
-    case afterSessionsSampled = "after_sessions_sampled"
-    case beforeRootOperationsSampled = "before_root_operations_sampled"
-    case afterRootOperationsSampled = "after_root_operations_sampled"
-    case holdsAWholeDay = "holds_a_whole_day"
-    case pendingReports = "pending_reports"
-  }
-
-  init(
-    deploy: Int64, verdict: Verdict, before: Sampled, after: Sampled, of service: JudgedService,
-    regressions: Int, leftOut: Int, unsymbolicated: Int, pendingReports: Int,
-    findings: [Int64]
-  ) {
-    self.deploy = deploy
-    self.verdict = verdict
-    self.regressions = regressions
-    self.leftOut = leftOut
-    self.unsymbolicated = unsymbolicated
-    self.pendingReports = pendingReports
-    self.findings = findings
-    switch service {
-    case .app:
-      beforeSessionsSampled = before.records
-      afterSessionsSampled = after.records
-    case .server(let day):
-      beforeRootOperationsSampled = before.records
-      afterRootOperationsSampled = after.records
-      holdsAWholeDay = day == .wholeDay
-    }
-  }
-}
-
-/// The database failed: the pass ends, and the next looks again.
-struct VerifyStopped: JournalEvent {
-  var level: JournalLevel { .error }
-  var msg = "verify: stopped"
-  var error: String
-}
-
-/// A pass looked at deploys that were due, `looksPerPass` at the most.
-struct VerifyPass: JournalEvent {
-  var level: JournalLevel { .info }
-  var msg = "verify: pass"
-  var looked: Int
 }

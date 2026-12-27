@@ -17,10 +17,15 @@ private struct Waiting: Decodable {
 
 /// A report of the server, by the operator's query of what waits; nil once it was read or given up.
 private func waiting(_ server: Server, report id: Int64) throws -> Waiting? {
+  let queries = try runbookQueries().filter { $0.contains("unended_readings") }
+  let query = try #require(queries.count == 1 ? queries.first : nil)
+  let answer = try command([
+    "sqlite3", "-bail", "-json", server.folder.appending(path: "vigil.db").path, query,
+  ])
   let decoder = JSONDecoder()
   decoder.keyDecodingStrategy = .convertFromSnakeCase
-  let rows = try runbookRows(server, "unended_readings", [])
-  return try rows.flatMap { try decoder.decode([Waiting].self, from: $0) }
+  // no row is no text, and no array of none
+  return try decoder.decode([Waiting].self, from: Data((answer.isEmpty ? "[]" : answer).utf8))
     .first { $0.id == id }
 }
 
@@ -75,9 +80,10 @@ private func readAfterEnds(
         if start == 1 {
           let key = try await createProject(server, "shop")
           token = try await createToken(server, "daily-agent")
-          let batch = try makeBatch(
-            exits: [javaCrash(pid: 1, message: "x"), javaCrash(pid: 2, message: "x")])
-          let sent = try await sendRecords(server, key: key, batch)
+          let batch = try appBatch([
+            appExit(javaCrash(pid: 1, message: "x")), appExit(javaCrash(pid: 2, message: "x")),
+          ])
+          let sent = try await sendAppBatch(server, key: key, batch)
           try #require(sent.status == 200)
         }
         try await waitForAReading(server, unended: countsEnds ? start - 1 : 0)
@@ -128,8 +134,8 @@ private func readAfterEnds(
     let lever = ["READING_HELD_WHILE=\(hold.path)"]
     try await withServer(in: folder, environment: lever) { server in
       let key = try await createProject(server, "shop")
-      let batch = try makeBatch(exits: [javaCrash(pid: 1, message: "x")])
-      #expect(try await sendRecords(server, key: key, batch).status == 200)
+      let batch = try appBatch([appExit(javaCrash(pid: 1, message: "x"))])
+      #expect(try await sendAppBatch(server, key: key, batch).status == 200)
       try await waitForAReading(server, unended: 0)
       let ci = try await createToken(server, "ci", scope: "ci")
       try await server.whilePosting(
@@ -162,8 +168,8 @@ private func readAfterEnds(
     ]
     try await withServer(in: folder, environment: levers) { server in
       let key = try await createProject(server, "shop")
-      let batch = try makeBatch(exits: [javaCrash(pid: 1, message: "x")])
-      #expect(try await sendRecords(server, key: key, batch).status == 200)
+      let batch = try appBatch([appExit(javaCrash(pid: 1, message: "x"))])
+      #expect(try await sendAppBatch(server, key: key, batch).status == 200)
       try await waitForAReading(server, unended: 0)
       try await server.endAtOnce()
     }

@@ -48,7 +48,7 @@ let package = Package(
     // SwiftPM refuses two targets of one name in a graph
     .package(path: "../sdk/swift-server"),
     // the owner's SQLite package, which carries SQLite itself; only Store and its tests import it
-    .package(url: "https://github.com/at-least/one-sqlite.git", exact: "0.26.1"),
+    .package(url: "https://github.com/at-least/one-sqlite.git", exact: "0.28.0"),
     // Swift has no official HTTP server library; Hummingbird 2 on SwiftNIO, which the HTTP target imports, and
     // TracedServer, as a user's server does
     .package(url: "https://github.com/hummingbird-project/hummingbird.git", exact: "2.29.0"),
@@ -83,6 +83,8 @@ let package = Package(
         .define(
           "VIGIL_VERSION", to: "\"\(Context.environment["VIGIL_VERSION"] ?? "dev")\"")
       ]),
+    // glibc's malloc_trim and mallopt, which Swift's Glibc module lacks; nothing on macOS
+    .target(name: "CFreedMemory", swiftSettings: strict),
     .target(name: "Domain", swiftSettings: strict),
     .testTarget(
       name: "DomainTests",
@@ -131,7 +133,7 @@ let package = Package(
     .testTarget(
       name: "IngestTests",
       dependencies: [
-        "Ingest", "Domain", "Reports", "CraftedInputs",
+        "Ingest", "Domain", "Reports", "CraftedInputs", "VigilHarness",
         .product(name: "VigilWire", package: "swift"),
         .product(name: "VigilServerWire", package: "swift"),
       ],
@@ -139,10 +141,8 @@ let package = Package(
     .target(
       name: "Service",
       dependencies: [
-        "AgentAnswers", "Budget", "Store", "Blobs", "Ingest", "MarkRuns", "Reports", "Symbolicate",
-        "Grouping", "Keep", "Verify",
-        "Findings",
-        "Setup", "Brief", "Domain",
+        "AgentAnswers", "Budget", "CFreedMemory", "Store", "Blobs", "Ingest", "MarkRuns", "Reports",
+        "Symbolicate", "Grouping", "Domain",
         .product(name: "VigilWire", package: "swift"),
         .product(name: "Crypto", package: "swift-crypto"),
       ],
@@ -151,19 +151,17 @@ let package = Package(
     .testTarget(
       name: "ServiceTests",
       dependencies: [
-        "AgentAnswers", "Service", "Store", "Blobs", "Brief", "Findings", "Ingest", "Keep",
-        "Reports",
-        "Budget", "Domain", "Grouping", "Symbolicate", "Verify", "VigilHarness",
+        "AgentAnswers", "Service", "Store", "Blobs", "Ingest", "Reports",
+        "Budget", "Domain", "Grouping", "Symbolicate", "VigilHarness",
         .product(name: "VigilWire", package: "swift"),
         .product(name: "VigilServerWire", package: "swift"),
       ],
       swiftSettings: strict),
-    .target(name: "Tools", dependencies: ["Domain", "Findings"], swiftSettings: strict),
+    .target(name: "Tools", dependencies: ["Domain"], swiftSettings: strict),
     // the lines an agents' tool answers, written from values
-    .target(
-      name: "AgentAnswers", dependencies: ["Domain", "Findings", "Verify"], swiftSettings: strict),
+    .target(name: "AgentAnswers", dependencies: ["Domain"], swiftSettings: strict),
     .testTarget(
-      name: "AgentAnswersTests", dependencies: ["AgentAnswers", "Domain", "Findings"],
+      name: "AgentAnswersTests", dependencies: ["AgentAnswers", "Domain"],
       swiftSettings: strict),
     .target(
       name: "Journal",
@@ -176,7 +174,7 @@ let package = Package(
     .target(
       name: "HTTP",
       dependencies: [
-        "AgentAnswers", "Service", "Ingest", "MarkRuns", "Retrace", "Symbolicate", "Setup",
+        "AgentAnswers", "Service", "Ingest", "MarkRuns", "Retrace", "Symbolicate",
         "Domain", "Tools", "Journal", "CZlib",
         .product(name: "Logging", package: "swift-log"),
         .product(name: "VigilWire", package: "swift"),
@@ -194,8 +192,8 @@ let package = Package(
     .testTarget(
       name: "HTTPTests",
       dependencies: [
-        "HTTP", "Blobs", "Budget", "Domain", "Ingest", "Service", "Store", "Symbolicate",
-        "VigilHarness",
+        "HTTP", "AcceptanceFixtures", "Blobs", "Budget", "CraftedInputs", "Domain", "Ingest",
+        "Journal", "Service", "Store", "Symbolicate", "Tools", "VigilHarness",
         .product(name: "VigilWire", package: "swift"),
         .product(name: "HTTPTypes", package: "swift-http-types"),
         .product(name: "HummingbirdCore", package: "hummingbird"),
@@ -210,9 +208,8 @@ let package = Package(
       dependencies: [
         "AgentAnswers", "HTTP", "Service", "Store", "Blobs", "Domain", "Tools", "Outbound",
         "Ingest", "Journal",
-        "CVersion", "Verify",
+        "CVersion",
         .product(name: "Logging", package: "swift-log"),
-        .product(name: "VigilWire", package: "swift"),
         "Symbolicate",
         .product(name: "ArgumentParser", package: "swift-argument-parser"),
       ],
@@ -346,7 +343,6 @@ let package = Package(
       swiftSettings: strict),
     .testTarget(
       name: "GroupingTests", dependencies: ["Grouping", "Domain"], swiftSettings: strict),
-    .target(name: "Verify", dependencies: ["Domain"], swiftSettings: strict),
     .testTarget(
       name: "JournalTests",
       dependencies: [
@@ -354,21 +350,6 @@ let package = Package(
         .product(name: "VigilWire", package: "swift"),
       ],
       swiftSettings: strict),
-    .target(name: "Findings", dependencies: ["Domain"], swiftSettings: strict),
-    .testTarget(
-      name: "FindingsTests", dependencies: ["Findings", "Domain"], swiftSettings: strict),
-    .target(name: "Setup", dependencies: ["Domain"], swiftSettings: strict),
-    .target(
-      name: "Brief", dependencies: ["AgentAnswers", "Domain", "Grouping", "Setup"],
-      swiftSettings: strict),
-    .testTarget(
-      // Verify, whose rules find what the briefs of a server's operation show
-      name: "BriefTests", dependencies: ["AgentAnswers", "Brief", "Domain", "Setup", "Verify"],
-      swiftSettings: strict),
-    .testTarget(name: "SetupTests", dependencies: ["Setup", "Domain"], swiftSettings: strict),
-    .testTarget(name: "VerifyTests", dependencies: ["Verify", "Domain"], swiftSettings: strict),
-    .target(name: "Keep", swiftSettings: strict),
-    .testTarget(name: "KeepTests", dependencies: ["Keep"], swiftSettings: strict),
     .target(name: "ToolAnswers", dependencies: ["DebugInfo"], swiftSettings: strict),
     .executableTarget(
       name: "DebugInfoCompare", dependencies: ["Budget", "DebugInfo", "ToolAnswers"],

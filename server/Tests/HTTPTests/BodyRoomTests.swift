@@ -33,7 +33,7 @@ func aShareHoldsItsMostAndNoByteMoreAndTheOthersTheirOwn(owner: BodyOwner) async
     #expect(await refusal(room, 1, owner) == nil)
     #expect(
       await refusal(room, 2, owner)
-        == .noRoom(asked: 2, owner.share, isProjectAtItsHalf: false))
+        == .noRoom(asked: 2, owner.share, isProjectAtItsPart: false))
     for other in [shop, .keyed, .oldFormat] where other != owner {
       #expect(await refusal(room, leastBytesHeld, other) == nil, "\(other)")
     }
@@ -41,18 +41,18 @@ func aShareHoldsItsMostAndNoByteMoreAndTheOthersTheirOwn(owner: BodyOwner) async
   #expect(await refusal(room, most, owner) == nil)
 }
 
-/// A project's half is looked at before the share, so what a project at its half asks for is of its own bodies.
-@Test func oneProjectsAppsHoldHalfOfTheirShareAndNoByteMore() async throws {
+/// A project's part is looked at before the share, so what a project at its part asks for is of its own bodies.
+@Test func oneProjectsAppsHoldTheirPartOfTheShareAndNoByteMore() async throws {
   let room = BodyRoom()
   try await room.holding(appBytesHeldOfAProject - 1, of: shop) { _ in
     #expect(await refusal(room, 1, shop) == nil)
     #expect(
-      await refusal(room, 2, shop) == .noRoom(asked: 2, .apps, isProjectAtItsHalf: true))
-    try await room.holding(appBytesHeldOfAProject, of: bank) { _ in
+      await refusal(room, 2, shop) == .noRoom(asked: 2, .apps, isProjectAtItsPart: true))
+    try await room.holding(appBytesHeld - appBytesHeldOfAProject, of: bank) { _ in
       #expect(await refusal(room, 1, news) == nil)
-      for (owner, isAtItsHalf) in [(shop, true), (bank, true), (news, false)] {
+      for (owner, isAtItsPart) in [(shop, true), (bank, false), (news, false)] {
         #expect(
-          await refusal(room, 2, owner) == .noRoom(asked: 2, .apps, isProjectAtItsHalf: isAtItsHalf)
+          await refusal(room, 2, owner) == .noRoom(asked: 2, .apps, isProjectAtItsPart: isAtItsPart)
         )
       }
     }
@@ -65,7 +65,7 @@ func aShareHoldsItsMostAndNoByteMoreAndTheOthersTheirOwn(owner: BodyOwner) async
 @Test func aBodyTakesItsRoomByStepsAndGivesThemAllBack() async throws {
   let room = BodyRoom()
   let most = BodyShare.keyed.most
-  await #expect(throws: BodyEnd.noRoom(asked: leastBytesHeld, .keyed, isProjectAtItsHalf: false)) {
+  await #expect(throws: BodyEnd.noRoom(asked: leastBytesHeld, .keyed, isProjectAtItsPart: false)) {
     try await room.holding(leastBytesHeld, of: .keyed) { held in
       try await held.grow(to: leastBytesHeld)
       #expect(held.bytes == leastBytesHeld)
@@ -132,7 +132,7 @@ private struct ReaderEnded: Error {}
   #expect(
     steps.withLock { $0 }
       == ["news has room", "the slow one is gone", "shop has room", "shop has room"])
-  await #expect(throws: BodyEnd.gaveWay(read: 7, .apps, isProjectAtItsHalf: true)) {
+  await #expect(throws: BodyEnd.gaveWay(read: 7, .apps, isProjectAtItsPart: true)) {
     try await slow.value
   }
   #expect(await refusal(room, appBytesHeldOfAProject, shop) == nil)
@@ -145,7 +145,7 @@ private struct ReaderEnded: Error {}
     try await room.holding(leastBytesHeld, of: shop, comingOn: aConnection()) { held in
       #expect(
         await refusal(room, leastBytesHeld + 1, shop)
-          == .noRoom(asked: leastBytesHeld + 1, .apps, isProjectAtItsHalf: true))
+          == .noRoom(asked: leastBytesHeld + 1, .apps, isProjectAtItsPart: true))
       try await held.isWhole()
       #expect(await refusal(room, leastBytesHeld, shop) != nil)
     }
@@ -199,9 +199,9 @@ private struct ReaderEnded: Error {}
   }
   #expect(
     answers.withLock { $0 }
-      == [.noRoom(asked: 2 * leastBytesHeld + 1, .apps, isProjectAtItsHalf: true), nil])
+      == [.noRoom(asked: 2 * leastBytesHeld + 1, .apps, isProjectAtItsPart: true), nil])
   for (body, read) in [(stalled, headStart), (young, 1 << 20)] {
-    await #expect(throws: BodyEnd.gaveWay(read: read, .apps, isProjectAtItsHalf: true)) {
+    await #expect(throws: BodyEnd.gaveWay(read: read, .apps, isProjectAtItsPart: true)) {
       try await body.value
     }
   }
@@ -213,7 +213,7 @@ private struct ReaderEnded: Error {}
   let room = BodyRoom()
   try await room.holding(keyedBytesHeld - leastBytesHeld, of: .keyed) { _ in
     _ = await #expect(
-      throws: BodyEnd.noRoom(asked: leastBytesHeld, .keyed, isProjectAtItsHalf: false)
+      throws: BodyEnd.noRoom(asked: leastBytesHeld, .keyed, isProjectAtItsPart: false)
     ) {
       try await room.holding(leastBytesHeld, of: .keyed, comingOn: aConnection()) { held in
         try await held.grow(to: 2 * leastBytesHeld)
@@ -225,7 +225,7 @@ private struct ReaderEnded: Error {}
 /// A body that asks for more is the one that gives way where it is the slowest.
 @Test func theBodyThatAsksGivesWayWhereItIsTheSlowest() async throws {
   let room = BodyRoom()
-  await #expect(throws: BodyEnd.gaveWay(read: 1, .apps, isProjectAtItsHalf: true)) {
+  await #expect(throws: BodyEnd.gaveWay(read: 1, .apps, isProjectAtItsPart: true)) {
     try await room.holding(leastBytesHeld, of: shop, comingOn: aConnection()) { slow in
       await slow.brought(1)
       try await room.holding(
@@ -238,12 +238,13 @@ private struct ReaderEnded: Error {}
   }
 }
 
-/// Each share has room for one body at the least at every limit that is read in it, gzipped and inflated, and so has the
-/// part of one project's apps.
+/// Each share has room for three batches at their limit, and so for those of more than one caller. A project's part of
+/// the apps' has it for two, by which none of them is the greater half of it, and leaves it for one of another project's. The calls with a key have it too for the longest body of each kind.
 @Test func aShareHasRoomForTheLongestBody() {
+  for share in [BodyShare.apps, .keyed] { #expect(share.most / batchLimitBytes == 3) }
   #expect(appBytesHeldOfAProject >= 2 * batchLimitBytes)
-  #expect(
-    BodyShare.keyed.most >= max(2 * batchLimitBytes, agentCallLimitBytes, registrationLimitBytes))
+  #expect(appBytesHeld - appBytesHeldOfAProject >= batchLimitBytes)
+  #expect(BodyShare.keyed.most >= max(agentCallLimitBytes, registrationLimitBytes))
 }
 
 /// The bodies that the shares read at once, the uploads, and the calls of `/health` that wait for the writer, leave connections for what has no body.

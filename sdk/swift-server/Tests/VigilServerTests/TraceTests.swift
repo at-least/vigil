@@ -12,7 +12,7 @@ import VigilServerWire
   var onward: [String: String] = [:]
   recorder.request(
     traceparent: "00-\(callersTrace)-00f067aa0ba902b7-00",
-    tracestate: "rojo=1,vigil=s:android;r:0.25,congo=2"
+    tracestate: "rojo=1,congo=2"
   ) { request in
     let work = tracer.startSpan("cart.price", context: request)
     onward = injected(work.context, by: tracer)
@@ -22,7 +22,7 @@ import VigilServerWire
   #expect(sent.map(\.name) == ["cart.price", "GET /cart"])
   #expect(sent.map(\.traceID) == [callersTrace, callersTrace])
   #expect(sent.map(\.parentSpanID) == [sent.last?.spanID, "00f067aa0ba902b7"])
-  // the flag of a trace that is recorded, whatever the caller's said, and the other vendors' entries as they came
+  // the flag of a trace that is recorded, whatever the caller's said, and the vendors' entries as they came
   #expect(onward["traceparent"] == "00-\(callersTrace)-\(sent[0].spanID)-01")
   #expect(onward["tracestate"] == "rojo=1,congo=2")
 }
@@ -76,15 +76,15 @@ import VigilServerWire
     ])
 }
 
-/// Where a caller's `tracestate` holds a run of marks, each beside an entry that is a vendor's.
+/// Where a caller's `tracestate` holds a run of marks.
 enum MarkedPlace: String, CaseIterable, CustomTestStringConvertible {
-  case serviceOfVigilsEntry, key, valueOfAnotherEntry
+  case key, value, valueOfALaterEntry
 
   var tracestate: String {
     switch self {
-    case .serviceOfVigilsEntry: "vigil=s:\(marked("shop-api"));r:0.25"
-    case .key: "\(marked("v"))=1,vigil=s:android;r:0.25"
-    case .valueOfAnotherEntry: "rojo=\(marked("1")),vigil=s:android;r:0.25"
+    case .key: "\(marked("v"))=1,congo=2"
+    case .value: "rojo=\(marked("1"))"
+    case .valueOfALaterEntry: "congo=2,rojo=\(marked("1"))"
     }
   }
 
@@ -114,8 +114,7 @@ func aTracestateOfMarksTakesNoTimeAndIsNone(_ place: MarkedPlace) {
   #expect(recorder.sent().operations.map(\.traceID) == [callersTrace])
 }
 
-/// What is kept of a caller's `tracestate`: the other vendors' entries as they came, and none of vigil's, which said how a
-/// trace is sampled.
+/// What is kept of a caller's `tracestate`: the vendors' entries as they came.
 @Test func aCallersTracestateIsReadByTheRecommendationsBytesAndWithinABound() {
   func kept(_ tracestate: String) -> String? {
     RemoteSpan(
@@ -125,10 +124,8 @@ func aTracestateOfMarksTakesNoTimeAndIsNone(_ place: MarkedPlace) {
   }
   // the recommendation has spaces and tabs around an entry, and empty entries
   #expect(kept("rojo=1 \t,, \t congo=2 3") == "rojo=1 \t,, \t congo=2 3", "whole, as it came")
-  #expect(kept("rojo=1 \t,, \t vigil=s:android;r:0.25\t,congo=2 3") == "rojo=1,congo=2 3")
-  #expect(kept("vigilant=1,vigil=later,vigil@shop=2") == "vigilant=1,vigil@shop=2")
   for none in [
-    "", " ,\t,", "vigil=s:android;r:0.25", "rojo=1\t2", "rojo=1\n,congo=2", "rojo=\u{7F}", "rojo=é",
+    "", " ,\t,", "rojo=1\t2", "rojo=1\n,congo=2", "rojo=\u{7F}", "rojo=é",
     "rojo=1," + String(repeating: "x", count: maxReadTracestateBytes),
   ] {
     #expect(kept(none) == nil, "\(none.prefix(60))")
@@ -138,7 +135,7 @@ func aTracestateOfMarksTakesNoTimeAndIsNone(_ place: MarkedPlace) {
   #expect(many?.utf8.count == maxEntries * 4 - 1)
 }
 
-/// A server that began no span of its own passes the request on under the caller's, with no entry of vigil's either.
+/// A server that began no span of its own passes the request on under the caller's.
 @Test func aRequestPassedOnInNoSpanKeepsItsCallersSpan() {
   let tracer = VigilTracer(recorder: makeRecorder())
   let headers = [
@@ -146,10 +143,6 @@ func aTracestateOfMarksTakesNoTimeAndIsNone(_ place: MarkedPlace) {
     "tracestate": "congo=2, rojo=1",
   ]
   #expect(injected(extracted(headers, by: tracer), by: tracer) == headers)
-  var withVigils = headers
-  withVigils["tracestate"] = "congo=2,vigil=s:android;r:0.25,rojo=1"
-  let passed = injected(extracted(withVigils, by: tracer), by: tracer)
-  #expect(passed["tracestate"] == "congo=2,rojo=1")
 }
 
 /// Only what the W3C recommendation has a receiver read.

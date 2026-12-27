@@ -66,6 +66,12 @@ public struct Server: Sendable {
       return try serving.peakMemory()
     }
 
+    /// The bytes of memory the server's process holds now, as the kernel counts them (`VmRSS`).
+    public func residentMemory() throws -> Int {
+      guard let serving else { throw HarnessError(description: "no serve was started") }
+      return try serving.residentMemory()
+    }
+
     /// The bytes the server's process has written since it started, to files, sockets and pipes, as the kernel counts them
     /// (`wchar`): one written over counts each time. macOS counts none of a process.
     public func writtenBytes() throws -> Int {

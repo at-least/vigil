@@ -22,13 +22,7 @@ public protocol OneRPCSignedInHandler: Sendable {
   associatedtype Failure: OneRPCFailure
 
   /// A batch of one server process's records, sent with the project's `server` ingest key: answered once stored, or once
-  /// stored before (the same `batchID`).
-  func sendServerRecords(_ input: API.SendServerRecords.Input, as identity: Identity) async throws(Failure) -> API.SendServerRecords.Output
-  /// What a process is to send by, asked at its start and daily. A production process's call makes its release a deploy,
-  /// when none of its records came first.
-  func getServerSettings(_ input: API.GetServerSettings.Input, as identity: Identity) async throws(Failure) -> API.GetServerSettings.Output
-  /// A batch of one server process's records, sent with the project's `server` ingest key: answered once stored, or once
-  /// stored before (the same `batchID`). It asks for no setting and answers none: a process sends all that it has.
+  /// stored before (the same `batchID`). A process sends all that it has.
   func sendServerBatch(_ input: API.SendServerBatch.Input, as identity: Identity) async throws(Failure) -> API.SendServerBatch.Output
 }
 
@@ -50,16 +44,6 @@ public func oneRPCAnswer<SignedOut: OneRPCSignedOutHandler, SignedIn: OneRPCSign
   typealias Failed = OneRPCAnswerError<SignedIn.Failure>
   do throws(Failed) {
     switch Failed.method(at: path, under: API.pathPrefix) {
-    case "SendServerRecords":
-      return try await Failed.answer("SendServerRecords", sent: verb, body, signedInCall) {
-        (input: API.SendServerRecords.Input, caller: SignedIn.Identity) throws(SignedIn.Failure) -> API.SendServerRecords.Output in
-        try await signedIn.sendServerRecords(input, as: caller)
-      }
-    case "GetServerSettings":
-      return try await Failed.answer("GetServerSettings", sent: verb, body, signedInCall) {
-        (input: API.GetServerSettings.Input, caller: SignedIn.Identity) throws(SignedIn.Failure) -> API.GetServerSettings.Output in
-        try await signedIn.getServerSettings(input, as: caller)
-      }
     case "SendServerBatch":
       return try await Failed.answer("SendServerBatch", sent: verb, body, signedInCall) {
         (input: API.SendServerBatch.Input, caller: SignedIn.Identity) throws(SignedIn.Failure) -> API.SendServerBatch.Output in

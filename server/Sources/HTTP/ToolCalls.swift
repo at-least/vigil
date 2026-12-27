@@ -21,48 +21,12 @@ struct ToolAnswer {
   static func lines(_ text: String) -> ToolAnswer {
     .lines(Data(text.utf8))
   }
-
-  static func markdown(_ text: String) -> ToolAnswer {
-    ToolAnswer(body: Data(text.utf8), contentType: "text/markdown; charset=utf-8")
-  }
 }
 
-/// The most bytes of an agent's call, a verb's body or a request of MCP's: past any text the tool table takes, so that
-/// table's limit is what refuses one.
+/// The most bytes of a request of MCP's.
 let agentCallLimitBytes = 1 << 20
 
 extension Routes {
-  /// A query's arguments are the URL's query; a verb's are its body, one JSON object as MCP's tools/call takes, so
-  /// a text is bounded by the tool table and never by what a URL carries. `answer` makes the call's answer of them, while
-  /// the body's room is held.
-  func withArguments(
-    of tool: Tool, in request: Request, on connection: CallersConnection,
-    _ answer: (Arguments) async -> ToolAnswer
-  ) async throws -> ToolAnswer {
-    let query = request.parameters.map { Arguments.Argument(name: $0.name, value: $0.value) }
-    guard tool.method == .post else { return await answer(Arguments(query)) }
-    guard query.isEmpty else {
-      throw APIError.parameter(
-        .illegal, shownArgument(query[0].name),
-        "POST \(tool.path) takes its parameters as the body's JSON object, not in the URL")
-    }
-    return try await withBody(
-      of: request, on: connection, upTo: agentCallLimitBytes, owner: .keyed,
-      pastLimit:
-        "the body is past \(agentCallLimitBytes) bytes, more than any \(tool.name.rawValue) holds"
-    ) { sent in
-      guard !sent.isEmpty else { return await answer(Arguments([])) }
-      let read = try readCallersJSON(CallArguments.self, of: sent) { why in
-        APIError(
-          status: .badRequest, code: .invalid,
-          detail:
-            "\(why): POST \(tool.path) takes one JSON object of its parameters, each a string, a number, true "
-            + "or false, as `vigil \(tool.name.rawValue)` sends it, \(howJSONIsRead)")
-      }
-      return await answer(read.arguments)
-    }
-  }
-
   /// Runs a tool for a token, from the API's route or MCP's tools/call alike, and counts the call.
   func call(_ tool: Tool, _ arguments: Arguments, token: APIToken) async -> ToolAnswer {
     let started = ContinuousClock.now
@@ -72,14 +36,14 @@ extension Routes {
     func say(_ error: String, isOfACount: Bool) async {
       await callersLines.say(
         Unexpected(
-          method: tool.method.rawValue, path: CallersText(tool.path), error: error,
+          method: HTTPRequest.Method.get.rawValue, path: CallersText(tool.path), error: error,
           project: arguments["project"].map(CallersText.init), token: token.name.rawValue),
         of: .failure(
           path: tool.path, project: nil, token: token.name.rawValue, isOfACount: isOfACount))
     }
     do {
       try check(arguments, of: tool)
-      answer = try await run(tool.name, arguments, token: token.name, now: time)
+      answer = try await run(tool.name, arguments, now: time)
     } catch {
       let refusal = APIError(of: error)
       if let cause = refusal.cause {
@@ -90,16 +54,13 @@ extension Routes {
         status: refusal.status, body: refusal.body, contentType: "application/json",
         retryAfterSeconds: refusal.retryAfterSeconds)
     }
-    // a verb that wrote counted itself in its own transaction; a refused one wrote nothing
-    if tool.method == .get || refused != nil {
-      do {
-        try await service.countToolCall(
-          tool: tool.name.rawValue, token: token.name, bytes: answer.body.count, now: time)
-      } catch is DatabaseLost {
-        // the journal says it once, as it was found
-      } catch {
-        await say("not counted: \(error)", isOfACount: true)
-      }
+    do {
+      try await service.countToolCall(
+        tool: tool.name.rawValue, token: token.name, bytes: answer.body.count, now: time)
+    } catch is DatabaseLost {
+      // the journal says it once, as it was found
+    } catch {
+      await say("not counted: \(error)", isOfACount: true)
     }
     // after the count, whose write may be the first to find it: nothing that is read is news from then on, and a refusal, which
     // is JSON, tells of nothing that was read
@@ -147,17 +108,6 @@ extension Routes {
       }
       let shown = shownArgument(value)
       switch parameter.kind {
-      case .prose(let limit) where value.utf8.count > limit:
-        throw .parameter(
-          .invalid, parameter.name,
-          "\(parameter.name) is \(value.utf8.count) bytes, past the \(limit) a "
-            + "\(tool.name.rawValue)'s \(parameter.name) holds: say it in fewer, and put what is longer "
-            + "(a log, a diff) where the finding's fix is")
-      case .prose where value.allSatisfy(\.isWhitespace):
-        throw .parameter(
-          .invalid, parameter.name,
-          "\(parameter.name) holds spaces and line ends alone, which tell its reader nothing: give it in words: "
-            + parameter.help)
       case .integer where Int64(value) == nil:
         throw .parameter(
           .invalid, parameter.name,
@@ -172,38 +122,16 @@ extension Routes {
           .invalid, parameter.name,
           "\(parameter.name) is \(shown), not a time as every answer writes one, in UTC: 2026-12-23T08:00:00Z, or with "
             + "milliseconds 2026-12-23T08:00:00.120Z")
-      case .choice(let words) where !words.contains(value):
-        throw .parameter(
-          .invalid, parameter.name,
-          "\(parameter.name) is \(shown), not \(words.joined(separator: ", ")): \(parameter.help)")
-      case .flag where value != "true" && value != "false":
-        throw .parameter(
-          .invalid, parameter.name, "\(parameter.name) is \(shown), not true or false")
-      case .text, .searched, .prose, .integer, .count, .time, .choice, .flag:
+      case .text, .integer, .count, .time:
         break
       }
     }
   }
 
-  func run(_ name: ToolName, _ arguments: Arguments, token: TokenName, now: Timestamp) async throws
-    -> ToolAnswer
-  {
+  func run(_ name: ToolName, _ arguments: Arguments, now: Timestamp) async throws -> ToolAnswer {
     switch name {
-    case .groups: return .lines(try await query(.groups, arguments, now: now))
-    case .operations: return .lines(try await query(.operations, arguments, now: now))
-    case .trace: return .lines(try await trace(arguments))
-    case .logs: return .lines(try await query(.logs, arguments, now: now))
+    case .groups: return .lines(try await groups(arguments, now: now))
     case .report: return .lines(try await report(arguments))
-    case .findings:
-      return .lines(try await findings(arguments, now: now))
-    case .brief:
-      do {
-        return .markdown(try await service.brief(arguments["id"] ?? "", now: now))
-      } catch {
-        throw words(error, narrower: [])
-      }
-    case .fix, .note, .dismiss, .reopen:
-      return .lines(try await verb(name, arguments, token: token, now: now))
     case .status:
       let slug = arguments["project"]
       do {
@@ -243,12 +171,6 @@ extension Routes {
           + (isToLeftOut
             ? "\(shown(window.to)), where the window ends as to was left out: give an earlier --from"
             : "to \(shown(window.to))"))
-    case .tooLong(let window):
-      .parameter(
-        .invalid, "from",
-        "the window from \(shown(window.from)) to \(shown(window.to)) is longer than the "
-          + "\(maxLogsWindow / 3_600_000_000) hours one logs answer reads: give --to "
-          + "\(shown(window.from.adding(maxLogsWindow))), or a later --from")
     case .databaseLost(let lost):
       APIError(lost)
     case .storage(let error):
@@ -267,25 +189,13 @@ extension Routes {
         detail:
           "other reads held the database for \(queryTimeLimit), so this one did not run: ask it again after "
           + "meta.retry_after_seconds", retryAfterSeconds: Int(queryTimeLimit.components.seconds))
-    case .noFinding(let id):
-      APIError(
-        status: .notFound, code: .notFound,
-        detail:
-          "no finding or setup item has the id \(shownArgument(id)): the findings tool lists them",
-        parameter: "id")
     case .noGroup(let group, let project, let service):
       APIError(
         status: .notFound, code: .notFound,
         detail:
-          "\(project)'s \(service) has no group \(group.rawValue), and one that no finding names goes "
-          + "\(keptDays) days after its last event: vigil groups --project \(project) --service \(service) lists them",
+          "\(project)'s \(service) has no group \(group.rawValue), and one goes "
+          + "once no count of its events is left: vigil groups --project \(project) --service \(service) lists them",
         parameter: "group")
-    case .noOperation(let name, let project, let service):
-      APIError(
-        status: .notFound, code: .notFound,
-        detail:
-          "\(project)'s \(service) has no operation \(shownArgument(name)): vigil operations --project \(project) --service "
-          + "\(service) lists them", parameter: "name")
     }
   }
 }
@@ -299,8 +209,7 @@ struct ToolCalled: JournalEvent, CallersLine {
   var outcome: String
   /// The answer's, a refusal's too.
   var bytes: Int
-  /// What a refused call was told, in vigil's own words, each text of the caller's in them cut where it is quoted, and one
-  /// that was searched for left out.
+  /// What a refused call was told, in vigil's own words, each text of the caller's in them cut where it is quoted.
   var detail: String?
   var parameter: String?
   /// These four of a `QUERY_TIMEOUT` and a `BUSY` alone, for which the database had no time: each as it was given, and nil
@@ -309,8 +218,6 @@ struct ToolCalled: JournalEvent, CallersLine {
   var service: CallersText?
   var from: CallersText?
   var to: CallersText?
-  /// Of a refused call, the arguments given that search for a text, by name: the text itself is in no line.
-  var searchedTextLeftOut: [String]?
   /// How many calls the line stands for (`CallersLines`); nil of a call's own.
   var calls: Int?
 
@@ -331,21 +238,18 @@ struct ToolCalled: JournalEvent, CallersLine {
     outcome = refused?.code.rawValue ?? "ok"
     self.bytes = bytes
     guard let refused else { return }
-    detail = refused.detailInTheJournal ?? refused.detail
+    detail = refused.detail
     parameter = refused.parameter
     if [.queryTimeout, .busy].contains(refused.code) {
       func given(_ name: String) -> CallersText? { arguments[name].map(CallersText.init) }
       (project, service) = (given("project"), given("service"))
       (from, to) = (given("from"), given("to"))
     }
-    let searched = tool.parameters.filter { $0.kind == .searched && arguments[$0.name] != nil }
-    if !searched.isEmpty { searchedTextLeftOut = searched.map(\.name) }
   }
 
   enum CodingKeys: String, CodingKey {
     case msg, tool, token, outcome, bytes, detail, parameter, project, service, from, to,
       calls
     case durationMs = "duration_ms"
-    case searchedTextLeftOut = "searched_text_left_out"
   }
 }

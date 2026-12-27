@@ -27,7 +27,7 @@ let secondsPerInput: Double = 20
 let maxResidentBytes = maxBytes + 512 << 20
 #if os(Linux)
   /// An allocation past this fails at once, before the watchdog looks; macOS sets no such bound.
-  let addressSpaceBytes: rlim_t = 4 << 30
+  let addressSpaceBytes: rlim_t = 2 << 30
 #endif
 
 /// Ends the process at once, the watchdog's thread not waiting for the input the main thread is reading.

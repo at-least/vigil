@@ -4,15 +4,17 @@
   import TestFolder
   import Testing
 
-  /// A script of server/testdata that writes recordings, run on a copy with stand-ins for the tools it asks: whole at first, and
+  /// A script of a testdata folder that writes recordings, run on a copy with stand-ins for the tools it asks: whole at first, and
   /// then with one of them failing.
   struct Recording: Sendable, CustomTestStringConvertible {
-    /// The folder of server/testdata that is copied, and the script in it.
+    /// The folder that is copied, of server/testdata where `of` names no other, and the script in it.
+    var of = "server/testdata"
     var folder: String
     var script: String
     /// What the script is given, `corpus` a folder beside the copy.
     var arguments: [String] = []
     /// Makes the tools in `bin`, first on the PATH, and what the script reads. It runs where the copy, `bin` and `corpus` are.
+    /// What else is on the PATH is `machinesTools`.
     var makes: String
     /// Has one step of the script fail.
     var breaks: String
@@ -23,6 +25,13 @@
     var refuses = "made to fail"
     var testDescription: String { "\(folder)/\(script): \(breaks)" }
   }
+
+  /// The tools of the machine's own that the scripts and the stand-ins find on the PATH, and no other: one that a case makes a
+  /// stand-in for in `makes` is not among them, so that the script finds none where the case takes the stand-in away.
+  private let machinesTools = """
+    awk basename bash cat cp cut dirname find grep ln mkdir mktemp mv nproc paste perl rm sed sort split tail timeout tr uniq wc \
+    xargs
+    """
 
   private let nameList = "printf '# a comment\\n$s1aD\\n$s1bD\\n' >"
   /// An `xcrun` and a perl that find and run the stand-in.
@@ -154,24 +163,49 @@
       breaks: "echo '[ \"$1\" = --version ]' >>sdk/cmdline-tools/latest/bin/retrace",
       writes: ["retrace/retrace-version.txt", "retrace/cases"],
       says: "retraced.txt by Retrace 9.9: ", refuses: "retrace refused every case"),
+    Recording(
+      of: "sdk", folder: "testdata", script: "record-cuts.sh",
+      // it computes the same each time
+      makes: "echo former >>testdata/cuts.json",
+      // the script's program fails as it makes what it writes
+      breaks: """
+        printf '#!/bin/sh\\nsed "s/cut(text, limit)} for/made_to_fail} for/" | /usr/bin/python3 "$@"\\n' >bin/python3
+        chmod +x bin/python3
+        """,
+      writes: ["testdata/cuts.json"], says: "cuts.json: ", refuses: "made_to_fail"),
   ]
 
-  /// Where a step of it fails, a script ends with an error and leaves what was recorded before, and nothing beside it.
+  /// Where a step of it fails, a script ends with an error and leaves what was recorded before, and nothing beside it. The
+  /// machine has a tool of its own by the name of each stand-in in `bin`, as some machines do, and the script does not find it.
   @Test(arguments: recordings)
   func aRecordingIsReplacedWholeOrNotAtAll(_ recording: Recording) throws {
-    let testdata = URL(filePath: #filePath).deletingLastPathComponent()
-      .appending(path: "../../../server/testdata").standardizedFileURL
+    let checkout = URL(filePath: #filePath).deletingLastPathComponent()
+      .appending(path: "../../..").standardizedFileURL
     try withFolder { folder in
       func shell(_ script: String) throws -> String {
-        try answer(["bash", "-euc", script, "bash", testdata.path], in: folder.path)
+        try answer(["bash", "-euc", script, "bash", checkout.path], in: folder.path)
       }
       _ = try shell(
-        "mkdir bin home; cp -r \"$1/\(recording.folder)\" .\n"
+        "mkdir bin home; cp -r \"$1/\(recording.of)/\(recording.folder)\" .\n"
           // the script of one folder reads which NDK the tools are of in the other's
-          + "[ -e debuginfo ] || { mkdir debuginfo; cp \"$1/debuginfo/record-llvm-symbolizer.sh\" debuginfo; }\n"
+          + "[ -e debuginfo ] || { mkdir debuginfo; cp \"$1/server/testdata/debuginfo/record-llvm-symbolizer.sh\" debuginfo; }\n"
           + recording.makes)
+      _ = try shell(
+        """
+        mkdir machine tools
+        for tool in bin/*; do
+          [ -e "$tool" ] || continue
+          printf '#!/bin/sh\\necho "${0##*/} of the machine ran" >&2\\nexit 1\\n' >"machine/${tool##*/}"
+        done
+        chmod -R +x machine
+        PATH=$PWD/machine:/usr/bin:/bin
+        for tool in \(machinesTools); do
+          path=$(type -P "$tool") || { echo "no $tool in $PATH: install it, as the scripts of server/testdata run it" >&2; exit 1; }
+          ln -s "$path" tools
+        done
+        """)
       let environment = ProgramEnvironment.only([
-        "PATH": "\(folder.path)/bin:/usr/bin:/bin", "HOME": "\(folder.path)/home",
+        "PATH": "\(folder.path)/bin:\(folder.path)/tools", "HOME": "\(folder.path)/home",
         "ANDROID_HOME": "\(folder.path)/sdk",
       ])
       let words = ["\(recording.folder)/\(recording.script)"] + recording.arguments

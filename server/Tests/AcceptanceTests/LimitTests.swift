@@ -10,7 +10,7 @@ import VigilHarness
 /// The most bytes of a registration's body (`registrationLimitBytes` in HTTP).
 private let registrationLimitBytes = 4 << 20
 
-/// The most bytes of a verb's body and of a request of MCP's (`agentCallLimitBytes` in HTTP).
+/// The most bytes of a request of MCP's (`agentCallLimitBytes` in HTTP).
 private let agentCallLimitBytes = 1 << 20
 
 /// `text` with spaces after it, `bytes` in all: JSON takes them.
@@ -48,24 +48,11 @@ private func padded(_ text: String, to bytes: Int) -> Data {
   }
 }
 
-@Test func aVerbAndAnMCPRequestAtTheLimitAreReadAndOnePastItIsRefused() async throws {
+@Test func anMCPRequestAtTheLimitIsReadAndOnePastItIsRefused() async throws {
   try await withServer { server in
     let agent = [
       (name: "Authorization", value: "Bearer \(try await createToken(server, "daily-agent"))")
     ]
-    func note(_ bytes: Int) async throws -> (status: Int, detail: String?) {
-      let answer = try await server.send(
-        .post, "/api/v1/findings/note", headers: agent,
-        body: padded(#"{"id":"7","text":"seen"}"#, to: bytes))
-      return (answer.status, try errors(answer.body).first?.detail)
-    }
-    // read, as it says that no finding has the id
-    #expect(try await note(agentCallLimitBytes).status == 404)
-    let past = try await note(agentCallLimitBytes + 1)
-    #expect(past.status == 400)
-    #expect(
-      past.detail == "the body is past \(agentCallLimitBytes) bytes, more than any note holds")
-
     func ping(_ bytes: Int) async throws -> String {
       let answer = try await server.send(
         .post, "/mcp", headers: agent,

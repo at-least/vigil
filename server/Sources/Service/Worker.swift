@@ -4,7 +4,6 @@ public import Domain
 import Foundation
 import Grouping
 public import Ingest
-import Keep
 import Reports
 import Store
 public import Symbolicate
@@ -21,7 +20,7 @@ public enum WorkerStep: Equatable, Sendable {
 }
 
 /// How many readings of a report may end vigil before it is given up as `neverEnded`. One may be ended by something else (a
-/// kill, a power cut, uploads that took the memory), so it loses no crash; and there are fewer than the starts systemd makes
+/// kill, a power cut, a box that ran out of memory), so it loses no crash; and there are fewer than the starts systemd makes
 /// in a row (`StartLimitBurst` in deploy/vigil.service), so vigil gets past such a report before it is left stopped.
 public let maxUnendedReadings = 3
 
@@ -75,19 +74,19 @@ extension Service {
       }
       // the bytes the report's symbol files and their parsing share, and the steps, which symbolicate holds
       let sharing = WorkBudget(bytes: maxBytes, steps: maxSteps)
-      // asked of them all before one is read, as files that pass it together are not to be held to find that out
-      var held = 0
-      for file in stored {
-        held += try readFile(.symbolFile(file.debugID), file.blobKey, blobs.size(of:))
+      let read: SymbolicatedReport
+      if stored.isEmpty {
+        read = try symbolicate(sent, files: [:], budget: &budget, sharing: sharing)
+      } else {
+        do {
+          read = try await readingTurn.taking(waiting: nil) {
+            try await symbolicateByItsFiles(
+              sent, ids: ids, of: waiting.projectID, budget: &budget, sharing: sharing)
+          }
+        } catch NoTurn.stopping {
+          throw CancellationError()
+        }
       }
-      guard held <= sharing.bytesLimit else { throw Unresolved.tooMuchWork }
-      // lookup: a symbol file's bytes, found by its id
-      var files: [DebugID: [UInt8]] = [:]
-      for file in stored {
-        files[file.debugID] = try readFile(
-          .symbolFile(file.debugID), file.blobKey, blobs.readBytes)
-      }
-      let read = try symbolicate(sent, files: files, budget: &budget, sharing: sharing)
       var kept = kept(read.resolved)
       kept.debugIDsLeftOut = sent.debugIDsLeftOut
       step = .symbolicated(waiting.id, read, kept: kept)
@@ -118,6 +117,28 @@ extension Service {
       try? blobs.delete(BlobKey(rawValue: key))
     }
     return written
+  }
+
+  /// Names the frames of `sent` with the stored files of `ids`, which it holds whole until it returns. They are asked for here, once
+  /// the report has its turn: an upload that it waited for may have taken the place of one.
+  private func symbolicateByItsFiles(
+    _ sent: SentReport, ids: [DebugID], of project: ProjectID, budget: inout WorkBudget,
+    sharing: WorkBudget
+  ) async throws -> SymbolicatedReport {
+    let stored = try await store.read { tx in try tx.symbolFiles(project: project, ids: ids) }
+    // asked of them all before one is read, as files that pass it together are not to be held to find that out
+    var held = 0
+    for file in stored {
+      held += try readFile(.symbolFile(file.debugID), file.blobKey, blobs.size(of:))
+    }
+    guard held <= sharing.bytesLimit else { throw Unresolved.tooMuchWork }
+    // lookup: a symbol file's bytes, found by its id
+    var files: [DebugID: [UInt8]] = [:]
+    for file in stored {
+      files[file.debugID] = try readFile(
+        .symbolFile(file.debugID), file.blobKey, blobs.readBytes)
+    }
+    return try symbolicate(sent, files: files, budget: &budget, sharing: sharing)
   }
 
   /// Counts the reading that the vigil before this one began and that ended it, before the worker begins one of its own;
@@ -157,12 +178,12 @@ extension Service {
         step = .symbolicated(id, read, kept: kept)
       }
       let bodyGoes = try settle(waiting, read.resolved, symbolless: symbolless, tx: tx)
-      try addToDay(read: stored, bodyDropped: bodyGoes ? bodyBytes : 0, of: waiting, tx: tx)
+      try tx.addToAppsDay(read: stored, bodyDropped: bodyGoes ? bodyBytes : 0, of: waiting)
       return bodyGoes
     case .unresolved(let id, let reason):
       _ = try tx.setSymbolication(.raw(reason), of: id)
-      try tx.dropBodyAndContext(of: id)
-      try addToDay(read: 0, bodyDropped: bodyBytes, of: waiting, tx: tx)
+      try tx.dropBody(of: id)
+      try tx.addToAppsDay(read: 0, bodyDropped: bodyBytes, of: waiting)
       return true
     case .failed(let id, let failed, _):
       _ = try tx.setSymbolication(.failed(failed), of: id)
@@ -172,38 +193,24 @@ extension Service {
     }
   }
 
-  /// Counts the bytes on the day that bounds the batch's sender.
-  private func addToDay(read: Int, bodyDropped: Int, of report: WaitingReport, tx: WriteTx) throws {
-    if report.timedAt == nil {
-      try tx.addToDay(read: read, bodyDropped: bodyDropped, of: report)
-    } else {
-      try tx.addToAppsDay(read: read, bodyDropped: bodyDropped, of: report)
-    }
-  }
-
-  /// Counts what was read of a report that a timed batch brought, and answers whether its body goes: that of what is no error
-  /// alone, as the day of the project's apps bounds what they store. A debug build's is kept, in no group.
-  private func settleTimed(
-    _ report: WaitingReport, at time: Timestamp, _ resolved: Resolved, symbolless: [String],
-    tx: WriteTx
+  /// Counts what was read of a report, and answers whether its body goes: that of what is no error alone, as the day of the
+  /// project's apps bounds what they store. A debug build's is kept, in no group.
+  private func settle(
+    _ report: WaitingReport, _ resolved: Resolved, symbolless: [String], tx: WriteTx
   ) throws -> Bool {
-    let day = ArrivalDay(service: report.serviceID, sender: .app, at: report.receivedAt)
+    var group: GroupID?
+    if report.counts {
+      let counted = try tx.countReport(
+        resolved, release: report.releaseID, appBinaries: report.launch.appBinaries,
+        symbolless: symbolless, at: report.at,
+        on: ArrivalDay(service: report.serviceID, sender: .app, at: report.receivedAt))
+      if case .group(let id) = counted { group = id }
+    }
     guard resolved.outcome.isError else {
-      if report.counts {
-        _ = try tx.countTimed(
-          resolved, release: report.releaseID,
-          appBinaries: report.launch.appBinaries, symbolless: symbolless, at: time,
-          on: day)
-      }
-      try tx.dropBodyAndContext(of: report.id)
+      try tx.dropBody(of: report.id)
       return true
     }
-    guard report.counts else { return false }
-    let counted = try tx.countTimed(
-      resolved, release: report.releaseID,
-      appBinaries: report.launch.appBinaries, symbolless: symbolless, at: time,
-      on: day)
-    if case .group(let group) = counted { try tx.setGroup(group, of: report.id) }
+    if let group { try tx.setGroup(group, of: report.id) }
     return false
   }
 
@@ -216,39 +223,5 @@ extension Service {
     } catch {
       throw FileUnread(file: file, cause: String(describing: error))
     }
-  }
-
-  /// Counts what was read of the report, and answers whether its body goes.
-  private func settle(
-    _ report: WaitingReport, _ resolved: Resolved, symbolless: [String], tx: WriteTx
-  ) throws -> Bool {
-    if let time = report.timedAt {
-      return try settleTimed(report, at: time, resolved, symbolless: symbolless, tx: tx)
-    }
-    guard report.counts else {
-      try tx.dropBodyAndContext(of: report.id)
-      return true
-    }
-    let keeps: Bool
-    switch try tx.count(resolved, of: report.sender, symbolless: symbolless) {
-    case .noError:
-      keeps = false
-    case .unsymbolicated(let inRelease):
-      keeps = keepsBody(
-        reportsInRelease: inRelease,
-        keptThisHour: try tx.read.keptUnsymbolicatedBodies(
-          of: report.releaseID, inHourOf: report.receivedAt, besides: report.id,
-          enough: keepPerHour))
-    case .group(let group, let inRelease):
-      try tx.setGroup(group, of: report.id)
-      keeps = keepsBody(
-        reportsInRelease: inRelease,
-        keptThisHour: try tx.read.keptBodies(
-          of: group, inHourOf: report.receivedAt, besides: report.id, enough: keepPerHour))
-    }
-    if !keeps {
-      try tx.dropBodyAndContext(of: report.id)
-    }
-    return !keeps
   }
 }

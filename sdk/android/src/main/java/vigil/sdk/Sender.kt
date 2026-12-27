@@ -37,9 +37,9 @@ internal sealed interface Sent {
     data class Refused(val reason: String) : Sent
 
     /**
-     * Every other answer (a 401, a 429, a 503, and whatever does not read as vigil's, a 200 and a
-     * 400 among them) and the network: the same batch, later. [afterMs] is the time that a 429 or a
-     * 503 named, null where none did.
+     * Every other answer (a 401, a 429, a 503, and whatever does not read as vigil's or is longer
+     * than is read of one, a 200 and a 400 among them) and the network: the same batch, later.
+     * [afterMs] is the time that a 429 or a 503 named, null where none did.
      */
     data class Later(val reason: String, val afterMs: Long? = null) : Sent
 }
@@ -107,7 +107,8 @@ internal class HttpSender(
                                 "http ${e.status}: $said",
                                 waitNamed(
                                     e.status,
-                                    transport.retryAfterSeconds ?: first?.meta?.retryAfterSeconds,
+                                    transport.retryAfterSeconds,
+                                    first?.meta?.retryAfterSeconds,
                                 ),
                             )
                     }
@@ -123,6 +124,13 @@ internal class HttpSender(
                     )
                 }
             }
+        } catch (e: CutAnswer) {
+            val said = cutBytes(e.beginning, MAX_REASON_BYTES)
+            Sent.Later(
+                "http ${e.status}: not vigil's answer, as it is longer than $MAX_ANSWER_BYTES " +
+                    "bytes: $said",
+                waitNamed(e.status, transport.retryAfterSeconds),
+            )
         } catch (e: IOException) {
             // among them a call that broke as what answered closed before it had read the body,
             // whose answer Android's HttpURLConnection loses: no other call asks for it, as hardly
@@ -135,10 +143,14 @@ internal class HttpSender(
             Sent.Later(e.toString())
         }
 
-    /** The time a [status] that means later names by [seconds]; none that is no time to wait. */
-    private fun waitNamed(status: Int, seconds: Long?): Long? =
-        seconds
-            ?.takeIf { status in LATER_STATUSES && it > 0 }
+    /**
+     * The time a [status] that means later names, in its head or else in its body: the first of
+     * [headsSeconds] and [bodysSeconds] that is a time to wait.
+     */
+    private fun waitNamed(status: Int, headsSeconds: Long?, bodysSeconds: Long? = null): Long? =
+        listOf(headsSeconds, bodysSeconds)
+            .firstOrNull { it != null && it > 0 }
+            ?.takeIf { status in LATER_STATUSES }
             // what is longer than any backoff is cut to one by who waits
             ?.let { minOf(it, Int.MAX_VALUE.toLong()) * 1_000 }
 
@@ -149,14 +161,17 @@ internal class HttpSender(
             private set
 
         override suspend fun send(request: OneRPCRequest): OneRPCResponse {
-            val (answer, retryAfter) =
+            val answer =
                 post(
                     URL(base + request.path),
                     request.verb.name,
                     zipped(request.body.orEmpty()),
                 )
-            retryAfterSeconds = retryAfter?.trim()?.toLongOrNull()
-            return answer
+            retryAfterSeconds = answer.retryAfter?.trim()?.toLongOrNull()
+            val text = String(answer.body, 0, minOf(answer.body.size, MAX_ANSWER_BYTES))
+            // thrown before the API's client reads it: up to the cut it may be JSON of vigil's
+            if (answer.body.size > MAX_ANSWER_BYTES) throw CutAnswer(answer.status, text)
+            return OneRPCResponse(answer.status, text)
         }
     }
 
@@ -166,12 +181,13 @@ internal class HttpSender(
             .toByteArray()
 
     /**
-     * One request, its body gzipped; the answer's body is read up to [MAX_ANSWER_BYTES]. The whole
-     * call is ended past [callTimeoutMs], from a thread of its own: HttpURLConnection has no
-     * timeout for what the network does not take of a body, and its own for reading begins anew at
-     * each byte, an answer's head among it, so either would hold up every send of the launch.
+     * One request, its body gzipped; the answer's body is read up to a byte past
+     * [MAX_ANSWER_BYTES], by which one that is longer is told. The whole call is ended past
+     * [callTimeoutMs], from a thread of its own: HttpURLConnection has no timeout for what the
+     * network does not take of a body, and its own for reading begins anew at each byte, an
+     * answer's head among it, so either would hold up every send of the launch.
      */
-    private fun post(url: URL, verb: String, zipped: ByteArray): Pair<OneRPCResponse, String?> {
+    private fun post(url: URL, verb: String, zipped: ByteArray): Answer {
         val c = url.openConnection() as HttpURLConnection
         val timer = Timer("vigil-call-timeout", true)
         val end = Disconnect(c)
@@ -194,7 +210,7 @@ internal class HttpSender(
         c: HttpURLConnection,
         verb: String,
         zipped: ByteArray,
-    ): Pair<OneRPCResponse, String?> {
+    ): Answer {
         c.requestMethod = verb
         c.doOutput = true
         // what answers at vigil's address may name any other: left to follow it, Android would ask
@@ -209,9 +225,8 @@ internal class HttpSender(
         c.outputStream.use { it.write(zipped) }
         val status = c.responseCode
         val body = (if (status < 400) c.inputStream else c.errorStream)
-        val read = body?.use { readAtMost(it, MAX_ANSWER_BYTES) }
-        val text = read?.toString(Charsets.UTF_8).orEmpty()
-        return OneRPCResponse(status, text) to c.getHeaderField("Retry-After")
+        val read = body?.use { readAtMost(it, MAX_ANSWER_BYTES + 1) } ?: ByteArray(0)
+        return Answer(status, read, c.getHeaderField("Retry-After"))
     }
 
     private companion object {
@@ -226,6 +241,16 @@ internal class HttpSender(
         val LATER_STATUSES = setOf(429, 503)
     }
 }
+
+/** What came back of a call: its [body] as far as it was read, and its `Retry-After`. */
+private class Answer(val status: Int, val body: ByteArray, val retryAfter: String?)
+
+/**
+ * An answer longer than is read of one, whose [beginning] is what was read: vigil's own is far
+ * under that, and what is not known whole is taken for none of its.
+ */
+private class CutAnswer(val status: Int, val beginning: String) :
+    IOException("an answer of status $status was cut")
 
 /** Ends [connection], whatever its call waits for. */
 private class Disconnect(private val connection: HttpURLConnection) : TimerTask() {

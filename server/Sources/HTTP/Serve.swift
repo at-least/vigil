@@ -34,7 +34,7 @@ func serve(
 ) async throws {
   // both are cancelled as this function ends
   async let _: Void = api.callersLines.keepSaying()
-  async let _: Void = api.limiter.keepForgetting(clock: api.clock)
+  async let _: Void = api.limiter.keepForgetting()
   do {
     try await listen(
       host: host, port: port, most: maxConnections, idleTimeout: idleTimeout, clock: api.clock,
@@ -43,7 +43,7 @@ func serve(
         journal(Listening(host: host, port: channel.localAddress?.port, version: api.version))
         callAtTheSignal {
           stopping()
-          Task { await api.uploads.stop() }
+          Task { await api.service.endTheWaitsToBeRead() }
         }
         listening()
       })

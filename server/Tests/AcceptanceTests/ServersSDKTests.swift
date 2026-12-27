@@ -155,7 +155,6 @@ private func callersTrace(_ last: Int) -> String { "4bf92f3577b34da6a3ce929d0e0e
     try requireRows(
       server, "SELECT count(*), count(DISTINCT span_id) FROM runs", is: ["10000|10000"])
     try requireRows(server, "SELECT stopped_at IS NOT NULL FROM instances", is: ["1"])
-    #expect(try filledByToday(server) == [])
   }
 }
 
@@ -163,17 +162,10 @@ private func callersTrace(_ last: Int) -> String { "4bf92f3577b34da6a3ce929d0e0e
   try await withServer { server in
     _ = try await createProject(server, "shop")
     let key = try await createServerKey(server, "shop")
-    for (path, input) in [
-      (API.SendServerBatch.path, "a batch"), (API.SendServerRecords.path, "a batch"),
-      (API.GetServerSettings.path, "a settings call"),
-    ] {
-      let answer = try await server.send(
-        .post, "/" + path, headers: [(name: "Authorization", value: "Bearer \(key)")],
-        body: Data("{}".utf8))
-      #expect(answer.status == 400)
-      let detail = try errors(answer.body).first?.detail
-      #expect(detail?.hasPrefix("the body is not \(input): ") == true, "\(detail ?? "none")")
-    }
+    let answer = try await sendServerBatch(server, key: key, Data("{}".utf8))
+    #expect(answer.status == 400)
+    let detail = try errors(answer.body).first?.detail
+    #expect(detail?.hasPrefix("the body is not a batch: ") == true, "\(detail ?? "none")")
   }
 }
 

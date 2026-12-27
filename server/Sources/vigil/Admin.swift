@@ -483,10 +483,13 @@ extension Settings {
           + "\(schemaVersion) alone: run the vigil that made it, or put back the copy taken before the upgrade"
       )
     } catch StoreError.noFile {
-      throw try fileLostInTheOpen(of: path, found: "no file is there")
-    } catch StoreError.cannotOpen(_, let why, endsByItself: false) {
-      throw try fileLostInTheOpen(of: path, found: why)
-    } catch StoreError.cannotOpen(_, let why, endsByItself: true) {
+      // one was there as `refuseWhatIsNoFile` looked
+      throw try fileLostInTheOpen(of: path, isSeen: true, found: "no file is there")
+    } catch StoreError.cannotOpen(_, let why, .losesRows) {
+      throw try fileLostInTheOpen(of: path, isSeen: true, found: why)
+    } catch StoreError.cannotOpen(_, let why, .isNotKnown) {
+      throw try fileLostInTheOpen(of: path, isSeen: false, found: why)
+    } catch StoreError.cannotOpen(_, let why, .mayDo) {
       throw Mistake(
         words:
           "DATABASE_PATH is \(path), which SQLite could not open now, and may the next time: \(why)"
@@ -496,13 +499,15 @@ extension Settings {
     }
   }
 
-  /// What is said of a database that was not opened, where its file, or what is beside it, may have been moved, deleted or replaced
-  /// meanwhile: the package tells that from its other refusals by its words alone.
-  private func fileLostInTheOpen(of path: String, found: String) throws(Mistake) -> Mistake {
+  /// What is said of a database that was not opened, where its file, or what is beside it, was moved, deleted or replaced
+  /// meanwhile, which the open has seen, or may have been.
+  func fileLostInTheOpen(of path: String, isSeen: Bool, found: String) throws(Mistake)
+    -> Mistake
+  {
     Mistake(
       words:
-        "DATABASE_PATH is \(path), and as vigil opened it something may have moved, deleted or replaced the file or what is "
-        + "beside it. \(noStartIsMade)" + (try ofASavedCopy(beside: path) ?? "")
+        "DATABASE_PATH is \(path), and as vigil opened it something \(isSeen ? "" : "may have ")moved, deleted or replaced the "
+        + "file or what is beside it. \(noStartIsMade)" + (try ofASavedCopy(beside: path) ?? "")
         + ". What was found: \(found)",
       exitStatus: noDatabaseExitStatus)
   }
@@ -686,15 +691,10 @@ func words(_ refusal: AdminRefusal) -> Mistake {
         "\(withoutActingCharacters(given)) is no name for a project or a token: a name is lower-case "
         + "letters, digits and hyphens, a letter first, \(maxNameLength) characters at most (shop-ios)"
     )
-  case .vigilsOwnName:
-    Mistake(
-      words:
-        "vigil is no name for a token: it is the author of what vigil itself writes in a finding's log, and an agent's "
-        + "words there would read as vigil's: give another name (daily-agent, shop-ci)")
   case .notABinaryName(let given):
     Mistake(
       words:
-        "\(withoutActingCharacters(given)) is no binary's name: give the file name a setup gap shows "
+        "\(withoutActingCharacters(given)) is no binary's name: give the file name that a noSymbolFile line of vigil status shows "
         + "(libvendor.so, VendorKit): letters, digits and . _ + - without a path, \(maxBinaryNameBytes) bytes "
         + "at most")
   case .binaryDeclared(let project, let name):
@@ -707,29 +707,6 @@ func words(_ refusal: AdminRefusal) -> Mistake {
       words:
         "\(name) is not declared symbol-less in \(project): vigil-admin binary list \(project) names "
         + "those that are")
-  case .noService(let project, let name):
-    Mistake(
-      words:
-        "\(project) has no service named \(name): a service is made by the first batch, settings call or "
-        + "registration that names it, and vigil-admin service list \(project) names those it has")
-  case .tooManyBudgets(let project, let service, let count, let jsonBytes):
-    Mistake(
-      words:
-        "nothing was set: \(service) of \(project) would have \(count) time budgets, which take \(jsonBytes) bytes of every "
-        + "answer to its SDK, and a service has \(maxOperationNames) of them at the most, of \(maxBudgetsJSONBytes) bytes at "
-        + "the most: take some away in the same command, with --no-budget <operation> for each, which vigil-admin service "
-        + "list \(project) names")
-  case .noBudget(let project, let service, let operation):
-    Mistake(
-      words:
-        "nothing was set: \(service) of \(project) has no time budget of \(withoutActingCharacters(operation)): vigil-admin "
-        + "service list \(project) names those it has")
-  case .nothingToSet(let project, let service):
-    Mistake(
-      words:
-        "nothing to set: give --rate <fraction>, --threshold <severity>, --budget <operation>=<ms> or --no-budget "
-        + "<operation>, as in "
-        + "vigil-admin service set \(project) \(service) --rate 0.1")
   case .storage(let error):
     Mistake(words: "the database or the blob directory failed: \(error)")
   case .databaseLost(let lost, let deleting):
@@ -807,6 +784,7 @@ struct Serve: AsyncParsableCommand {
     abstract: "Serve the API on LISTEN_ADDR until SIGTERM.")
 
   func run() async throws {
+    keepLittleFreedMemory()
     // a journal whose reader has gone answers a write with EPIPE, which `journal` drops, not with a signal that ends
     // serve
     signal(SIGPIPE, SIG_IGN)
@@ -913,20 +891,18 @@ func words(_ failure: ListenFailure, listenAddress: String) -> Mistake {
   }
 }
 
-/// Each second, in this order: the daily pass at start and every 24 hours, the verifications due (`looksPerPass` at the
-/// most, and the next second's the rest), and the worker woken for a failed read come due; then the watchdog is fed, as it is after each step of the daily pass, whose
-/// sweep may take longer than its time. What is due is read from the domain rows,
-/// so a start's pass is the ordinary one. What a start alone does is done outside these passes: `serve` deletes the
+/// Each second, in this order: the sweep at start and every 24 hours, and the worker woken for a failed read come due; then the
+/// watchdog is fed, as it is after each step of the sweep, which may take longer than its time. What is due is read from the domain rows,
+/// so a start's sweep is the ordinary one. What a start alone does is done outside these passes: `serve` deletes the
 /// uploads that were cut off before it listens, and the worker, before its first pass, counts the reading that the vigil
 /// before this one did not end (`countUnendedReading`).
 func runPasses(
   _ service: Service, notifier: SystemdNotifier?,
   wake: AsyncStream<Void>.Continuation
 ) async throws {
-  var nextDaily = now()
+  var nextSweep = now()
   var isCaughtUp = false
   var declared: [DeclaredBinary]?
-  var settings: [ProjectServiceSettings]?
   while !Task.isCancelled {
     // no pass runs on a lost database, and the watchdog is fed all the same: its kill would end the last that has the file
     guard service.databaseLost == nil else {
@@ -934,19 +910,15 @@ func runPasses(
       try await Task.sleep(for: .seconds(1))
       continue
     }
-    if now() >= nextDaily {
-      // a pass the database or the disk stopped is run again within the hour, not a day on
-      let isDone = await watched(
-        .daily, { await daily(service) { notify("WATCHDOG=1", by: notifier) } })
-      nextDaily = now().adding(isDone ? 86_400_000_000 : 3_600_000_000)
+    if now() >= nextSweep {
+      // one the database or the disk stopped is run again within the hour, not a day on
+      let isDone = await watched { await sweep(service) { notify("WATCHDOG=1", by: notifier) } }
+      nextSweep = now().adding(isDone ? 86_400_000_000 : 3_600_000_000)
     }
-    // a stop ends the round at the step it came in: the passes and the two journals swallow it, so it is asked for
-    // after them, and no line says the start's passes ran
-    try Task.checkCancellation()
-    await watched(.verify, { await verify(service) })
+    // a stop ends the round at the step it came in: the sweep and the declarations' journal swallow it, so it is asked for
+    // after them, and no line says the start's sweep ran
     try Task.checkCancellation()
     declared = await journalDeclarations(service, since: declared)
-    settings = await journalSettings(service, since: settings)
     try Task.checkCancellation()
     wake.yield()
     notify("WATCHDOG=1", by: notifier)
@@ -970,7 +942,7 @@ func notify(_ state: String, by notifier: SystemdNotifier?) {
 
 /// Journals each symbol-less binary declared or undeclared since `known`, the declarations of the tick before (nil
 /// at start, when those standing are no news), and answers those standing now: an admin command is another process,
-/// whose output no journal keeps, so serve says what it sees changed. A database that fails is the other passes' to
+/// whose output no journal keeps, so serve says what it sees changed. A database that fails is the sweep's and the worker's to
 /// say, and the next tick compares again.
 func journalDeclarations(_ service: Service, since known: [DeclaredBinary]?) async
   -> [DeclaredBinary]?
@@ -997,39 +969,6 @@ func journalDeclarations(_ service: Service, since known: [DeclaredBinary]?) asy
   return now
 }
 
-/// Journals each service whose settings changed since `known`, those of the tick before (nil at start), with the old
-/// and the new, and answers those standing now: `service set` is another process, whose output no journal keeps.
-func journalSettings(_ service: Service, since known: [ProjectServiceSettings]?) async
-  -> [ProjectServiceSettings]?
-{
-  let now: [ProjectServiceSettings]
-  do {
-    now = try await service.serviceSettings()
-  } catch {
-    return known
-  }
-  guard let known else { return now }
-  for set in now {
-    // a service made since the tick before was made with the initial settings, and may be set already
-    let before =
-      known.first { $0.project == set.project && $0.service == set.service }?.settings ?? .initial
-    guard before != set.settings else { continue }
-    journal(
-      SettingsSet(project: set.project, service: set.service, old: before, new: set.settings))
-  }
-  return now
-}
-
-/// `service set` changed a service's settings.
-struct SettingsSet: JournalEvent {
-  var level: JournalLevel { .info }
-  var msg = "service: set"
-  var project: String
-  var service: String
-  var old: ServiceSettings
-  var new: ServiceSettings
-}
-
 /// A project's binary was declared symbol-less, or the declaration taken back.
 struct BinaryDeclaration: JournalEvent {
   enum Message: String, Encodable {
@@ -1045,32 +984,26 @@ struct BinaryDeclaration: JournalEvent {
   var reason: String?
 }
 
-/// How long a pass of the tick runs before the journal names it. The sweep of a month at once, as after a stop as long,
+/// How long a sweep runs before the journal says so. That of a month at once, as after a stop as long,
 /// took 12 s for 1.9 million rows in 747 pages, half of a database of 1.2 GB, the longest page 0.4 s, on a Core Ultra 7
 /// 270K Plus with an NVMe disk.
-let passRunsLongAfter: Duration = .seconds(30)
+let sweepRunsLongAfter: Duration = .seconds(30)
 
-/// Runs one pass of the tick, journaled by name when it runs long, so the line before systemd's `Watchdog timeout`
-/// says which pass did not return.
-func watched<T>(_ pass: TickPass, _ run: () async -> T) async -> T {
+/// Runs the sweep, journaled when it runs long, so the line before systemd's `Watchdog timeout` says what did not return.
+func watched<T>(_ sweep: () async -> T) async -> T {
   let startedAt = now()
   return await saying(
-    after: passRunsLongAfter,
-    { journal(PassRunningLong(pass: pass, startedAtMs: startedAt.milliseconds)) }, while: run)
+    after: sweepRunsLongAfter,
+    { journal(SweepRunningLong(startedAtMs: startedAt.milliseconds)) }, while: sweep)
 }
 
-enum TickPass: String, Encodable {
-  case daily, verify
-}
-
-struct PassRunningLong: JournalEvent {
+struct SweepRunningLong: JournalEvent {
   var level: JournalLevel { .warning }
-  var msg = "serve: pass running long"
-  var pass: TickPass
+  var msg = "sweep: running long"
   var startedAtMs: Int64
 
   enum CodingKeys: String, CodingKey {
-    case msg, pass
+    case msg
     case startedAtMs = "started_at_ms"
   }
 }
@@ -1108,8 +1041,7 @@ struct InterruptedUploadsDeleted: JournalEvent {
   var files: Int
 }
 
-/// The start's passes ran: what a test waits for before it reads what they decided. Of more deploys due than a pass looks
-/// at, the next ticks look at the rest.
+/// The start's sweep ran: what a test waits for before it reads what is left.
 struct CaughtUp: JournalEvent {
   var level: JournalLevel { .info }
   var msg = "serve: caught up"
@@ -1388,6 +1320,9 @@ private func keyOfTheInput(readsOneLine: Bool) throws -> String {
   return key
 }
 
+/// The most bytes of the reason why a binary has no symbol file: a guess, far more than a sentence takes.
+let maxReasonBytes = 16 << 10
+
 struct BinaryCommand: AsyncParsableCommand {
   static let configuration = CommandConfiguration(
     commandName: "binary",
@@ -1395,7 +1330,7 @@ struct BinaryCommand: AsyncParsableCommand {
     discussion: """
       A symbol-less binary is one the app ships that has no symbol file and never will (a vendor's library). \
       Declared, its frames are read as a platform's are, by the binary's name and offset: its crashes make \
-      groups, and no deploy waits for its file. Errors already read stay as they were read.
+      groups, and status asks for no file of it. Errors already read stay as they were read.
       """,
     subcommands: [Declare.self, List.self, Undeclare.self])
 
@@ -1407,17 +1342,19 @@ struct BinaryCommand: AsyncParsableCommand {
     @Argument(help: "The project's name.")
     var project: String
 
-    @Argument(help: "The binary's file name, as the project's setup gap shows it (libvendor.so).")
+    @Argument(
+      help:
+        "The binary's file name, as a noSymbolFile line of vigil status shows it (libvendor.so).")
     var name: String
 
     @Option(help: "Why it has no symbol file (the vendor ships it stripped).")
     var reason: String
 
     func run() async throws {
-      guard !reason.isEmpty, reason.utf8.count <= maxVerbTextBytes else {
+      guard !reason.isEmpty, reason.utf8.count <= maxReasonBytes else {
         throw Mistake(
           words:
-            "--reason is \(reason.utf8.count) bytes: say why in 1 to \(maxVerbTextBytes) bytes")
+            "--reason is \(reason.utf8.count) bytes: say why in 1 to \(maxReasonBytes) bytes")
       }
       try await admin { service throws(AdminRefusal) in
         try await service.declareSymbolless(
@@ -1474,42 +1411,21 @@ struct BinaryCommand: AsyncParsableCommand {
 
 extension TokenScope: ExpressibleByArgument {}
 extension ServiceKind: ExpressibleByArgument {}
-extension Severity: ExpressibleByArgument {}
-
-extension SamplingRate: ExpressibleByArgument {
-  init?(argument: String) {
-    guard let value = Double(argument) else { return nil }
-    self.init(rawValue: value)
-  }
-}
-
-extension OperationBudget: ExpressibleByArgument {
-  /// `<operation>=<ms>`, split at the last `=`, as an operation's name is the app's own words.
-  init?(argument: String) {
-    guard let equals = argument.lastIndex(of: "="),
-      let milliseconds = Int64(argument[argument.index(after: equals)...]), milliseconds > 0
-    else { return nil }
-    let operation = String(argument[..<equals])
-    guard !operation.isEmpty else { return nil }
-    self.init(operation: operation, milliseconds: milliseconds)
-  }
-}
 
 struct ServiceCommand: AsyncParsableCommand {
   static let configuration = CommandConfiguration(
     commandName: "service",
-    abstract: "List a project's services, or set what one is sampled and judged by.",
+    abstract: "List a project's services.",
     discussion: """
       A service is one of the project's programs: an app's, named by its platform (ios, android), or a \
-      server's. The first batch, settings call or registration that names it makes it, sampled at 1, every \
-      install or trace.
+      server's. The first batch or registration that names it makes it.
       """,
-    subcommands: [List.self, SetSettings.self])
+    subcommands: [List.self])
 
   struct List: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
       commandName: "list",
-      abstract: "List the project's services with their settings, by name.")
+      abstract: "List the project's services with the kind of each, app or server, by name.")
 
     @Argument(help: "The project's name.")
     var project: String
@@ -1520,72 +1436,14 @@ struct ServiceCommand: AsyncParsableCommand {
       }
       if services.isEmpty {
         print(
-          "\(project) has no service yet: the first batch, settings call or registration that names one makes it"
+          "\(project) has no service yet: the first batch or registration that names one makes it"
         )
       }
       for service in services {
-        print(
-          "\(service.name)  \(service.kind.rawValue)  \(settingsWords(service.settings, at: now()))"
-        )
+        print("\(service.name)  \(service.kind.rawValue)")
       }
     }
   }
-
-  struct SetSettings: AsyncParsableCommand {
-    static let configuration = CommandConfiguration(
-      commandName: "set",
-      abstract: "Set a service's sampling rate, log threshold or operations' time budgets.",
-      discussion: "What each later record of the service is sampled and judged by.")
-
-    @Argument(help: "The project's name.")
-    var project: String
-
-    @Argument(help: "The service's name, as vigil-admin service list names it.")
-    var service: String
-
-    @Option(
-      help:
-        "The share of installs or traces that send what is no problem, \(SamplingRate.rangeWords)."
-    )
-    var rate: SamplingRate?
-
-    @Option(help: "The severity a line is a logged error at: info, warn, error or fatal.")
-    var threshold: Severity?
-
-    @Option(
-      help: "An operation's time budget, <operation>=<ms>: one that runs longer is a problem.")
-    var budget: [OperationBudget] = []
-
-    @Option(
-      help:
-        "An operation whose time budget is taken away, before any is set: a service has \(maxOperationNames) at the most."
-    )
-    var noBudget: [String] = []
-
-    func run() async throws {
-      let change = SettingsChange(
-        rate: rate, threshold: threshold, budgets: budget, budgetsTakenAway: noBudget)
-      let settings = try await admin { admin throws(AdminRefusal) in
-        try await admin.setService(service, of: project, changing: change, now: now())
-      }
-      print("\(project) \(service): \(settingsWords(settings, at: now()))")
-    }
-  }
-}
-
-/// A service's settings as `service list` and `service set` print them at `now`: beside the rate, each rate ingest
-/// still takes, and until when.
-func settingsWords(_ settings: ServiceSettings, at now: Timestamp) -> String {
-  var words = "rate \(settings.rate.rawValue)"
-  for replaced in settings.replacedRates where replaced.isHeld(at: now) {
-    words +=
-      " (\(replaced.rate.rawValue) taken until \(iso8601(replaced.replacedAt.adding(rateHeldFor))))"
-  }
-  words += "  threshold \(settings.threshold.rawValue)"
-  for budget in settings.budgets {
-    words += "  budget \(budget.operation)=\(budget.milliseconds)ms"
-  }
-  return words
 }
 
 struct TokenCommand: AsyncParsableCommand {
@@ -1598,7 +1456,7 @@ struct TokenCommand: AsyncParsableCommand {
       commandName: "create",
       abstract: "Create a token and print it: it is shown this once.")
 
-    @Argument(help: "Who uses it (daily-agent, shop-ci).")
+    @Argument(help: "Who uses it (claude, shop-ci).")
     var name: String
 
     @Option(help: "agent for the tools, ci for the release step.")

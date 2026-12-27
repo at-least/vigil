@@ -37,12 +37,9 @@ import Testing
   #expect(sum.buckets.first?.outsideMicroseconds == 2)
 }
 
-/// Three quarters of a sender's day are for everything and the last for problems, by its rows and by its bytes alike, and it is
-/// half of a project's.
+/// Three quarters of a sender's day are for everything and the last for problems, by its rows and by its bytes alike.
 @Test func theLastQuarterOfASendersDayIsForProblems() {
   let now = Timestamp(rawValue: 1_765_400_000_000_000)
-  #expect(rowsPerSenderDay * 2 == rowsPerProjectDay)
-  #expect(bytesPerSenderDay * 2 == bytesPerProjectDay)
   for (rows, bytes) in [(rowsPerSenderDay / 4, 0), (0, bytesPerSenderDay / 4)] {
     var day = SenderDay(day: now.day)
     #expect(day.add(rows: 3 * rows - 1, bytes: 3 * bytes - 1, at: now) == [])
@@ -52,5 +49,7 @@ import Testing
     #expect(day.add(rows: rows, bytes: bytes, at: now) == [.countsAlone])
     #expect(day.room == .countsAlone)
     #expect(day.add(rows: 1, bytes: 1, at: now) == [], "each bound is reached once")
+    #expect(day.add(rows: 0, bytes: -4 * bytes, at: now) == [])
+    #expect(day.room == .countsAlone, "it stays so though bytes are given back")
   }
 }

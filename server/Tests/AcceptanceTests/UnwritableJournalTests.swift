@@ -14,8 +14,8 @@ private func servedWithoutItsJournal(_ journal: UnwritableJournal) async throws 
     var health: Int?
     let end = try await withServer(in: folder, unwritable: journal) { server in
       let key = try await createProject(server, "shop")
-      batch = try await sendRecords(
-        server, key: key, makeBatch(exits: [javaCrash(pid: 1, message: "x")])
+      batch = try await sendAppBatch(
+        server, key: key, appBatch([appExit(javaCrash(pid: 1, message: "x"))])
       )
       .status
       // a refusal is a line too

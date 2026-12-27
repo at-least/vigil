@@ -18,10 +18,10 @@ private func send(_ server: Server, key: String, from callers: String..., batch:
   async throws -> Response
 {
   try await server.send(
-    .post, "/" + API.SendRecords.path,
+    .post, "/" + API.SendBatch.path,
     headers: [(name: "Authorization", value: "Bearer \(key)")]
       + callers.map { (name: "Vigil-Caller", value: $0) },
-    body: try batch ?? makeBatch(logs: [log(runStartMilliseconds, .info, "a line")]))
+    body: try batch ?? appBatch([appRun()]))
 }
 
 @Test func oneAddressPastItsPartLeavesTheProjectsCallsToTheOthers() async throws {
@@ -77,7 +77,7 @@ private func send(_ server: Server, key: String, from callers: String..., batch:
       }
       for callers in [["203.0.113.77:443"], ["203.0.113.77", "203.0.113.77"]] {
         let answer = try await server.send(
-          .post, "/" + API.SendRecords.path,
+          .post, "/" + API.SendBatch.path,
           headers: [(name: "Authorization", value: "Bearer \(key)")]
             + callers.map { (name: "Vigil-Caller", value: $0) }, body: Data("{}".utf8))
         #expect(answer.status == 400)
@@ -92,7 +92,7 @@ private func send(_ server: Server, key: String, from callers: String..., batch:
         kept[file] = FileManager.default.contents(atPath: folder.appending(path: file).path)
       }
       // the files are those that the calls wrote
-      #expect(kept["vigil.db"]?.range(of: Data("a line".utf8)) != nil)
+      #expect(kept["vigil.db"]?.range(of: Data("checkout".utf8)) != nil)
       #expect(kept["serve.out"]?.range(of: Data(#""limit":20"#.utf8)) != nil)
       #expect(kept["serve.out"]?.range(of: Data(#""found":"noAddress""#.utf8)) != nil)
       // as text, and the /64's eight bytes; an IPv4 address's four may stand in any file by chance

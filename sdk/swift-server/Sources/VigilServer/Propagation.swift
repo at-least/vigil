@@ -14,7 +14,7 @@ enum CarriedTrace: Sendable {
 struct LocalSpan: Sendable {
   var traceID: String
   var spanID: String
-  /// The other vendors' entries that the trace came with, which each request made in the span carries on.
+  /// The vendors' entries that the trace came with, which each request made in the span carries on.
   var tracestate: String?
   /// The request that it is of, nil where the server answers none.
   var request: ServedRequest?
@@ -27,9 +27,9 @@ struct LocalSpan: Sendable {
 /// What is kept of the caller's headers: each bounded, whatever came.
 struct RemoteSpan: Equatable, Sendable {
   var traceparent: TraceParent
-  /// The other vendors' entries as they came, and none of vigil's, which said how a trace is sampled: none is. One past the
-  /// bounds is cut, though the recommendation would have that go on whole where no span is begun in between: a caller's may
-  /// be of any length, and each request made for it would carry it.
+  /// The vendors' entries as they came: vigil writes none. One past the bounds is cut, though the recommendation would have
+  /// that go on whole where no span is begun in between: a caller's may be of any length, and each request made for it would
+  /// carry it.
   let tracestate: String?
 
   /// Reads the caller's `tracestate`, once.
@@ -37,12 +37,9 @@ struct RemoteSpan: Equatable, Sendable {
     self.traceparent = traceparent
     let given = tracestate ?? ""
     let entries = entries(of: given)
-    let others = entries.filter { !isVigils($0) }
-    let isWhole =
-      others.count == entries.count && entries.count <= maxEntries
-      && given.utf8.count <= maxTracestateBytes
+    let isWhole = entries.count <= maxEntries && given.utf8.count <= maxTracestateBytes
     self.tracestate =
-      others.isEmpty ? nil : isWhole ? given : cut(others).joined(separator: ",")
+      entries.isEmpty ? nil : isWhole ? given : cut(entries).joined(separator: ",")
   }
 }
 
@@ -139,9 +136,6 @@ private func entries(of tracestate: String) -> [Substring] {
   }
   return entries
 }
-
-/// Whether the entry is one that an SDK of vigil's wrote, `vigil=…`.
-private func isVigils(_ entry: Substring) -> Bool { entry.utf8.starts(with: "vigil=".utf8) }
 
 /// The `entries` that go on in their order, at most `maxEntries` in `maxTracestateBytes`. Where some must go, whole ones do:
 /// those over `largeEntryBytes`, the last first, only as long as it is still past a bound, and then the last of the rest.

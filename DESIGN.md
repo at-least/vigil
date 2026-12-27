@@ -1,13 +1,13 @@
 # vigil
 
-For agents. vigil is a post-deploy verifier for iOS and Android apps and Swift servers: after every deploy it answers
-"did this release break anything", and hands each answer to a coding agent as a unit of work. Its one reader is an agent
+For agents. vigil keeps what a project's iOS and Android apps and Swift servers did in production, and tells a coding agent
+what broke, how often, for how many and in which release. Its one reader is an agent
 in a Claude Code session the developer opens, which pulls through the tools, `vigil status` first; vigil tells no person
 anything by itself.
 
 server/SPEC.md is the server's design: the concepts and their names, the API, the data, the rules and why each is what
 it is. This file holds what is beside vigil's own server: how an app and a server of a project's are set up to send what
-the rules read, and what the platforms were seen to do. A constant's value, a route or a flag is read in code, never
+vigil reads, and what the platforms were seen to do. A constant's value, a route or a flag is read in code, never
 here; when this file and the code disagree, the code is right and this file is the bug.
 
 No SDK, service or wire format of Sentry's is used, in an app, in CI or here (the open-source code symbolication is
@@ -27,12 +27,11 @@ An agent configuring an app follows this; `vigil-admin project create` prints th
   second spelling is a release nothing reports. Its `service` is the platform's, `ios` or `android`, as each app's
   SDK sends under its platform's name.
 - The release step registers the release with the commits the build holds, its own first: the commit is what reported
-  data cannot carry, and fixes are matched by it. A release that was never registered is no deploy, whoever runs it, and
-  no verdict judges it. A shallow checkout leaves the range unknown.
+  data cannot carry. A shallow checkout leaves out the commits between two releases.
 - An error the app caught and cannot recover from is logged at `error` (or `fatal`): a request that failed for good, a
   purchase or a save that did not go through, a response it could not decode. vigil groups it by where it was logged and
-  gives an agent a finding of it, as of a crash, which its fix closes by bringing its rate down; a condition the app
-  handles as designed (the user offline, a cancel) is logged under `error`, a line alone, or it opens findings no fix can close. The message names what
+  counts it with the crashes; a condition the app handles as designed (the user offline, a cancel) is logged under `error`,
+  a line alone, or it stands among the errors that no fix can end. The message names what
   failed and why, never an id or the user's data: the title quotes its first line, and the group is the site's whatever
   the message.
 - A logger of the app's own that calls `Vigil.log` makes every error its own site unless it passes the caller's
@@ -41,7 +40,8 @@ An agent configuring an app follows this; `vigil-admin project create` prints th
   forwarded: the logger and its caller are both frames of the site.
 - A piece of work the user waits on (a purchase, a sign-in, a sync) is a `Vigil.operation(name)`, ended once on every
   path, a thrown one too: one never ended is a failure at the next launch. Its name is a fixed word, never an id or a
-  path, as each name is counted apart. Each request it makes carries its `traceparent` as a header, so a server's lines and spans of that request are its trace.
+  path, as each name is counted apart. Each request it makes carries its `traceparent` as a header, so what a server sends of that request, its runs
+  and its errors with the lines before each, is of the same trace.
 - How an operation ended is said by who has to act. `ok` is that the user got what they asked for; `refused`
   that a rule said no and the user knows it (no stock, a wrong password, a declined card); `failed` that the app, or a
   service it needs, could not (no answer, one that does not decode, a full disk). A refusal called a failure is a fault
@@ -159,14 +159,14 @@ server/Sources/TracedServer/Main.swift is a whole one, with Hummingbird, which v
   process's tracer when its configuration is made, so its clients are made after the bootstrap.
 - `key` comes from the server's environment, never from its code: any holder can write the project's server records.
   `service` is the server's name in the project, one for all its processes. `version` is the commit the binary was built
-  from. `environment` is `.production` for the deployed server alone; what a `.debug` one sends is judged by nothing.
+  from. `environment` is `.production` for the deployed server alone; what a `.debug` one sends is kept, and counted in nothing.
 - The deploy step registers the release before the new processes start, as `vigil-admin project create` prints it: with
-  `service` and `version` as the configuration has them, and no build. An unregistered release names no commits, so nothing found of it has suspects and no fix is
-  matched.
+  `service` and `version` as the configuration has them, and no build. An unregistered release names no commits, so nothing
+  that vigil has of it says which changes it holds.
 - Every request is sent, with how it ended: `ok`, `refused` by a 4xx, `failed` by a 5xx or by an error with no answer. A log line at `warning` or above is
   an error, sent with the lines of its request before it, whatever their level, so what leads to an error is logged at `info` or `debug`, and
   what is no error (a caller's mistake, a retry that will do) at no more than `notice`: vigil would show it as one. Every other line
-  stays in the server's own log. A logger's level is below what is to be kept for an error: what it does not take, vigil never sees. An
+  stays in the server's own log. A logger's level is at or below the lowest that is to be kept for an error: what it does not take, vigil never sees. An
   error's group is the site of its logger call, so a helper that logs for others takes `file: String = #fileID,
   function: String = #function, line: UInt = #line` and passes them on.
 - A message's changing values stand in its metadata, not in its text, and no person's data in either. What is plainly a mail address or a phone

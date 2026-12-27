@@ -69,7 +69,7 @@ private func send(_ crash: (Int32) -> API.AndroidExit, naming file: Data) async 
       )
     }
     came.readsSinceTheRestart = try await withServer(in: folder) { server in
-      try await waitForTheStartPasses(server)
+      try await waitForTheStartsSweep(server)
       try await send(server, key: shop, [javaCrash(pid: 3, message: "x")])
       return said(try await reads(server, 1))
     }
@@ -180,10 +180,10 @@ private func whyPastItsBudget(_ line: ReadLine) throws -> Substring {
   }
 }
 
-/// The sizes of a report's symbol files count together: two of 1 GiB, each under what they may hold (`maxBytes` in Budget) and
+/// The sizes of a report's symbol files count together: two of 300 MiB, each under what they may hold (`maxBytes` in Budget) and
 /// past it with the other, leave it unread, and neither is read to find that out, which the server's memory would show.
 @Test func symbolFilesPastWhatAReportsMayHoldTogetherAreNotRead() async throws {
-  let size = 1 << 30
+  let size = 300 << 20
   try await withServer { server in
     let shop = try await createProject(server, "shop")
     let ci = try await createToken(server, "release-step", scope: "ci")

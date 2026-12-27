@@ -15,7 +15,6 @@ enum ErrorCode: String, Encodable {
   case forbidden = "FORBIDDEN_ERROR"
   case notFound = "NOT_FOUND"
   case methodNotAllowed = "METHOD_NOT_ALLOWED"
-  case state = "STATE_ERROR"
   case unsupportedMediaType = "UNSUPPORTED_MEDIA_TYPE"
   case unexpected = "UNEXPECTED_ERROR"
   case serviceUnavailable = "SERVICE_UNAVAILABLE"
@@ -31,8 +30,6 @@ struct APIError: Error {
   var code: ErrorCode
   /// What to change, in the caller's words.
   var detail: String
-  /// `detail` as the journal has it, where that quotes a text that was searched for (`Parameter.Kind.searched`).
-  var detailInTheJournal: String?
   var parameter: String?
   var retryAfterSeconds: Int?
   /// Whose request it was, for the journal's line alone: the token's name, and the project an ingest key is of.
@@ -161,16 +158,15 @@ extension APIError {
       self.init(
         status: .notFound, code: .notFound,
         detail:
-          "\(path) is no method: the SDKs send \(sendBatchPath), \(sendRecordsPath) and \(getSettingsPath)"
+          "\(path) is no method: the apps' SDKs send \(sendBatchPath)"
       )
     case .wrongVerb(let method, let allowed):
       self.init(
         status: .methodNotAllowed, code: .methodNotAllowed,
         detail: "/\(API.pathPrefix)\(method) takes \(allowed.rawValue)")
-    case .unreadableInput(let method, let why):
-      let input = "/\(API.pathPrefix)\(method)" == getSettingsPath ? "a settings call" : "a batch"
+    case .unreadableInput(_, let why):
       self.init(
-        status: .badRequest, code: .invalid, detail: "the body is not \(input): \(why)",
+        status: .badRequest, code: .invalid, detail: "the body is not a batch: \(why)",
         parameter: why.place)
     case .unwritableOutput(_, let why):
       self.init(

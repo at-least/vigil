@@ -113,14 +113,13 @@ private struct FlowRun {
     self.logger = logger
     self.recorder = recorder
     var context = ServiceContext.current ?? .topLevel
-    begun = BegunOperation(.operation(.flow), in: context.trace, at: recorder.now(), by: recorder)
+    begun = BegunOperation(.operation(.flow), in: context.trace, by: recorder)
     context.trace = .local(begun.place)
     self.context = context
     start = recorder.date()
   }
 
   func end(_ end: FlowEnd) {
-    let now = recorder.now()
     let request = begun.place.request?.names
     let operation = API.ServerOperation(
       kind: .flow, name: name, part: part, traceID: begun.place.traceID,
@@ -129,7 +128,7 @@ private struct FlowRun {
       detail: text(end.detail ?? detail).map(detailText), caller: caller,
       subject: text(end.subject ?? subject).map { cutBytes($0, to: maxNameBytes) },
       databaseMicroseconds: 0, outsideMicroseconds: 0, calls: [], callsLeftOut: 0
-    ).taking(now - begun.began, split: begun.split(at: now))
+    ).taking(begun.close())
     recorder.end(operation, of: request)
     log(operation)
   }

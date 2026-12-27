@@ -34,7 +34,7 @@ extension StoredService {
   init(row: SQLiteRow) throws {
     self.init(
       id: try row.raw("id"), project: try row.raw("project_id"), name: try row["name"],
-      kind: try row.raw("kind"), settings: try row.json("settings"),
+      kind: try row.raw("kind"),
       lastBatchAt: try row.rawIfAny("last_batch_at"))
   }
 }
@@ -44,16 +44,7 @@ func servicesOf(_ project: ProjectID) -> SQL {
   "SELECT id FROM services WHERE project_id = \(project.rawValue)"
 }
 
-private let serviceColumns: SQL = "id, project_id, name, kind, settings, last_batch_at"
-
-extension WriteTx {
-  public func setSettings(_ settings: ServiceSettings, of service: ServiceID) throws {
-    try db.execute(
-      """
-      UPDATE services SET settings = \(try storedJSON(settings)) WHERE id = \(service.rawValue)
-      """)
-  }
-}
+private let serviceColumns: SQL = "id, project_id, name, kind, last_batch_at"
 
 extension ReadTx {
   public func service(project: ProjectID, name: String) throws -> StoredService? {
@@ -62,11 +53,6 @@ extension ReadTx {
       SELECT \(sql: serviceColumns) FROM services WHERE project_id = \(project.rawValue) AND name = \(name)
       """
     ).map(StoredService.init(row:))
-  }
-
-  /// The service's name.
-  public func serviceName(_ service: ServiceID) throws -> String? {
-    try db.value("SELECT name FROM services WHERE id = \(service.rawValue)")
   }
 
   /// The project's services, by name.

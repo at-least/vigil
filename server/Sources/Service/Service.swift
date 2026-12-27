@@ -10,18 +10,28 @@ public struct Service: Sendable {
   let store: Store
   let blobs: Blobs
   let payloads = PayloadDecoder()
+  let readingTurn = ReadingTurn()
   /// READING_HELD_WHILE, the tests' lever: a path, and while a file is there each reading of a report that began waits.
   let readingHeldWhileFileAt: String?
   /// The most that the one upload whose ids are read holds, its file and what is made of it together: a test's is small.
   let uploadBytes: Int
+  /// How long an upload waits for its turn: a test's is short.
+  let uploadWaits: Duration
 
   public init(
-    store: Store, blobs: Blobs, readingHeldWhileFileAt: String? = nil, uploadBytes: Int = maxBytes
+    store: Store, blobs: Blobs, readingHeldWhileFileAt: String? = nil, uploadBytes: Int = maxBytes,
+    uploadWaits: Duration = longestWaitToBeRead
   ) {
     self.store = store
     self.blobs = blobs
     self.readingHeldWhileFileAt = readingHeldWhileFileAt
     self.uploadBytes = uploadBytes
+    self.uploadWaits = uploadWaits
+  }
+
+  /// Has no upload and no report wait for its turn to be read any longer, as vigil stops: the reading under way ends.
+  public func endTheWaitsToBeRead() async {
+    await readingTurn.stop()
   }
 
   /// Throws `DatabaseLost` where a file of the database was lost: before a stop closes it, which writes into its file, and

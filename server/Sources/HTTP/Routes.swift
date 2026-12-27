@@ -9,7 +9,7 @@ import Tools
 /// response.
 struct Routes: Sendable {
   let service: Service
-  let limiter = IngestLimiter()
+  let limiter: IngestLimiter
   let bodies = Bodies()
   let uploads = Uploads()
   let callersLines: CallersLines
@@ -30,14 +30,14 @@ struct Routes: Sendable {
     self.callerAddressHeader = callerAddressHeader
     self.reportsStored = reportsStored
     self.clock = clock
+    limiter = IngestLimiter(clock: clock)
     callersLines = CallersLines(clock: clock)
   }
 
   /// The routes of one fixed path, the tools' apart, which the table holds: another method on one is answered 405.
   static let routes: [(method: HTTPRequest.Method, path: String)] = [
-    (.get, "/health"), (.post, sendBatchPath), (.post, sendRecordsPath),
-    (.post, getSettingsPath), (.post, sendServerBatchPath), (.post, sendServerRecordsPath),
-    (.post, getServerSettingsPath), (.post, "/mcp"),
+    (.get, "/health"), (.post, sendBatchPath),
+    (.post, sendServerBatchPath), (.post, "/mcp"),
     (.post, symbolsPath),
     (.post, "/api/v1/releases"), (.post, oldFormatPath),
   ]
@@ -63,10 +63,9 @@ struct Routes: Sendable {
       switch (request.method, path) {
       case (.get, "/health"):
         return try await health()
-      case (.post, sendBatchPath), (.post, sendRecordsPath), (.post, getSettingsPath):
+      case (.post, sendBatchPath):
         return try await ingest(request, on: connection)
-      case (.post, sendServerBatchPath), (.post, sendServerRecordsPath),
-        (.post, getServerSettingsPath):
+      case (.post, sendServerBatchPath):
         return try await ingestServer(request, on: connection)
       case (.post, oldFormatPath):
         return await refuseOldFormat(request, on: connection)
@@ -83,13 +82,14 @@ struct Routes: Sendable {
         return try await naming(token: token) { try await register(request, on: connection) }
       default:
         if let tool = tools.first(where: { $0.path == path }),
-          request.method.rawValue == tool.method.rawValue
+          request.method == .get
         {
           let token = try await token(request, scope: .agent)
           let answer = try await naming(token: token) {
-            try await withArguments(of: tool, in: request, on: connection) {
-              await call(tool, $0, token: token)
-            }
+            await call(
+              tool,
+              Arguments(request.parameters.map { .init(name: $0.name, value: $0.value) }),
+              token: token)
           }
           return response(
             answer.status, contentType: answer.contentType, answer.body,
@@ -107,8 +107,7 @@ struct Routes: Sendable {
   /// A 405 for a path another method serves, else a 404.
   func unrouted(_ method: HTTPRequest.Method, _ path: String) -> APIError {
     let paths =
-      Routes.routes
-      + tools.map { (method: $0.method == .post ? HTTPRequest.Method.post : .get, path: $0.path) }
+      Routes.routes + tools.map { (method: HTTPRequest.Method.get, path: $0.path) }
     let taken = paths.filter { $0.path == path }.map(\.method.rawValue)
     if !taken.isEmpty {
       return APIError(
@@ -177,15 +176,15 @@ struct Routes: Sendable {
     case .tooSlow(let read):
       await callersLines.say(
         BodyNotRead(msg: .tooSlow, path: path, bytes: read), of: .body(.tooSlow))
-    case .gaveWay(let read, let share, let isProjectAtItsHalf):
+    case .gaveWay(let read, let share, let isProjectAtItsPart):
       await callersLines.say(
         BodyGaveWay(
-          path: path, bytes: read, share: share, isProjectAtItsHalf: isProjectAtItsHalf,
+          path: path, bytes: read, share: share, isProjectAtItsPart: isProjectAtItsPart,
           project: project, token: token), of: .gaveWay(share))
-    case .noRoom(let asked, let share, let isProjectAtItsHalf):
+    case .noRoom(let asked, let share, let isProjectAtItsPart):
       await callersLines.say(
         BodyNoRoom(
-          path: path, bytes: asked, share: share, isProjectAtItsHalf: isProjectAtItsHalf,
+          path: path, bytes: asked, share: share, isProjectAtItsPart: isProjectAtItsPart,
           project: project, token: token), of: .noRoom(share))
     }
   }
@@ -203,11 +202,17 @@ struct Routes: Sendable {
     let project = error.project ?? request.parameter("project")
     let ownPath = ownPaths.contains(path) ? path : nil
     if let cause = error.cause {
+      var line = Unexpected(
+        method: request.method.rawValue, path: CallersText(path), error: cause,
+        project: project.map(CallersText.init), token: error.token)
+      // neither its key nor its token was found to be one, so it may be anybody's
+      guard error.project != nil || error.token != nil else {
+        line.calls = 1
+        await callersLines.say(line, of: .strangersFailure(path: ownPath))
+        return
+      }
       await callersLines.say(
-        Unexpected(
-          method: request.method.rawValue, path: CallersText(path), error: cause,
-          project: project.map(CallersText.init),
-          token: error.token),
+        line,
         of: .failure(
           path: ownPath, project: error.project, token: error.token, isOfACount: false))
       return
@@ -238,10 +243,7 @@ struct Routes: Sendable {
 }
 
 /// The methods an SDK calls, whichever of the two APIs they are of.
-private let ingestPaths = [
-  sendBatchPath, sendRecordsPath, getSettingsPath, sendServerBatchPath, sendServerRecordsPath,
-  getServerSettingsPath,
-]
+private let ingestPaths = [sendBatchPath, sendServerBatchPath]
 
 /// The paths of vigil's own routes, the tools' among them.
 private let ownPaths = Routes.routes.map(\.path) + tools.map(\.path)
@@ -283,7 +285,7 @@ struct Unexpected: JournalEvent, CallersLine {
   /// As `Refused`'s: the project the key is of or the request named, and the token's name once it was read.
   var project: CallersText?
   var token: String?
-  /// How many calls the line stands for (`CallersLines`); nil of a call's own.
+  /// As `Refused`'s: of a caller that may be anybody it is said of one call too.
   var calls: Int?
 
   mutating func takeIn(_ earlier: Self) {

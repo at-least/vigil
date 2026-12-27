@@ -12,8 +12,21 @@ import Symbolicate
 /// longer time than another's, `wholeUploadTime`.
 let symbolsPath = "/api/v1/symbols"
 
-/// R8's mapping of a large app is near 100 MB.
-let symbolFileLimitBytes = 500 << 20
+/// Of the files measured the largest mapping had 68 MB and the largest release build's dSYM 39. A mapping up to this is read whole
+/// for a crash; how large a native file is that leaves its crash without names stands beside `maxBytes` (Budget).
+let symbolFileLimitBytes = 96 << 20
+
+/// The percentage of `symbolFileLimitBytes` past which an upload is told of the limit, so that who releases an app knows of it some
+/// releases before one is refused. A guess, of how fast an app grows.
+let percentNearLimit = 80
+
+/// What the upload of a file of `bytes` is told of the limit, nil of one that is not near it.
+func nearLimit(bytes: Int) -> String? {
+  guard bytes > symbolFileLimitBytes / 100 * percentNearLimit else { return nil }
+  return
+    "the symbol file is stored, and is \(bytes) bytes of the \(symbolFileLimitBytes) that one may have at the most: a larger one is "
+    + "refused, and the crashes of its build then have no names"
+}
 
 /// The most uploads under way at once, each with a connection and at most `symbolFileLimitBytes` on the disk: the release
 /// steps that run at the same time, as each sends its files one after another. A guess, measured on no build machine.
@@ -22,23 +35,14 @@ let mostUploads = 8
 /// When an upload past `mostUploads` is told to come again. A guess, of the time a few large files take to come.
 let secondsUntilUploadsEnded = 60
 
-/// Why vigil takes an upload no further.
-enum UploadNotTaken: Error, Equatable {
-  /// As many as may be are under way; nothing of this one was read.
-  case tooMany
-  /// Vigil was told to stop while this one, whole on the disk, waited to be read.
-  case stopping
-}
+/// As many uploads as may be are under way: nothing of this one was read.
+struct TooManyUploads: Error {}
 
-/// The uploads under way. Their bodies come side by side, each to its file, and one at a time has its ids read, as a symbol
-/// file is whole in memory meanwhile, by no part of any share. None waits with its body unread: its connection would be idle,
-/// and nobody would learn that its caller went away. `Routes` owns the one value.
+/// The uploads under way. Their bodies come side by side, each to its file; then each waits its turn to have its ids read
+/// (Service's `ReadingTurn`), as a symbol file is whole in memory meanwhile, by no part of any share. None waits with its body unread:
+/// its connection would be idle, and nobody would learn that its caller went away. `Routes` owns the one value.
 actor Uploads {
   private var underWay = 0
-  private var isOneRead = false
-  private var isStopping = false
-  /// Those that wait to be read, in the order they came whole: each is told whether the turn is its own.
-  private(set) var waiting: [CheckedContinuation<Bool, Never>] = []
 
   /// Runs `work`, all of an upload, where fewer than `mostUploads` are under way.
   nonisolated func taking<Answer>(_ work: () async throws -> Answer) async throws -> Answer {
@@ -53,51 +57,13 @@ actor Uploads {
     }
   }
 
-  /// Runs `read` once no other's runs. A stop ends the wait for that.
-  nonisolated func reading<Answer>(_ read: () throws -> Answer) async throws -> Answer {
-    try await beginReading()
-    do {
-      let answer = try read()
-      await endReading()
-      return answer
-    } catch {
-      await endReading()
-      throw error
-    }
-  }
-
-  func stop() {
-    isStopping = true
-    for turn in waiting { turn.resume(returning: false) }
-    waiting = []
-  }
-
   private func begin() throws {
-    guard underWay < mostUploads else { throw UploadNotTaken.tooMany }
+    guard underWay < mostUploads else { throw TooManyUploads() }
     underWay += 1
   }
 
   private func end() {
     underWay -= 1
-  }
-
-  private func beginReading() async throws {
-    guard isOneRead else {
-      isOneRead = true
-      return
-    }
-    guard !isStopping else { throw UploadNotTaken.stopping }
-    let isItsTurn = await withCheckedContinuation { turn in waiting.append(turn) }
-    guard isItsTurn else { throw UploadNotTaken.stopping }
-  }
-
-  /// Gives the turn to who waits longest.
-  private func endReading() {
-    guard !waiting.isEmpty else {
-      isOneRead = false
-      return
-    }
-    waiting.removeFirst().resume(returning: true)
   }
 }
 
@@ -130,8 +96,7 @@ extension Routes {
               try await bodies.read(request, upTo: symbolFileLimitBytes) {
                 try append(Data($0.readableBytesView))
               }
-            },
-            readingAlone: { read in try await uploads.reading(read) })
+            })
         }
       }
     } catch let refusal as UploadRefusal {
@@ -143,18 +108,28 @@ extension Routes {
           "\(slug) was deleted before its symbol file was stored, and nothing of the file is kept: where the project is "
           + "wanted, vigil-admin project create \(slug) creates it, and the file is uploaded again",
         parameter: "project")
-    } catch let notTaken as UploadNotTaken {
-      throw APIError(notTaken)
+    } catch is TooManyUploads {
+      throw APIError.notStored(
+        "vigil takes \(mostUploads) symbol files at a time, and as many are under way, so this one was not read"
+      )
+    } catch NoTurn.stopping {
+      throw APIError.notStored(
+        "vigil was told to stop while this symbol file waited for those before it to be read")
+    } catch NoTurn.waited(let atMost) {
+      throw APIError.notStored(
+        "this symbol file came whole and waited \(atMost.components.seconds) seconds, the most that one waits, for the symbol "
+          + "files before it, of other uploads and of crashes, which are read one after another")
     }
-    let ids = stored.ids
+    let ids = stored.ids.map(StoredID.init)
+    let nearLimit = nearLimit(bytes: stored.bytes)
     for left in stored.replacedLeft {
       await callersLines.say(
         ReplacedSymbolFileLeft(project: slug, file: left.file, error: left.error),
         of: .ofProject(slug))
     }
     await callersLines.say(
-      SymbolFileStored(project: slug, symbolFiles: ids.map(StoredID.init)), of: .ofProject(slug))
-    return jsonResponse(.ok, encoded(SymbolFileAnswer(symbolFiles: ids.map(StoredID.init))))
+      SymbolFileStored(project: slug, symbolFiles: ids, nearLimit: nearLimit), of: .ofProject(slug))
+    return jsonResponse(.ok, encoded(SymbolFileAnswer(symbolFiles: ids, nearLimit: nearLimit)))
   }
 }
 
@@ -195,16 +170,10 @@ extension APIError {
     self.init(status: .badRequest, code: .invalid, detail: words)
   }
 
-  /// A release step's curl sends none again: it ends with these words printed.
-  init(_ notTaken: UploadNotTaken) {
-    let why =
-      switch notTaken {
-      case .tooMany:
-        "vigil takes \(mostUploads) symbol files at a time, and as many are under way, so this one was not read"
-      case .stopping:
-        "vigil was told to stop while this symbol file waited for those before it to be read"
-      }
-    self.init(
+  /// The answer to an upload that is taken no further, by no fault of its file's. A release step's curl sends none again: it ends with
+  /// these words printed.
+  fileprivate static func notStored(_ why: String) -> APIError {
+    APIError(
       status: .tooManyRequests, code: .busy,
       detail:
         "\(why), and nothing of it is stored: run the release step again, after meta.retry_after_seconds at the earliest",
@@ -243,11 +212,15 @@ struct StoredID: Encodable, Sendable {
   }
 }
 
+/// What an upload is answered, which the release step's curl prints.
 struct SymbolFileAnswer: Encodable {
   var symbolFiles: [StoredID]
+  /// `nearLimit(bytes:)` of the file.
+  var nearLimit: String?
 
   enum CodingKeys: String, CodingKey {
     case symbolFiles = "symbol_files"
+    case nearLimit = "near_limit"
   }
 }
 
@@ -256,15 +229,19 @@ struct SymbolFileStored: JournalEvent, CallersLine {
   var msg = "symbols: stored"
   var project: String
   var symbolFiles: [StoredID]
+  /// `nearLimit(bytes:)` of the file, or of the newest one that the line stands for and that has it.
+  var nearLimit: String?
   /// How many calls the line stands for (`CallersLines`); nil of a call's own.
   var calls: Int?
 
   mutating func takeIn(_ earlier: Self) {
     calls = together(calls, earlier.calls)
+    nearLimit = nearLimit ?? earlier.nearLimit
   }
 
   enum CodingKeys: String, CodingKey {
     case msg, project, calls
     case symbolFiles = "symbol_files"
+    case nearLimit = "near_limit"
   }
 }

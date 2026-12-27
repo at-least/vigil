@@ -6,10 +6,9 @@ public import Domain
 public struct LoggedError: Equatable, Sendable, Codable {
   /// The client's time of the line.
   public var atMilliseconds: Int64
-  /// At or above the threshold its launch sent it at.
   public var severity: Severity
   public var message: String
-  /// How many times its site logged at or above the threshold in the launch: shown, counted in nothing.
+  /// How many times its site logged one in the launch: shown, counted in nothing.
   public var count: Int
   public var site: Site
 

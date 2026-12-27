@@ -21,9 +21,13 @@ let pointerTextsRead = [
 let specPath = "server/SPEC.md"
 private let thisFile = "checks/Sources/GateChecks/Pointers.swift"
 
-/// The hazards of server/SPEC.md's section 7 are numbered from 1, each number once and in order: two changes that each
-/// add the next one merge with no conflict, and a text that names a hazard by its number then names two.
-func hazardNumbers(_ files: [RepositoryFile]) -> [Finding] {
+/// The numbers of the hazards of server/SPEC.md's section 7 whose subject is gone: no other hazard has one of them, as a text
+/// written before would name it.
+let goneHazards: Set<Int> = [16]
+
+/// The hazards of server/SPEC.md's section 7 are numbered from 1, each number once and in order, those of `gone` left out: two
+/// changes that each add the next one merge with no conflict, and a text that names a hazard by its number then names two.
+func hazardNumbers(_ files: [RepositoryFile], gone: Set<Int>) -> [Finding] {
   guard let spec = files.first(where: { $0.path == specPath }) else { return [] }
   var findings: [Finding] = []
   var wanted = 1
@@ -33,11 +37,12 @@ func hazardNumbers(_ files: [RepositoryFile]) -> [Finding] {
     guard isInTheHazards, let number = text.firstMatch(of: #/^(\d+)\. \*\*/#)?.output.1 else {
       continue
     }
+    while gone.contains(wanted) { wanted += 1 }
     if number != "\(wanted)" {
       findings.append(
         finding(
           specPath, line,
-          "numbers this hazard \(number), want \(wanted), the next after the one before it: write \(wanted), and in "
+          "numbers this hazard \(number), want \(wanted), the next after the one before it that no hazard had: write \(wanted), and in "
             + "each text that means this hazard too (`git grep -iE 'hazards?\\b.*\\b\(number)\\b'` lists them)"
         ))
     }
