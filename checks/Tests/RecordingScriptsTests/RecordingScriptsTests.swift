@@ -29,8 +29,8 @@
   /// The tools of the machine's own that the scripts and the stand-ins find on the PATH, and no other: one that a case makes a
   /// stand-in for in `makes` is not among them, so that the script finds none where the case takes the stand-in away.
   private let machinesTools = """
-    awk basename bash cat cp cut dirname find grep ln mkdir mktemp mv nproc paste perl rm sed sort split tail timeout tr uniq wc \
-    xargs
+    awk basename bash cat cp cut dirname find grep ln mkdir mktemp mv nproc paste perl python3 rm sed sort split tail timeout tr uniq \
+    wc xargs
     """
 
   private let nameList = "printf '# a comment\\n$s1aD\\n$s1bD\\n' >"
