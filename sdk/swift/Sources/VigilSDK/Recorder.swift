@@ -221,6 +221,9 @@ final class Recorder: Sendable {
     await settleWrites()
   }
 
+  /// The id of the batch that was picked, is in memory and is not given to who sends it yet, for tests.
+  var idOfTheBatchPicked: String? { get async { await recording.next?.head.batchID } }
+
   /// Asks for a tick, as the timer does, and waits for its writes alone, for tests that hold a send.
   func tickWrites() async {
     queue.async { self.run { try self.tick($0) } }
@@ -319,7 +322,7 @@ private actor Recording {
   /// The sending under way, nil while there is none. One the recorder stopped under stays, and ends with its
   /// answer, or with no call where none was made yet.
   var sending: Task<Void, Never>?
-  /// The batch to send next, until `sending` takes it.
+  /// The batch to send next, until `sending` takes it or the recorder stops.
   private(set) var next: SealedBatch?
   /// The file of the batch that `next` is or that was sent and is not answered yet, which no trim deletes.
   private(set) var beingSent: URL?
@@ -375,6 +378,9 @@ private actor Recording {
       for timer in [timer, retry] { timer?.cancel() }
       timer = nil
       retry = nil
+      // a batch that was picked and not taken yet is not sent, and stays on the disk for the next launch: left here, its up
+      // to some MB would be held for the life of the process
+      next = nil
     }
   }
 
@@ -498,10 +504,9 @@ private actor Recording {
     try recordThrownAway()
   }
 
-  /// Gives the batch that was picked to who sends it: none once the recorder stopped, which it may have since the pick. The
-  /// batch then stays for the next launch.
+  /// Gives the batch that was picked to who sends it: none once the recorder stopped, which it may have since the pick, as
+  /// `run` lets go of it then.
   func takeNext() -> SealedBatch? {
-    guard !stopped else { return nil }
     defer { next = nil }
     return next
   }
