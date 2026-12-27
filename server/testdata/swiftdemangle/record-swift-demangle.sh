@@ -15,9 +15,14 @@ trap 'rm -rf "$work"' EXIT
 grep -v -e '^#' -e '^$' names.txt >"$work/names" ||
   { echo "record-swift-demangle.sh: no name read from $PWD/names.txt: restore it, git checkout -- $PWD/names.txt" >&2; exit 1; }
 tool=$(xcrun -f swift-demangle)
-version=$(xcrun swift --version 2>&1 | sed -n 's/.*\(Apple Swift version [0-9.]*\).*/\1/p' | sed -n 1p)
+# an xcrun or a swift that fails leaves no version, which is refused below, with all it printed
+if said=$(xcrun swift --version 2>&1); then
+  version=$(sed -n 's/.*\(Apple Swift version [0-9.]*\).*/\1/p' <<<"$said" | sed -n 1p)
+else
+  version=
+fi
 [ -n "$version" ] ||
-  { echo "record-swift-demangle.sh: no version read from \`xcrun swift --version\`: mend what it says" >&2; exit 1; }
+  { echo "record-swift-demangle.sh: no version read from \`xcrun swift --version\`, which printed '$said': mend what it says" >&2; exit 1; }
 for mode in simplified no-sugar; do
   printf '# swift-demangle --%s of %s: a name, an arrow and the answer a line\n' "$mode" "$version" >"$work/$mode.txt"
   while IFS= read -r name; do

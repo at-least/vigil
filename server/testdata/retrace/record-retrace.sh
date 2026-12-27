@@ -7,8 +7,14 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 retrace=${ANDROID_HOME:?the Android SDK}/cmdline-tools/latest/bin/retrace
-version=$("$retrace" --version | sed 's/ (.*//')
-[ -n "$version" ] || { echo "record-retrace.sh: no version read from $retrace --version: sdkmanager --install \"cmdline-tools;latest\"" >&2; exit 1; }
+# one that is missing or fails leaves no version, which is refused below. What Java warns of on stderr is no part of it
+if said=$("$retrace" --version); then
+  version=${said%% (*}
+else
+  version=
+fi
+[ -n "$version" ] ||
+  { echo "record-retrace.sh: no version read from $retrace --version, which printed on stdout '$said', with its errors above: sdkmanager --install \"cmdline-tools;latest\"" >&2; exit 1; }
 work=$(mktemp -d ./recording.XXXXXX)
 trap 'rm -rf "$work"' EXIT
 given=$work/given errors=$work/errors

@@ -23,8 +23,12 @@ sort "$list" |
     bin=${ANDROID_HOME:?the Android SDK}/ndk/$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin
     case $so in */arm64-v8a/*) align=4 ;; *) align=1 ;; esac
     trap "rm -f \"\$so\".*.tmp" EXIT
-    version=$("$bin/llvm-symbolizer" --version | sed -n "s/.*LLVM version //p")
-    [ -n "$version" ] || { echo "$so: no version read from $bin/llvm-symbolizer --version: sdkmanager --install \"ndk;$ndk\"" >&2; exit 1; }
+    if said=$("$bin/llvm-symbolizer" --version 2>&1); then
+      version=$(sed -n "s/.*LLVM version //p" <<<"$said")
+    else
+      version=
+    fi
+    [ -n "$version" ] || { echo "$so: no version read from $bin/llvm-symbolizer --version, which printed '\''$said'\'': sdkmanager --install \"ndk;$ndk\"" >&2; exit 1; }
     # decimal, so any awk reads the values and sizes; on x86_64 any byte is an address
     "$bin/llvm-nm" --defined-only -S -t d "$so" >"$so.symbols.tmp"
     awk -v align="$align" "NF == 4 && \$3 ~ /^[tTwW]\$/ && \$2 + 0 > 0 {

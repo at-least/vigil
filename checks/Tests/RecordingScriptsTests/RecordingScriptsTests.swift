@@ -81,6 +81,13 @@
     echo library >corpus/ndkmade/arm64-v8a/libone.so
     """
 
+  /// The cmdline-tools' retrace, which answers each case with nothing.
+  private let retrace = """
+    mkdir -p sdk/cmdline-tools/latest/bin
+    printf '#!/bin/sh\\necho "Retrace 9.9 (made up)"\\n' >sdk/cmdline-tools/latest/bin/retrace
+    chmod +x sdk/cmdline-tools/latest/bin/retrace
+    """
+
   private let recordings = [
     Recording(
       folder: "swiftdemangle", script: "record-swift-demangle.sh", makes: macsSwiftDemangle,
@@ -93,6 +100,12 @@
       breaks: "printf '#!/bin/sh\\nexit 1\\n' >bin/swift-demangle",
       writes: ["simplified", "no-sugar"].map { "swiftdemangle/swift-demangle/\($0).txt" },
       says: "wrote swift-demangle/simplified.txt: 2 names", refuses: "answered none of the names"),
+    Recording(
+      folder: "swiftdemangle", script: "record-swift-demangle.sh", makes: macsSwiftDemangle,
+      breaks: "sed -i 's/^echo .Apple.*/echo made to fail >\\&2; exit 1/' bin/xcrun",
+      writes: ["simplified", "no-sugar"].map { "swiftdemangle/swift-demangle/\($0).txt" },
+      says: "wrote swift-demangle/simplified.txt: 2 names",
+      refuses: "which printed 'made to fail': mend what it says"),
     Recording(
       folder: "swiftdemangle", script: "compare/collect.sh", arguments: ["corpus"],
       makes: toolchain,
@@ -125,18 +138,46 @@
       folder: "debuginfo", script: "compare/record-elf.sh", arguments: ["corpus"], makes: ndk,
       breaks: """
         rm corpus/ndkmade/arm64-v8a/libone.so.llvm-symbolizer.txt
-        sed -i 's/^\\[.*/[ "$1" != --version ] || { echo "made to fail" >\\&2; exit 1; }/' sdk/ndk/made/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-symbolizer
+        sed -i "s/echo 'LLVM version 9.9'; exit;/echo made to fail >\\&2; exit 1;/" sdk/ndk/made/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-symbolizer
         """,
       writes: ["addresses", "llvm-symbolizer.txt"].map {
         "corpus/ndkmade/arm64-v8a/libone.so.\($0)"
       },
-      says: "libone.so.llvm-symbolizer.txt: 2 addresses"),
+      says: "libone.so.llvm-symbolizer.txt: 2 addresses",
+      refuses: #"which printed 'made to fail': sdkmanager --install "ndk;made""#),
+    Recording(
+      folder: "debuginfo", script: "compare/record-elf.sh", arguments: ["corpus"], makes: ndk,
+      breaks: """
+        rm corpus/ndkmade/arm64-v8a/libone.so.llvm-symbolizer.txt
+        rm sdk/ndk/made/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-symbolizer
+        """,
+      writes: ["addresses", "llvm-symbolizer.txt"].map {
+        "corpus/ndkmade/arm64-v8a/libone.so.\($0)"
+      },
+      says: "libone.so.llvm-symbolizer.txt: 2 addresses",
+      refuses: #"No such file or directory': sdkmanager --install "ndk;made""#),
     Recording(
       folder: "debuginfo", script: "record-llvm-symbolizer.sh", makes: ndk,
       breaks:
         "printf '#!/bin/sh\\necho made to fail >&2\\nexit 1\\n' >sdk/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-objdump",
       writes: ["debuginfo/llvm-symbolizer/libnames.so.txt"],
       says: "wrote llvm-symbolizer/libnames.so.txt: 4 addresses"),
+    Recording(
+      folder: "debuginfo", script: "record-llvm-symbolizer.sh", makes: ndk,
+      breaks: """
+        sed -i "s/echo 'LLVM version 9.9'; exit;/echo made to fail >\\&2; exit 1;/" sdk/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-symbolizer
+        """,
+      writes: ["debuginfo/llvm-symbolizer/libnames.so.txt"],
+      says: "wrote llvm-symbolizer/libnames.so.txt: 4 addresses",
+      refuses: #"which printed 'made to fail': sdkmanager --install "ndk;29.0.14206865""#),
+    Recording(
+      folder: "debuginfo", script: "record-llvm-symbolizer.sh", makes: ndk,
+      breaks: """
+        rm sdk/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-symbolizer
+        """,
+      writes: ["debuginfo/llvm-symbolizer/libnames.so.txt"],
+      says: "wrote llvm-symbolizer/libnames.so.txt: 4 addresses",
+      refuses: #"No such file or directory': sdkmanager --install "ndk;29.0.14206865""#),
     Recording(
       folder: "debuginfo", script: "record-cxxfilt.sh",
       makes: "printf '#!/bin/sh\\necho \"answer of $*\"\\n' >bin/c++filt; chmod +x bin/c++filt",
@@ -155,14 +196,28 @@
       says: "wrote atos/names.dSYM.arm64.txt: "),
     Recording(
       folder: "retrace", script: "record-retrace.sh",
-      makes: """
-        mkdir -p sdk/cmdline-tools/latest/bin
-        printf '#!/bin/sh\\necho "Retrace 9.9 (made up)"\\n' >sdk/cmdline-tools/latest/bin/retrace
-        chmod +x sdk/cmdline-tools/latest/bin/retrace
-        """,
+      makes: retrace,
       breaks: "echo '[ \"$1\" = --version ]' >>sdk/cmdline-tools/latest/bin/retrace",
       writes: ["retrace/retrace-version.txt", "retrace/cases"],
       says: "retraced.txt by Retrace 9.9: ", refuses: "retrace refused every case"),
+    Recording(
+      folder: "retrace", script: "record-retrace.sh",
+      makes: retrace,
+      breaks: """
+        sed -i '2i [ "$1" != --version ] || { echo made to fail; exit 1; }' sdk/cmdline-tools/latest/bin/retrace
+        """,
+      writes: ["retrace/retrace-version.txt", "retrace/cases"],
+      says: "retraced.txt by Retrace 9.9: ",
+      refuses:
+        #"which printed on stdout 'made to fail', with its errors above: sdkmanager --install "cmdline-tools;latest""#
+    ),
+    Recording(
+      folder: "retrace", script: "record-retrace.sh",
+      makes: retrace,
+      breaks: "rm sdk/cmdline-tools/latest/bin/retrace",
+      writes: ["retrace/retrace-version.txt", "retrace/cases"],
+      says: "retraced.txt by Retrace 9.9: ",
+      refuses: #"with its errors above: sdkmanager --install "cmdline-tools;latest""#),
     Recording(
       of: "sdk", folder: "testdata", script: "record-cuts.sh",
       // it computes the same each time
