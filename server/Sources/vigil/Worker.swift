@@ -33,7 +33,7 @@ func work(_ service: Service, wakes: AsyncStream<Void>, until stops: AsyncStream
     do {
       try await service.takeBackReading()
     } catch is DatabaseLost {
-      // `database: lost` says it once, for this and each pass
+      // `database: lost` says it once, for this and what else was under way
     } catch {
       journal(ReadingNotTakenBack(error: String(describing: error)))
     }

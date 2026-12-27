@@ -111,8 +111,8 @@ let noDatabaseIsThere = ChildEnd.exited(66)
         ["DATABASE_PATH=\(unmade.path)"],
         [
           "DATABASE_PATH is \(unmade.path), an empty file and no database",
-          "Where a database was there, a vigil that still runs on it",
-          "is read. Else name vigil's own file",
+          "Where a database was there, read RUNBOOK.md's",
+          "is made or moved. Else name vigil's own file",
           "with it the -wal and the -journal where they stand beside it, as they may hold a database's last writes",
         ]
       ),
@@ -467,7 +467,7 @@ func initRefusesAPathWhereADatabaseLeftItsLogOrItsJournal(left: [String]) async 
     for part in [
       "vigil: DATABASE_PATH is \(path), where no database is, but beside it",
       paths.joined(separator: " and "), "may hold the last writes",
-      "ask vigil's maintainer, as it says. For a new database, move \(path)",
+      "last backup goes back, as it says. For a new database, move \(path)",
       "to another folder, as the user vigil runs as and not as root",
       "and then run `vigil-admin init`",
     ] {
@@ -594,21 +594,17 @@ func everyCommandRefusesALogWithoutItsDatabaseAndKeepsIt(
           ? "/target/vigil.db, where \(whatIsThere), but beside "
           : "where \(whatIsThere), but beside it \(stands) ",
         "/vigil.db-\(besideAJournal ? "journal" : "wal"), which may hold the last writes",
-        // its stop frees a file that was deleted, and may write the log into one that was emptied
-        "Look first whether a vigil still runs on that database (`pgrep -af 'vigil serve'`)",
-        lost.isEmptied
-          ? "write the log into that empty file" : "the only whole copy of that database",
-        "so neither it nor the machine is stopped or restarted, no file is moved back and none is given to sqlite3, "
-          + "but RUNBOOK.md's \"A log without its database\" is read. Where none runs, ",
-        "ask vigil's maintainer, as it says. For a new database, ",
+        "Read RUNBOOK.md's \"A log without its database\" before anything is moved. ",
+        "last backup goes back, as it says. For a new database, ",
         "and then run `vigil-admin init`",
+        "serve deletes at its start each symbol file that its database does not name",
       ] {
         #expect(said.contains(part), "\(command) lacks \(part): \(said)")
       }
       // a file moved to another disk while a vigil ran is a copy, and the log fits no copy; and an empty file, as a
       // journal, was put there since
       let saysToMoveBack = said.contains(
-        "files were only moved, within their disk or while no vigil ran, and nothing has opened the database since (a start "
+        "files were only moved, within their disk, and nothing has opened the database since (a start "
           + "that was refused has not, but for one that lost a file as it opened it), put every")
       let isOnlyMoved = !lost.isEmptied && !besideAJournal
       #expect(saysToMoveBack == isOnlyMoved, "\(command): \(said)")

@@ -13,17 +13,16 @@ extension Settings {
   /// opened and the blob directory seen to take a file, so a path the service cannot use is refused here, by its
   /// setting's name, and not at the first batch. A path where nothing is is refused, never made, so a path written
   /// wrong never starts an empty database. `whenLost` is `Store`'s.
-  func service(whenLost: @escaping @Sendable () -> Void) async throws -> Service {
+  func service(whenLost: @escaping @Sendable (DatabaseLost) -> Void) async throws -> Service {
     let path = try requireDatabasePath()
     try await refuseWhatIsNoFile(at: path)
     let files = FileManager.default
     guard files.fileExists(atPath: path) else {
       throw Mistake(
         words:
-          "DATABASE_PATH is \(path), where no database is"
-          + (try ofASavedCopy(beside: path)
-            ?? ": `vigil-admin init` makes one, at install or to start a new database; no other command makes one, so a path "
-            + "written wrong is not taken for an empty database. \(whereOneWasThere)"),
+          "DATABASE_PATH is \(path), where no database is: `vigil-admin init` makes one, at install or to start a new "
+          + "database; no other command makes one, so a path written wrong is not taken for an empty database. "
+          + whereOneWasThere,
         exitStatus: noDatabaseExitStatus)
     }
     guard files.isWritableFile(atPath: path) else {
@@ -92,12 +91,17 @@ extension Settings {
     do {
       try await Store.make(at: path)
     } catch StoreError.logWithoutDatabase(_, let log) {
-      throw try leftByADatabase(at: path, log: log)
+      throw leftByADatabase(at: path, log: log)
+    } catch let lost as DatabaseLost {
+      throw words(lost)
+    } catch let both as NotClosedEither {
+      throw words(notClosed: both.close, after: both.first)
     } catch {
       throw Mistake(
         words: "DATABASE_PATH is \(path), where SQLite could not make a database: \(error)")
     }
-    await (try await openStore(at: path, whenLost: {})).close()
+    let store = try await openStore(at: path, whenLost: { _ in })
+    do { try await store.close() } catch { throw words(notClosed: error) }
     return (path, place.root)
   }
 
@@ -148,55 +152,35 @@ extension Settings {
     var found = stat()
     guard unsafe lstat(path, &found) == 0 else {
       let left = [path + "-wal", path + "-journal"].filter(holdsSomething)
-      guard left.isEmpty else { throw try leftByADatabase(at: path, file: path, left) }
+      guard left.isEmpty else { throw leftByADatabase(at: path, file: path, left) }
       return
     }
     // a link that leads to no file: its database's log stands beside the link's target, where the package looks, and one
     // beside the link itself says nothing of a database that may be whole on a disk that is not mounted. This open makes
     // nothing, and what else it is refused for the caller says
+    let store: Store
     do {
-      await (try await Store(path: path)).close()
+      store = try await Store(path: path)
     } catch StoreError.logWithoutDatabase(_, let log) {
-      throw try leftByADatabase(at: path, log: log)
-    } catch {}
-  }
-
-  /// What a refusal of a path where no database is says, in place of what it says else, where a vigil saved a copy of a lost
-  /// one beside it: nil where none lies there.
-  private func ofASavedCopy(beside path: String) throws(Mistake) -> String? {
-    try copyOfALostDatabase(beside: path).map {
-      ". A vigil that lost its database saved \($0) there: \(whetherACopyGoesBack)"
-    }
-  }
-
-  /// `savedCopy`, by words where it cannot be told whether one lies there.
-  func copyOfALostDatabase(beside path: String, orAnUnfinishedOne: Bool = false) throws(Mistake)
-    -> String?
-  {
-    do {
-      return try savedCopy(besideDatabase: path, orAnUnfinishedOne: orAnUnfinishedOne)
+      throw leftByADatabase(at: path, log: log)
     } catch {
-      throw Mistake(
-        words:
-          "DATABASE_PATH is \(path), and the names in its directory cannot be read (\(error.localizedDescription)), where a "
-          + "vigil that lost its database may have saved a copy: name vigil's own file, or give the user vigil runs as every "
-          + "right to that directory (chmod u+rwx)")
+      return
     }
+    // a database came there since the look, which the caller opens
+    do { try await store.close() } catch { throw words(notClosed: error) }
   }
 
   /// `leftByADatabase(at:file:_:)` of `log`, beside which the package found the file missing or empty.
-  private func leftByADatabase(at path: String, log: String) throws(Mistake) -> Mistake {
+  private func leftByADatabase(at path: String, log: String) -> Mistake {
     let file = String(log.dropLast("-wal".count))
-    return try leftByADatabase(
+    return leftByADatabase(
       at: path, file: file, [log] + [file + "-journal"].filter(holdsSomething))
   }
 
   /// What is said of a database whose file was moved away alone, emptied or deleted: `left` is its log, its journal or
   /// both, in this order, and `file` where its file belongs, which is a link's target where one is at `path`. RUNBOOK.md's
   /// "A log without its database" has the way back of files that were only moved.
-  private func leftByADatabase(at path: String, file: String, _ left: [String]) throws(Mistake)
-    -> Mistake
-  {
+  private func leftByADatabase(at path: String, file: String, _ left: [String]) -> Mistake {
     let isEmptied = FileManager.default.fileExists(atPath: file)
     var found = stat()
     let isALink = unsafe lstat(path, &found) == 0 && found.st_mode & S_IFMT == S_IFLNK
@@ -206,20 +190,15 @@ extension Settings {
       isALink
       ? "a link to \(file), where \(whatIsThere), but beside \(file)"
       : "where \(whatIsThere), but beside it"
-    let whatItsEndLoses =
-      isEmptied
-      ? "as it ends it may write the log into that empty file and then delete the log"
-      : "it may hold the only whole copy of that database, which is gone once it ends"
     // vigil's database is in WAL, so a journal is not its own: that, as an empty file, was put there since, and by a
     // journal SQLite could cut a file that comes back to nothing
     let isOnlyMoved = !isEmptied && left == [file + "-wal"]
-    let movingBack =
+    let whatGoesBack =
       isOnlyMoved
-      ? "Where none runs, files were only moved, within their disk or while no vigil ran, and nothing has opened the "
-        + "database since (a start that was refused has not, but for one that lost a file as it opened it), put every one of them "
-        + "back where it was, \(file) last, as a start that finds it without its log opens it without the last writes. "
-        + "Else ask vigil's maintainer, as it says"
-      : "Where none runs, ask vigil's maintainer, as it says"
+      ? "Where files were only moved, within their disk, and nothing has opened the database since (a start that was refused "
+        + "has not, but for one that lost a file as it opened it), put every one of them back where it was, \(file) last, as a "
+        + "start that finds it without its log opens it without the last writes. Else the last backup goes back"
+      : "The last backup goes back"
     // `init` makes no database through a link
     let namingTheFile =
       isALink ? "have DATABASE_PATH name \(file) itself, which the link leads to, then " : ""
@@ -227,28 +206,29 @@ extension Settings {
     return Mistake(
       words:
         "DATABASE_PATH is \(path), \(place) \(left.count == 1 ? "stands" : "stand") \(all), which may hold the last "
-        + "writes of the database that was there, so none is opened or made there. Look first whether a vigil still runs "
-        + "on that database (`pgrep -af 'vigil serve'`): \(whatItsEndLoses), so neither it nor the machine is stopped or "
-        + "restarted, no file is moved back and none is given to sqlite3, but RUNBOOK.md's \"A log without its database\" is "
-        + "read"
-        + (try ofASavedCopy(beside: path)
-          ?? ". \(movingBack). For a new database, \(namingTheFile)"
-          + "move \(putAway.joined(separator: " and ")) to another folder, as the user vigil runs as and not as "
-          + "root, which would write through a path that this user could have made a link of, and then run `vigil-admin init`"),
+        + "writes of the database that was there, so none is opened or made there. Read RUNBOOK.md's \"A log without its "
+        + "database\" before anything is moved. \(whatGoesBack), as it says. For a new database, \(namingTheFile)"
+        + "move \(putAway.joined(separator: " and ")) to another folder, as the user vigil runs as and not as "
+        + "root, which would write through a path that this user could have made a link of, and then run `vigil-admin init`. "
+        + whatANewOneDeletes,
       exitStatus: noDatabaseExitStatus)
+  }
+
+  /// What is said with each word of a new database in the place of one that was there.
+  private var whatANewOneDeletes: String {
+    "serve deletes at its start each symbol file that its database does not name, so to keep them move the blob directory "
+      + "to another folder too, before `vigil-admin init` makes an empty one"
   }
 
   /// What is said where the log beside the database's file went while this command opened the two. The next open finds no
   /// loss, so this alone tells of it.
   func logLostInTheOpen(of path: String, log: String, _ writes: StoreError.LostLogsWrites)
-    throws(Mistake)
     -> Mistake
   {
     Mistake(
       words:
         "DATABASE_PATH is \(path), and as vigil opened it something deleted its log, \(log), or put another in its "
-        + "place: \(writes.words). \(noStartIsMade)"
-        + (try ofASavedCopy(beside: path) ?? ""),
+        + "place: \(writes.words). \(noStartIsMade)",
       exitStatus: noDatabaseExitStatus)
   }
 
@@ -429,94 +409,96 @@ extension Settings {
   /// database's, whose last writes the log beside it holds.
   private var startingANewOne: String {
     "move it to another folder, and with it the -wal and the -journal where they stand beside it, as they may hold a "
-      + "database's last writes, then run `vigil-admin init`"
+      + "database's last writes, then run `vigil-admin init`. \(whatANewOneDeletes)"
   }
 
   /// What comes before anything else is done at a path where no file is or an empty one.
   private var whereOneWasThere: String {
-    "Where a database was there, a vigil that still runs on it (`pgrep -af 'vigil serve'`) may have it whole: none is "
-      + "stopped or started, and RUNBOOK.md's \"A log without its database\" is read"
+    "Where a database was there, read RUNBOOK.md's \"A log without its database\" before anything is made or moved"
   }
 
   /// Opens the database at `path`, and keeps it from others' reading.
-  private func openStore(at path: String, whenLost: @escaping @Sendable () -> Void) async throws
-    -> Store
-  {
+  private func openStore(
+    at path: String, whenLost: @escaping @Sendable (DatabaseLost) -> Void
+  ) async throws -> Store {
     let files = FileManager.default
+    let store: Store
     do {
-      let store = try await Store(
+      store = try await Store(
         path: path, failingWhileFileAt: databaseFailsWhile, whenLost: whenLost)
-      // a file made before the umask was set, or copied in, may be readable by all
-      for file in [path, path + "-wal", path + "-shm"] where files.fileExists(atPath: file) {
-        guard unsafe chmod(file, 0o640) == 0 else {
-          await store.close()
-          throw Mistake(
-            words:
-              "DATABASE_PATH is \(path), and \(file) is another user's file, which vigil cannot keep from "
-              + "others' reading: chown it to the user vigil runs as")
-        }
+    } catch let both as NotClosedEither {
+      throw words(notClosed: both.close, after: refusal(of: path, both.first))
+    } catch {
+      throw refusal(of: path, error)
+    }
+    // a file made before the umask was set, or copied in, may be readable by all
+    for file in [path, path + "-wal", path + "-shm"] where files.fileExists(atPath: file) {
+      guard unsafe chmod(file, 0o640) == 0 else {
+        let refusal = Mistake(
+          words:
+            "DATABASE_PATH is \(path), and \(file) is another user's file, which vigil cannot keep from "
+            + "others' reading: chown it to the user vigil runs as")
+        do { try await store.close() } catch { throw words(notClosed: error, after: refusal) }
+        throw refusal
       }
-      return store
-    } catch let mistake as Mistake {
-      throw mistake
-    } catch StoreError.logWithoutDatabase(_, let log) {
-      throw try leftByADatabase(at: path, log: log)
-    } catch StoreError.logLostInTheOpen(_, let log, let writes) {
-      throw try logLostInTheOpen(of: path, log: log, writes)
-    } catch StoreError.emptyFile {
-      throw Mistake(
+    }
+    return store
+  }
+
+  /// What is said of the database at `path` that was not opened, for `error`.
+  private func refusal(of path: String, _ error: any Error) -> Mistake {
+    switch error {
+    case let lost as DatabaseLost: words(lost)
+    case StoreError.logWithoutDatabase(_, let log): leftByADatabase(at: path, log: log)
+    case StoreError.logLostInTheOpen(_, let log, let writes):
+      logLostInTheOpen(of: path, log: log, writes)
+    case StoreError.emptyFile:
+      Mistake(
         words:
-          "DATABASE_PATH is \(path), an empty file and no database"
-          + (try ofASavedCopy(beside: path)
-            ?? ". \(whereOneWasThere). Else name vigil's own file, or, to start on an empty one, \(startingANewOne)"),
+          "DATABASE_PATH is \(path), an empty file and no database. \(whereOneWasThere). Else name vigil's own file, or, to "
+          + "start on an empty one, \(startingANewOne)",
         exitStatus: noDatabaseExitStatus)
-    } catch StoreError.notADatabase {
-      throw Mistake(
+    case StoreError.notADatabase:
+      Mistake(
         words:
-          "DATABASE_PATH is \(path), not a database vigil made"
-          + (try ofASavedCopy(beside: path)
-            ?? ": name vigil's own file, or, to start on an empty one, \(startingANewOne)"))
-    } catch StoreError.otherSchema(_, let version) {
-      throw Mistake(
+          "DATABASE_PATH is \(path), not a database vigil made: name vigil's own file, or, to start on an empty one, "
+          + startingANewOne)
+    case StoreError.otherSchema(_, let version):
+      Mistake(
         words:
           "DATABASE_PATH is \(path), a database of schema \(version), and this vigil reads schema "
           + "\(schemaVersion) alone: run the vigil that made it, or put back the copy taken before the upgrade"
       )
-    } catch StoreError.noFile {
+    case StoreError.noFile:
       // one was there as `refuseWhatIsNoFile` looked
-      throw try fileLostInTheOpen(of: path, isSeen: true, found: "no file is there")
-    } catch StoreError.cannotOpen(_, let why, .losesRows) {
-      throw try fileLostInTheOpen(of: path, isSeen: true, found: why)
-    } catch StoreError.cannotOpen(_, let why, .isNotKnown) {
-      throw try fileLostInTheOpen(of: path, isSeen: false, found: why)
-    } catch StoreError.cannotOpen(_, let why, .mayDo) {
-      throw Mistake(
+      fileLostInTheOpen(of: path, isSeen: true, found: "no file is there")
+    case StoreError.cannotOpen(_, let why, .losesRows):
+      fileLostInTheOpen(of: path, isSeen: true, found: why)
+    case StoreError.cannotOpen(_, let why, .isNotKnown):
+      fileLostInTheOpen(of: path, isSeen: false, found: why)
+    case StoreError.cannotOpen(_, let why, .mayDo):
+      Mistake(
         words:
           "DATABASE_PATH is \(path), which SQLite could not open now, and may the next time: \(why)"
       )
-    } catch {
-      throw Mistake(words: "DATABASE_PATH is \(path), which SQLite could not open: \(error)")
+    default: Mistake(words: "DATABASE_PATH is \(path), which SQLite could not open: \(error)")
     }
   }
 
   /// What is said of a database that was not opened, where its file, or what is beside it, was moved, deleted or replaced
   /// meanwhile, which the open has seen, or may have been.
-  func fileLostInTheOpen(of path: String, isSeen: Bool, found: String) throws(Mistake)
-    -> Mistake
-  {
+  func fileLostInTheOpen(of path: String, isSeen: Bool, found: String) -> Mistake {
     Mistake(
       words:
         "DATABASE_PATH is \(path), and as vigil opened it something \(isSeen ? "" : "may have ")moved, deleted or replaced the "
-        + "file or what is beside it. \(noStartIsMade)" + (try ofASavedCopy(beside: path) ?? "")
-        + ". What was found: \(found)",
+        + "file or what is beside it. \(noStartIsMade). What was found: \(found)",
       exitStatus: noDatabaseExitStatus)
   }
 
   /// What is said of a start that may have lost a file of the database.
   private var noStartIsMade: String {
-    "The next start would open what is there as if nothing was lost, so none is made, no vigil that runs on it "
-      + "(`pgrep -af 'vigil serve'`) is stopped, nothing is moved and nothing is given to sqlite3, before RUNBOOK.md's \"A log "
-      + "without its database\" is read"
+    "The next start would open what is there as if nothing was lost, so none is made, nothing is moved and nothing is given to "
+      + "sqlite3, before RUNBOOK.md's \"A log without its database\" is read"
   }
 
   /// LISTEN_ADDR's host and port, split at the last colon: an IPv6 host holds colons, inside brackets.
@@ -653,13 +635,6 @@ func words(_ refusal: AdminRefusal) -> Mistake {
     Mistake(words: "no project is named \(slug): vigil-admin project create \(slug) creates it")
   case .projectFolderIsALink(let slug, let error):
     Mistake(words: "nothing of \(slug) is deleted: \(error), and run this again")
-  case .projectMayBeInACopy(let slug, let copy):
-    Mistake(
-      words:
-        "nothing of \(slug) is deleted: a vigil that lost its database saved \(copy), whose rows may name files that this would "
-        + "delete: \(whetherACopyGoesBack). Give this command again once it lies there no more; the copy may hold \(slug)'s "
-        + "data too, which this command never deletes: the copy itself is deleted by hand once nobody goes back to it"
-    )
   case .projectNotDeleted(let slug, let error):
     Mistake(
       words:
@@ -709,30 +684,30 @@ func words(_ refusal: AdminRefusal) -> Mistake {
         + "those that are")
   case .storage(let error):
     Mistake(words: "the database or the blob directory failed: \(error)")
-  case .databaseLost(let lost, let deleting):
-    Mistake(
-      words:
-        "\(lost). Move and open nothing: RUNBOOK.md's \"A log without its database\" says what is done. Give this command "
-        + "again once the database is back"
-        + (deleting.map { ", as the copy that vigil saves may still hold \($0)" } ?? ""))
+  case .databaseLost(let lost): words(lost)
   }
 }
 
-/// Runs `body` on the service the settings name, and closes it however `body` ends. `whenLost` is `Store`'s: an admin
-/// command says a loss by the error it ends with.
+/// Runs `body` on the service the settings name, and closes it however `body` ends. A database that could not be closed is an
+/// error. `whenLost` is `Store`'s; where `isServe`, it ends the process.
 func withService<T>(
-  _ settings: Settings, whenLost: @escaping @Sendable () -> Void = {},
-  _ body: (Service) async throws -> T
+  _ settings: Settings, isServe: Bool = false, _ body: (Service) async throws -> T
 ) async throws -> T {
-  let service = try await settings.service(whenLost: whenLost)
+  let service = try await settings.service(whenLost: { if isServe { endServe(for: $0) } })
+  let ended: Result<T, any Error>
   do {
-    let answer = try await body(service)
-    await service.close()
-    return answer
+    ended = .success(try await body(service))
   } catch {
-    await service.close()
-    throw error
+    ended = .failure(error)
   }
+  do {
+    try await service.close()
+  } catch {
+    if isServe, service.databaseLost != nil { await waitForTheEnd(holding: service) }
+    if case .failure(let first) = ended { throw words(notClosed: error, after: first) }
+    throw words(notClosed: error)
+  }
+  return try ended.get()
 }
 
 /// Runs an admin call on the service the settings name, its refusal worded.
@@ -790,50 +765,22 @@ struct Serve: AsyncParsableCommand {
     signal(SIGPIPE, SIG_IGN)
     let settings = entrySettings
     let notifier = settings.notifySocket.map(SystemdNotifier.init)
-    let (asks, asked) = AsyncStream<AskerOfACopy>.makeStream(bufferingPolicy: .bufferingNewest(1))
-    callAtEachCopySignal { asked.yield(.aPerson) }
-    let whenLost: @Sendable () -> Void = { asked.yield(.theLoss) }
-    let ending = Ending()
-    try await withService(settings, whenLost: whenLost) { service in
-      async let saved: Void = saveTheLostDatabase(
-        service, asks: asks, ending: ending, notifier: notifier)
-      let ended: Result<Void, any Error>
-      do {
-        try await serve(service, settings: settings, ending: ending, notifier: notifier)
-        // the close writes too, and nothing may have since a file was lost in the stop
-        try await service.lookForTheDatabasesFiles()
-        ended = .success(())
-      } catch is DatabaseLost {
-        // saved below, and said by its own line
-        ended = .success(())
-      } catch {
-        ended = .failure(error)
-      }
-      // waited for: the copy under way, that of a loss that the stop's own write found, and one that was left out
-      ending.begin()
-      asked.finish()
-      await saved
-      try ended.get()
+    try await withService(settings, isServe: true) { service in
+      try await serve(service, settings: settings, notifier: notifier)
     }
   }
 
   private func serve(
-    _ service: Service, settings: Settings, ending: Ending, notifier: SystemdNotifier?
+    _ service: Service, settings: Settings, notifier: SystemdNotifier?
   ) async throws {
     let (host, port) = try settings.listenHostAndPort()
     let callerAddressHeader = try settings.callersHeader()
     try settings.holdBlobs(of: service)
-    if let copy = try settings.copyOfALostDatabase(
-      beside: service.databasePath, orAnUnfinishedOne: true)
-    {
-      journal(CopyNotRestored(file: copy))
-    } else {
-      let interrupted = try await service.deleteInterruptedUploads(
-        left: { journal(SymbolFileNotDeleted(file: $0.file, error: $0.error)) },
-        unread: { journal(SymbolFolderNotRead(folder: $0.file, error: $0.error)) })
-      if interrupted > 0 {
-        journal(InterruptedUploadsDeleted(files: interrupted))
-      }
+    let interrupted = try await service.deleteInterruptedUploads(
+      left: { journal(SymbolFileNotDeleted(file: $0.file, error: $0.error)) },
+      unread: { journal(SymbolFolderNotRead(folder: $0.file, error: $0.error)) })
+    if interrupted > 0 {
+      journal(InterruptedUploadsDeleted(files: interrupted))
     }
     if !settings.testLevers.isEmpty {
       journal(TestLeversSet(levers: settings.testLevers))
@@ -851,10 +798,7 @@ struct Serve: AsyncParsableCommand {
           listening: {
             notify("READY=1", by: notifier)
           },
-          stopping: {
-            ending.begin()
-            stop.finish()
-          })
+          stopping: { stop.finish() })
       }
       group.addTask {
         defer { stop.finish() }
@@ -904,12 +848,6 @@ func runPasses(
   var isCaughtUp = false
   var declared: [DeclaredBinary]?
   while !Task.isCancelled {
-    // no pass runs on a lost database, and the watchdog is fed all the same: its kill would end the last that has the file
-    guard service.databaseLost == nil else {
-      notify("WATCHDOG=1", by: notifier)
-      try await Task.sleep(for: .seconds(1))
-      continue
-    }
     if now() >= nextSweep {
       // one the database or the disk stopped is run again within the hour, not a day on
       let isDone = await watched { await sweep(service) { notify("WATCHDOG=1", by: notifier) } }

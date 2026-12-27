@@ -271,8 +271,7 @@ CALLER_ADDRESS_HEADER=Vigil-Caller
   (server/Sources/HTTP/Connections.swift) at times sends a request on one that vigil is closing, and answers it with a 502:
   give it a shorter time. Caddy's default (`keepalive` of `reverse_proxy`) is shorter.
 - Optional: `BLOB_DIR` (default blobs/ beside the database; elsewhere it needs `ReadWritePaths=` in step 3's drop-in; it is
-  one database's alone, as a start deletes every symbol file in it that its database does not name, but beside a saved-<time>.db
-  or a saved-<time>.db.unfinished), `LISTEN_ADDR` (default 127.0.0.1:9003), `LOG_LEVEL` (the libraries' records: trace, debug,
+  one database's alone, as a start deletes every symbol file in it that its database does not name), `LISTEN_ADDR` (default 127.0.0.1:9003), `LOG_LEVEL` (the libraries' records: trace, debug,
   info, notice, warning, error or critical; default notice).
 - Never `CLOCK_FILE`, `WORKER_OFF`, `DATABASE_FAILS_WHILE` or `READING_HELD_WHILE`: they are the tests' levers,
   and serve writes `serve: test levers set` (warning) when one is set.
@@ -280,7 +279,8 @@ CALLER_ADDRESS_HEADER=Vigil-Caller
   `journalctl -u vigil | grep 'vigil: '` names the setting, its value and the fix. systemd starts vigil again after it, until it
   gives up. Where `DATABASE_PATH` has no database file, an empty one or a log alone, or the file or its log may have been
   moved, deleted or replaced as the start opened the database, the start ends with the status that `RestartPreventExitStatus=` of deploy/vigil.service names, and systemd makes no
-  other: the next one could open what is there as if nothing was lost. Such a line is read before vigil is started again.
+  other: the next one could open what is there as if nothing was lost. Such a line is read before vigil is started again. A
+  vigil that loses its database as it runs ends with that status too ("A log without its database").
 
 ### 5. Start
 
@@ -299,8 +299,8 @@ vigil's folder (0640), its schema, and blobs/. No other command makes them: ever
 `DATABASE_PATH` where no database is, or a `BLOB_DIR` that does not exist, so a path written wrong in vigil.env never starts an
 empty database. systemd starts no other vigil after a start that was refused for the missing database. Every command that opens the database, and `init`, refuses a path where the database's file is missing and its -wal
 or -journal, with bytes in it, is still there. Every such command but `init` refuses an emptied file beside such a -wal in the same
-words, and `init` refuses any path that holds a file. Nothing is changed, and the refusal says what is done; where
-a vigil still runs, "A log without its database" comes first. The journal of a first start, each line one JSON object:
+words, and `init` refuses any path that holds a file. Nothing is changed, and the refusal says what is done, by "A log without
+its database". The journal of a first start, each line one JSON object:
 
 ```
 {"batches":0,"counted_days":0,"days":0,"duration_ms":0,"groups":0,"hours_folded":0,"level":"info","longest_step_ms":0,"msg":"sweep","pages":0,"releases":0,"reports":0,"run_ends":0,"runs":0,"time":"2026-12-11T10:18:29.172Z"}
@@ -419,14 +419,15 @@ find -L /proc/$(systemctl show --property=MainPID --value vigil)/fd -maxdepth 1 
 
 It prints /var/lib/vigil/vigil.db, vigil.db-shm and vigil.db-wal, and at times a file of blobs/. Where
 one of the three is missing, it is given again, as a vigil just started may not have them open yet. Where one is still missing, has
-another path or `(deleted)` after it, or vigil.db is of 0 bytes, vigil may hold the only whole copy: it is not stopped, and "A log
-without its database" comes first.
+another path or `(deleted)` after it, or vigil.db is of 0 bytes, vigil has lost its database: the stop is given all the same,
+which then writes nothing to any file and prints `failed`, and "A log without its database" comes before anything else.
 
 The look does not show a log that somebody emptied while vigil ran (`>`, `truncate`, a clean-up of a full disk). Until vigil's
 reads fail of it (`database: lost`), the stop may break vigil.db, and so may vigil as it runs on, once it writes its grown log into
-the file: until one of the two, vigil.db is whole but for its last writes. So vigil is not stopped either:
+the file: until one of the two, vigil.db is whole but for its last writes. So before any stop
 `runuser -u vigil -- cat /var/lib/vigil/vigil.db > /root/vigil-emptied-log-$(date -u +%Y%m%dT%H%M%S).db`
-is given at once, and vigil's maintainer is asked, as "A log without its database" says, before any stop.
+is given at once. Then vigil is stopped, and Restore follows from its step 3 on, with that file as the backup and the blobs/ of the
+folder that was put aside. Where step 4's look does not print `ok` of it, the last backup is taken.
 
 `/proc/0/fd: No such file or directory` says that vigil does not run.
 
@@ -510,8 +511,8 @@ systemctl reset-failed vigil || true; systemctl restart vigil
 ## Restore
 
 These go back, and nothing else does: a copy that Upgrade made; a backup, a file of the database that is whole by itself, as Backup
-makes it, vigil itself of a lost database where "A log without its database" says so, or another job by `VACUUM INTO` or sqlite3's
-`.backup`, with or without the archive of blobs/; and a folder that step 3 put aside. On a new box, Install's steps 1 to 4 and
+makes it, or another job by `VACUUM INTO` or sqlite3's `.backup`, with or without the archive of blobs/; and a folder that step 3 put
+aside. On a new box, Install's steps 1 to 4 and
 `systemctl enable vigil` come before step 4, and no `vigil-admin init`.
 
 1. What there is already:
@@ -521,9 +522,8 @@ makes it, vigil itself of a lost database where "A log without its database" say
    ```
 
    A vigil-aside-<time> may have more than the copy: step 4's look tells, with its name for vigil-ready-<time>, and step 7 has its
-   way back. A saved-<time>.db is vigil's own copy of a database that it lost, and a vigil.db-wal or -journal of more than 0
-   bytes, with no vigil.db or one of 0 bytes, has the last writes of a file that was moved or lost: of either "A log without its
-   database" comes first. On a box where vigil ran, no vigil.db means, but where this upgrade or restore put it aside, that it was
+   way back. A vigil.db-wal or -journal of more than 0 bytes, with no vigil.db or one of 0 bytes, has the last writes of a file
+   that was moved or lost: "A log without its database" comes first. On a box where vigil ran, no vigil.db means, but where this upgrade or restore put it aside, that it was
    moved or deleted, or, on a box with a disk of its own for vigil, that this is not mounted (`findmnt <mount point>` then prints
    nothing): that is settled first, and after a deletion this goes on.
 2. A stop, its two commands.
@@ -572,7 +572,9 @@ makes it, vigil itself of a lost database where "A log without its database" say
    or stays empty. A row whose file is missing keeps its counts: a report not read yet is then never read (`worker: not read`,
    `bodyMissing`), the `report` tool fails for one that was read, and a symbol file is waited for until it is uploaded again.
    So is one that was uploaded anew after the copy was made, where blobs/ is that of the folder put aside: the copy's row names the
-   earlier file, which that upload deleted.
+   earlier file, which that upload deleted. And the start of step 5 deletes in the new blobs/ each symbol file that the copy's rows do
+   not name, which are those uploaded since the copy: the folder put aside keeps them, and vigil has them again once they are uploaded
+   again.
 
    Then the look:
 
@@ -612,83 +614,85 @@ makes it, vigil itself of a lost database where "A log without its database" say
 
 ## A log without its database
 
-The journal says `database: lost` or `database: copy not restored`; or the look before a stop printed other than the three files
-at their paths; or no vigil runs, and a filled vigil.db-wal or -journal is left without its vigil.db; or a start or a command was
-refused as no vigil.db, or an empty one, is where a database was, or as the file, its log or its vigil.db-shm may have been
-moved, deleted or replaced while it opened the database. No start and no such command is given again before one of the ways below was gone to its
-end: one that goes through opens what is there as if nothing was lost.
+vigil found a file of its database deleted, moved, replaced, emptied, cut or written over, and ended: its journal has
+`database: lost`, whose `found` says what was found. Or a start or a `vigil-admin` command was refused, as no vigil.db, or an empty
+one, is where a database was, or as the file, its log or its vigil.db-shm may have been moved, deleted or replaced while it opened the
+database. A vigil that ends so writes nothing more: every file is as the loss left it, and what the apps' and servers' SDKs send
+meanwhile they keep, within their own bounds, and send again.
 
-Where vigil runs, it is not stopped, whatever backup there is, the box is not restarted, and nothing is moved, put at the path or
-opened, not by `sqlite3` and not by `vigil-admin`: vigil may be the last to have what it stored, and saves that in one file beside
-the database. This has it look:
+Nothing starts vigil, runs `vigil-admin` or opens a file here with `sqlite3` before one of the three ways below: a start that goes
+through opens what is there as if nothing was lost. First the look:
 
 ```
-curl -sS -w '\n' http://127.0.0.1:9003/health; journalctl -u vigil -o cat | grep -E '"msg":"(database: [a-z ]+|serve: listening)"' | tail
-ls -l /var/lib/vigil
+journalctl -u vigil -o cat | grep -E '"msg":"(database: lost|serve: listening)"|^vigil: ' | tail -n 5
+df /var/lib/vigil; ls -ld /var/lib/vigil; ls -l /var/lib/vigil
 ```
 
-Where /health answers `ok` though a file is lost, it is given once more. A `database: copying` with no line after it is waited for
-while vigil runs. After a `database: not copied` whose `fix` names `systemctl kill`, that `fix` is done where it can be.
-
-A file written over in its place (`cp`), a cut log, or an emptied file with bytes again is seen only once a read or a write fails
-of it: so nothing is ever copied over them, and where it was done neither of the two ways below is, nor is vigil asked for a
-copy: the connection that writes one first lets go of the rows in its memory, which may be the last. vigil makes none by itself
-then either, says so by a `database: not copied`, and runs on. Its maintainer says when it is asked for one, once the rows were
-read, by `systemctl kill --signal=SIGUSR1 vigil`.
-
-Before anything is renamed, moved or put back, `df /var/lib/vigil` has to name the disk that belongs there: that of the longest
+`df` has to name the disk that belongs there: that of the longest
 folder on the way to it in `findmnt --fstab --evaluate`, or, where that lists none but `/`, the one that who runs the box says.
-Where /var/lib/vigil itself is missing, `df` is given the nearest folder above it that is there.
-Where it is not mounted, the database is whole on it, and what is at the path is on another disk: none of the ways below is
-gone. Where no vigil runs and none has served since, it is mounted, and The way back's last command starts vigil.
+Where /var/lib/vigil itself is missing, `df` is given the nearest folder above it that is there. The folder has to be vigil's
+(`drwxr-x---`, vigil, vigil), and so has each folder above it to let vigil's user through.
 
-**The copy goes back** where the journal's last `database:` line is `database: copied` with no `doubt`, no `serve: listening`
-stands after it, no other file whose name begins with saved- lies in /var/lib/vigil, and whoever runs the box, its backups and its
-deploys, asked for each of these three, knows of none: another file that was at the database's path since the loss, not for a moment either; a
-vigil.db-wal or a vigil.db-shm that went while vigil.db still stood, not for a moment either; and a program that opened a moved vigil.db
-where it is now. By each of them another program can have taken rows of the log, or changed rows of the file, which the copy then
-lacks. vigil sees the first only while that file is there, the second only where it looks before vigil.db goes too, and the third
-never. The copy has then all that was answered 2xx. It is
-brought to /root, which prints `brought`:
+**1. The files are whole: vigil is started.** The disk was not mounted, or the folder was shut to vigil's user, and nothing else
+befell the files. The disk is mounted, or the folder given its owner and mode again. Then vigil.db is there with more than 0 bytes, and
+beside it each file that `found` names; and the last `database: lost` has no `error`, which would say that the file itself is
+damaged. Then Restore's step 4's look, on /var/lib/vigil/vigil.db, and The way back's last command.
 
-```
-runuser -u vigil -- test -s /var/lib/vigil/saved-<time>.db &&
-  runuser -u vigil -- cat /var/lib/vigil/saved-<time>.db > /root/saved-<time>.db && sync && echo brought
-```
+**2. The files were only moved: they go back.** They were moved within their disk, nothing has opened the database since (a start that
+was refused has not, but for one that lost a file as it opened it), and nothing was put in their place, a vigil.db-journal neither.
+All of them go back, vigil.db last: a start before that is refused, and in another order one could open vigil.db without its log,
+a sound database that lacks the last writes. Then Restore's step 4's look, on /var/lib/vigil/vigil.db, and The way back's last
+command.
 
-Then vigil is stopped: `systemctl stop vigil; systemctl show --property=ActiveState,MainPID vigil`. Where a read failed before the
-stop, vigil makes a second copy as it ends, and the first may lack rows. So the look above is given again, whose `curl` finds no
-vigil any more, and the page goes on only where the last `database:` line is still that same `database: copied` with no `doubt`,
-and no other file whose name begins with saved- lies there. Else it is one of the other states below.
-
-A filled log or journal with no vigil.db, or one of 0 bytes, is renamed, which this prints:
+**3. Else the last backup goes back.** A filled log or journal with no vigil.db, or one of 0 bytes, is renamed first, which this
+prints:
 
 ```
 runuser -u vigil -- sh -c 'cd /var/lib/vigil || exit; test -s vigil.db || for log in wal journal; do
   test ! -s vigil.db-$log || mv -v --update=none-fail vigil.db-$log lost-$log-$(date -u +%Y%m%dT%H%M%S) || exit; done'
 ```
 
-Then Restore from its step 3 on, with that copy as the backup and the blobs/ of the folder that was put aside.
+Then Restore, all its steps, with the last backup: its step 3 puts what is there aside in a folder, and deletes nothing of it. Where
+there is no backup, Restore ends with that step 3: `vigil-admin init` makes a new database, and Install's steps 5 and 6 follow, with a
+project, keys and tokens made anew.
 
-**Files that were only moved go back** where no vigil runs, no saved-<time>.db lies there, they were moved within their disk or
-while none ran, nothing has opened the database since (a start that was refused has not, but for one that lost a file as it opened it), and nothing was
-put in their place, a vigil.db-journal neither: all of them, vigil.db last. A start before that is refused, and in another order
-one could open vigil.db without its log, a sound database that lacks the last writes. Then Restore's step 4's look, on
-/var/lib/vigil/vigil.db, and The way back's last command. A saved-<time>.db.unfinished there is a part of a copy, and is
-deleted before that start, but for one that a `database: not copied` names.
+What came since that backup is lost: the events that were answered 2xx, which no SDK sends again. What was decided by hand since is
+done again: `journalctl -g 'Started \[systemd-run\] /opt/vigil/bin/vigil '` names each run of `vigil-admin`, with its time. A project,
+a key, a token or a declared binary made since is made again, with a key that an app already holds put back as Install's step 6
+says; and a key or a token revoked since, or a project deleted since, is there again until it is revoked or deleted once more.
 
-**Restore goes on from its step 1** where no vigil runs, the database was deleted or emptied, and no filled vigil.db-wal or -journal
-and no file whose name begins with saved- is there, nor any that was moved away: nothing on the box has more than the backup.
+The symbol files and the releases sent since are sent again, or the apps' errors of these versions stay unread. This prints each with
+its `time`, in UTC, and those later than the backup's `<time>` are meant:
 
-**In every other state nothing is stopped, started, moved, opened or deleted, and vigil's maintainer is asked** by an issue at
-https://github.com/at-least/vigil/issues, with what the look printed, and never with a file of the database, which holds users'
-data: which of several files has the rows is told by none of their dates, their `ok` or their newest batch. The
-maintainer goes by https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database.
+```
+journalctl -u vigil -o cat | grep -E '"msg":"(symbols: stored|releases: registered)"'
+```
+
+For each `version` and `build` there, the release step of that app is run again, where the build's files are: in CI, by the run of that
+release, or by hand, in bash, with a `ci` token as `VIGIL_TOKEN`. First each symbol file of the build, which its upload answers with
+the ids that `symbol_files` names:
+
+```
+curl --fail-with-body -H @<(printf 'Authorization: Bearer %s\n' "$VIGIL_TOKEN") --data-binary @<symbol file> \
+  "https://vigil.example.com/api/v1/symbols?project=<project>"
+```
+
+And then the release, in the checkout, with the commit that it was built from; a server's has no `&build=`:
+
+```
+git log --format=%H -n 1000 <commit> | curl --fail-with-body \
+  -H @<(printf 'Authorization: Bearer %s\n' "$VIGIL_TOKEN") --data-binary @- \
+  "https://vigil.example.com/api/v1/releases?project=<project>&service=<service>&version=<version>&build=<build>"
+```
+
+Where a build's symbol files are nowhere else, those that vigil had are in the blobs/symbols/ of the folder put aside, each
+a file that an upload takes again: a folder there is a project, by its id, and the newest files are those of the uploads since. Nothing of
+that folder is deleted before they are sent.
 
 ## Backup
 
 While vigil runs, the first command of A stop: where vigil runs and it does not print the three files as it says there, vigil has
-another database than the one that would be copied, and no backup is made. No `project delete` runs beside a backup, as it takes
+another database than the one that would be copied, and no backup is made, but "A log without its database" comes first. No `project delete` runs beside a backup, as it takes
 files that the copied database still names, and one that stopped midway is ended first, by the same command. Nor does a release step: an
 upload of a file that was uploaded before deletes the earlier one, which the copied database still names. Then:
 
@@ -717,16 +721,13 @@ another machine.
   SDK sends its batch again. A symbol file has no longer, and one that came whole and
   waits for others' ids to be read is answered 429 at once: a release step whose upload a stop ended is run again.
   Reports still waiting are read at the next start, as is one whose reading the stop cut off, and that counts nothing
-  against it: serve takes the reading back at the signal. In three cases it counts as one that ended vigil. A copy of a lost
-  database holds the reading that was on as the loss was found. Where the database takes no write then, a full disk's, the
+  against it: serve takes the reading back at the signal. In two cases it counts as one that ended vigil. Where the database takes no write then, a full disk's, the
   journal says `worker: reading not taken back`. Where a write under way
   lasts past `TimeoutStopSec`, taking the reading back waits for it until systemd kills vigil, and vigil writes no line of
   that; the next start counts the reading (`worker: reading did not end`).
-- Either while a file of the database is lost ("A log without its database"): all that vigil stored and that is in no whole
-  copy. A stop waits for the copy under way, however long that takes, as vigil asks systemd for more time each second, and makes
-  none again that failed. One that vigil left out, as a read or a write had failed, a stop has it make, since what its memory alone
-  has ends with it, and that copy may lack rows. A kill midway leaves a saved-<time>.db.unfinished, and at times a saved-<time>.db.unfinished-journal beside
-  it.
+- A loss of the database itself ("A log without its database"): what the files still have. vigil ends by itself about a second after it
+  finds one, with `database: lost`, and so does a stop that finds one. The calls under way are answered 503 or cut, for which an SDK
+  sends its batch again; a reading that was cut counts as one that ended vigil, and a release step's upload is run again.
 - A kill -9, a power loss, a watchdog kill: nothing that was answered 2xx, but for a power loss soon after a kill that
   came between the making of a folder and its flush, or after a flush of it that failed (server/SPEC.md, section 4). A
   batch, its session, its counts and its reports are one transaction, and a waiting report is read at the next start, but
@@ -734,7 +735,7 @@ another machine.
   its body deleted (`worker: not read`, `neverEnded`).
   What can stay behind is a body file whose transaction never committed, which its day's sweep deletes, and a symbol
   file that the database does not name, of an upload cut midway, one that another replaced or a deleted project's, which the next start deletes
-  (`serve: interrupted uploads deleted`); beside a saved-<time>.db or a saved-<time>.db.unfinished, whose rows may name it, no start does. An upload that was not answered is sent again.
+  (`serve: interrupted uploads deleted`). An upload that was not answered is sent again.
 - A `project delete` killed, or stopped by a file or the database, ends in one of two ways, and the same command run again tells
   which. The project is there, and some or all of its reports' bodies, keys and rows may be gone, so its apps may be refused
   already: then that command ends the deletion. Until then, and while
@@ -825,7 +826,7 @@ the like) have no such bound and wait for none. Should more than `LogRateLimitBu
   field. What the line was to say was done.
 - `symbols: replaced file not deleted` (`project`, `file`, `error`, `files`?): an upload is stored, and the file it took the place of, under
   `BLOB_DIR`, could not be deleted: a line for each such file, or, with `files`, one for as many, of which it names the newest. The database names it no more, and nothing waits for it. `error` says what to
-  mend, and the next start deletes it, but beside a saved-<time>.db or a saved-<time>.db.unfinished; where that cannot either, it says so (`serve: symbol file not deleted`) and goes on.
+  mend, and the next start deletes it; where that cannot either, it says so (`serve: symbol file not deleted`) and goes on.
 - `serve: symbol file not deleted` (`file`, `error`, `fix`): the start found a symbol file under `BLOB_DIR` that the database does not
   name, as an upload or a `project delete` left it, and could not delete it: a line for each such file. vigil serves all the
   same, and the file takes its room on the disk until a start after `error` is mended.
@@ -834,27 +835,15 @@ the like) have no such bound and wait for none. Should more than `LogRateLimitBu
   that need its symbol files may fail (`api: unexpected`, `worker: failed`).
 - `sweep: stopped` (`error`): the database or the disk failed under the daily sweep; it runs again an hour later. What it did
   before has its line, `sweep`.
-- `database: lost` (`found`, `error`?, `fix`): a file of the database was deleted, moved, replaced or emptied while vigil runs,
-  or, with SQLite's `error`, a read or a write failed as on one that was written over or cut, or both. It is the one line of it: vigil
-  answers each batch and /health 503 from then on and says none of them here, and its sweep stops without a line. "A log without
-  its database" says what is done.
-- `database: not copied` (`error`, `fix`, `duration_ms`): no whole copy of the lost database was made or has its name, or one was
-  asked for by SIGUSR1 while nothing was found lost. Or a read or a write failed as on a file that was written over or cut, maybe
-  after a copy was made, which then does not go back: vigil makes none by itself while it runs then, as it would let go of rows that
-  its memory alone may have. SIGUSR1 has it make one, which its maintainer asks for once the rows were read.
+- `database: lost` (`found`, `error`?, `fix`): a file of the database was deleted, moved, replaced or emptied while vigil had it
+  open, or, with SQLite's `error`, a read or a write failed as on one that was written over or cut, or both. It is the one line of
+  it, and vigil's last: vigil ends within seconds, with the status of a start that found no database, after which systemd starts no
+  other. "A log without its database" says what is done.
 - `systemd: notify failed` (`state`, `socket`, `error`): serve could not reach systemd's socket; the watchdog will
   restart it.
 
 **warning**: what a person should look at.
 
-- `database: copy not restored` (`file`, `fix`): serve started on a database beside which a vigil had saved this copy of one that
-  it lost, or a part of one (.unfinished): "A log without its database" says whether it goes back, and until then it is neither moved nor deleted. Its rows may name
-  files of `BLOB_DIR` that the database's do not, so that start deleted no symbol file, and `project delete` is refused.
-- `database: copied` (`file`, `doubt`?, `not_flushed`?, `duration_ms`): the lost database is saved in `file`. With a `doubt` it
-  may lack rows, as the database's file may have been written over or cut, or as another file has its path or lies in the place of its log or -shm, or as its -shm went and its log did not, and a program that opened it may have taken rows of the log; it does not go
-  back: vigil is not stopped, and its maintainer is asked.
-  With `not_flushed`, its folder could not be flushed to the disk, and why: a power loss may take the file, so it is brought away
-  at once.
 - `sweep: running long` (`started_at_ms`): the daily sweep has run past `sweepRunsLongAfter`. When systemd then writes `Watchdog
   timeout` (after 180 s without a tick or a step of the sweep) and kills serve, the sweep is what did not return. One after a
   long stop may run as long with nothing wrong: its `sweep` line then says how long, and that no step was near that time.
@@ -1063,7 +1052,6 @@ the like) have no such bound and wait for none. Should more than `LogRateLimitBu
 - `binary: declared` (`project`, `binary`, `reason`?): serve saw `vigil-admin binary declare`.
 - `binary: undeclared` (`project`, `binary`, `reason`?): serve saw a declaration taken back, which has no `reason`.
   Both are written within a second; a change made while serve is stopped has systemd-run's line alone.
-- `database: copying` (`file`): a copy of the lost database was begun, which has this name once it is whole.
 - `serve: calls counted by project alone` (`fix`): serve started with no `CALLER_ADDRESS_HEADER`, so one machine with an app's key can use up
   the calls of all phones of its project: step 4 of Install has the setting and the proxy's side of it.
 - `serve: listening` (`host`, `port`?, `version`): serve takes calls from here on, with the commit the binary was built from.
@@ -1083,7 +1071,7 @@ down, and nothing to restart for. Who has no key can bring it about by many call
 last past a minute, the other lines tell which it is. While `ingest: batch stored` lines, or answers of `ok`, come between them the writer
 works, and it is a flood of `/health` (`api: refused`, `path` `/health`, with many `calls`), which is the proxy's to refuse. Where
 neither comes, one write holds the writer: `sweep: running long` says so where it is the sweep's. A 503 is a writer that fails
-(`api: unexpected`), or a lost database (`database: lost`), whose words it has.
+(`api: unexpected`), or a lost database (`database: lost`), whose words it has, and with which vigil ends.
 
 ## Diagnosis: the database
 

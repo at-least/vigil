@@ -119,6 +119,6 @@ private func call(_ records: [API.AppRecord], key: String) throws -> Request {
     }
     #expect(stored.pastDay == 1)
     #expect(await decoding.value, "the batch with no payload waited for the one that is decoded")
-    await service.close()
+    try await service.close()
   }
 }

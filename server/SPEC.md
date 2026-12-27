@@ -9,7 +9,7 @@ this file's until that stage is built. "The Go server" in it is the first vigil,
 is not in this repository.
 
 NEXT.md, at the root, holds what is decided and not built yet: what opens a problem, and the words by which an agent reads
-and mends one. MCP, and what serves a lost database, which this file describes, go by it, and nothing new is built on them.
+and mends one. MCP, which this file describes, goes by it, and nothing new is built on it.
 
 ## 1. What vigil is for
 
@@ -128,45 +128,26 @@ itself and no `-wal` beside it.
 A file of the database may be deleted, moved, replaced or emptied while serve has it open, and SQLite then goes on in what
 nobody finds again. So each write asks last, by OneSQLite's `lostFiles`, whether the files at the paths are still those that
 are open, and stores nothing where one is not (`Store.writeAtAStop`), `/health` by its own write. A batch asks before its
-bodies are written too and an upload before its file is, as they would take the room of the disk that the copy below needs, and
-a stop before it closes the database (`Store.lookForItsFiles`); nothing asks by a timer. What was written over in its place or cut has the same files: it is found where a read or a write fails of it, and
-not before (RUNBOOK.md says what follows). The first loss found is the Store's alone (`lost`) and stands until the process
-ends, whatever comes back to the path, as that lacks what was written since. From then on:
+bodies are written too and an upload before its file is (`Store.lookForItsFiles`); nothing asks by a timer. What was written over in
+its place or cut has the same files: it is found where a read or a write fails of it (`SQLiteFailure.isOfDamagedFiles`), and
+not before. A full disk, a lock that another holds, a read past its time or a caller that goes is no loss, and serve goes on.
 
-- `Store.write` begins none: no batch, registration, upload's row, tool call's count, reading or sweep is stored, and each call
-  that would is answered 503 with what was found and what is done (`APIError(of:)`). Reads are answered, while the copy is made too, by
-  one reader less.
-- The journal has `database: lost` once. The worker and the sweep end in silence, and the tick feeds the watchdog alone (6.6).
-- serve saves the database in one copy by its own connection (`Service.copyDatabase`), once the writes under way have ended:
-  `saved-<time>.db`, beside the database, as the unit lets vigil write nowhere else. It is written as `<that name>.unfinished`,
-  has its name once it is whole and flushed, and is never written over. One that fails is made again at SIGUSR1 alone, to a
-  new name. Where a read or a write failed as on a file that was written over or cut, serve makes none by itself while it runs, also
-  not after a copy that it made before, and says so (`database: not copied`): the connection that writes one first lets go of the
-  rows in its memory, which may be the last. It looks for such a failure as it is asked and once more when the writes under way have
-  ended, just before the copy. SIGUSR1 has it make one there too, for the maintainer once the rows were read. Of the asks that wait
-  the newest alone is answered: one by SIGUSR1 that waited as a read failed is answered by that line, and may be given again. A stop
-  has it make the one that was left out, as serve's memory ends with it, once the requests under way are answered, and the lines
-  that it writes then say what is done of a vigil that has ended. Of a file whose pages are gone the copy fails, and no rows are read out of what is left. Of one that was written over
-  by what is a database too it may succeed and lack rows, and so it may where another file has the database's path, as a program that
-  opened that file may have moved the log's rows into it. So the line of the copy says a `doubt` but in one state, that the database's
-  file is gone from its path with no other in its place, with it its `-shm` only where the log is gone too, no other log or `-shm` lies there, and no read or
-  write failed (`DatabaseLost.doubt`), and the paths are looked at once more when the copy is made (`Store.doubtOfTheCopy`): three things
-  nothing tells, by each of which the copy can lack rows with no doubt said, and RUNBOOK.md asks whoever runs the box for them: that another file came to the path and
-  went between two looks; that the log or the `-shm` went while the database's file still stood, and a program opened that file and changed it, before
-  the file went too and vigil looked; and that a program opened the moved file where it is now.
-- Such a copy goes back in one state alone, that no doubt is said of it, no serve listened since and no other file whose name
-  begins with saved- lies there, and that whoever runs the box knows of none of the three things that nothing tells, as it then has all that was answered 2xx. In any other, but where files were only moved or a failed copy can be made again, vigil's maintainer is asked,
-  as no file's date, check or newest batch tells which of several has the rows (RUNBOOK.md, "A log without its database").
-- A copy that lies beside the database may be the last to have rows, and these may name files of `BLOB_DIR` that the database's do
-  not: each start says so (`database: copy not restored`) and deletes no symbol file, `project delete` is refused, as its id may be
-  another project's in the copy, both beside an unfinished copy too, and the refusal of a start where no database is names it, in place of the ways to put files back
-  or make a new database. The daily sweep goes on, as the days it deletes are past `keptDays` whichever database names them,
-  and an upload deletes the file whose last id it takes, as it has brought another for the same ids. A start that cannot read the folder's names is refused, as such a copy would go unseen.
-- Every answer of a tool that read something begins with the words of that 503, in one line that `Routes.call` puts there for
-  all of them: no report is taken any more, so an answer with no new error says nothing of a release. A refusal, which is JSON,
-  has no such line.
-- The process goes on, and `Store.close` closes nothing: a close would write the log into a file that was emptied, and delete
-  the log at the path, which may be another's.
+A lost database is an error, and vigil ends: what it could still save is worth less than what saving it needs, and the last backup
+goes back (RUNBOOK.md, "A log without its database"). The first loss found is the Store's alone (`lost`) and stands until the process
+ends, whatever comes back to the path. From then on:
+
+- serve writes `database: lost`, its one line of it, and ends with `noDatabaseExitStatus`, after which systemd starts no other
+  (`endServe` in server/Sources/vigil/LostDatabase.swift). Until then the calls under way have `answersAfterALoss` for their 503,
+  with what was found and what is done, for which an SDK keeps its batch. What takes longer is cut: a body that is still sent, a
+  report that is being read, the sweep. A loss that a stop finds, by its last write or its close, ends in the same line and status.
+- Nothing is written to the database or its paths, and nothing is deleted there or in `BLOB_DIR`: the Store begins no read and no write,
+  and one that waited is refused; `Store.close` is refused, as a close would write the log into a file that was emptied and delete the
+  log at the path, which may be another's; and no body and no symbol file goes, as the last backup's rows may name it. A batch or an
+  upload whose look came before the loss may still write its file, which no row names: it goes as what a kill leaves does.
+- An admin command that meets a loss, by a call or as it closes, ends with an error of the same words and the same status.
+
+Every close tells whether it closed: a command that ends with a database it could not close ends with an error, which names what had
+ended it before where something had.
 
 SQLite is enough because what is written is bounded, whatever comes, as an app's key is in every copy of the app: a
 project's apps store `rowsPerSenderDay` rows and `bytesPerSenderDay` bytes a day at the most, its servers as many, and
@@ -274,9 +255,9 @@ deletes its file (a full disk would stay full of a large upload that no row name
 its day. Whether a symbol file stays, the rows alone tell: it stays while one of them names it. The upload that takes a
 file's last id from it deletes it once its own transaction is committed, one that no row came to name deletes its own, a project's
 deletion deletes the project's once its rows are gone, and
-`serve` deletes at its start, but beside a copy of a lost database, each file under `symbols/` that no row names, which is what a kill, or a deletion that
+`serve` deletes at its start each file under `symbols/` that no row names, which is what a kill, or a deletion that
 failed, leaves of any of them (`serve: interrupted uploads deleted`); a folder that nothing is left in stays. A file that it cannot delete it names in the journal and goes on,
-as neither its database nor a copy of a lost one names the file (`serve: symbol file not deleted`), and so it does with a folder that it cannot read (`serve: symbol
+as its database does not name the file (`serve: symbol file not deleted`), and so it does with a folder that it cannot read (`serve: symbol
 folder not read`). It holds a lock of `BLOB_DIR` until it ends, and a second `serve` there is refused,
 as it would delete the first's uploads in flight. What vigil creates is its user's and group's to read and no one else's: every command sets its umask to 027
 at the entry (the admin commands run outside the unit and its `UMask=`) and sets the database, its `-wal` and `-shm`
@@ -915,8 +896,7 @@ whatever else SQLite could not open it for, as an open does not see each such ch
 of memory or of threads, which end by themselves (`StoreError.NextOpen`); where a path has no
 database file, an empty one or a log alone, or the open was refused in one of these two ways, the command ends with `noDatabaseExitStatus`, and with 2 for every other setting: the unit
 names it in `RestartPreventExitStatus=`, so systemd makes no start after it, which could open what is there by then, or without
-what was in the log, as if nothing was lost; where a vigil saved a copy there, it says that in place of the ways back
-or away; a `BLOB_DIR` that does not exist
+what was in the log, as if nothing was lost; a `BLOB_DIR` that does not exist
 (but for `init`, which makes it with a new database) or takes no file (every command writes and deletes one file there,
 so a batch never meets it first as a 500), or that `serve` cannot lock or another `serve` holds; a `LISTEN_ADDR` that is
 not `<host>:<port>` split at its last colon (an IPv6 host stands in brackets), whose port is past 65535, where another
@@ -930,7 +910,7 @@ the box), `WORKER_OFF` (`1` runs serve without its symbolication worker, so what
 whatever the machine's speed; never set on the box), `DATABASE_FAILS_WHILE` (an absolute path: while a file is there
 every write of a process's database fails, and every read too unless the file's text is `writes`; with the text `late`
 nothing fails, and a read with a time limit is answered as one that ran past it; with `crowded` the same, as one no
-reader was free for; with `copy held` nothing fails, and the copy of a lost database (4) waits; with `held <n>` nothing
+reader was free for; with `held <n>` nothing
 fails, and each write after the process's first n waits until its pass is
 stopped, but for what the stop itself stores (6.2); so a test sees a running server's database fail, time out, wait and answer again; never set on the box),
 `READING_HELD_WHILE` (an absolute path: while a file is there each reading of a report waits once it is stored that it
@@ -939,8 +919,7 @@ began, so a test ends or stops serve in the middle of one; never set on the box)
 line names), `CALLER_ADDRESS_HEADER` (the header in which the proxy in front writes a caller's address, 6.1; without it calls are
 counted by project alone, and each start says so, `serve: calls counted by project alone`), `PUBLIC_URL` (which `project create` prints the SDKs' and CI's calls with, and `key list` the SDKs') and
 `NOTIFY_SOCKET` (systemd's: `READY=1` once serve listens, `WATCHDOG=1` after each page of the sweep and each tick's work, which
-`WatchdogSec` waits for; while a lost database is copied, or its copy is left for the stop, `EXTEND_TIMEOUT_USEC=` with it each second, which
-`TimeoutStopSec` waits for too, so a stop waits for the copy). `/health` answers `ok` with the backlog (reports waiting, and failed reads), and
+`WatchdogSec` waits for). `/health` answers `ok` with the backlog (reports waiting, and failed reads), and
 503 with the reason in the journal when the database does not answer, or in its own words when it was lost (4): it reads the
 backlog in a write transaction that writes nothing, since a reader's snapshot answers beside a writer that fails, and ingest
 needs the writer; so it waits while a long write holds the writer. Anyone may call it, so the writer is
@@ -1132,7 +1111,7 @@ none).
   that has `maxUnendedReadings` of them is not read again: it is `raw(neverEnded)`, its body dropped as every raw
   report's is, and the queue goes on. One end alone gives up no report, as it may be another's doing; the count is never reset. A stop
   in order (SIGTERM: `systemctl stop`, an upgrade) is none, but in three cases: where the database takes no write then
-  (`worker: reading not taken back`), where it was lost, as its copy holds the reading that was on, and where a write under
+  (`worker: reading not taken back`), where it was lost (4), and where a write under
   way outlasts `TimeoutStopSec`, as systemd kills vigil before the
   reading is taken back. Else serve takes it back at the signal, before the requests under way and the worker have ended,
   since a request takes as long as its sender does, the worker reads on to the report's end, and systemd kills a stop past
@@ -1317,8 +1296,7 @@ stopped, `sweep: stopped`), wakes the
 worker for a failed read come due, and feeds the systemd watchdog, as each page of the sweep and each day's directory
 does, so a long sweep goes on and a stuck one stops the feeding; one still
 running after `sweepRunsLongAfter` is journaled by a task of its own (`sweep: running long`, with its
-start), so the line before systemd's `Watchdog timeout` names what did not return. Once the database was lost (4) a tick feeds the watchdog and
-runs nothing: a watchdog's kill would end the last that has it. What is due is read from the domain rows;
+start), so the line before systemd's `Watchdog timeout` names what did not return. What is due is read from the domain rows;
 there is no schedule table, so no lost or stale schedule row exists to rebuild, and a tick that finds nothing due
 writes nothing. The sweep is idempotent, so running it again at a restart harms nothing, and tells its caller of what each page took once it is
 committed, which `sweep` sums in the journal, of one that did not end too.

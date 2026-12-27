@@ -69,30 +69,6 @@ private func words(of document: String) throws -> String {
   return text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
 }
 
-/// A journal line of what vigil found and did of a lost database.
-private struct DatabaseLine: Decodable {
-  var msg: String
-  var file: String?
-  var fix: String?
-  var doubt: String?
-}
-
-/// The look of the page's "A log without its database": the journal's lines, and each file there whose name begins with saved-.
-private struct LookAtALoss {
-  var lines: [DatabaseLine]
-  var copies: [String]
-
-  var ofTheDatabase: [DatabaseLine] { lines.filter { $0.msg.hasPrefix("database: ") } }
-
-  /// The file of the page's "The copy goes back", nil where its condition does not hold.
-  var copyThatGoesBack: String? {
-    guard let last = ofTheDatabase.last, last.msg == "database: copied", last.doubt == nil,
-      lines.last?.msg == last.msg, let file = last.file, copies == [file]
-    else { return nil }
-    return file
-  }
-}
-
 /// The commands that a test of this suite gave, which its last test holds to be every one of the page.
 private let given = Mutex<Set<PageCommand>>([])
 
@@ -106,7 +82,12 @@ private struct Box {
   private var programs: [String: String] {
     let path = ProcessInfo.processInfo.environment["PATH"] ?? ""
     // a box's clock may be of any zone
-    return ["PATH": "\(machine.path)/bin:\(path)", "TZ": "UTC-8"]
+    let token = try? String(contentsOf: machine.appending(path: "token"), encoding: .utf8)
+    return [
+      "PATH": "\(machine.path)/bin:\(path)", "TZ": "UTC-8",
+      // of the machine that runs the release step
+      "VIGIL_TOKEN": token ?? "",
+    ]
   }
   /// The day and the hour of the clock of `date`'s stand-in in UTC, as step 4's look prints the newest batch's time.
   private static let hour = "20270115T08"
@@ -142,25 +123,31 @@ private struct Box {
     mv old opt/vigil/bin/vigil
     cat > bin/systemctl << 'EOF'
     #!/bin/bash
-    # main holds the number of the unit's process while one runs
+    # main holds the number of the unit's process while one runs, and ended the status of one that has ended
     box=$(realpath "$(dirname "$0")/..")
     main=$(cat "$box/main" 2> /dev/null || echo 0)
-    kill -0 "$main" 2> /dev/null && [ "$main" != 0 ] || main=0
+    if [ "$main" != 0 ] && ! kill -0 "$main" 2> /dev/null; then
+      until [ -s "$box/ended" ]; do sleep 0.02; done
+      main=0
+    fi
+    hasFailed() { [ -e "$box/failed" ] || [ "$(cat "$box/ended" 2> /dev/null || echo 0)" != 0 ]; }
     case "$*" in
       'show --property=MainPID --value vigil') echo "$main" ;;
       'show --property=ActiveState,MainPID vigil')
         echo "MainPID=$main"
-        if [ "$main" != 0 ]; then echo ActiveState=active; elif [ -e "$box/failed" ]; then echo ActiveState=failed; else echo ActiveState=inactive; fi
+        if [ "$main" != 0 ]; then echo ActiveState=active; elif hasFailed; then echo ActiveState=failed; else echo ActiveState=inactive; fi
         ;;
       'stop vigil')
-        [ "$main" = 0 ] || { kill "$main"; tail --pid="$main" -s 0.05 -f /dev/null; }
+        if [ "$main" != 0 ]; then
+          kill "$main"
+          until [ -s "$box/ended" ]; do sleep 0.02; done
+        fi
         rm -f "$box/main"
         ;;
-      'kill --signal=SIGUSR1 vigil') kill -USR1 "$main" ;;
       'reset-failed vigil')
         # systemd has let go of a unit that nothing holds and that did not fail
-        [ -e "$box/failed" ] || { echo 'Unit vigil.service not loaded.' >&2; exit 1; }
-        rm "$box/failed"
+        hasFailed || { echo 'Unit vigil.service not loaded.' >&2; exit 1; }
+        rm -f "$box/failed" "$box/ended" "$box/main"
         ;;
       'restart vigil') "$0" stop vigil && "$0" start vigil ;;
       'start vigil')
@@ -176,11 +163,17 @@ private struct Box {
         since() { tail -c "+$((before + 1))" "$box/journal"; }
         # `reading` names a file that vigil has open, as it has one of blobs/ while it reads it
         exec 9< "$(cat "$box/reading" 2> /dev/null || echo /dev/null)"
-        env -i "${settings[@]}" "$box/opt/vigil/bin/vigil" serve >> "$box/journal" 2>&1 < /dev/null &
+        rm -f "$box/main" "$box/ended"
+        (
+          env -i "${settings[@]}" "$box/opt/vigil/bin/vigil" serve >> "$box/journal" 2>&1 < /dev/null &
+          exec 9<&- > /dev/null 2>&1
+          echo $! > "$box/main"
+          wait $!
+          echo $? > "$box/ended"
+        ) &
         exec 9<&-
-        echo $! > "$box/main"
         until since | grep -q 'serve: listening'; do
-          kill -0 $! 2> /dev/null || { rm "$box/main"; touch "$box/failed"; since >&2; exit 1; }
+          [ ! -s "$box/ended" ] || { rm "$box/main"; touch "$box/failed"; since >&2; exit 1; }
           sleep 0.02
         done
         ;;
@@ -274,6 +267,8 @@ private struct Box {
   /// A command with this machine's folders for the box's.
   func onThisMachine(_ text: String) -> String {
     ["/var/lib", "/root", "/opt"].reduce(text) { $0.replacing($1, with: machine.path + $1) }
+      // whose port the stand-in for `curl` knows
+      .replacing("https://vigil.example.com", with: "http://127.0.0.1:9003")
   }
 
   /// Gives a command that has to end well, and answers what it printed.
@@ -362,25 +357,11 @@ private struct Box {
     }.filter { !$0.hasPrefix("blobs/") && !$0.hasSuffix(" \(machine.path)/journal") }.sorted()
   }
 
-  /// What the page's command of "A log without its database" prints; it fails where the folder itself was moved.
-  func lookAtALoss() throws -> LookAtALoss {
-    let said = try attempt("A log without its database", "curl -sS").text.split(separator: "\n")
-    return LookAtALoss(
-      lines: try said.filter { $0.contains(#""msg":""#) }
-        .map { try JSONDecoder().decode(DatabaseLine.self, from: Data($0.utf8)) },
-      copies: said.compactMap { $0.firstMatch(of: /^-.* (saved-\S+)$/) }
-        .map { "\(state.path)/\($0.output.1)" })
-  }
-
-  /// `lookAtALoss`, given again until its last line `database: …` says how the copy ended.
-  func whatVigilDid() async throws -> LookAtALoss {
-    var look = LookAtALoss(lines: [], copies: [])
-    let isDone = try await becomesTrue {
-      look = try lookAtALoss()
-      return ["database: copied", "database: not copied"].contains(look.ofTheDatabase.last?.msg)
-    }
-    guard isDone else { throw HarnessError(description: "vigil made no end of a copy: \(look)") }
-    return look
+  /// Waits until vigil has ended by itself, as it does for a lost database, and answers what the page's look prints then.
+  func lookOnceItEnded() async throws -> String {
+    let hasEnded = try await becomesTrue { try run("kill -0 $(cat main)").end != .exited(0) }
+    guard hasEnded else { throw HarnessError(description: "vigil runs on") }
+    return try attempt("A log without its database", "database: lost").text
   }
 
   /// The sums of the files in `folder`, by the names that they have once the logs are renamed.
@@ -957,299 +938,133 @@ private struct RunbookCommandsTests {
     }
   }
 
-  /// What becomes of a running vigil's database: a line of the shell, given in its folder.
-  struct Loss: CustomTestStringConvertible {
-    let testDescription: String
-    let line: String
-  }
-
-  private static let stood =
-    "the database's file is still at its path and may have been written over or cut"
-  private static let isAnother =
-    "another file is at the database's path, and a program that opened it may have taken rows of the log"
-
-  /// "A log without its database" where the copy goes back, by the page's commands in its order: to a vigil that has every batch
-  /// that was answered 200, while what lies in the lost one's folder is kept byte for byte.
+  /// "A log without its database" where the last backup goes back, by the page's commands in its order: what lies in the lost
+  /// one's folder is kept byte for byte, and what came since the backup is lost, but for the symbol files and the releases, which the
+  /// page's commands name and send again.
   @Test(arguments: [
-    Loss(testDescription: "deleted", line: "rm vigil.db"),
-    Loss(testDescription: "moved", line: "mv vigil.db ../lost.db"),
-    Loss(testDescription: "moved with its log", line: "mv vigil.db* .."),
-    Loss(
-      testDescription: "deleted, and a journal beside it",
-      line: "rm vigil.db; echo x > vigil.db-journal"
-    ),
+    "rm vigil.db", "truncate -s 0 vigil.db", "mv vigil.db* ..",
+    "head -c $(stat -c %s vigil.db) /dev/urandom > noise; cp noise vigil.db; rm noise",
   ])
-  func aLostDatabaseComesBackByVigilsCopyWithAllThatWasAnswered(_ loss: Loss) async throws {
+  func aLostDatabaseEndsVigilAndTheLastBackupGoesBack(_ loss: String) async throws {
     try await withBox { box, key in
-      try await box.store(4, key: key)
-      try box.requireTheWholeDatabaseOpen()
-      try box.run("cd var/lib/vigil && \(loss.line)")
-      #expect(try box.look() != ["vigil.db", "vigil.db-shm", "vigil.db-wal"])
-
-      let look = try await box.whatVigilDid()
-      let name = URL(filePath: try #require(look.copyThatGoesBack, "\(look)")).lastPathComponent
       let section = "A log without its database"
-      #expect(try box.give(section, "echo brought", ["saved-<time>.db": name]) == "brought\n")
-      try box.give("A stop", "systemctl stop")
-      let stopped = try box.lookAtALoss()
-      #expect(stopped.copyThatGoesBack == look.copyThatGoesBack, "\(stopped)")
+      let made = try box.run(
+        "env $(cat settings) opt/vigil/bin/vigil token create release-step --scope ci")
+      let token = try #require(made.text.firstMatch(of: /: ([0-9a-f]{64})/), "\(made.text)")
+      try Data(token.output.1.utf8).write(to: box.machine.appending(path: "token"))
+      try box.run(
+        """
+        git init -q . && git -c user.name=x -c user.email=x@example.com commit -q --allow-empty -m x
+        printf '# pg_map_id: 0a\\na.b -> c:\\n' > mapping.txt
+        """)
+      func sendTheRelease() throws {
+        let uploaded = try box.give(
+          section, "/api/v1/symbols", ["<symbol file>": "mapping.txt", "<project>": "shop"])
+        #expect(uploaded.contains("0a"), "\(uploaded)")
+        try box.give(
+          section, "/api/v1/releases",
+          [
+            "<commit>": "HEAD", "<project>": "shop", "<service>": "android", "<version>": "2",
+            "<build>": "7",
+          ])
+      }
+      func sent() throws -> String {
+        try box.run(
+          "sqlite3 -init /dev/null -readonly var/lib/vigil/vigil.db 'SELECT (SELECT count(*) FROM symbol_files), "
+            + "(SELECT count(*) FROM releases WHERE registered_at IS NOT NULL)'"
+        ).text
+      }
+      try await box.store(2, key: key)
+      try box.give("Backup", "VACUUM INTO")
+      let backup = try box.made("backup").lastPathComponent
+      try await box.store(3, key: key)
+      try sendTheRelease()
+      #expect(try sent().hasSuffix("1|1\n"))
+      let uploaded = try box.run("cat var/lib/vigil/blobs/symbols/*/*").text
 
-      let atTheStop = try box.sums(in: box.state)
+      try box.run("cd var/lib/vigil && \(loss)")
+      let atTheLoss = try box.sums(in: box.state)
+      // the batch by which vigil finds it is refused
+      await #expect(throws: HarnessError.self) { try await box.store(1, key: key) }
+      let look = try await box.lookOnceItEnded()
+      #expect(look.contains(#""msg":"database: lost""#), "\(look)")
+      #expect(
+        try box.give("A stop", "systemctl stop") == "MainPID=0\nActiveState=failed\n",
+        "a stop after the end does nothing")
+      #expect(try box.sums(in: box.state) == atTheLoss)
+      let listed = try box.give(section, "symbols: stored")
+      #expect(listed.contains(#""msg":"symbols: stored""#), "\(listed)")
+      #expect(listed.contains(#""version":"2""#), "\(listed)")
+
       try box.give(section, "mv -v")
       try box.give("Restore", "aside=")
-      try box.give("Restore", "file=", ["<the database's file>": name])
       let aside = try box.made("aside")
-      // begun again from the section, as after a broken connection: the copy in /root stays whole
-      let broughtAgain = try box.attempt(section, "echo brought", ["saved-<time>.db": name])
-      #expect(broughtAgain.end == .exited(1), "\(broughtAgain.text)")
-      #expect(try box.run("test -s root/\(name)").end == .exited(0))
-      try box.give("Restore", "cp -aT")
+      try box.give(
+        "Restore", "file=", ["<the database's file>": "\(backup)/vigil.db"])
+      try box.give(
+        "Restore", "archive=", ["<the archive of blobs/>": "\(backup)/blobs.tar.gz"])
       try box.putInPlace(binary: nil)
-      #expect(try box.batches(in: box.state) == 4)
-      #expect(!atTheStop.isEmpty)
-      #expect(try box.sums(in: aside) == atTheStop)
+      #expect(try box.batches(in: box.state) == 2)
+      #expect(try box.sums(in: aside) == atTheLoss)
+      #expect(try box.run("cat \(aside.path)/blobs/symbols/*/*").text == uploaded)
+
+      #expect(try sent().hasSuffix("0|0\n"))
+      try sendTheRelease()
+      #expect(try sent().hasSuffix("1|1\n"))
       try await box.store(1, key: key)
+      #expect(try box.batches(in: box.state) == 3)
     }
   }
 
-  /// A read can fail between the look that finds the copy and the stop, as on a file that was written over before it was moved: the
-  /// first copy may lack rows then, and the look after the stop shows it.
-  @Test func aCopyDoesNotGoBackWhereAReadFailedBeforeTheStop() async throws {
+  /// A folder that is not there, as that of a disk that was unmounted, or one that vigil's user may not enter, ends vigil too, and
+  /// nothing of the files. A start before the mending is refused, and one after it has every row.
+  @Test(arguments: [
+    ("mv var/lib/vigil var/lib/away", "mv var/lib/away var/lib/vigil"),
+    ("chmod 0 var/lib/vigil", "chmod 0750 var/lib/vigil"),
+  ])
+  func filesThatStandWholeAgainAreStartedOn(_ loss: String, _ mending: String) async throws {
     try await withBox { box, key in
       try await box.store(4, key: key)
-      // or vigil has in its memory what it reads here
-      try box.run("systemctl restart vigil")
-      try box.run("cd var/lib/vigil && mv vigil.db ../lost.db")
-      let look = try await box.whatVigilDid()
-      #expect(look.copyThatGoesBack != nil, "\(look)")
-      try box.run(
-        "cd var/lib && head -c $(stat -c %s lost.db) /dev/urandom > noise && cp noise lost.db")
-      let read = try box.run(
-        "curl -sS -X POST -H @<(printf 'Authorization: Bearer %s' \(key)) http://127.0.0.1:9003/v1/SendBatch"
-      )
-      #expect(read.text.contains("whose file was written over or cut"), "\(read.text)")
-      try box.give("A stop", "systemctl stop")
-      let stopped = try box.lookAtALoss()
-      #expect(stopped.copyThatGoesBack == nil, "\(stopped)")
-    }
-  }
-
-  /// A log can be lost with the database's file whole, or written over before by what is a database too, and another file can
-  /// be put at the path and opened by nobody, or by a program that takes the log's rows into it: vigil sees no difference. So its
-  /// copy, sound in each, is said to be in doubt and goes back by no way of the page. Of a file whose reads show that it was
-  /// written over, it makes one only where a person asks.
-  @Test(arguments: [
-    ("rm vigil.db-wal", 4, stood), ("echo x > new; mv new vigil.db-wal", 4, stood),
-    ("cp ../backup.db vigil.db; rm vigil.db-wal vigil.db-shm", 2, stood),
-    ("mv vigil.db ../lost.db; cp ../lost.db vigil.db", 4, isAnother),
-    ("mv ../backup.db vigil.db", 4, isAnother),
-  ])
-  func aCopyMadeWhereAFileIsAtTheDatabasesPathDoesNotGoBack(
-    _ loss: String, _ batches: Int, _ why: String
-  ) async throws {
-    try await withBox { box, key in
-      try await box.store(2, key: key)
-      try box.run(
-        "sqlite3 -init /dev/null var/lib/vigil/vigil.db 'VACUUM INTO \"var/lib/backup.db\"'")
-      try await box.store(2, key: key)
-      // or vigil has the rows in its log and its memory still
-      try box.run("systemctl restart vigil")
-      #expect(try box.run("cd var/lib/vigil && \(loss)").end == .exited(0))
-      var look = try await box.whatVigilDid()
-      if loss.hasPrefix("cp ../backup.db") {
-        #expect(look.copyThatGoesBack == nil)
-        #expect(look.ofTheDatabase.last?.msg == "database: not copied", "\(look)")
-        #expect(look.copies == [])
-        try box.run("systemctl kill --signal=SIGUSR1 vigil")
-        let isCopied = try await becomesTrue {
-          look = try box.lookAtALoss()
-          return look.ofTheDatabase.last?.msg == "database: copied"
-        }
-        #expect(isCopied, "\(look)")
-      }
-      #expect(look.copyThatGoesBack == nil)
-      let copied = try #require(look.ofTheDatabase.last)
-      #expect(
-        copied.doubt?.hasPrefix(
-          "\(why), so this copy may lack rows or hold older ones, and it does not go back: do not stop vigil, and ask its "
-            + "maintainer")
-          == true,
-        "\(copied)")
-      let copy = try #require(copied.file)
-      let has = try box.run(
-        "sqlite3 -init /dev/null -readonly \(copy) 'PRAGMA integrity_check; SELECT count(*) FROM batches'"
-      )
-      #expect(has.text.hasSuffix("ok\n\(batches)\n"), "\(has.text)")
-    }
-  }
-
-  /// A copy of vigil's own file is put at the path under the running vigil, and another program opens it, which reads it with
-  /// vigil's log and moves the log's rows into it. That program leaves the log or deletes it as it closes, and in both vigil's
-  /// copy lacks what the log had, with `ok` by its check. A file by `VACUUM INTO` has the same rows in other pages than vigil's,
-  /// so that the log's pages break it, and the program ends with an error where one of them is of the file's schema.
-  @Test(arguments: LogAfterAnotherProgram.allCases)
-  func aCopyMadeOnceAnotherProgramTookTheLogsRowsDoesNotGoBack(_ log: LogAfterAnotherProgram)
-    async throws
-  {
-    try await withBox { box, key in
-      try await box.store(2, key: key)
-      // what is stored so far is in the file, and what comes is in the log
-      try box.run("systemctl restart vigil")
-      try await box.store(2, key: key)
-      let taken = try box.run(
-        "cd var/lib/vigil && cp vigil.db ../copy.db && mv ../copy.db vigil.db && \(log.line)")
-      #expect(taken.end == .exited(0), "\(taken.text)")
-      // the database's file, its index and its log
-      let isLost = try box.look().map { $0.hasSuffix(" (deleted)") }
-      #expect(isLost == [true, log == .isDeleted, log == .isDeleted])
-      let ofTheProgram = try box.run(
-        "sqlite3 -init /dev/null -readonly 'file:var/lib/vigil/vigil.db?immutable=1' 'PRAGMA integrity_check; SELECT count(*) FROM batches'"
-      )
-      #expect(ofTheProgram.text.hasSuffix("ok\n4\n"), "\(ofTheProgram.text)")
-
-      let look = try await box.whatVigilDid()
-      #expect(look.copyThatGoesBack == nil)
-      let copied = try #require(look.ofTheDatabase.last)
-      #expect(
-        copied.doubt?.hasPrefix("\(Self.isAnother), so this copy may lack rows") == true,
-        "\(copied)")
-      let has = try box.run(
-        "sqlite3 -init /dev/null -readonly \(try #require(copied.file)) 'PRAGMA integrity_check; SELECT count(*) FROM batches'"
-      )
-      #expect(has.text.hasSuffix("ok\n2\n"), "\(has.text)")
-    }
-  }
-
-  /// A vigil that lost its database, was started again on what lay at the path and lost that too has saved two copies, of
-  /// which each has rows that the other lacks: the page has neither go back.
-  @Test func afterASecondLossNoCopyGoesBack() async throws {
-    try await withBox { box, key in
-      try await box.store(2, key: key)
-      let backup = "sqlite3 -init /dev/null vigil.db 'VACUUM INTO \"new.db\"'"
-      try box.run("cd var/lib/vigil && \(backup)")
-      try await box.store(1, key: key)
-      try box.run("rm var/lib/vigil/vigil.db")
-      let first = try #require(try await box.whatVigilDid().copyThatGoesBack)
-      // SQLite opens no backup with the log of another file beside it
-      try box.run("cd var/lib/vigil && rm vigil.db-wal vigil.db-shm && mv new.db vigil.db")
-      let restarted = try box.run("systemctl restart vigil")
-      #expect(restarted.end == .exited(0), "\(restarted.text)")
-      let started = try box.lookAtALoss()
-      #expect(started.copyThatGoesBack == nil, "a vigil has served since")
-      #expect(started.lines.last?.msg == "serve: listening")
-      #expect(started.ofTheDatabase.map(\.msg).contains("database: copied"), "\(started)")
-      try await box.store(3, key: key)
-
-      try box.run("cd var/lib/vigil && rm vigil.db")
-      let look = try await box.whatVigilDid()
-      let second = try #require(look.ofTheDatabase.last)
-      #expect(second.msg == "database: copied")
-      #expect(second.doubt == nil)
-      #expect(look.lines.last?.msg == "database: copied", "none has served since")
-      #expect(look.copies == [first, second.file].compactMap(\.self).sorted())
-      #expect(look.copyThatGoesBack == nil)
-
-      // nor beside a part of a copy, as a kill in the midst of the first one's making leaves
-      try box.run("mv \(first) \(first).unfinished")
-      #expect(try box.lookAtALoss().copyThatGoesBack == nil)
-      try box.run("rm \(first).unfinished")
-      #expect(try box.lookAtALoss().copyThatGoesBack == second.file)
-    }
-  }
-
-  /// A copy that no Restore followed is not passed over by whoever comes later, and no line or refusal has it put back: which of
-  /// two files has the rows, a start cannot tell. A file by another name is no copy of vigil's.
-  @Test func aCopyBesideADatabaseIsSaidByEachStartAndNotToBePutBack() async throws {
-    try await withBox { box, key in
-      try await box.store(4, key: key)
-      try box.run("cd var/lib/vigil && rm vigil.db")
-      let copy = try #require(try await box.whatVigilDid().ofTheDatabase.last?.file)
-      #expect(copy.hasPrefix("\(box.state.path)/saved-"))
-      let whether =
-        "RUNBOOK.md's \"A log without its database\" says whether it goes back, and until then it is neither moved nor deleted"
-      // sorts after every one of vigil's
-      try box.run("systemctl stop vigil; cp \(copy) var/lib/vigil/saved-before-upgrade.db")
-      // the log alone, nothing, and what is no database
-      for left in [":", "rm vigil.db-*", "echo x > vigil.db"] {
-        try box.run("cd var/lib/vigil && \(left)")
-        let isRefused = try box.run("rm -f failed; systemctl start vigil")
-        #expect(isRefused.end != .exited(0), "\(left)")
-        #expect(
-          isRefused.text.contains(
-            ". A vigil that lost its database saved \(copy) there: \(whether)\n"),
-          "\(left): \(isRefused.text)")
-        for advice in ["put every", "vigil-admin init", "Restore"] {
-          #expect(!isRefused.text.contains(advice), "\(left): \(isRefused.text)")
-        }
-      }
-
-      try box.run(
-        "rm var/lib/vigil/vigil.db; env $(cat settings) opt/vigil/bin/vigil init; rm failed")
-      for start in ["start", "restart"] {
-        try box.run("systemctl \(start) vigil")
-        let lines = try box.lookAtALoss().lines.suffix(2)
-        #expect(
-          lines.map(\.msg) == ["database: copy not restored", "serve: listening"], "\(start)")
-        #expect(lines.first?.file == copy)
-        #expect(
-          lines.first?.fix
-            == "a vigil that lost its database saved this file: \(whether). Its rows may name symbol files that the "
-            + "database at the path does not, so this start looked for none to delete")
-      }
-
-      // a Restore puts the folder aside, after which nothing says it
-      let restore = try pageCommand("ls -ld")
-      #expect(try box.run(box.onThisMachine(restore.text)).text.contains(" \(copy)\n"))
-      #expect(
-        try words(of: "RUNBOOK.md").contains(
-          "A saved-<time>.db is vigil's own copy of a database that it lost, and"))
-
-      try box.run("rm \(copy); systemctl restart vigil")
-      let lines = try box.lookAtALoss().lines.suffix(2)
-      #expect(lines.map(\.msg) == ["serve: listening", "serve: listening"])
-    }
-  }
-
-  /// The command that vigil's line of a failed copy gives has it make another, where what the line named is mended.
-  @Test(arguments: [
-    (
-      "mv var/lib/vigil/vigil.db* var/lib; chmod 0555 var/lib/vigil", "chmod 0750 var/lib/vigil",
-      "as by making room on the disk"
-    ),
-    (
-      "mv var/lib/vigil var/lib/away", "mv var/lib/away var/lib/vigil",
-      "a folder that was moved is moved back, as one made anew is read-only to this vigil"
-    ),
-  ])
-  func aCopyThatFailedIsMadeByTheCommandOfItsLine(
-    _ loss: String, _ mending: String, _ said: String
-  ) async throws {
-    try await withBox { box, key in
-      try await box.store(2, key: key)
       try box.run(loss)
-      let failed = try await box.whatVigilDid()
-      try box.run(mending)
-      let fix = try #require(failed.ofTheDatabase.last?.fix)
-      #expect(fix.contains(said), "\(fix)")
-      let command = try #require(fix.firstMatch(of: /`(systemctl kill [^`]+)`/), "\(fix)").output.1
-      #expect(try box.run(String(command)).end == .exited(0))
-      let isCopied = try await becomesTrue {
-        try await box.whatVigilDid().ofTheDatabase.last?.msg == "database: copied"
+      await #expect(throws: HarnessError.self) { try await box.store(1, key: key) }
+      _ = try await box.lookOnceItEnded()
+      if loss.hasPrefix("chmod") {
+        let refused = try box.run("env $(cat settings) opt/vigil/bin/vigil token list")
+        #expect(refused.end != .exited(0), "\(refused.text)")
       }
-      #expect(isCopied)
-      // of a folder that is back, the files at the paths are vigil's own
-      let copied = try #require(try box.lookAtALoss().ofTheDatabase.last)
-      #expect(copied.doubt == nil, "\(copied)")
+      try box.run(mending)
+      let sound = try box.give("Restore", "integrity_check", ["vigil-ready-<time>": "vigil"])
+      #expect(sound.hasPrefix("ok\n"), "\(sound)")
+      try box.give("The way back", "reset-failed")
+      try box.requireTheWholeDatabaseOpen()
+      #expect(try box.batches(in: box.state) == 4)
+      try await box.store(1, key: key)
     }
   }
 
-  /// Files that were only moved are whole where no vigil runs, with what it wrote until its end. The database's own file is the
+  /// A stop that is given where the look before it shows a loss changes no file, and says that vigil failed. The -shm is left
+  /// out: the reads that meet the loss mark their place in it, and an open makes it anew from the log.
+  @Test(arguments: ["rm vigil.db", "truncate -s 0 vigil.db"])
+  func aStopOfAVigilThatLostItsDatabaseChangesNoFile(_ loss: String) async throws {
+    try await withBox { box, key in
+      try await box.store(2, key: key)
+      try box.run("cd var/lib/vigil && \(loss)")
+      let written = { try box.sums(in: box.state).filter { !$0.hasPrefix("vigil.db-shm ") } }
+      let atTheLoss = try written()
+      #expect(try box.look() != ["vigil.db", "vigil.db-shm", "vigil.db-wal"])
+      #expect(try box.give("A stop", "systemctl stop") == "MainPID=0\nActiveState=failed\n")
+      #expect(try written() == atTheLoss)
+      #expect(try await box.lookOnceItEnded().contains(#""msg":"database: lost""#))
+    }
+  }
+
+  /// Files that were only moved are whole once vigil has ended, with what it wrote until the loss. The database's own file is the
   /// last to go back: whatever starts before that is refused and leaves the log, which holds the last writes.
   @Test(arguments: [
     ("mv vigil.db ../lost.db", ":", "mv ../lost.db vigil.db"),
     ("mv vigil.db* ..", "mv ../vigil.db-* .", "mv ../vigil.db ."),
   ])
-  func whatWasOnlyMovedGoesBackWhereNoVigilRuns(
+  func whatWasOnlyMovedGoesBack(
     _ moving: String, _ ofTheLog: String, _ ofTheFile: String
   ) async throws {
     #expect(
@@ -1262,7 +1077,8 @@ private struct RunbookCommandsTests {
       let looked = try box.look()
       let isTakenFromThePath = looked.allSatisfy { !$0.hasSuffix(" (deleted)") }
       #expect(isTakenFromThePath, "\(looked)")
-      try box.run("kill -9 $(cat main); tail --pid=$(cat main) -s 0.05 -f /dev/null")
+      await #expect(throws: HarnessError.self) { try await box.store(1, key: key) }
+      _ = try await box.lookOnceItEnded()
       try box.run("cd var/lib/vigil && \(ofTheLog)")
       let refused = try box.run("env $(cat settings) opt/vigil/bin/vigil token create claude")
       #expect(refused.end == noDatabaseIsThere, "\(refused.text)")
@@ -1318,9 +1134,10 @@ private struct RunbookCommandsTests {
       let isSwept = try await becomesTrue { try box.batches(in: box.state) == 0 }
       #expect(isSwept)
       try await box.store(1, key: key)
-      let answer = try box.give("A log without its database", "curl -sS")
+      let answer = try box.run("curl -sS http://127.0.0.1:9003/health").text
       #expect(answer.hasPrefix("ok, "), "\(answer)")
-      #expect(!answer.contains("database: "), "\(answer)")
+      let said = try String(contentsOf: box.machine.appending(path: "journal"), encoding: .utf8)
+      #expect(!said.contains("database: "), "\(said)")
     }
   }
 
@@ -1344,8 +1161,8 @@ private struct RunbookCommandsTests {
         "runuser -u vigil -- cat /var/lib/vigil/vigil.db > /root/vigil-emptied-log-$(date -u +%Y%m%dT%H%M%S).db"
       #expect(
         try words(of: "RUNBOOK.md").contains(
-          "`\(command)` is given at once, and vigil's maintainer is asked, as \"A log without its database\" says, before any stop"
-        ))
+          "before any stop `\(command)` is given at once. Then vigil is stopped, and Restore follows from its step 3 on, with that "
+            + "file as the backup"))
       #expect(try box.run(box.onThisMachine(command)).end == .exited(0))
       let copy = try box.run("cd root && echo vigil-emptied-log-*.db").text
       try box.give(
@@ -1376,37 +1193,36 @@ private struct RunbookCommandsTests {
     }
   }
 
-  /// The words by which the page keeps a vigil that may be the last to have the rows.
-  @Test func thePageHasVigilsCopyBeforeItsStopAndTheMaintainerForTheRest() throws {
+  /// The words by which the page has nothing opened before the look, goes from the way that loses nothing to the backup, and has
+  /// nothing deleted.
+  @Test func thePageGoesFromTheWayThatLosesNothingToTheBackup() throws {
     let page = try words(of: "RUNBOOK.md")
-    let stop = try pageCommand("systemctl stop").text
     var rest = page[...]
     for part in [
       "## A log without its database",
-      "or as the file, its log or its vigil.db-shm may have been moved, deleted or replaced while it opened the database. No start and no such command is given again before one of the ways below was gone to its end",
-      "Where vigil runs, it is not stopped, whatever backup there is, the box is not restarted, and nothing is moved, put at the path or opened",
-      "A `database: copying` with no line after it is waited for while vigil runs",
-      "that `fix` is done where it can be",
-      "nothing is ever copied over them, and where it was done neither of the two ways below is, nor is vigil asked for a copy",
-      "vigil makes none by itself then either, says so by a `database: not copied`, and runs on. Its maintainer says when it is asked for one, once the rows were read, by `systemctl kill --signal=SIGUSR1 vigil`",
-      "Before anything is renamed, moved or put back, `df /var/lib/vigil` has to name the disk that belongs there",
+      "or as the file, its log or its vigil.db-shm may have been moved, deleted or replaced while it opened the database",
+      "Nothing starts vigil, runs `vigil-admin` or opens a file here with `sqlite3` before one of the three ways below",
+      "`df` has to name the disk that belongs there",
       "Where /var/lib/vigil itself is missing, `df` is given the nearest folder above it that is there",
-      "Where it is not mounted, the database is whole on it",
-      "**The copy goes back** where the journal's last `database:` line is `database: copied` with no `doubt`, no `serve: listening` stands after it, no other file whose name begins with saved- lies in /var/lib/vigil, and whoever runs the box, its backups and its deploys, asked for each of these three, knows of none: another file that was at the database's path since the loss, not for a moment either; a vigil.db-wal or a vigil.db-shm that went while vigil.db still stood, not for a moment either; and a program that opened a moved vigil.db where it is now. By each of them another program can have taken rows of the log, or changed rows of the file, which the copy then lacks. vigil sees the first only while that file is there, the second only where it looks before vigil.db goes too, and the third never. The copy has then all that was answered 2xx",
-      "It is brought to /root",
-      "Then vigil is stopped: `\(stop)`",
-      "the look above is given again, whose `curl` finds no vigil any more, and the page goes on only where the last `database:` line is still that same `database: copied` with no `doubt`, and no other file whose name begins with saved- lies there",
-      "A filled log or journal with no vigil.db, or one of 0 bytes, is renamed",
-      "Then Restore from its step 3 on",
-      "**Files that were only moved go back** where no vigil runs, no saved-<time>.db lies there, they were moved within their disk or while none ran, nothing has opened the database since (a start that was refused has not, but for one that lost a file as it opened it), and nothing was put in their place, a vigil.db-journal neither: all of them, vigil.db last",
-      "A saved-<time>.db.unfinished there is a part of a copy, and is deleted before that start, but for one that a `database: not copied` names.",
-      "**Restore goes on from its step 1** where no vigil runs, the database was deleted or emptied, and no filled vigil.db-wal or -journal and no file whose name begins with saved- is there",
-      "**In every other state nothing is stopped, started, moved, opened or deleted, and vigil's maintainer is asked** by an issue at https://github.com/at-least/vigil/issues, with what the look printed, and never with a file of the database, which holds users' data",
+      "**1. The files are whole: vigil is started.**",
+      "beside it each file that `found` names; and the last `database: lost` has no `error`",
+      "**2. The files were only moved: they go back.** They were moved within their disk, nothing has opened the database since (a start that was refused has not, but for one that lost a file as it opened it), and nothing was put in their place, a vigil.db-journal neither. All of them go back, vigil.db last",
+      "**3. Else the last backup goes back.** A filled log or journal with no vigil.db, or one of 0 bytes, is renamed first",
+      "its step 3 puts what is there aside in a folder, and deletes nothing of it",
+      "What came since that backup is lost",
+      "a key or a token revoked since, or a project deleted since, is there again until it is revoked or deleted once more",
+      "The symbol files and the releases sent since are sent again",
+      "## Backup",
     ] {
       let found = try #require(
         rest.range(of: part), "not there, or before what goes before it: \(part)")
       rest = rest[found.upperBound...]
     }
+    // the start on a backup deletes them in the blobs/ that is copied from the folder put aside, which the page says where it has it copied
+    #expect(
+      page.contains(
+        "the start of step 5 deletes in the new blobs/ each symbol file that the copy's rows do not name, which are those uploaded since the copy"
+      ))
   }
 
   /// Without the look before it, `sqlite3` would delete the log beside an emptied file at the first statement. Each command
@@ -1457,7 +1273,7 @@ private struct RunbookCommandsTests {
           ["/var/lib/", "$ready", "$aside", "$database"].contains { word.contains($0) }
         }
         let program = words.first { !$0.contains("=") }.map(String.init) ?? "="
-        let mayName = ["=", "runuser", "mv", "install", "echo", "test", "ls", "find"]
+        let mayName = ["=", "runuser", "mv", "install", "echo", "test", "ls", "df", "find"]
         if isNamed, !mayName.contains(program) { opening.append(command) }
       }
       for redirect in ofRoot.matches(of: /(?:^|[^<>&])[<>]\s*"?([^\s"&);]+)/) {

@@ -99,17 +99,6 @@ public struct FlushFailed: BlobError {
   }
 }
 
-/// A file that is whole on the disk could not be given the name `path`.
-public struct RenameFailed: BlobError {
-  public var path: String
-  public var errno: Int32
-
-  public var description: String {
-    "a file could not be given the name \(path) (rename): \(errorWords(errno)). Look at whether the user vigil runs as may "
-      + "write in the folder that holds it, and at the filesystem (dmesg has its errors)"
-  }
-}
-
 /// The root could not be opened or locked: no answer to whether another process holds it.
 public struct HoldFailed: BlobError {
   public var path: String
@@ -294,15 +283,6 @@ public struct Blobs: Sendable {
 
   func url(of key: BlobKey) -> URL {
     root.appending(path: key.rawValue)
-  }
-
-  /// Renames a file that is whole on the disk to `target` in the same folder, and flushes that folder: `FlushFailed` where the
-  /// file has its name and a power loss may take it back.
-  public static func place(_ file: URL, at target: URL) throws {
-    guard unsafe rename(file.path, target.path) == 0 else {
-      throw RenameFailed(path: target.path, errno: errno)
-    }
-    try flush(folder: target.deletingLastPathComponent())
   }
 
   /// Makes the root, where it is not there.
@@ -539,7 +519,7 @@ public struct Blobs: Sendable {
   /// Deletes the dated bodies' directories (`<kind>/<project>/YYYY/MM/DD`) of the days before `day`, days since the
   /// epoch in UTC, and calls `deleted` after each, so where one cannot be deleted, or its task is cancelled, those before it
   /// are known; a name that is no date is left alone.
-  public func deleteDays(before day: Int64, deleted: () -> Void) throws {
+  public func deleteDays(before day: Int64, deleted: () throws -> Void) throws {
     for kind in DatedBody.allCases {
       for project in try names(in: root.appending(path: kind.rawValue)) {
         let projectFolder = root.appending(path: "\(kind.rawValue)/\(project)")
@@ -553,7 +533,7 @@ public struct Blobs: Sendable {
               else { continue }
               try Task.checkCancellation()
               try deleteFolder(projectFolder.appending(path: "\(year)/\(month)/\(date)"))
-              deleted()
+              try deleted()
             }
             // a month or a year is tried once all of it is before `day`, whichever pass emptied it: a body may be on its way
             // into one that is not over, and would find no folder to be written in

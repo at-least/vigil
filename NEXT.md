@@ -25,7 +25,7 @@ error; and what a fix brought.
 6. **An app's lines are sent before a problem, and where the person writes to support**, and no others.
 7. **One command, `vigil`, is the agents' way in; MCP goes.** One way in is less to hold than two, and a command costs an
    agent nothing until it is run.
-8. **A lost database is an error:** vigil ends, and the last copy goes back. What copied and doubted a lost one goes.
+8. **A lost database is an error:** vigil ends, and the last copy goes back (server/SPEC.md section 4).
 9. **The door stays**, with its bounds on slow and unended bodies: a proxy that took bodies whole would hold a flood in its
    own memory, beside every other site that it serves.
 10. **Symbol files are read on the server**, one at a time in one bound of memory. Read where a build is made, they would ask
@@ -92,5 +92,5 @@ By the numbers of the plan; what comes before 4 is built. Each stage takes out w
   release that is live needs both, then, and more than one install, as the developer's own device runs a build before it is out.
   Of the installs that ran a release no more rows are kept than decide it.
 - **5.** The five words `problems`, `problem`, `operations`, `show`, `mark`. The tools `status`, `groups` and `report` go, and MCP.
-- **6.** The sweep and a project's deletion for `problems`, the copy and the restore. What served a lost database goes.
+- **6.** The sweep and a project's deletion for `problems`, the copy and the restore. What served a lost database is gone.
 - **7.** server/SPEC.md and RUNBOOK.md say what stands, and this file is gone.

@@ -191,7 +191,7 @@ func pastTheShareForEverythingADayStoresProblemsWithTheirLinesAlone(_ full: (row
     }
     try FileManager.default.removeItem(at: lever)
     let ended = (await app.result, await server.result)
-    await serve.close()
+    try await serve.close()
     #expect(try ended.0.get().reports == 0)
     #expect(try ended.0.get().runs == 0)
     #expect(try ended.1.get().reports == 0)
@@ -209,7 +209,7 @@ func pastTheShareForEverythingADayStoresProblemsWithTheirLinesAlone(_ full: (row
     try await service.use(rows: rowsPerSenderDay, bytes: 0, at: now)
     try FileManager.default.removeItem(at: lever)
     let ended = await app.result
-    await serve.close()
+    try await serve.close()
     #expect(try ended.get().reports == 1)
     #expect(try ended.get().runs == 0)
     #expect(try service.bodies() == 1, "which its row names")

@@ -212,7 +212,7 @@ private let shop = CallsASecond.Caller(project: ProjectID(rawValue: 1), kind: .a
       }
       #expect(try await status(path, key: key, claiming: "203.0.113.99") == last, "\(path)")
     }
-    await service.close()
+    try await service.close()
   }
 }
 
@@ -264,6 +264,6 @@ private final class SecondsClock: Sendable {
       #expect(isGone)
       group.cancelAll()
     }
-    await service.close()
+    try await service.close()
   }
 }

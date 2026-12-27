@@ -124,6 +124,6 @@ private func whileUnderWay(
     }
     #expect(await upload().status == .ok)
     #expect(try await rows() == 1)
-    await service.close()
+    try await service.close()
   }
 }

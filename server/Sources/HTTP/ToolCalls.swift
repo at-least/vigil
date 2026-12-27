@@ -23,6 +23,14 @@ struct ToolAnswer {
   }
 }
 
+extension ToolAnswer {
+  init(_ refusal: APIError) {
+    self.init(
+      status: refusal.status, body: refusal.body, contentType: "application/json",
+      retryAfterSeconds: refusal.retryAfterSeconds)
+  }
+}
+
 /// The most bytes of a request of MCP's.
 let agentCallLimitBytes = 1 << 20
 
@@ -50,22 +58,18 @@ extension Routes {
         await say(cause, isOfACount: false)
       }
       refused = refusal
-      answer = ToolAnswer(
-        status: refusal.status, body: refusal.body, contentType: "application/json",
-        retryAfterSeconds: refusal.retryAfterSeconds)
+      answer = ToolAnswer(refusal)
     }
     do {
       try await service.countToolCall(
         tool: tool.name.rawValue, token: token.name, bytes: answer.body.count, now: time)
-    } catch is DatabaseLost {
-      // the journal says it once, as it was found
+    } catch let lost as DatabaseLost {
+      // what was read may be of a file that is no longer vigil's
+      let refusal = APIError(lost)
+      refused = refusal
+      answer = ToolAnswer(refusal)
     } catch {
       await say("not counted: \(error)", isOfACount: true)
-    }
-    // after the count, whose write may be the first to find it: nothing that is read is news from then on, and a refusal, which
-    // is JSON, tells of nothing that was read
-    if refused == nil, let lost = service.databaseLost {
-      answer.body = Data("\(lost.told)\n".utf8) + answer.body
     }
     let called = ToolCalled(
       tool, arguments, token: token.name, took: ContinuousClock.now - started, refused: refused,

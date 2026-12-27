@@ -378,7 +378,7 @@ let sharedValues: [SharedValue] =
         text("server/Sources/vigil/Main.swift", #"umask\(0o0*(\d+)\)"#),
       ]),
     SharedValue(
-      what: "the exit status of a start that found no database",
+      what: "the exit status of a start that found no database, and of a vigil that lost its own",
       why:
         "systemd would start vigil again at a path whose database was lost, and that start could open what is there as "
         + "if nothing was",

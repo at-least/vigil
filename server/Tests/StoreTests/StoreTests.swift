@@ -9,25 +9,35 @@ import VigilHarness
 @testable import Store
 
 /// Runs `body` with a database of the test's own and its path, closed and then deleted with its folder when `body`
-/// returns or throws.
-func withStore<T>(_ body: (Store, _ path: String) async throws -> T) async throws -> T {
+/// returns or throws. A `body` that loses a file of the database says so, as a close is refused then.
+func withStore<T>(
+  losesItsFiles: Bool = false, _ body: (Store, _ path: String) async throws -> T
+) async throws -> T {
   try await withFolder { folder in
     let path = folder.appending(path: "vigil.db").path
     try await Store.make(at: path)
-    return try await withStore(at: path) { store in try await body(store, path) }
+    return try await withStore(at: path, losesItsFiles: losesItsFiles) { store in
+      try await body(store, path)
+    }
   }
 }
 
 /// Runs `body` with the database at `path`, closed when `body` returns or throws, and refuses each statement of vigil's in it that
 /// can read all of a table (`refusingWholeReads`).
-func withStore<T>(at path: String, _ body: (Store) async throws -> T) async throws -> T {
+func withStore<T>(
+  at path: String, losesItsFiles: Bool = false, _ body: (Store) async throws -> T
+) async throws -> T {
   let store = try await Store(path: path)
   do {
     let result = try await refusingWholeReads(on: store) { try await body(store) }
-    await store.close()
+    if losesItsFiles {
+      await store.closeGivingUpLostFiles()
+    } else {
+      try await store.close()
+    }
     return result
   } catch {
-    await store.close()
+    await store.closeGivingUpLostFiles()
     throw error
   }
 }

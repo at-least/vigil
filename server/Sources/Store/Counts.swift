@@ -21,6 +21,8 @@ public enum StoreError: Error, Equatable, Sendable, CustomStringConvertible {
   case logLostInTheOpen(path: String, log: String, writes: LostLogsWrites)
   /// The database could not be opened otherwise.
   case cannotOpen(path: String, why: String, nextOpen: NextOpen)
+  /// The system did not say whether a file of the database is lost, so it was not closed.
+  case notClosed(path: String, why: String)
   /// Something is at the path a new database is made at.
   case fileExists(path: String)
   /// The file at the path is not SQLite's.
@@ -98,7 +100,7 @@ public enum StoreError: Error, Equatable, Sendable, CustomStringConvertible {
         + "touched. Put the database back beside its log, or move the log away to begin anew"
     case .logLostInTheOpen(let path, let log, let writes):
       "the log \(log) of the database at \(path) was deleted or replaced by another while it was opened, and \(writes.words): open "
-        + "it no more, and end no program that has it open, before RUNBOOK.md's \"A log without its database\" was read"
+        + "it no more before RUNBOOK.md's \"A log without its database\" was read"
     case .cannotOpen(let path, let why, .mayDo):
       "the database at \(path) could not be opened, which can end by itself: open it again. \(why)"
     case .cannotOpen(let path, let why, .losesRows):
@@ -107,12 +109,16 @@ public enum StoreError: Error, Equatable, Sendable, CustomStringConvertible {
     case .cannotOpen(let path, let why, .isNotKnown):
       "the database at \(path) could not be opened, and the file, or what is beside it, may have been moved, deleted or replaced "
         + "meanwhile: \(beforeThePageWasRead). \(why)"
+    case .notClosed(let path, let why):
+      "the database at \(path) was not closed, as the system did not say whether its files are at their paths: nothing was copied "
+        + "or deleted, and its last writes may be in its log beside it, which the next open reads too. Look at the disk it is on. "
+        + why
     case .fileExists(let path):
       "a database was to be made at \(path), and something is there, which is not touched: give another path, or move it away"
     case .notADatabase(let path):
       "the file at \(path) is no SQLite database: give the path of the one vigil made, or put its file back"
     case .emptyFile(let path):
-      "the file at \(path) is empty: where a database was in it, open it no more, and end no program that has it open, before "
+      "the file at \(path) is empty: where a database was in it, open it no more before "
         + "RUNBOOK.md's \"A log without its database\" was read; else give the path of the one vigil made"
     case .otherSchema(let path, let version):
       "the database at \(path) is of schema \(version), 0 where vigil did not make it, and this vigil reads \(schemaVersion) "
@@ -128,7 +134,7 @@ public enum StoreError: Error, Equatable, Sendable, CustomStringConvertible {
 }
 
 private let beforeThePageWasRead =
-  "open it no more, and end no program that has it open, before RUNBOOK.md's \"A log without its database\" was read"
+  "open it no more before RUNBOOK.md's \"A log without its database\" was read"
 
 /// What an upsert sets the count `column` to: the row's with what was to be inserted, `maxStoredCount` at the
 /// most.

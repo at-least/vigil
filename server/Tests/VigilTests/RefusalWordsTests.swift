@@ -5,18 +5,32 @@ import Testing
 
 @testable import vigil
 
-/// An admin command that meets a lost database has nothing mended and is not given again at once, as its error's words would
-/// have a storage's: the page says what is done first.
-@Test(arguments: [
-  (nil, "."), ("shop", ", as the copy that vigil saves may still hold shop."),
-])
-func anAdminCommandThatMeetsALossNamesThePage(_ deleting: String?, _ end: String) {
+/// An admin command that meets a loss of the database ends as serve does, by the same words and the same status, whether the loss
+/// refused a call or the close, and names what had ended it before.
+@Test func anAdminCommandThatMeetsALossSaysWhatServeDoesAndEndsWithItsStatus() {
   let lost = DatabaseLost(files: [.init(name: "vigil.db", loss: .missing)], error: nil)
-  #expect(
-    words(AdminRefusal.databaseLost(lost, deleting: deleting)).words + "."
-      == "while vigil had its database open, vigil.db was deleted or moved. Move and open nothing: RUNBOOK.md's \"A log "
-      + "without its database\" says what is done. Give this command again once the database is back\(end)"
-  )
+  let said =
+    "while vigil had its database open, vigil.db was deleted or moved: vigil ends, stores nothing more and leaves every "
+    + "file as it is. RUNBOOK.md's \"A log without its database\" says what is done before anything starts vigil or opens the "
+    + "database again"
+  let ofACall = words(AdminRefusal.databaseLost(lost))
+  let full = Mistake(words: "the disk is full")
+  let notClosed = StoreError.notClosed(path: "/x/vigil.db", why: "disk I/O error (10)")
+  for (refusal, words, status) in [
+    (ofACall, said, noDatabaseExitStatus), (words(notClosed: lost), said, noDatabaseExitStatus),
+    (words(notClosed: lost, after: ofACall), said, noDatabaseExitStatus),
+    (
+      words(notClosed: lost, after: full),
+      "the disk is full. Nor was the database closed after it: \(said)", noDatabaseExitStatus
+    ),
+    (
+      words(notClosed: notClosed, after: full),
+      "the disk is full. Nor was the database closed after it: \(notClosed)", 2
+    ),
+  ] {
+    #expect(refusal.words == words)
+    #expect(refusal.exitStatus == status)
+  }
 }
 
 /// A start whose open lost the log says what became of the log's writes, as the one after it finds nothing amiss, and has nothing
@@ -38,23 +52,22 @@ func anAdminCommandThatMeetsALossNamesThePage(_ deleting: String?, _ end: String
 ])
 func aStartWhoseOpenLostTheLogSaysWhatBecameOfItsWrites(
   _ writes: StoreError.LostLogsWrites, _ became: String
-) throws {
-  // no folder is there, so no copy that a vigil saved either
-  let refusal = try Settings(environment: [:]).logLostInTheOpen(
+) {
+  let refusal = Settings(environment: [:]).logLostInTheOpen(
     of: "/nowhere/vigil.db", log: "/nowhere/vigil.db-wal", writes)
   #expect(
     refusal.words
       == "DATABASE_PATH is /nowhere/vigil.db, and as vigil opened it something deleted its log, /nowhere/vigil.db-wal, or put "
-      + "another in its place: \(became). The next start would open what is there as if nothing was lost, so none is made, no "
-      + "vigil that runs on it (`pgrep -af 'vigil serve'`) is stopped, nothing is moved and nothing is given to sqlite3, before "
-      + "RUNBOOK.md's \"A log without its database\" is read")
+      + "another in its place: \(became). The next start would open what is there as if nothing was lost, so none is made, "
+      + "nothing is moved and nothing is given to sqlite3, before RUNBOOK.md's \"A log without its database\" is read"
+  )
   #expect(refusal.exitStatus == noDatabaseExitStatus)
 }
 
 /// A start whose open saw its files change says so, and not that they may have: both end so that systemd makes no start after it.
 @Test(arguments: [(true, "something moved"), (false, "something may have moved")])
-func aStartWhoseOpenLostAFileSaysWhetherItSawThat(_ isSeen: Bool, _ said: String) throws {
-  let refusal = try Settings(environment: [:]).fileLostInTheOpen(
+func aStartWhoseOpenLostAFileSaysWhetherItSawThat(_ isSeen: Bool, _ said: String) {
+  let refusal = Settings(environment: [:]).fileLostInTheOpen(
     of: "/nowhere/vigil.db", isSeen: isSeen, found: "what SQLite said")
   #expect(
     refusal.words.hasPrefix(

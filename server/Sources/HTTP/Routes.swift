@@ -192,7 +192,7 @@ struct Routes: Sendable {
   /// The journal's line of a refusal, but of one for a lost database, which `database: lost` says once. A
   /// failure of the server's has its cause in place of it.
   func refused(_ request: Request, _ error: APIError) async {
-    // every call that writes is refused so until vigil is started anew
+    // each call that is under way as vigil ends is refused so
     guard !error.isOfALostDatabase else { return }
     let path = request.uri.path
     if let end = error.bodyEnd {

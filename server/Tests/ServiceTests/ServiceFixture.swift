@@ -8,8 +8,10 @@ import VigilHarness
 @testable import Store
 
 /// Runs `body` with the project `shop`, its app `ios` and its server `shop-api`, over a database of the test's own, closed and
-/// then deleted with its folder when `body` returns or throws.
+/// then deleted with its folder when `body` returns or throws. A `body` that loses a file of the database says so, as a
+/// close is refused then.
 func withService<T>(
+  losesItsFiles: Bool = false,
   _ body: (Service, _ app: ServiceID, _ server: ServiceID) async throws -> T
 ) async throws -> T {
   try await withFolder { folder in
@@ -26,10 +28,14 @@ func withService<T>(
         )
       }
       let result = try await body(service, app, server)
-      await service.store.close()
+      if losesItsFiles {
+        await service.store.closeGivingUpLostFiles()
+      } else {
+        try await service.close()
+      }
       return result
     } catch {
-      await service.store.close()
+      await service.store.closeGivingUpLostFiles()
       throw error
     }
   }

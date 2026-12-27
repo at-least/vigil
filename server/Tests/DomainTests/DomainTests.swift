@@ -270,29 +270,3 @@ func aStoredCountPastWhatARowHoldsIsRefusedAsItIsRead(_ field: String) throws {
   #expect(!SymbolFileKind.elf.isAnID("ebd996d6 "))
   #expect(!SymbolFileKind.elf.isAnID(String(repeating: "a", count: 129)))
 }
-
-/// Files that were taken away with no other in their place nobody has opened there. Another file at the path a program may have
-/// opened, whatever became of the log, and so it may have where the log's index went alone or either is another's.
-@Test(
-  arguments: [
-    ([("vigil.db", .missing)], nil),
-    ([("vigil.db", .missing), ("vigil.db-wal", .missing), ("vigil.db-shm", .missing)], nil),
-    ([("vigil.db", .missing), ("vigil.db-wal", .missing)], nil),
-    ([("vigil.db", .missing), ("vigil.db-shm", .missing)], "the database's -shm file went"),
-    ([("vigil.db", .missing), ("vigil.db-wal", .replaced)], "another log or -shm file"),
-    (
-      [("vigil.db", .missing), ("vigil.db-wal", .missing), ("vigil.db-shm", .replaced)],
-      "another log or -shm file"
-    ),
-    ([("vigil.db", .replaced)], "another file"),
-    ([("vigil.db", .replaced), ("vigil.db-wal", .missing)], "another file"),
-    ([("vigil.db", .emptied)], "the database's file is still"),
-    ([("vigil.db-wal", .missing)], "the database's file is still"),
-    ([], "the database's file is still"),
-  ] as [([(String, DatabaseLost.LostFile.Loss)], String?)])
-func aCopyIsInDoubtWhereTheLogsRowsMayBeGone(
-  _ lost: [(String, DatabaseLost.LostFile.Loss)], _ doubt: String?
-) {
-  let found = DatabaseLost(files: lost.map { .init(name: $0.0, loss: $0.1) }, error: nil).doubt
-  #expect(found?.hasPrefix(doubt ?? "") == doubt.map { _ in true }, "\(found ?? "none")")
-}

@@ -1,7 +1,7 @@
 public import Blobs
 public import Budget
 import Crypto
-import Domain
+public import Domain
 import Foundation
 public import Store
 
@@ -34,16 +34,18 @@ public struct Service: Sendable {
     await readingTurn.stop()
   }
 
-  /// Throws `DatabaseLost` where a file of the database was lost: before a stop closes it, which writes into its file, and
-  /// before a batch's bodies or a symbol file are written, which would take the room of the disk that the copy needs.
+  /// What was found lost of the database, nil while nothing was: from then on every read and every write throws it.
+  public var databaseLost: DatabaseLost? { store.lost }
+
+  /// Throws `DatabaseLost` where a file of the database was lost: before a batch's bodies or a symbol file are written, which no
+  /// row would name.
   public func lookForTheDatabasesFiles() async throws {
     try await store.lookForItsFiles()
   }
 
-  /// Ends the use of the database: its file alone then holds every write. One that was found lost stays open until the process
-  /// ends (`Store.close`).
-  public func close() async {
-    await store.close()
+  /// Ends the use of the database: its file alone then holds every write. Throws why where it is open still (`Store.close`).
+  public func close() async throws {
+    try await store.close()
   }
 
   /// The reports waiting for the worker, and those whose read failed, read in a write transaction that writes

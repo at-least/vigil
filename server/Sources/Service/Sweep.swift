@@ -68,6 +68,8 @@ extension Service {
     try blobs.deleteDays(before: before.day) {
       sweep.days += 1
       stepped()
+      // the last backup goes back then, whose rows may name the bodies of the next day
+      if let lost = store.lost { throw lost }
     }
   }
 }

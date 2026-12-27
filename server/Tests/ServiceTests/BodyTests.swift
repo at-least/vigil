@@ -61,7 +61,7 @@ func heldBeside(_ service: Service) async throws -> (Service, lever: URL) {
     #expect(rows == [], "what a kill leaves here is files that no row names")
     try FileManager.default.removeItem(at: lever)
     let ended = await sent.result
-    await serve.close()
+    try await serve.close()
     _ = try ended.get()
     #expect(try bodies(under: service.blobs.root) == before)
     let named = try await service.store.storedRows("reports", ["blob_key"])
@@ -87,7 +87,7 @@ func heldBeside(_ service: Service) async throws -> (Service, lever: URL) {
       at: root.appending(path: "reports"), to: folder.appending(path: "reports"))
     try FileManager.default.removeItem(at: lever)
     let ended = await sent.result
-    await serve.close()
+    try await serve.close()
     _ = try ended.get()
     let left = try bodies(under: folder).keys.sorted()
     #expect(left.count == 3)
@@ -99,7 +99,7 @@ func heldBeside(_ service: Service) async throws -> (Service, lever: URL) {
     let stored = try await restarted.store(plan, of: shop, at: now)
     let named = try await restarted.store.storedRows("reports", ["blob_key"])
       .map { String($0[0].dropFirst("TEXT ".count)) }
-    await restarted.close()
+    try await restarted.close()
     #expect(stored.reports == 3)
     #expect(try bodies(under: folder).keys.sorted() == (left + named).sorted())
     for key in named {

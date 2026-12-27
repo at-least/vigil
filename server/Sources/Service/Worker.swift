@@ -112,7 +112,7 @@ extension Service {
         symbolless: symbolless, tx: tx)
       return (written, bodyGone)
     }
-    if bodyGone, case .file(let key) = waiting.body {
+    if bodyGone, store.lost == nil, case .file(let key) = waiting.body {
       // the body's day goes with the sweep, so a file left here costs nothing and stops no later report
       try? blobs.delete(BlobKey(rawValue: key))
     }

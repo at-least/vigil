@@ -298,7 +298,7 @@ private func withListener(
       try await body(port, key)
       group.cancelAll()
     }
-    await service.close()
+    try await service.close()
   }
 }
 

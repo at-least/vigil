@@ -73,7 +73,7 @@ private func reportBodies(_ service: Service) throws -> [String] {
     #expect(try symbolFiles(service).count == 2)
     try FileManager.default.removeItem(at: held)
     let ended = await deletion.result
-    await command.close()
+    try await command.close()
     _ = try ended.get()
     #expect(try symbolFiles(service) == [])
     #expect(try reportBodies(service) == [])
@@ -171,44 +171,45 @@ private func reportBodies(_ service: Service) throws -> [String] {
     #expect(rest.rows > 0)
     #expect(rest.pages > 0)
     #expect(rest.longestPage > .zero)
-    await command.close()
+    try await command.close()
     let projects = try await service.store.storedRows("projects", ["slug"])
     #expect(projects == [["TEXT meanwhile"]])
     #expect(try await service.store.storedRows("batches", ["batch_id"]).isEmpty)
   }
 }
 
-/// A loss is told as one, in a deletion with the project that a copy may still hold, before a file of the project goes.
+/// A loss is told as one, by a deletion before a file of the project goes.
 @Test func anAdminCommandThatMeetsALossIsRefusedForIt() async throws {
-  try await withService { service, _, _ in
+  try await withService(losesItsFiles: true) { service, _, _ in
     try await store(mapping("0a"), in: service)
     let body = BlobKey.dated(.reports, project: shop, at: now, name: "body")
     try await service.blobs.write(unnamed: [(key: body, bytes: Data())], by: .app)
-    let path = service.databasePath
+    let path = service.store.path
     // the command is a process of its own, which has found nothing before
     let command = Service(store: try await Store(path: path), blobs: service.blobs)
     try FileManager.default.moveItem(atPath: path, toPath: path + ".away")
     let lost = DatabaseLost(files: [.init(name: "vigil.db", loss: .missing)], error: nil)
-    await #expect(throws: AdminRefusal.databaseLost(lost, deleting: nil)) {
+    await #expect(throws: AdminRefusal.databaseLost(lost)) {
       try await service.createProject(slug: "another", now: now)
     }
-    await #expect(throws: AdminRefusal.databaseLost(lost, deleting: "shop")) {
+    await #expect(throws: AdminRefusal.databaseLost(lost)) {
       try await command.deleteProject(slug: "shop")
     }
+    await command.store.closeGivingUpLostFiles()
     #expect(try reportBodies(service).count == 1)
     #expect(try symbolFiles(service).count == 1)
   }
 }
 
 /// The last write of a deletion deletes the bodies that came since the first pass, which no rollback brings back: where the file
-/// was lost by then it deletes none, as the copy of the vigil that runs on has their rows.
+/// was lost by then it deletes none, as the last backup, which goes back then, may have their rows.
 @Test func aDeletionWhoseLastWriteFindsTheDatabaseLostDeletesNoBody() async throws {
-  try await withService { service, _, _ in
+  try await withService(losesItsFiles: true) { service, _, _ in
     let root = service.blobs.root
     let held = root.appending(path: "database-fails")
     // the rows go by the first, and the second finds none
     try Data("held 2".utf8).write(to: held)
-    let path = service.databasePath
+    let path = service.store.path
     let command = Service(
       store: try await Store(path: path, failingWhileFileAt: held.path), blobs: service.blobs)
     let deletion = Task { try await command.deleteProject(slug: "shop") }
@@ -220,9 +221,8 @@ private func reportBodies(_ service: Service) throws -> [String] {
     try FileManager.default.moveItem(atPath: path, toPath: path + ".away")
     try FileManager.default.removeItem(at: held)
     let lost = DatabaseLost(files: [.init(name: "vigil.db", loss: .missing)], error: nil)
-    await #expect(throws: AdminRefusal.databaseLost(lost, deleting: "shop")) {
-      try await deletion.value
-    }
+    await #expect(throws: AdminRefusal.databaseLost(lost)) { try await deletion.value }
+    await command.store.closeGivingUpLostFiles()
     #expect(try reportBodies(service).count == 1)
   }
 }

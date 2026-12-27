@@ -135,10 +135,11 @@ extension Service {
       }
       // lookup: asked of each file that was written
       let isNamed = Set(named)
-      blobs.discard(unnamed: keys.filter { !isNamed.contains($0) })
+      if store.lost == nil { blobs.discard(unnamed: keys.filter { !isNamed.contains($0) }) }
       return outcome
     } catch {
-      blobs.discard(unnamed: keys)
+      // once the database is lost no file goes: the sweep of its day deletes what no row names
+      if store.lost == nil { blobs.discard(unnamed: keys) }
       throw error is TooManyNewReleases ? .tooManyNewReleases : .unexpected(error)
     }
   }

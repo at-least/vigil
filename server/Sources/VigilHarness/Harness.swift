@@ -92,10 +92,16 @@ public struct Server: Sendable {
     serving.askToStop()
   }
 
-  /// Asks the server's process for another copy of its lost database, as `systemctl kill --signal=SIGUSR1` does.
-  public func askForACopy() throws {
+  /// Holds the server's process where it is (SIGSTOP), until `letGo`: it answers nothing, and only a kill ends it.
+  public func hold() throws {
     guard let serving else { throw HarnessError(description: "no serve was started") }
-    serving.send(SIGUSR1)
+    serving.send(SIGSTOP)
+  }
+
+  /// Has a process that `hold` holds go on.
+  public func letGo() throws {
+    guard let serving else { throw HarnessError(description: "no serve was started") }
+    serving.send(SIGCONT)
   }
 
   /// The clock every vigil process of this server reads, for the test to read and move: refused on a server that
@@ -270,8 +276,8 @@ private func withServer<T>(
     await serving.stop()
     return result
   } catch {
-    // killed, as a stop would wait without end for what a lever holds that the body did not come to let go (a copy, a
-    // request's write), and the body's error would never be told
+    // killed, as a stop would wait without end for what the body holds and did not come to let go (the process, a request's
+    // write by a lever), and the body's error would never be told
     await serving.endAtOnce()
     throw error
   }

@@ -188,9 +188,9 @@ private func deleteInterruptedUploads(_ service: Service) async throws -> Int {
       #expect(try symbolFiles(service) == stored)
       #expect(try blobs.read(BlobKey(rawValue: stored[0])) == mapping("abc", "# first"))
     } catch {
-      await service.close()
+      await service.store.closeGivingUpLostFiles()
       throw error
     }
-    await service.close()
+    try await service.close()
   }
 }
