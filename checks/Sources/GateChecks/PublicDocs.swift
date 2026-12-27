@@ -51,16 +51,18 @@ func numbersInPublicDocs(_ files: [RepositoryFile]) -> [Finding] {
 /// on.
 private func kotlinDocs(_ source: String) -> [(name: String, text: String, line: Int)] {
   let lines = numberedLines(source).map { $0.text.trimmingCharacters(in: .whitespaces) }
-  let isCode = numberedLines(kotlinCodeOf(source)).map { !$0.text.allSatisfy(\.isWhitespace) }
+  let code = numberedLines(kotlinCodeOf(source)).map {
+    $0.text.trimmingCharacters(in: .whitespaces)
+  }
   return kotlinDeclarations(source).compactMap { name, line in
-    kotlinDoc(of: line, in: lines, isCode: isCode).map { (name, $0.text, $0.line) }
+    kotlinDoc(of: line, in: lines, code: code).map { (name, $0.text, $0.line) }
   }
 }
 
 /// The text of the one `/** … */` that begins `line`, or that ends above it with the annotations and remarks between passed
 /// over, and the line it begins on. nil where there is none; one behind other code of `line`, as in `class A(/** … */ val b`,
-/// is not looked for. `isCode` says of each line whether it holds more than comments and literals.
-private func kotlinDoc(of line: Int, in lines: [String], isCode: [Bool]) -> (
+/// is not looked for. `code` is each line without its comments and literals.
+private func kotlinDoc(of line: Int, in lines: [String], code: [String]) -> (
   text: String, line: Int
 )? {
   let own = lines[line - 1]
@@ -68,18 +70,48 @@ private func kotlinDoc(of line: Int, in lines: [String], isCode: [Bool]) -> (
     return (prose(ofDocLines: [own[..<close.lowerBound]]), line)
   }
   var end = line - 1
-  while end > 0, ["@", "// "].contains(where: lines[end - 1].hasPrefix) { end -= 1 }
+  while end > 0 {
+    if lines[end - 1].hasPrefix("// ") {
+      end -= 1
+    } else if let first = firstLineOfAnnotations(endingAt: end, in: lines, code: code) {
+      end = first - 1
+    } else {
+      break
+    }
+  }
   guard end > 0, lines[end - 1].hasSuffix("*/") else { return nil }
   var start = end - 1
-  while start > 0, !isCode[start], !lines[start].hasPrefix("/*") { start -= 1 }
+  while start > 0, code[start].isEmpty, !lines[start].hasPrefix("/*") { start -= 1 }
   // code before the comment on its first line, or on its one line, makes it no declaration's
-  guard !isCode[start], lines[start].hasPrefix("/**") else { return nil }
+  guard code[start].isEmpty, lines[start].hasPrefix("/**") else { return nil }
   return (prose(ofDocLines: lines[start..<end].map { $0[...] }), start + 1)
 }
 
+/// The line on which the annotations begin that end on line `end`, where those lines hold nothing else: one that declares
+/// something behind its annotation is the end of what is above it.
+private func firstLineOfAnnotations(endingAt end: Int, in lines: [String], code: [String]) -> Int? {
+  var first = end
+  var text = code[end - 1]
+  // back to the line that opens what this one closes
+  while first > 1, text.count(where: { $0 == ")" }) > text.count(where: { $0 == "(" }) {
+    first -= 1
+    text = code[first - 1] + "\n" + text
+  }
+  guard lines[first - 1].hasPrefix("@") else { return nil }
+  var rest = Substring(text)
+  while let name = rest.prefixMatch(of: #/\s*@[\w.:]+[\ \t]*/#) {
+    rest = rest[name.range.upperBound...]
+    if rest.hasPrefix("("), let close = closingParenthesis(rest) {
+      rest = rest[rest.index(after: close)...]
+    }
+  }
+  return rest.allSatisfy(\.isWhitespace) ? first : nil
+}
+
 /// The doc comment that Swift gives `declaration`, and the line it begins on: of the comments above the whole of it, its
-/// attributes too, the `///` lines and `/** … */` after the last blank line between two of them. One after an attribute is
-/// none to Swift.
+/// attributes too, the `///` lines and `/** … */` after the last one that a blank line stands right before: two with a remark
+/// between them are one, though a blank line stands above the remark, as swiftc reads them. One after an attribute is none
+/// to Swift.
 func swiftDoc(of declaration: DeclSyntax, by converter: SourceLocationConverter) -> (
   text: String, line: Int
 )? {

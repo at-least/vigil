@@ -369,7 +369,7 @@ private func constructorParenthesis(_ text: Substring) -> Substring.Index? {
 }
 
 /// Where the parenthesis that opens `text` closes.
-private func closingParenthesis(_ text: Substring) -> Substring.Index? {
+func closingParenthesis(_ text: Substring) -> Substring.Index? {
   var depth = 0
   for index in text.indices {
     if text[index] == "(" { depth += 1 }
