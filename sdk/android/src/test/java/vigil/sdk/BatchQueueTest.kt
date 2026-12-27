@@ -535,6 +535,16 @@ class BatchQueueTest {
         assertEquals(listOf("lines" to 200L, "records" to 100L), counts(q.sealed().last()))
     }
 
+    /** Counts whose sum no Long holds are the most that one holds, and so none under 0. */
+    @Test
+    fun countsPastWhatALongHoldsAreTheMostItHolds() {
+        opened().count(DroppedKind.lines, Long.MAX_VALUE)
+        val next = opened("220", nowMs = 20)
+        next.count(DroppedKind.lines, 5)
+        next.seal()
+        assertEquals(listOf("lines" to Long.MAX_VALUE), counts(next.sealed().last()))
+    }
+
     /**
      * Counts that a killed launch left days ago take no operation of its with them that began
      * since: they are as of then.
@@ -682,6 +692,27 @@ class BatchQueueTest {
                     "vigil could not read the head of 0000000000002.batch: beganAtMs: $why",
                 ),
                 said.lines().filter { it.isNotEmpty() },
+            )
+        }
+    }
+
+    /** A count under 0 is none: it does not read, as it would take from the others. */
+    @Test
+    fun aCountUnderNoneDoesNotRead() {
+        for (count in listOf(-1L, Long.MIN_VALUE)) {
+            dir.listFiles().orEmpty().forEach(::deleteOrThrow)
+            opened().count(DroppedKind.lines, count)
+            val next = queue()
+            val said = saidOnSystemErr {
+                assertEquals(0, next.open(launchOf("220"), nowMs = 20, pid = 1))
+                val (sent, dropped) = next.sentAndNot(nowMs = 20)
+                assertEquals("$count", 0, sent.sumOf { it.records.size })
+                assertEquals(listOf(DroppedKind.batches to 1L), dropped.map { it.what to it.count })
+            }
+            assertEquals(
+                "vigil could not read a record of 0000000000002.batch: dropped.count: " +
+                    "expected a number of 0 or more, found one under 0",
+                said.trimEnd(),
             )
         }
     }

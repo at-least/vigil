@@ -452,7 +452,7 @@ internal class Recorder(
 
     /** Counts [count] more of [what] as thrown away, which the next [send] records. */
     private fun threwAway(what: DroppedKind, count: Long) {
-        if (count > 0) thrownAway[what] = (thrownAway[what] ?: 0) + count
+        if (count > 0) thrownAway[what] = together(thrownAway[what] ?: 0, count)
     }
 
     private fun threwAway(counts: List<Dropped>) = counts.forEach { threwAway(it.what, it.count) }

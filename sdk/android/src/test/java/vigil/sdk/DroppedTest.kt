@@ -349,4 +349,22 @@ class DroppedTest {
             queue.throwAway(start).map { it.what.rawValue to it.count },
         )
     }
+
+    /** Counts of several batches trimmed together are at the most what a Long holds. */
+    @Test
+    fun countsOfBatchesTrimmedTogetherAreTheMostALongHolds() {
+        val queue = BatchQueue(dir, Long.MAX_VALUE).apply { open(launchOf("219"), 10, 1) }
+        repeat(2) {
+            val count = Dropped(Instant.fromEpochMilliseconds(5), DroppedKind.lines, Long.MAX_VALUE)
+            queue.append(AppRecord.dropped(count), atMs = 5, nowMs = 5)
+            queue.seal()
+        }
+        started(pid = 2, queueLimit = 0).settle()
+        started(pid = 3).tickNow()
+        assertEquals(
+            "with the starts of the two launches before",
+            mapOf("batches" to 2L, "lines" to Long.MAX_VALUE),
+            dropped().toMap(),
+        )
+    }
 }

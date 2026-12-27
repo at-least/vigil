@@ -80,6 +80,14 @@ internal class SealedBatch(val head: BatchHead, val records: List<AppRecord>) {
 }
 
 /**
+ * Two counts of what was thrown away, neither under 0, as one, at the most what a Long holds: they
+ * are read from the disk, where one may be as large as that, and a sum that wrapped around would be
+ * under 0.
+ */
+internal fun together(one: Long, other: Long): Long =
+    if (one > Long.MAX_VALUE - other) Long.MAX_VALUE else one + other
+
+/**
  * The records on the disk until vigil has them, so a crash or an OS kill loses none.
  *
  * What has ended (an operation, a logged error, a count of what was thrown away) is appended to
@@ -335,7 +343,9 @@ internal class BatchQueue(
         val counts =
             (countsIn(waited) + more)
                 .groupBy { it.what }
-                .map { (what, of) -> AppRecord.dropped(Dropped(at, what, of.sumOf { it.count })) }
+                .map { (what, of) ->
+                    AppRecord.dropped(Dropped(at, what, of.map { it.count }.reduce(::together)))
+                }
         val head = waited.head.copy(launch = under, beganAtMs = atMs)
         writeAtomically(current, textOf(head, counts))
         pendingRecords = counts.size
@@ -530,17 +540,28 @@ internal class BatchQueue(
         readOrNull(line.orEmpty(), serializer<BatchHead>(), "the head of ${file.name}", isSaid)
 
     /**
-     * What [file] holds, or null where any line of it does not read, which [isSaid] on System.err.
+     * What [file] holds, or null where any line of it does not read, a count under 0 among them,
+     * which [isSaid] on System.err.
      */
     private fun readWhole(file: File, isSaid: Boolean = true): SealedBatch? {
         val lines = file.readText().removeSuffix("\n").split("\n")
         val head = headIn(lines.first(), file, isSaid) ?: return null
+        val nameOfARecord = "a record of ${file.name}"
         val records =
             lines.drop(1).map {
-                readOrNull(it, serializer<AppRecord>(), "a record of ${file.name}", isSaid)
-                    ?: return null
+                readOrNull(it, serializer<AppRecord>(), nameOfARecord, isSaid) ?: return null
             }
-        return SealedBatch(head, records)
+        val batch = SealedBatch(head, records)
+        if (countsIn(batch).any { it.count < 0 }) {
+            if (isSaid) {
+                System.err.println(
+                    "vigil could not read $nameOfARecord: dropped.count: " +
+                        "expected a number of 0 or more, found one under 0",
+                )
+            }
+            return null
+        }
+        return batch
     }
 
     /**
