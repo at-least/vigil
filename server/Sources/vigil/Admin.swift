@@ -746,8 +746,10 @@ func withService<T>(
 }
 
 /// Runs an admin call on the service the settings name, its refusal worded.
-func admin<T>(_ call: (Service) async throws(AdminRefusal) -> T) async throws -> T {
-  try await withService(entrySettings) { service in
+func admin<T>(
+  _ settings: Settings, _ call: (Service) async throws(AdminRefusal) -> T
+) async throws -> T {
+  try await withService(settings) { service in
     do throws(AdminRefusal) {
       return try await call(service)
     } catch {
@@ -1078,7 +1080,7 @@ struct ProjectCommand: AsyncParsableCommand {
     func run() async throws {
       let settings = entrySettings
       let url = try settings.requirePublicURL()
-      let (project, key) = try await admin { service throws(AdminRefusal) in
+      let (project, key) = try await admin(settings) { service throws(AdminRefusal) in
         try await service.createProject(slug: slug, now: now())
       }
       print(
@@ -1124,7 +1126,7 @@ struct ProjectCommand: AsyncParsableCommand {
           + "may take minutes"
       )
       let began = ContinuousClock.now
-      let deleted = try await admin { service throws(AdminRefusal) in
+      let deleted = try await admin(entrySettings) { service throws(AdminRefusal) in
         try await service.deleteProject(slug: slug)
       }
       print(
@@ -1159,7 +1161,7 @@ struct KeyCommand: AsyncParsableCommand {
     var kind: IngestKeyKind = .app
 
     func run() async throws {
-      let key = try await admin { service throws(AdminRefusal) in
+      let key = try await admin(entrySettings) { service throws(AdminRefusal) in
         try await service.createKey(slug: project, kind: kind, now: now())
       }
       print("\(kind.rawValue) ingest key \(key) for \(project)")
@@ -1177,7 +1179,7 @@ struct KeyCommand: AsyncParsableCommand {
     var project: String
 
     func run() async throws {
-      let keys = try await admin { service throws(AdminRefusal) in
+      let keys = try await admin(entrySettings) { service throws(AdminRefusal) in
         try await service.keys(slug: project)
       }
       let start = try keys.last { $0.kind == .app }.map {
@@ -1242,7 +1244,9 @@ struct KeyCommand: AsyncParsableCommand {
             """.utf8))
       }
       let key = try keyOfTheInput(readsOneLine: isTerminal)
-      try await admin { service throws(AdminRefusal) in try await service.revokeKey(key) }
+      try await admin(entrySettings) { service throws(AdminRefusal) in
+        try await service.revokeKey(key)
+      }
       print("revoked \(key)")
     }
   }
@@ -1332,7 +1336,7 @@ struct BinaryCommand: AsyncParsableCommand {
           words:
             "--reason is \(reason.utf8.count) bytes: say why in 1 to \(maxReasonBytes) bytes")
       }
-      try await admin { service throws(AdminRefusal) in
+      try await admin(entrySettings) { service throws(AdminRefusal) in
         try await service.declareSymbolless(
           binary: name, slug: project, reason: reason, now: now())
       }
@@ -1351,7 +1355,7 @@ struct BinaryCommand: AsyncParsableCommand {
     var project: String
 
     func run() async throws {
-      let binaries = try await admin { service throws(AdminRefusal) in
+      let binaries = try await admin(entrySettings) { service throws(AdminRefusal) in
         try await service.symbollessBinaries(slug: project)
       }
       for binary in binaries {
@@ -1377,7 +1381,7 @@ struct BinaryCommand: AsyncParsableCommand {
     var name: String
 
     func run() async throws {
-      try await admin { service throws(AdminRefusal) in
+      try await admin(entrySettings) { service throws(AdminRefusal) in
         try await service.undeclareSymbolless(binary: name, slug: project)
       }
       print("undeclared \(name) in \(project)")
@@ -1407,7 +1411,7 @@ struct ServiceCommand: AsyncParsableCommand {
     var project: String
 
     func run() async throws {
-      let services = try await admin { service throws(AdminRefusal) in
+      let services = try await admin(entrySettings) { service throws(AdminRefusal) in
         try await service.services(slug: project)
       }
       if services.isEmpty {
@@ -1439,7 +1443,7 @@ struct TokenCommand: AsyncParsableCommand {
     var scope: TokenScope = .agent
 
     func run() async throws {
-      let secret = try await admin { service throws(AdminRefusal) in
+      let secret = try await admin(entrySettings) { service throws(AdminRefusal) in
         try await service.createToken(
           name: TokenName(rawValue: name), scope: scope, now: now())
       }
@@ -1455,7 +1459,9 @@ struct TokenCommand: AsyncParsableCommand {
       abstract: "List the tokens by name, never their secrets.")
 
     func run() async throws {
-      for token in try await admin({ service throws(AdminRefusal) in try await service.tokens() }) {
+      for token in try await admin(
+        entrySettings, { service throws(AdminRefusal) in try await service.tokens() })
+      {
         print(
           "\(token.name.rawValue)  \(token.scope.rawValue)  created \(iso8601(token.createdAt))")
       }
@@ -1471,7 +1477,7 @@ struct TokenCommand: AsyncParsableCommand {
     var name: String
 
     func run() async throws {
-      try await admin { service throws(AdminRefusal) in
+      try await admin(entrySettings) { service throws(AdminRefusal) in
         try await service.revokeToken(name: TokenName(rawValue: name))
       }
       print("revoked \(name)")
@@ -1488,7 +1494,7 @@ struct ToolCalls: AsyncParsableCommand {
   )
 
   func run() async throws {
-    let counts = try await admin { service throws(AdminRefusal) in
+    let counts = try await admin(entrySettings) { service throws(AdminRefusal) in
       try await service.toolCalls(days: keptDays, now: now())
     }
     for tool in tools.map(\.name.rawValue).sorted() {

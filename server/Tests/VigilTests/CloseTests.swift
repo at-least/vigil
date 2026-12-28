@@ -57,7 +57,8 @@ private func made(in folder: URL) async throws -> (Settings, path: String) {
 }
 
 #if os(Linux)
-  /// A disk that takes no more is no loss: the command fails and leaves no mark, and the next goes through once there is room.
+  /// A disk that takes no more, until the command has ended, is no loss: the command fails by the disk's own error and leaves no mark,
+  /// and the next goes through once there is room.
   @Test func aCommandOnAFullDiskLeavesNoMark() async throws {
     try await withFolder { folder in
       _ = await #expect(processExitsWith: .success) { [folder = folder as URL] in
@@ -68,15 +69,24 @@ private func made(in folder: URL) async throws -> (Settings, path: String) {
           var limit = rlimit(rlim_cur: bytes, rlim_max: rlim_t.max)
           try #require(unsafe setrlimit(__rlimit_resource_t(RLIMIT_FSIZE.rawValue), &limit) == 0)
         }
-        await #expect(throws: (any Error).self) {
-          try await withService(settings) { service in
-            defer { try? mayBe(rlim_t.max) }
-            try mayBe(4096)
+        let refused = await #expect(throws: Mistake.self) {
+          try await admin(settings) { service throws(AdminRefusal) in
+            do {
+              try mayBe(4096)
+            } catch {
+              Issue.record(error)
+            }
             _ = try await service.createProject(slug: "full", now: Timestamp(rawValue: 1))
           }
         }
+        try mayBe(rlim_t.max)
+        #expect(
+          refused?.words.contains("SQLite failed (778): disk I/O error, at the commit") == true,
+          "\(refused?.words ?? "")")
+        #expect(refused?.lost == nil)
+        #expect(refused?.exitStatus == 2)
         #expect(!FileManager.default.fileExists(atPath: path + "-lost"))
-        try await withService(settings) { service in
+        try await admin(settings) { service throws(AdminRefusal) in
           _ = try await service.createProject(slug: "after", now: Timestamp(rawValue: 1))
         }
       }
