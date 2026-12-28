@@ -104,6 +104,202 @@ private let noon = morning.adding(12 * anHour)
   }
 }
 
+/// The error that the app logged in the trace.
+private func ofTheApp(_ function: String, trace: Int) -> PlannedBatch {
+  phone(crashes: [logged(function, at: noon, trace: trace)])
+}
+
+private func title(_ function: String) -> String { "Shop/Orders.swift \(function): \(function)" }
+
+/// Whoever has a copy of the app chooses the trace that their request brings to the server, so an error of the app leaves the
+/// problem of a server's flow as it is: whether it is the first of its group, or its group has a problem, or one that was dismissed.
+@Test(arguments: ["none", "a problem", "a dismissed one"])
+func anAppsErrorLeavesTheProblemOfAServersFlow(before: String) async throws {
+  try await withService { service, _, _ in
+    try await service.goLive("1", at: noon)
+    if before != "none" {
+      try await service.take(ofTheApp("cart()", trace: 1), at: noon)
+      try await service.readAll(now: noon)
+    }
+    if before == "a dismissed one" {
+      let ofTheApp = try #require(try await service.allProblems().first)
+      try await service.store.write { tx in
+        try tx.dismiss(ofTheApp, reason: "made up", who: "claude", at: noon)
+      }
+    }
+    try await service.take(
+      ShopProcess().sent([ran("order", .failed, "db", at: noon, trace: 10)]), at: noon)
+    let now = try await service.lookFor(after: noon)
+    try await service.take(ofTheApp("cart()", trace: 10), at: now)
+    try await service.readAll(now: now)
+    let ofTheError = Told(
+      .error, state: before == "a dismissed one" ? .dismissed : .open, of: title("cart()"))
+    #expect(
+      try await service.told()
+        == (before == "none"
+          ? [Told(.failed, of: "order"), ofTheError] : [ofTheError, Told(.failed, of: "order")]))
+    let order = try #require(try await service.allProblems().first { $0.title.rawValue == "order" })
+    #expect(try await service.store.read { try $0.service(order.service).kind } == .server)
+  }
+}
+
+/// A server's flow that failed has a problem though an error of an app in its trace has one, or a flow of an app says that it ran inside
+/// it.
+@Test func whatAnAppSaysFailedInAServersTraceTellsNothingOfTheServer() async throws {
+  try await withService { service, _, _ in
+    try await service.goLive("1", at: noon)
+    try await service.take(ofTheApp("cart()", trace: 10), at: noon)
+    try await service.readAll(now: noon)
+    try await service.take(
+      phone([ran("send", .failed, "offline", at: noon, trace: 11, span: 2, inside: 1)]), at: noon)
+    try await service.take(
+      ShopProcess().sent([
+        ran("order", .failed, "db", at: noon, trace: 10),
+        ran("ship", .failed, "db", at: noon, trace: 11),
+      ]), at: noon)
+    try await service.lookFor(after: noon)
+    #expect(
+      try await service.told() == [
+        Told(.error, of: title("cart()")), Told(.failed, of: "send"), Told(.failed, of: "order"),
+        Told(.failed, of: "ship"),
+      ])
+  }
+}
+
+/// What an app's flow failed by may be its own error or the server's, whichever came first, or a flow of the server's inside it.
+@Test func anAppsFlowIsToldByItsOwnErrorAndByTheServers() async throws {
+  try await withService { service, _, _ in
+    try await service.goLive("1", at: noon)
+    func failed(_ name: String, trace: Int) -> PlannedRun {
+      ran(name, .failed, "offline", at: noon, trace: trace)
+    }
+    try await service.take(ofTheApp("cart()", trace: 1), at: noon)
+    try await service.readAll(now: noon)
+    try await service.take(
+      ShopProcess().sent(
+        [ran("charge", .failed, "bank", at: noon, trace: 3, span: 2, inside: 1)],
+        errors: [logged("order()", at: noon, trace: 2)]), at: noon)
+    try await service.take(
+      phone([
+        failed("load", trace: 1), failed("send", trace: 2), failed("pay", trace: 3),
+        failed("open", trace: 4), failed("save", trace: 5),
+      ]), at: noon)
+    let now = try await service.lookFor(after: noon)
+    let told = [
+      Told(.error, of: title("cart()")), Told(.error, of: title("order()")),
+      Told(.failed, of: "charge"),
+    ]
+    #expect(
+      try await service.told() == told + [Told(.failed, of: "open"), Told(.failed, of: "save")])
+    try await service.take(ofTheApp("late()", trace: 4), at: now)
+    try await service.readAll(now: now)
+    try await service.take(
+      ShopProcess().sent(errors: [logged("ship()", at: noon, trace: 5)]), at: now)
+    #expect(
+      try await service.told()
+        == told + [Told(.error, of: title("late()")), Told(.error, of: title("ship()"))])
+  }
+}
+
+/// Where two flows of the trace have a problem each, a late error takes over the first and tells of the next.
+@Test func anErrorThatComesLateTellsOfEachFlowOfItsTrace() async throws {
+  try await withService { service, _, _ in
+    try await service.take(
+      ShopProcess().sent([
+        ran("order", .failed, "db", at: noon, trace: 1),
+        ran("ship", .failed, "db", at: noon, trace: 1, span: 2),
+      ]), at: noon)
+    let now = try await service.lookFor(after: noon)
+    #expect(try await service.told() == [Told(.failed, of: "order"), Told(.failed, of: "ship")])
+    let late = try await service.take(
+      ShopProcess().sent(errors: [logged("pay()", at: noon, trace: 1)]), at: now)
+    #expect(late.problems.map(\.what) == [.takenOver, .toldByAnother])
+    #expect(
+      try await service.told() == [
+        Told(.error, of: title("pay()")), Told(.failed, state: .gone, of: "ship"),
+      ])
+  }
+}
+
+/// How many rows of others stand before the project's own in a trace.
+private let ofOthers = maxLookedAtOfATrace + 10
+
+/// What others sent under the trace of a server's flow hides nothing of it, however much: another project's, the app's, nor a debug
+/// build's of the server.
+@Test(arguments: ["another project", "the app", "a debug build"])
+func whatOthersSentUnderATraceHidesNothing(of whom: String) async throws {
+  try await withService { service, _, _ in
+    try await service.goLive("1", at: noon)
+    let runs = (0..<ofOthers).map {
+      ran("list", at: noon, trace: 1 + $0 % 2, span: 100 + $0)
+    }
+    let errors = (0..<ofOthers).map { _ in logged("other()", .warn, at: noon, trace: 1) }
+    switch whom {
+    case "another project":
+      let other = try #require(try await service.store.write { try $0.insertProject(slug: "bank") })
+      _ = try await service.store(
+        ShopProcess().sent(runs + runs, errors: errors), of: other, at: noon)
+    case "the app":
+      try await service.take(phone(runs + runs, crashes: errors), at: noon)
+      try await service.readAll(now: noon)
+    default:
+      var batch = ShopProcess().sent(runs + runs, errors: errors)
+      batch.counts = false
+      try await service.take(batch, at: noon)
+    }
+    try await service.take(
+      ShopProcess().sent(
+        [
+          ran("order", .failed, "db", at: noon, trace: 1),
+          ran("buy", .failed, "bank", at: noon, trace: 2),
+          ran("charge", .failed, "bank", at: noon, trace: 2, span: 2, inside: 1),
+        ], errors: [logged("order()", at: noon, trace: 1)]), at: noon)
+    try await service.lookFor(after: noon)
+    #expect(
+      try await service.told() == [
+        Told(.error, of: title("order()")), Told(.failed, of: "charge"),
+      ])
+  }
+}
+
+/// Of an app's flow the server's runs and errors are read beside the app's, whose own fill no place of theirs.
+@Test func whatAnAppSentHidesNoServersFailureFromItsFlow() async throws {
+  try await withService { service, _, _ in
+    try await service.goLive("1", at: noon)
+    let runs = (0..<ofOthers).map { ran("list", at: noon, trace: 1, span: 100 + $0) }
+    let errors = (0..<ofOthers).map { logged("made\($0)()", .warn, at: noon, trace: 2) }
+    try await service.take(phone(runs, crashes: errors), at: noon)
+    try await service.readAll(now: noon)
+    try await service.take(
+      ShopProcess().sent(
+        [ran("charge", .failed, "bank", at: noon, trace: 1, span: 2, inside: 1)],
+        errors: [logged("order()", at: noon, trace: 2)]), at: noon)
+    try await service.take(
+      phone([
+        ran("buy", .failed, "bank", at: noon, trace: 1),
+        ran("send", .failed, "500", at: noon, trace: 2),
+      ]), at: noon)
+    try await service.lookFor(after: noon)
+    #expect(
+      try await service.told() == [
+        Told(.error, of: title("order()")), Told(.failed, of: "charge"),
+      ])
+  }
+}
+
+/// A server that warns again and again before its error, in one trace, hides that error by none of them.
+@Test func aWarnThatIsLoggedAgainAndAgainHidesNoError() async throws {
+  try await withService { service, _, _ in
+    let warnings = (0..<ofOthers).map { _ in logged("stock()", .warn, at: noon, trace: 1) }
+    try await service.take(
+      ShopProcess().sent(
+        [ran("order", .failed, "db", at: noon, trace: 1)],
+        errors: warnings + [logged("order()", at: noon, trace: 1)]), at: noon)
+    try await service.lookFor(after: noon)
+    #expect(try await service.told() == [Told(.error, of: title("order()"))])
+  }
+}
+
 /// One caller who is refused as often as the flow bears within ten minutes, and not one more slowly, nor as many callers once each.
 @Test func aCallerRefusedAgainAndAgainOpensAProblem() async throws {
   func refusals(_ word: String, by caller: (Int) -> String, every: Int64, trace: Int)

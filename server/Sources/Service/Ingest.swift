@@ -358,7 +358,8 @@ private struct BatchWrite {
             outsideMicroseconds: run.outsideMicroseconds, calls: run.calls, detail: run.detail,
             caller: run.caller, subject: run.subject, requestID: run.requestID,
             traceID: run.traceID, spanID: run.spanID, parentSpanID: run.parentSpanID,
-            before: run.before, counts: batch.counts), release: release, instance: batch.instance))
+            before: run.before, counts: batch.counts), of: service, release: release,
+          instance: batch.instance))
       stored.runs += 1
     }
     guard batch.counts else { return }

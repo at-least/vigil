@@ -1421,8 +1421,10 @@ Service (Problems.swift) and the journal do.
 - **`failed`, `repeated` and `restarted`, by the minute's look.** It goes through the runs by their ids and keeps in `looks` how far it came,
   in the transaction of each page: a stop, a kill or a late batch leaves none out and has none looked at twice, whatever time the run says of itself. A run
   waits `waitForAnError` before its turn, as its error may come in the next batch, and `failed` opens nothing where an
-  error of the trace has a problem, or a flow that ran inside it failed too. Where the error comes later all the same, its group takes the
-  problem over, or, having one, tells of it (`takeOver`).
+  error of the trace has a problem, or a flow that ran inside it failed too. Where the error comes later all the same, its group takes over the
+  first problem that an end of the trace opened, or, having one, tells of it, and tells of the problem of each other end (`takeOver`).
+  What an app sends tells of no server's run (`ServiceKind.toldBy`): whoever has a copy of the app chooses the trace that a request brings
+  to the server. A run of a server is told of by the runs and errors of the project's servers alone, and one of an app by those of its apps and its servers.
   `cancelled` is no failure: a server that stops, and a caller who leaves, end a flow so.
   `repeated` asks at each refusal how often its caller had it before and after, so that a batch that came late counts as well, and finds
   each try-on once, at the refusal that reaches the number.
@@ -1470,7 +1472,8 @@ Service (Problems.swift) and the journal do.
 
 **What is bounded.** Each statement takes a page or what one release, trace or name has, and each change is a transaction of its own, so a batch waits no longer for a look than for
 another batch. A look reads beside the writer and holds it for what it found; what it asks of a trace or a caller for one run is bounded too, as whoever has a key
-can write any number into either. One that is stopped tells the journal what it had written, as no later look tells of it again. An app's key is in every copy of the app, so a project's
+can write any number into either. Of a trace it asks for `maxLookedAtOfATrace` of production's runs of the project's servers, and as many of its apps, each by the index, and for
+each group of an error once, so that no other project, no debug build, no app beside a server's run and no error that is met again and again takes the place of what it looks for. One that is stopped tells the journal what it had written, as no later look tells of it again. An app's key is in every copy of the app, so a project's
 apps open `maxNewAppProblemsPerDay` in a day, which leaves its servers' alone; what is past it stays in the counts, `sender_days` and the journal say since when, and a later day's look
 opens it while it is met. A problem of an app that nobody wrote to goes with its log once nothing of it was met for the kept days
 (`sweepProblems`), as those rows would else grow by whatever a stranger makes up. Every other one is kept, and the sweep leaves its group and its name.

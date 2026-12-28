@@ -103,8 +103,9 @@ extension WriteTx {
     var answer = RunsLookedAt()
     // lookup: the services of the page, a few, found by their ids
     var services: [ServiceID: StoredService] = [:]
-    // lookup: what is read of a trace once a page, as one may be of all its runs, found by the trace
-    var traces: [Data: LookedAtTrace] = [:]
+    // lookup: what is read of a trace once a page, as one may be of all its runs, found by the trace and by who
+    // asks
+    var traces: [SendersTrace: LookedAtTrace] = [:]
     for run in try read.flowRuns(after: looks.runsThrough, through: through) {
       answer.flows += 1
       let service = try services[run.service] ?? read.service(run.service)
@@ -123,7 +124,8 @@ extension WriteTx {
 
   // lookup: as of the page
   private func look(
-    at run: FlowRun, of service: StoredService, traces: inout [Data: LookedAtTrace], now: Timestamp
+    at run: FlowRun, of service: StoredService, traces: inout [SendersTrace: LookedAtTrace],
+    now: Timestamp
   ) throws -> [ProblemNews] {
     switch run.outcome {
     case .ok:
@@ -140,17 +142,20 @@ extension WriteTx {
   /// A flow that failed, but where what failed it has a problem: an error of its trace, or a flow that ran inside it.
   // lookup: as of the page
   private func failed(
-    _ run: FlowRun, of service: StoredService, traces: inout [Data: LookedAtTrace], now: Timestamp
+    _ run: FlowRun, of service: StoredService, traces: inout [SendersTrace: LookedAtTrace],
+    now: Timestamp
   ) throws -> ProblemNews? {
     let isAFault = run.rule?.faults.contains(run.word) ?? false
     guard run.outcome == .failed ? run.word != cancelledWord : isAFault else { return nil }
     let trace = lowercaseHex(run.trace)
+    let asked = SendersTrace(trace: run.trace, sender: service.kind)
     let looked =
-      try traces[run.trace]
+      try traces[asked]
       ?? LookedAtTrace(
-        hasAnErrorWithAProblem: read.hasAnErrorWithAProblem(trace: trace, in: service.project),
-        runs: read.runs(ofTrace: trace, in: service.project))
-    traces[run.trace] = looked
+        hasAnErrorWithAProblem: read.hasAnErrorWithAProblem(
+          trace: trace, in: service.project, of: service.kind.toldBy),
+        runs: read.runs(ofTrace: trace, in: service.project, of: service.kind.toldBy))
+    traces[asked] = looked
     guard !looked.hasAnErrorWithAProblem,
       !ranInside(run.span, among: looked.runs).contains(where: \.hasFailed)
     else { return nil }
@@ -216,6 +221,12 @@ extension WriteTx {
         """)
     }
   }
+}
+
+/// A trace as a flow of an app, or of a server, asks of it.
+private struct SendersTrace: Hashable {
+  var trace: Data
+  var sender: ServiceKind
 }
 
 /// What the rule of a failed flow asks of its trace.

@@ -47,14 +47,16 @@ public struct RunInput: Equatable, Sendable {
 
 extension WriteTx {
   /// Stores a run, and answers the bytes of its texts (`bytesPerSenderDay`).
-  public func insertRun(_ run: RunInput, release: ReleaseID, instance: String) throws -> Int {
+  public func insertRun(
+    _ run: RunInput, of service: ServiceID, release: ReleaseID, instance: String
+  ) throws -> Int {
     let calls = run.calls.count > 0 ? try storedJSON(run.calls) : nil
     let before = run.before.isEmpty ? nil : try storedJSON(run.before)
     try db.execute(
       """
-      INSERT INTO runs (end_id, release_id, instance, at, duration_us, database_us, outside_us, calls, detail, caller,
-      subject, request_id, trace_id, span_id, parent_span_id, before, counts)
-      VALUES (\(run.end.rawValue), \(release.rawValue), \(instance), \(run.at.rawValue),
+      INSERT INTO runs (end_id, service_id, release_id, instance, at, duration_us, database_us, outside_us, calls, detail,
+      caller, subject, request_id, trace_id, span_id, parent_span_id, before, counts)
+      VALUES (\(run.end.rawValue), \(service.rawValue), \(release.rawValue), \(instance), \(run.at.rawValue),
       \(run.durationMicroseconds), \(run.databaseMicroseconds), \(run.outsideMicroseconds), \(calls),
       \(run.detail), \(run.caller), \(run.subject), \(run.requestID), \(run.traceID), \(run.spanID),
       \(run.parentSpanID), \(before), \(run.counts))

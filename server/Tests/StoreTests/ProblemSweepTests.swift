@@ -222,7 +222,7 @@ extension Store {
           var one = run(of: end, at: noon)
           one.subject = subject
           one.durationMicroseconds = microseconds
-          _ = try tx.insertRun(one, release: release, instance: "i")
+          _ = try tx.insertRun(one, of: shop.api.id, release: release, instance: "i")
         }
       }
       try add(300, ok, in: shop.ofServer, subject: "order")

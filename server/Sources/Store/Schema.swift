@@ -245,9 +245,9 @@ let schema: [SQL] = [
   """
   CREATE INDEX "reports_lacking_a_file" ON "reports"("service_id", "received_at") WHERE \(sql: isAnErrorLackingAFile)
   """,
-  // RUNBOOK.md's query of a trace asks by it
+  // RUNBOOK.md's query of a trace asks by it, and a rule asks which groups a service's errors of a trace are of, each once
   """
-  CREATE INDEX "reports_by_trace" ON "reports"("trace_id", "service_id") WHERE "trace_id" IS NOT NULL
+  CREATE INDEX "reports_by_trace" ON "reports"("trace_id", "service_id", "group_id") WHERE "trace_id" IS NOT NULL
   """,
   // the sweep deletes a launch once its reports are gone, which SQLite looks for by this
   """
@@ -317,13 +317,15 @@ let schema: [SQL] = [
   )
   """,
   // an id is never given again, as the minute's look goes on after the last that it looked at (`looks`).
-  // `release_id` refers to a release without a foreign key, which would want an index of its own on the largest table: a run
-  // is swept before its release, which stays until no call has named it for the days that a run is kept, and a project's deletion
+  // `service_id` is its name's, held here too as a rule asks a trace for a service's runs alone, beside any number of others'.
+  // `release_id` refers to a release without a foreign key, and `service_id` to a service, as each would want an index of its own on
+  // the largest table: a run is swept before its release, which stays until no call has named it for the days that a run is kept, and a project's deletion
   // takes the runs first
   """
   CREATE TABLE "runs" (
     "id" INTEGER PRIMARY KEY AUTOINCREMENT,
     "end_id" INTEGER NOT NULL REFERENCES "run_ends"("id") ON DELETE CASCADE,
+    "service_id" INTEGER NOT NULL,
     "release_id" INTEGER NOT NULL,
     "instance" TEXT NOT NULL,
     "at" INTEGER NOT NULL,
@@ -349,7 +351,7 @@ let schema: [SQL] = [
   CREATE INDEX "runs_by_end" ON "runs"("end_id", "at")
   """,
   """
-  CREATE INDEX "runs_by_trace" ON "runs"("trace_id")
+  CREATE INDEX "runs_by_trace" ON "runs"("trace_id", "service_id", "counts")
   """,
   // a refusal asks how often its caller had it lately
   """

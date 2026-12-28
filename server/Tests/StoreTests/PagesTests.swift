@@ -73,7 +73,7 @@ extension WriteTx {
     try db.execute("INSERT INTO symbolless_binaries VALUES (\(project.rawValue), 'x', 'y', 1)")
     for batch in 0..<batches {
       let at = start.adding(Int64(batch) * minute)
-      _ = try insertRun(run(of: end, at: at), release: ofServer, instance: "i")
+      _ = try insertRun(run(of: end, at: at), of: api, release: ofServer, instance: "i")
       try note("\(batch)", on: problem.id, who: "claude", at: at)
       try db.execute(
         """

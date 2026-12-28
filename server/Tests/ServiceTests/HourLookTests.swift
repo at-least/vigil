@@ -153,6 +153,24 @@ private let second = ShopProcess(release: "c2", instance: "i2")
   #expect(try await after(10, slow: 10, before: 70).map(Told.init) == [Told(.slower, of: "order")])
 }
 
+/// An error of an app in each trace of a server's refusals tells nothing of their rise.
+@Test func anAppsErrorsTellNothingOfAServersRise() async throws {
+  let told = try await problems {
+    try await $0.goLive("1", at: noon)
+    try await $0.take(
+      ShopProcess().sent(orders(700, refused: 35, from: 0, at: noon), stoppedAt: noon), at: noon)
+  } since: { service in
+    let now = noon.adding(anHour)
+    try await service.take(
+      phone(crashes: (0..<40).map { logged("cart()", at: now, trace: 1_000 + $0) }), at: now)
+    try await service.readAll(now: now)
+    try await service.take(
+      second.sent(orders(200, refused: 40, from: 1_000, at: now), stoppedAt: now), at: now)
+  }.map(Told.init)
+  #expect(
+    told == [Told(.error, of: "Shop/Orders.swift cart(): cart()"), Told(.more, of: "order")])
+}
+
 /// The rises that a full day's counts and the names past their bounds make up are none: of such hours no share is asked, and it is
 /// said which they are.
 @Test func whatIsCountedUnderOtherNamesOpensNoProblem() async throws {

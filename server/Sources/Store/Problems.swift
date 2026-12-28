@@ -267,15 +267,17 @@ extension WriteTx {
     ].compactMap(\.self)
   }
 
-  /// Where the end of a flow in the trace opened a problem before its error came, the error's group has that problem from then on:
-  /// nil where there is none.
+  /// Where the ends of flows in the trace opened a problem each before their error came, the error's group has the first of those from
+  /// then on, or, having one, tells of it, and tells of the others: nil where there is none. An error of an app tells of an app's ends
+  /// alone.
   private func takeOver(
     in trace: String, by cause: Cause, _ rule: Rule, title: SentText, of service: StoredService,
     in release: ReleaseID, at now: Timestamp, facts: () throws -> ProblemFacts
   ) throws -> [ProblemNews]? {
-    let ends = try read.runs(ofTrace: trace, in: service.project).filter {
+    let ends = try read.runs(ofTrace: trace, in: service.project, of: service.kind.tellsOf).filter {
       $0.kind == .flow && $0.outcome != .ok
     }
+    var all: [ProblemNews] = []
     for end in ends {
       guard let ofEnd = try read.problem(of: end.cause, in: service.project),
         ofEnd.state == .open, ofEnd.rules == [.failed], ofEnd.facts.trace == trace
@@ -293,7 +295,8 @@ extension WriteTx {
           rules = \(try storedJSON([rule])), facts = \(try storedJSON(facts)) WHERE id = \(ofEnd.id.rawValue)
           """)
         try log(.takenOver(from: ofEnd.cause), of: ofEnd.id, who: nil, at: now)
-        return [news(.takenOver)]
+        all.append(news(.takenOver))
+        continue
       }
       try db.execute(
         """
@@ -301,11 +304,17 @@ extension WriteTx {
         WHERE id = \(ofEnd.id.rawValue)
         """)
       try log(.toldBy(ofGroup.id), of: ofEnd.id, who: nil, at: now)
+      all.append(news(.toldByAnother))
+    }
+    guard let first = all.first else { return nil }
+    // the group's own problem was there before this error: it is one more of it
+    if first.what == .toldByAnother,
       let ofItsGroup = try found(
         cause, by: rule, title: title, of: service, in: release, at: now, facts: facts)
-      return [news(.toldByAnother)] + [ofItsGroup].compactMap(\.self)
+    {
+      all.append(ofItsGroup)
     }
-    return nil
+    return all
   }
 }
 

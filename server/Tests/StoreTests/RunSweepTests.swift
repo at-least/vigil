@@ -97,7 +97,7 @@ extension Store {
               var one = run(of: end, at: Timestamp(rawValue: time))
               one.detail =
                 "\(kind) \(outcome) \(time < (noon.day - Int64(days)) * day ? "past" : "of") \(days)"
-              _ = try tx.insertRun(one, release: release, instance: "i")
+              _ = try tx.insertRun(one, of: service, release: release, instance: "i")
             }
           }
         }
@@ -464,7 +464,8 @@ extension Store {
       let old = noon.adding(-Int64(soundRunDays + 1) * day)
       for (end, runs, at) in [(ends[2], 3, old), (ends[5], 1, old), (ends[6], 1, noon)] {
         for _ in 0..<runs {
-          _ = try tx.insertRun(run(of: end, at: at), release: shop.releases[0], instance: "i")
+          _ = try tx.insertRun(
+            run(of: end, at: at), of: shop.app, release: shop.releases[0], instance: "i")
         }
       }
       return ends

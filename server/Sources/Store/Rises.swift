@@ -121,16 +121,19 @@ extension ReadTx {
     guard !looked.isEmpty else { return suspect }
     let isSlow = facts.rule == .slower
     let silences = service.kind == .app && !isSlow ? try silences(in: service.project) : []
+    let toldBy = service.kind.toldBy
     var told = 0
     // lookup: how many of the runs had something of the cause inside them, found by the cause
     var inside: [Cause: Int] = [:]
     for row in looked {
       let trace = lowercaseHex(row.trace)
-      let ran = ranInside(row.span, among: try runs(ofTrace: trace, in: service.project))
+      let ran = ranInside(
+        row.span, among: try runs(ofTrace: trace, in: service.project, of: toldBy))
       let isOfASilence =
         !ran.contains { $0.service != service.id }
         && silences.contains { $0.from <= row.at && row.at <= $0.to }
-      if try !isSlow && (isOfASilence || hasAnErrorWithAProblem(trace: trace, in: service.project))
+      if try !isSlow
+        && (isOfASilence || hasAnErrorWithAProblem(trace: trace, in: service.project, of: toldBy))
       {
         told += 1
       }

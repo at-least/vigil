@@ -44,6 +44,11 @@ func servicesOf(_ project: ProjectID) -> SQL {
   "SELECT id FROM services WHERE project_id = \(project.rawValue)"
 }
 
+/// The same, of its apps or its servers alone.
+func servicesOf(_ project: ProjectID, _ kind: ServiceKind) -> SQL {
+  "\(sql: servicesOf(project)) AND kind = \(kind.rawValue)"
+}
+
 private let serviceColumns: SQL = "id, project_id, name, kind, last_batch_at"
 
 extension ReadTx {
