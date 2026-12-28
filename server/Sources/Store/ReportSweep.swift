@@ -38,6 +38,10 @@ public struct Swept: Equatable, Sendable {
 /// all its tables together, of which it lists as many rows at the most to find those that refer to them. Measured on an
 /// Intel Core Ultra 7 270K Plus, on groups with three rows of other tables beside each: 16 ms for a page of a sweep, and 60 ms for one of a
 /// deletion, whose longest took 1,311 ms, most of them waits for the disk.
+///
+/// A release goes whole, with all its rows, so a page takes the next one only where all of it fits, and one that has more rows than a
+/// page goes in pages of its own, as nobody can name it from the first on. Of such a one each group goes out whole, which has a row a day of
+/// `countedDays` there.
 public let rowsAPage = 2_000
 
 extension WriteTx {

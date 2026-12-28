@@ -115,9 +115,9 @@ private func isOfNoOwner(_ columns: [String], in sql: String) -> Bool {
 }
 
 private func isOfAllThatAnOwnerHas(_ table: String, by columns: [String], in sql: String) -> Bool {
-  guard owners.isSuperset(of: columns), !endsAtItsFirstRow(table, by: columns, in: sql) else {
-    return false
-  }
+  guard owners.isSuperset(of: columns), !endsAtItsFirstRow(table, by: columns, in: sql),
+    !isListedToALimit(table, by: columns, in: sql)
+  else { return false }
   let written = sql.firstMatch(of: /^(DELETE FROM|INSERT INTO|UPDATE) "?(\w+)/)
   guard let written else { return true }
   // of a write, a line on a table that it does not name is SQLite's look for the rows that refer to one that goes
@@ -133,6 +133,18 @@ private func isOfAllThatAnOwnerHas(_ table: String, by columns: [String], in sql
 private func endsAtItsFirstRow(_ table: String, by columns: [String], in sql: String) -> Bool {
   sql.matches(of: /EXISTS \(SELECT 1 FROM (\w+) WHERE ([^()]*)\)/).contains {
     $0.output.1 == table && $0.output.2.split(separator: " AND ").count == columns.count
+  }
+}
+
+/// Whether the statement lists the rows of the owners that it is given, one owner after the other, and ends at a limit: it asks by
+/// nothing that the seek leaves out.
+private func isListedToALimit(_ table: String, by columns: [String], in sql: String) -> Bool {
+  sql.matches(
+    of: /AS going CROSS JOIN "?(\w+)"? ON "?\w+"? = going\.value( AND [^()]*)? LIMIT \?\)/
+  )
+  .contains { found in
+    let others = found.output.2.map { $0.split(separator: " AND ").count } ?? 0
+    return found.output.1 == table && 1 + others == columns.count
   }
 }
 
@@ -237,6 +249,18 @@ private let excuses: [Excuse] = [
     line: "SEARCH group_hours USING PRIMARY KEY (group_id=?)",
     why: "the key is by the release next, so the first of a group's rows is of the first release"),
   Excuse(
+    statements: ["SELECT group_id FROM group_hours WHERE release_id = ? LIMIT ?"],
+    line: "SEARCH group_hours USING INDEX group_hours_by_release (release_id=?)",
+    why: "a page of the sweep lists the groups of a release's first rows, as many as its limit"),
+  Excuse(
+    statements: [
+      "DELETE FROM group_hours WHERE group_id IN (SELECT value FROM json_each(?)) AND release_id = ?"
+    ],
+    line: "SEARCH group_hours USING PRIMARY KEY (group_id=? AND release_id=?)",
+    why:
+      "a page of the sweep deletes each row that it reads, of the groups whose rows it has counted"
+  ),
+  Excuse(
     statements: [pageOfWhatRefers],
     line: "SEARCH groups USING INDEX sqlite_autoindex_groups_1 (service_id=?)",
     why: whyAPageOfWhatRefersReadsLittle),
@@ -249,7 +273,7 @@ private let excuses: [Excuse] = [
   Excuse(
     statements: [
       "FROM releases CROSS JOIN group_hours ON group_hours.release_id = releases.id",
-      "SELECT version, build FROM releases WHERE service_id = ? ORDER BY id DESC LIMIT 1",
+      "SELECT version, build FROM releases WHERE service_id = ? AND version <> ? ORDER BY id DESC LIMIT 1",
     ],
     line: "SEARCH releases USING INDEX sqlite_autoindex_releases_1 (service_id=?)",
     why: "each release of the service is asked for, each once"),
@@ -349,6 +373,20 @@ private let excuses: [Excuse] = [
     "UPDATE groups SET seen_day = 1 WHERE NOT EXISTS (SELECT 1 FROM launch_hours WHERE release_id = groups.id"
   #expect(wholeReads(in: ifAny + ")", plan: [ofItsRelease]) == [])
   #expect(wholeReads(in: ifAny + " AND hour < ?)", plan: [ofItsRelease]) == [ofItsRelease])
+}
+
+/// A list that ends at its limit reads no more than that, unless it leaves out rows that the seek has read.
+@Test func aListOfWhatRefersToALimitReadsNoWholeTable() {
+  let ofItsRelease = "SEARCH launch_hours USING PRIMARY KEY (release_id=?)"
+  func listed(_ end: String) -> [String] {
+    let refers = "CROSS JOIN \"launch_hours\" ON \"release_id\" = going.value"
+    return wholeReads(
+      in: "SELECT * FROM (SELECT 1 FROM json_each(?) AS going \(refers)\(end))",
+      plan: [ofItsRelease])
+  }
+  #expect(listed(" LIMIT ?") == [])
+  #expect(listed("") == [ofItsRelease])
+  #expect(listed(" AND crashed > ? LIMIT ?") == [ofItsRelease])
 }
 
 /// The reads of a service's days that the other tests of the store do not ask for, as the service's own tests hold what they

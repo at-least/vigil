@@ -94,9 +94,12 @@ let oldestWaitingReportQuery: SQL = """
   WHERE symbolication = \(sql: waitingLiteral)
   """
 
-/// The read of `ReadTx.newestRelease`.
+/// The read of `ReadTx.newestRelease`, which leaves out one that the sweep has begun to delete.
 func newestReleaseQuery(of service: ServiceID) -> SQL {
-  "SELECT version, build FROM releases WHERE service_id = \(service.rawValue) ORDER BY id DESC LIMIT 1"
+  """
+  SELECT version, build FROM releases WHERE service_id = \(service.rawValue) AND version <> \(versionOfNoCaller)
+  ORDER BY id DESC LIMIT 1
+  """
 }
 
 /// A row of `reports` that `ReadTx.errorsLackingAFile` counts, as the partial index over them says it: `Naming.noSymbolFile` and

@@ -1268,6 +1268,12 @@ Section 6.7 says how much a day stores and how long each thing is kept. What is 
 - After the groups go the releases of apps that nobody registered and no call named since the kept days began
   (`sweepReleases`), each with its debug ids. A group that was first met in one is of the first of its
   other releases from then on, and holds that it was met before it (`first_release_is_swept`), as else the release after it would be told as the one that brought it. A registered release stays, and so does a server's.
+- A group and a release each go whole in one page, with all that hangs on them, so one that is met or named again between two pages, or
+  a day after a stop between them, has all its rows or is a new one: a release counts no id (`debug_ids`) whose row is gone, and has
+  every hour that it was counted in. A release of more rows than a page takes, which an app's key can make, goes in pages of its own
+  (`sweepAPage`). The first gives it a name that no call can have (`versionOfNoCaller`), so what names it meanwhile makes a new one, and each
+  takes the groups that were met in it out of it whole. No answer shows it: `status` passes over it for a service's newest
+  release, and what else reads releases asks for those of the kept days.
 - A page of the sweep is a transaction, so between two of them a batch that waits has the writer, a stop is heard and the
   watchdog is fed, and what a stop or a kill leaves is the next pass's. No reader meets half of a thing between two: a page
   takes the reports that arrived before one time with their launches, so what is left of these is what a whole sweep to that time leaves,
@@ -1369,7 +1375,7 @@ with when it happened beside when it arrived, and with what its row holds as its
   `keptDays`. The hours of a day are then added into that day's first hour, one row where there were up to 24, and stay `countedDays`: one
   table and one way to read it, by day for what is old. A page of it takes the hours' rows away in the transaction that adds them, so a stop
   between two pages neither loses nor doubles a count. A release that nobody registered goes `keptDays` after a call last named it
-  (6.3), with its rows of counts by the hour, in pages: any copy of an app can name releases, and a year holds the counts of those alone that
+  (6.3), with its rows of counts by the hour, whole or under a name that no call can have: any copy of an app can name releases, and a year holds the counts of those alone that
   are registered or a server's. A group goes once no row of `group_hours` is of it (`has_hours`) and nothing met it for the `keptDays`,
   or with the last release that it was met in. A sweep takes the rows of counts first, and then the groups and the releases, so what a
   row's end leaves with nothing goes in the same pass. A flow's name with a rule said within `countedDays` stays though nothing ran: that it does not run is what its rule is to tell.
