@@ -141,8 +141,11 @@ ends, whatever comes back to the path. From then on:
   (`endServe` in server/Sources/vigil/LostDatabase.swift). Until then the calls under way have `answersAfterALoss` for their 503,
   with what was found and what is done, for which an SDK keeps its batch. What takes longer is cut: a body that is still sent, a
   report that is being read, the sweep. A loss that a stop finds, by its last write or its close, ends in the same line and status.
-- Nothing is written to the database or its paths, and nothing is deleted there or in `BLOB_DIR`: the Store begins no read and no write,
-  so none waits for a lock that another connection holds, and one that waited as the loss was found is refused; a call under way that
+- Nothing is written to the database or its paths, and nothing is deleted there or in `BLOB_DIR`: a read or a write
+  that is asked for once the loss is known is refused before it comes to the database, so it waits for no lock that another
+  connection holds; a write that stood in line for the writer by then still begins its transaction, waits there for another connection's
+  lock where one is held (at the most `busyTimeout`, and serve ends within `answersAfterALoss` all the same), and is rolled back before its
+  body runs (`Store.writeAtAStop`); a call under way that
   fails by whatever cause throws the loss in the place of its own error; `Store.close` is refused, as a close would write the log into a file that was emptied and delete the
   log at the path, which may be another's; and no body and no symbol file goes, as the last backup's rows may name it: the
   sweep asks for a loss right before each file that it deletes, also in the midst of a day (`Service.deleteDaysOfBodies`), so that
