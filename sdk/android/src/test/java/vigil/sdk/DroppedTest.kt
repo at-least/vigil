@@ -311,6 +311,35 @@ class DroppedTest {
     }
 
     /**
+     * Counts that no record joins are of the time that they are sealed at: the batch of ones that
+     * waited as the process stood still for days is not deleted as too old, and vigil, which takes
+     * no record of more than 7 days ago, takes them.
+     */
+    @Test
+    fun countsSealedAloneAreOfWhenTheyAreSealed() {
+        val sevenDays = 7 * 24 * 60 * 60 * 1000L
+        for (stoodStillMs in listOf(sevenDays - 1_000, sevenDays + 24 * 60 * 60 * 1000L)) {
+            folder.endTheLaunch()
+            dir.listFiles().orEmpty().forEach(::deleteOrThrow)
+            val r = started()
+            r.fillWhatMayWait().countDown()
+            // a send records what was thrown away, which waits for the tick
+            r.reportExits { emptyList() }
+            r.settle()
+            device.sent.clear()
+            device.nowMs += stoodStillMs
+            val said = saidOnSystemErr { r.tickNow() }
+            val sent = device.sent.flatMap { it.dropped }
+            assertEquals(
+                "after $stoodStillMs ms",
+                listOf("lines" to device.nowMs, "records" to device.nowMs),
+                sent.map { it.what.rawValue to it.at.toEpochMilliseconds() },
+            )
+            assertEquals("", said)
+        }
+    }
+
+    /**
      * A process may stand still for days, its device asleep, with an operation that no tick has
      * sealed yet: that one is too old for vigil, and takes neither a crash nor a count that comes
      * after it.
@@ -347,6 +376,24 @@ class DroppedTest {
         assertEquals(
             listOf("batches" to 1L),
             queue.throwAway(start).map { it.what.rawValue to it.count },
+        )
+    }
+
+    /** Counts of several batches trimmed together are at the most what a Long holds. */
+    @Test
+    fun countsOfBatchesTrimmedTogetherAreTheMostALongHolds() {
+        val queue = BatchQueue(dir, Long.MAX_VALUE).apply { open(launchOf("219"), 10, 1) }
+        repeat(2) {
+            val count = Dropped(Instant.fromEpochMilliseconds(5), DroppedKind.lines, Long.MAX_VALUE)
+            queue.append(AppRecord.dropped(count), atMs = 5, nowMs = 5)
+            queue.seal()
+        }
+        started(pid = 2, queueLimit = 0).settle()
+        started(pid = 3).tickNow()
+        assertEquals(
+            "with the starts of the two launches before",
+            mapOf("batches" to 2L, "lines" to Long.MAX_VALUE),
+            dropped().toMap(),
         )
     }
 }
