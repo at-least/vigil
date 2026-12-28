@@ -213,8 +213,8 @@ private struct Box {
     # among the processes that the shell named one has ended since
     case "$1" in
       /proc/*) set -- /proc/0/fd "$@" ;;
-      # vigil closed a connection during the look at its files
-      -L) echo "find: '/proc/1/fd/1000': No such file or directory" >&2 ;;
+      # vigil closed a connection during the look at its files, for which GNU's find ends with 1
+      -L) set -- -L "/proc/$$/fd/1000" "${@:2}" ;;
     esac
     exec /usr/bin/find "$@"
     EOF
@@ -350,10 +350,10 @@ private struct Box {
     try hold(try look(), ["vigil.db", "vigil.db-shm", "vigil.db-wal"], "the look before a stop")
   }
 
-  /// The files that the look before a stop prints: the names of those in /var/lib/vigil, and the whole of any other line, but of one
-  /// for what vigil closed during the look.
+  /// The files that the look before a stop prints: the names of those in /var/lib/vigil, each once, as one that grew during the look
+  /// is printed by both its sizes, and the whole of any other line, but of one for what vigil closed during the look.
   func look() throws -> [String] {
-    try give("A stop", "find -L /proc").split(separator: "\n").map { line in
+    let lines = try give("A stop", "find -L /proc").split(separator: "\n").map { line in
       let parts = line.split(separator: " ", maxSplits: 1)
       let path = parts.last.map(String.init) ?? ""
       let isEmptied = parts.first == "0" && path.hasSuffix("/vigil.db")
@@ -362,7 +362,8 @@ private struct Box {
     }.filter {
       !$0.hasPrefix("blobs/") && !$0.hasSuffix(" \(machine.path)/journal")
         && !$0.contains(/find: .\/proc\/[0-9]+\/fd\/[0-9]+.: No such file or directory$/)
-    }.sorted()
+    }
+    return Set(lines).sorted()
   }
 
   /// Waits until vigil has ended by itself, as it does for a lost database, and answers what the page's look prints then.

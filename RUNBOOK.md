@@ -414,14 +414,14 @@ AcceptanceTests' RunbookCommandsTests run it with stand-ins for systemd and root
 First, the files that the running vigil has open, each after its size:
 
 ```
-find -L /proc/$(systemctl show --property=MainPID --value vigil)/fd -maxdepth 1 -type f -printf '%s ' -exec readlink {} \; | sort -u
+{ find -L /proc/$(systemctl show --property=MainPID --value vigil)/fd -maxdepth 1 -type f -printf '%s ' -exec readlink {} \; || true; } | sort -u
 ```
 
-It prints /var/lib/vigil/vigil.db, vigil.db-shm and vigil.db-wal, and at times a file of blobs/. Where
-one of the three is missing, it is given again, as a vigil just started may not have them open yet. Where one is still missing, has
-another path or `(deleted)` after it, or vigil.db is of 0 bytes, vigil has lost its database: the stop is given all the same,
-which then writes to none of them, leaves a vigil.db-lost beside them and prints `failed`, and "A log without its database" comes
-before anything else.
+It prints /var/lib/vigil/vigil.db, vigil.db-shm and vigil.db-wal, at times a file of blobs/, and one that grew during the look by
+both its sizes. Where one of the three is missing, it is given again, as a vigil just started may not have them open yet. Where one
+is still missing, has another path or `(deleted)` after it, or vigil.db is of 0 bytes, vigil has lost its database: the stop is
+given all the same, which then writes to none of them, leaves a vigil.db-lost beside them and prints `failed`, and "A log without
+its database" comes before anything else.
 
 The look does not show a log that somebody emptied while vigil ran (`>`, `truncate`, a clean-up of a full disk). Until vigil's
 reads fail of it (`database: lost`), the stop may break vigil.db, and so may vigil as it runs on, once it writes its grown log into
