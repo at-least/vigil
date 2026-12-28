@@ -1510,7 +1510,8 @@ Service (Problems.swift) and the journal do.
   process; those since its fix went live are of the processes of the releases that hold it alone, so that after a rollback the release before the fix makes nothing `gone`. Where a rule that
   has a share finds such a problem while it is open, as `more` does the refusals that one caller was the first to have again and again, the problem has the facts
   and the release of that rule from then on, and its fix and its dismissal are
-  judged by the share. One more finding in a release that holds the fix brings it back all the same.
+  judged by the share. A rise joins it by the releases from the problem's own on (`asItJoins`): where it is since an older one, as one from before the fix is while the
+  look's days hold it, those since the problem's own are asked against the share before the rise, and where they did not rise it does not join. One more finding in a release that holds the fix brings it back all the same.
 - **`quiet`**: nothing was met in the month since the fix went live, and it is said that too few runs tell, and not that it is mended. One that
   was met since stays `fixed` until the runs tell.
 - **A dismissed one** opens again as it comes `returnsAt` times as often as when it was dismissed, and by the test of chance, so that a second event of a rare thing does not.

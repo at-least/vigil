@@ -218,14 +218,24 @@ extension Service {
         look.came.asked += shares
       }
       let rose = suspects.filter { isARise($0.chance, asking: asking[$0.service.id] ?? 1) }
-      var own =
+      let ofThemselves =
         rose.isEmpty
         ? []
         : try await store.read { tx in
           try ofTheirOwn(rose) { cause in
             try tx.problem(of: cause, in: project.id).map { !$0.state.isOver } ?? false
           }
-        }[...]
+        }
+      var own: ArraySlice<Suspect> = []
+      for suspect in ofThemselves {
+        let asking = asking[suspect.service.id] ?? 1
+        if let joins = try await store.read({ tx in
+          try tx.asItJoins(suspect, asking: asking, at: now)
+        }) {
+          own.append(joins)
+        }
+        look.wentOn()
+      }
       while !own.isEmpty {
         let page = own.prefix(judgedAPage)
         own = own.dropFirst(judgedAPage)

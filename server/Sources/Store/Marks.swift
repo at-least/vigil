@@ -331,6 +331,24 @@ extension ReadTx {
     return (rise.facts, rise.release)
   }
 
+  /// The suspect as it joins the problem of its cause: one that is open and has no share, as `repeated` found it, takes a rise from its own release on.
+  /// So of a rise since an older one, from before a fix as it may be, it is asked whether the releases since the problem's own rose over the
+  /// same share, and the suspect is of these. Nil where they did not.
+  public func asItJoins(_ suspect: Suspect, asking: Int, at now: Timestamp) throws -> Suspect? {
+    guard let held = try problem(of: suspect.cause, in: suspect.service.project),
+      held.isOfNewerThan(suspect.release, by: suspect.facts.rule), let own = held.release
+    else { return suspect }
+    guard
+      let rise = try rise(
+        of: suspect.cause, over: suspect.facts, of: suspect.service,
+        among: { $0.rawValue >= own.rawValue }, at: now),
+      isARise(rise.chance, asking: asking)
+    else { return nil }
+    var suspect = suspect
+    (suspect.facts, suspect.release, suspect.chance) = rise
+    return suspect
+  }
+
   /// The least likely rise of the cause's share over the one before the rise that `facts` are of, among the live releases of the last
   /// `daysOfARise` days that `isAsked`: of each of these it is asked whether it and all after it that are asked rose, as `risen` and `slowed` ask of
   /// what is new, and over that share with those of them before it. So it is with each caller counted once a day, and of a slow name by the p95

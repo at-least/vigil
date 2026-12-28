@@ -14,6 +14,15 @@ extension StoredProblem {
   }
 }
 
+extension StoredProblem {
+  /// Whether the problem is open without a share and of a newer release than the one that `rule` found a rise since: that one says nothing of it.
+  func isOfNewerThan(_ release: ReleaseID, by rule: Rule) -> Bool {
+    guard state == .open, facts.rule.countsWhatItFinds, rule.isOfARise, let own = self.release
+    else { return false }
+    return own.rawValue > release.rawValue
+  }
+}
+
 let problemColumns: SQL = """
   id, project_id, cause, service_id, release_id, title, rules, facts, opened_at, state, state_since, mark, found,
   found_from, found_at
@@ -127,7 +136,7 @@ func share(
 extension WriteTx {
   /// The one place that opens a problem, joins a rule to it and opens it again. A rule says what it found in a release, and `facts`
   /// are asked only where a change is written. Answers what changed: nil where the release is not live, or the problem stands and
-  /// this rule found it before, or is dismissed, or is fixed and the release does not hold the fix, or is a fixed rise that rose:
+  /// this rule found it before or found a rise since a release older than the problem's, or is dismissed, or is fixed and the release does not hold the fix, or is a fixed rise that rose:
   /// `judge` holds that one against the share before the problem.
   public func found(
     _ cause: Cause, by rule: Rule, title: SentText, of service: StoredService,
@@ -161,7 +170,8 @@ extension WriteTx {
     switch held.state {
     case .open:
       let isNew = !held.rules.contains(rule)
-      guard isNew || times > 0 else { return nil }
+      // the look asked of the problem as it was then (`asItJoins`), which may be back in a newer release since
+      guard isNew || times > 0, !held.isOfNewerThan(release, by: rule) else { return nil }
       try db.execute(
         """
         UPDATE problems SET rules = \(try storedJSON(isNew ? held.rules + [rule] : held.rules)),

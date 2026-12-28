@@ -771,14 +771,16 @@ func aProblemDismissedAfterAQuietWeekReturnsAsItComesMoreOften(
 
 /// A refusal that one caller had again and again, and whose share rose after, has a fix that is judged by the share: it is back as
 /// that rose again or as one caller tries on again, and gone as the share is what it was, however few the hours. One that a caller brought
-/// back has its share again by the hour's look, as the days that it asks of hold the rise still.
+/// back stays what `repeated` found, and is no rise, though the days that the hour's look asks of hold the one from before the fix still; where
+/// the release that it is back in rose as that one did, it has the facts of a rise, and that release.
 @Test(arguments: [
-  (refused: 10, caller: String?.none, news: [ProblemNews.What.gone], by: [Rule.more]),
-  (refused: 80, caller: nil, news: [.back], by: [.more]),
-  (refused: 5, caller: "user:2", news: [.back, .joined], by: [.repeated, .more]),
+  (refused: 10, byOne: 0, news: [ProblemNews.What.gone], by: [Rule.more]),
+  (refused: 80, byOne: 0, news: [.back], by: [.more]),
+  (refused: 0, byOne: 5, news: [.back], by: [.repeated]),
+  (refused: 60, byOne: 5, news: [.back, .joined], by: [.repeated, .more]),
 ])
 func whatWasRepeatedAndThenRoseIsJudgedByItsShare(
-  refused: Int, caller: String?, news: [ProblemNews.What], by found: [Rule]
+  refused: Int, byOne: Int, news: [ProblemNews.What], by found: [Rule]
 ) async throws {
   try await withService { service, _, _ in
     let bearsFive = [rule("order")]
@@ -800,7 +802,9 @@ func whatWasRepeatedAndThenRoseIsJudgedByItsShare(
     try await service.release("c3", commits: [sha("3")], at: mended)
     try await service.markFixed(problem.id, by: sha("3"), who: "claude", now: mended)
     try await service.take(
-      flows(200, refused, in: "c3", from: 5_000, at: mended, caller: caller), at: mended)
+      flows(200 - byOne, refused, in: "c3", from: 5_000, at: mended), at: mended)
+    try await service.take(
+      flows(byOne, byOne, in: "c3", from: 6_000, at: mended, caller: "user:2"), at: mended)
     var told: [ProblemNews] = []
     for minute in 1...8 {
       told += try await service.lookEachMinute(
@@ -810,6 +814,29 @@ func whatWasRepeatedAndThenRoseIsJudgedByItsShare(
     told += try await service.lookHourly(at: mended.adding(10 * aMinute)).problems
     #expect(told.map(\.what) == news)
     #expect(told.map(\.rule) == found)
+    guard news.first == .back else { return }
+    let back = try #require(try await service.allProblems().first)
+    #expect(back.rules == found)
+    #expect(try await service.version(of: back) == "c3")
+    guard news.last == .joined else {
+      // nor does it take a rise that a look found since c2 before the problem was back in c3
+      let c2 = ReleaseID(rawValue: try #require(back.release).rawValue - 1)
+      let late = try await service.store.write { tx in
+        try tx.found(
+          back.cause, by: .more, title: back.title, of: tx.read.service(back.service), in: c2,
+          at: mended
+        ) { problem.facts }
+      }
+      #expect(late == nil)
+      #expect(try await service.allProblems() == [back])
+      return
+    }
+    guard case .more(let rise) = back.facts else {
+      Issue.record("wanted the facts of a rise: \(back.facts)")
+      return
+    }
+    #expect(rise.before == Share(100, of: 1_000))
+    #expect(rise.since.of == 200)
   }
 }
 
