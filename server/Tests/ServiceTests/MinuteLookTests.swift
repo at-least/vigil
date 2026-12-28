@@ -323,6 +323,28 @@ func whatOthersSentUnderATraceHidesNothing(of whom: String) async throws {
   }
 }
 
+/// Of a caller's refusals those of production count alone: a debug build's bring no problem nearer, and keep none closed.
+@Test(arguments: [(debug: 4, production: 1), (debug: 5, production: 5)])
+func aDebugBuildsRefusalsCountForNoCaller(debug: Int, production: Int) async throws {
+  try await withService { service, _, _ in
+    func refused(_ count: Int, from trace: Int) -> PlannedBatch {
+      ShopProcess().sent(
+        (0..<count).map {
+          ran(
+            "coupon", .refused, "expired", at: noon.adding(Int64(trace + $0)), trace: trace + $0,
+            caller: "browser:a")
+        }, rules: [rule("coupon", repeatedAfter: 5)])
+    }
+    var ofDebug = refused(debug, from: 0)
+    ofDebug.counts = false
+    try await service.take(ofDebug, at: noon)
+    try await service.take(refused(production, from: 100), at: noon)
+    try await service.lookFor(after: noon)
+    #expect(
+      try await service.told() == (production < 5 ? [] : [Told(.repeated, of: "coupon")]))
+  }
+}
+
 /// One caller who is refused as often as the flow bears within ten minutes, and not one more slowly, nor as many callers once each.
 @Test func aCallerRefusedAgainAndAgainOpensAProblem() async throws {
   func refusals(_ word: String, by caller: (Int) -> String, every: Int64, trace: Int)

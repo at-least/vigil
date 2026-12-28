@@ -1428,7 +1428,7 @@ Service (Problems.swift) and the journal do.
   An error's problem tells of the failure whatever became of it, as the error was met again; a `warn` tells of none, as its writer said that nothing failed.
   `cancelled` is no failure: a server that stops, and a caller who leaves, end a flow so.
   `repeated` asks at each refusal how often its caller had it before and after, so that a batch that came late counts as well, and finds
-  each try-on once, at the refusal that reaches the number.
+  each try-on once, at the refusal that reaches the number. Production's refusals count alone, for the number and for what is read of a caller.
   `restarted` waits until a live process would have sent again (`killedAfter`), as a deploy has two of them run for a while.
 - **`more`, `slower` and `silent`, by the hour's look.** It asks each name and each group of a `warn` whether a share rose since any of the live releases of
   the last `daysOfARise` days, all from that release on against all before it, and takes the least likely: a bad release is then told by every

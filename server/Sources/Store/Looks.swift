@@ -174,7 +174,7 @@ extension WriteTx {
     }
   }
 
-  /// The refusal by which one caller has had as many as the flow's rule bears.
+  /// The refusal by which one caller has had, in production, as many as the flow's rule bears.
   private func repeated(_ run: FlowRun, of service: StoredService, now: Timestamp) throws
     -> ProblemNews?
   {
@@ -189,7 +189,7 @@ extension WriteTx {
     ].flatMap { (times: SQL, order: SQL) -> [Int64] in
       try db.values(
         """
-        SELECT made.at FROM (SELECT id, at FROM runs WHERE caller = \(caller) AND end_id IN (SELECT id FROM run_ends
+        SELECT made.at FROM (SELECT id, at FROM runs WHERE caller = \(caller) AND counts AND end_id IN (SELECT id FROM run_ends
         WHERE name_id = \(run.nameID.rawValue) AND outcome = \(run.outcome.rawValue) AND word = \(run.word))
         AND at \(sql: times) ORDER BY at \(sql: order) LIMIT \(maxRefusalsLookedAt)) AS made
         WHERE made.id < \(run.id) LIMIT \(rule.repeatedAfter)

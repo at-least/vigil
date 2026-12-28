@@ -353,9 +353,9 @@ let schema: [SQL] = [
   """
   CREATE INDEX "runs_by_trace" ON "runs"("trace_id", "service_id", "counts")
   """,
-  // a refusal asks how often its caller had it lately
+  // a refusal asks how often its caller had it lately in production
   """
-  CREATE INDEX "runs_refused_by_caller" ON "runs"("caller", "end_id", "at") WHERE \(sql: hasACaller)
+  CREATE INDEX "runs_refused_by_caller" ON "runs"("caller", "end_id", "at") WHERE \(sql: countsForACaller)
   """,
   // a flow that is to be followed asks for a run of its subject
   """
@@ -553,5 +553,5 @@ let schema: [SQL] = [
 /// `instances_living` says it in the same words, and so do the two after it theirs.
 let isLiving: SQL = "stopped_at IS NULL AND counts AND NOT is_judged"
 
-let hasACaller: SQL = "caller IS NOT NULL"
+let countsForACaller: SQL = "caller IS NOT NULL AND counts"
 let hasASubject: SQL = "subject IS NOT NULL"

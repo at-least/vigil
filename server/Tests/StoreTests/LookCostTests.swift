@@ -11,13 +11,14 @@ private let noon = Timestamp(rawValue: 1_765_454_400_000_000)
 private let aMinute: Int64 = 60_000_000
 
 /// The steps of SQLite's machine that the dearest page of the minute's look takes: each run of it is a refusal of one caller, who has all
-/// the others beside it within the rule's time, in one trace of all, and none came before the page.
+/// the others beside it within the rule's time, in one trace of all, and none came before the page. The refusals are of two parts, and as many
+/// of a debug build came at the time of the first.
 private func steps(ofAPageBeside refusals: Int) async throws -> Int {
   try await withFolder { folder in
     let path = folder.appending(path: "vigil.db").path
     try await Store.make(at: path)
     let store = try await Store(path: path)
-    let (api, release, end) = try await store.write { tx in
+    let (api, release, ends) = try await store.write { tx in
       let project = try #require(try tx.insertProject(slug: "shop"))
       let api = try tx.ensureService(project: project, name: "api").id
       let release = try tx.ensureRelease(service: api, version: "c1", build: "", at: noon)
@@ -27,12 +28,22 @@ private func steps(ofAPageBeside refusals: Int) async throws -> Int {
           faults: ["expired"], repeatedAfter: 5, longestSilenceSeconds: nil, followedBy: []),
         of: coupon, saidByAProcessFrom: noon, at: noon)
       _ = try tx.beginMinute(at: noon, isTheFirst: true, refused: nil)
-      return (api, release, try tx.runEnd(of: coupon, part: "", outcome: .refused, word: "expired"))
+      return (
+        api, release,
+        try ["", "b"].map {
+          try tx.runEnd(of: coupon, part: $0, outcome: .refused, word: "expired")
+        }
+      )
     }
     try await store.write { tx in
       for number in 0..<refusals {
-        var one = run(of: end, at: noon.adding(Int64(number)))
+        var one = run(of: ends[number % 2], at: noon.adding(Int64(number)))
         one.spanID = Data((0..<8).map { UInt8(truncatingIfNeeded: number >> ($0 * 8)) })
+        _ = try tx.insertRun(one, of: api, release: release, instance: "i")
+      }
+      for number in 0..<refusals {
+        var one = run(of: ends[number % 2], at: noon)
+        one.counts = false
         _ = try tx.insertRun(one, of: api, release: release, instance: "i")
       }
     }
