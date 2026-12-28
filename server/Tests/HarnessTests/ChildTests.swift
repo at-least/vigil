@@ -77,41 +77,46 @@ import Testing
       let reader = unsafe open(program.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
       try #require(reader >= 0)
       var release: Int32 = -1
-      defer {
-        close(reader)
-        if release >= 0 { close(release) }
-      }
+      defer { if release >= 0 { close(release) } }
       // more than a pipe holds (64 KiB), less than one argument of a program may be (128 KiB)
       let text = String(repeating: "x", count: 100_000)
       try await onThreadsOfItsOwn {
         async let writing: Void = writeProgram(text, to: program)
+        // before the wait for the writer that ends this scope, which would be for ever while it writes into a pipe that
+        // has a reader who reads no more
+        defer { close(reader) }
         var readable = pollfd(fd: reader, events: Int16(POLLIN), revents: 0)
         let isBeingWritten = try await becomesTrue { unsafe poll(&readable, 1, 0) == 1 }
         try #require(isBeingWritten, "nothing was written into \(program.path)")
         async let child = spawn(
           "/bin/true", [], environment: [], output: opened, errorOutput: held)
-        // before the waits for the two that end this scope, which would be for ever
+        // the child waits to open its standard error, and the start of it with that, until the pipe has a reader
         let letGo = {
           if release < 0 { release = unsafe open(held, O_RDONLY | O_CLOEXEC | O_NONBLOCK) }
         }
-        defer { letGo() }
-        let hasStarted = try await becomesTrue { FileManager.default.fileExists(atPath: opened) }
-        try #require(hasStarted, "the child opened no standard output")
+        do {
+          let hasStarted = try await becomesTrue { FileManager.default.fileExists(atPath: opened) }
+          try #require(hasStarted, "the child opened no standard output")
 
-        var buffer = [UInt8](repeating: 0, count: 1 << 16)
-        var count = 0
-        let isRead = try await becomesTrue {
-          let got = unsafe read(reader, &buffer, buffer.count)
-          count += max(got, 0)
-          return count == text.utf8.count
+          var buffer = [UInt8](repeating: 0, count: 1 << 16)
+          var count = 0
+          let isRead = try await becomesTrue {
+            let got = unsafe read(reader, &buffer, buffer.count)
+            count += max(got, 0)
+            return count == text.utf8.count
+          }
+          try #require(isRead, "\(count) bytes of the program were read")
+          try await writing
+          // 0 is the end of the pipe, which no one holds open for writing; -1 is one that may yet be written
+          let end = unsafe read(reader, &buffer, 1)
+          #expect(end == 0, "the child holds the written program open for writing")
+          letGo()
+          #expect(reap(try await child) == .exited(0))
+        } catch {
+          letGo()
+          _ = reap(try await child)
+          throw error
         }
-        try #require(isRead, "\(count) bytes of the program were read")
-        try await writing
-        // 0 is the end of the pipe, which no one holds open for writing; -1 is one that may yet be written
-        let end = unsafe read(reader, &buffer, 1)
-        #expect(end == 0, "the child holds the written program open for writing")
-        letGo()
-        #expect(reap(try await child) == .exited(0))
       }
     }
   }
