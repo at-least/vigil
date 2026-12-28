@@ -270,8 +270,8 @@ extension ReadTx {
 
   /// Asks of the next groups after `passed` that were met in the last `daysOfARise` days, the newest first: one that is met again meanwhile
   /// is asked of once, by this look or by the next. A group that no problem is of, as its release was not live or the
-  /// apps' day was full, is one to open; so is one whose problem is marked with a fix that a live release holds and met it in, as that
-  /// one was not live when it did; and one of a `warn` opens by a share that rose alone.
+  /// apps' day was full, is one to open; so is one whose problem is marked with a fix that a live release holds and met it in after the
+  /// mark, as that one was not live when it did; and one of a `warn` opens by a share that rose alone.
   // lookup: how many shares were asked of a service, found by the service
   public func askOfGroups(after passed: GroupPlace?, limit: Int, at now: Timestamp) throws -> (
     last: GroupPlace?,
@@ -293,30 +293,35 @@ extension ReadTx {
     var suspects: [Suspect] = []
     var toOpen: [(group: GroupID, release: ReleaseID)] = []
     // lookup: a service's counts, read once a page, found by the service
-    var services: [ServiceID: (of: StoredService, in: CountedIn, wholes: [ReleaseID: Int])] = [:]
+    var services:
+      [ServiceID: (
+        of: StoredService, live: [LiveRelease], in: CountedIn, wholes: [ReleaseID: Int]
+      )] = [:]
     for row in rows {
       let group: GroupID = try row.raw("id")
       let id: ServiceID = try row.raw("service_id")
       if services[id] == nil {
         let service = try service(id)
-        let counted = try countedLately(of: service, at: now).in
-        services[id] = (service, counted, try wholes(of: service, in: counted))
+        let (live, counted) = try countedLately(of: service, at: now)
+        services[id] = (service, live, counted, try wholes(of: service, in: counted))
       }
-      guard let (service, counted, wholes) = services[id] else { continue }
+      guard let (service, live, counted, wholes) = services[id] else { continue }
       let events = try events(of: group, in: counted)
       if try !row["is_warning"] {
         let problem: ProblemID? = try row.rawIfAny("problem")
         let state: ProblemState? = try row.rawIfAny("state")
-        let first = try counted.releases.first { release in
-          guard events[release] ?? 0 > 0 else { return false }
+        let first = try live.first { release in
+          guard events[release.id] ?? 0 > 0 else { return false }
           guard let problem, let state else { return true }
           switch state {
           case .open, .dismissed: return false
           // of one that nobody marked no release holds a fix
-          case .fixed, .gone, .quiet: return try holdsTheFix(release, of: problem)
+          case .fixed, .gone, .quiet:
+            return try holdsTheFix(release.id, of: problem)
+              && met(group, in: release, afterTheMarkOf: problem, counted)
           }
         }
-        if let first { toOpen.append((group, first)) }
+        if let first { toOpen.append((group, first.id)) }
         continue
       }
       shares[id, default: 0] += 1
@@ -334,6 +339,20 @@ extension ReadTx {
       GroupPlace(seenDay: try $0["seen_day"], group: try $0.raw("id"))
     }
     return (last, shares, suspects, toOpen)
+  }
+
+  /// Whether the release met the group after the problem was marked, by the counts of the hours: whoever marked it had seen what a live
+  /// release met before. What one that was live met in the rest of the mark's hour opened the problem as it was counted; of one that was not live
+  /// that hour is asked too, as nobody was told of it.
+  private func met(
+    _ group: GroupID, in release: LiveRelease, afterTheMarkOf problem: ProblemID,
+    _ counted: CountedIn
+  ) throws -> Bool {
+    guard case .fixed(let fix) = try self.problem(problem)?.mark else { return false }
+    var since = counted
+    since.releases = [release.id]
+    since.from = max(counted.from, release.liveAt <= fix.at ? fix.at.hour + 1 : fix.at.hour)
+    return try !events(of: group, in: since).isEmpty
   }
 }
 

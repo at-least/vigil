@@ -571,6 +571,50 @@ func whatAReleaseMetBeforeItWasLiveBringsAFixedProblemBack(state: ProblemState) 
   }
 }
 
+/// A problem that came back in the release that holds its fix, and is marked with that commit once more, stays marked whatever that
+/// release met before: who marked it had seen that. What it meets later says that the fix does not hold.
+@Test func whatWasMetBeforeAMarkDoesNotEndIt() async throws {
+  try await withAnError { service, problem, now in
+    try await service.release("c3", commits: [sha("3")], at: now)
+    try await service.markFixed(problem, by: sha("3"), who: "claude", now: now)
+    var now = now.adding(anHour)
+    try await service.take(orders(100, failed: 2, in: "c3", from: 2_000, at: now), at: now)
+    #expect(try await service.allProblems().first?.state == .open)
+    now = now.adding(10 * aMinute)
+    try await service.markFixed(problem, by: sha("3"), who: "claude", now: now)
+    for hours in [0, 1, 2, 30] {
+      let look = try await service.lookHourly(at: now.adding(Int64(hours) * anHour))
+      #expect(look.problems == [], "\(hours) hours after the mark")
+    }
+    #expect(try await service.allProblems().first?.state == .fixed)
+    now = now.adding(31 * anHour)
+    try await service.take(orders(100, failed: 1, in: "c3", from: 3_000, at: now), at: now)
+    #expect(try await service.allProblems().first?.state == .open)
+  }
+}
+
+/// What a release that was not live met in the hour of the mark was told to nobody, so it opens the problem again once that one is live.
+@Test func whatAReleaseThatWasNotLiveMetInTheHourOfTheMarkEndsIt() async throws {
+  try await withService { service, _, _ in
+    try await service.goLive("1", at: noon)
+    try await service.take(phone(crashes: [crashed(in: "save", at: noon)]), at: noon)
+    try await service.readAll(now: noon)
+    let problem = try #require(try await service.allProblems().first)
+    try await service.release("3", app: true, commits: [sha("3")], at: noon)
+    try await service.markFixed(problem.id, by: sha("3"), who: "claude", now: noon)
+    let met = noon.adding(10 * aMinute)
+    try await service.take(
+      phone(crashes: [crashed(in: "save", at: met)], version: "3", launched: met), at: met)
+    try await service.readAll(now: met)
+    #expect(try await service.lookHourly(at: met).problems == [])
+    let live = noon.adding(3 * anHour)
+    for install in ["p2", "p3"] {
+      try await service.take(phone(install: install, version: "3", launched: live), at: live)
+    }
+    #expect(try await service.lookHourly(at: live).problems.map(\.what) == [.back])
+  }
+}
+
 /// What comes to a problem that the commit 3 fixes, in its order.
 private enum Came: CustomTestStringConvertible {
   case mark
