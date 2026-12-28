@@ -41,7 +41,7 @@ private func said(
   do {
     let look = try await saying(
       after: .seconds(30),
-      { journal(LookRunningLong(look: which.rawValue, startedAtMs: startedAt.milliseconds)) }
+      { journal(LookRunningLong(look: which.look, startedAtMs: startedAt.milliseconds)) }
     ) { () async -> Result<Look, any Error> in
       do { return .success(try await look()) } catch { return .failure(error) }
     }.get()
@@ -63,7 +63,7 @@ private func said(
 /// Says by what a look was stopped, but where vigil ends: at a stop no look follows, and a lost database is said by the end's own line.
 private func journalTheStop(of look: LookLine.Message, by error: any Error) {
   guard !(error is DatabaseLost), !(error is CancellationError) else { return }
-  journal(LookStopped(look: look.rawValue, error: String(describing: error)))
+  journal(LookStopped(look: look.look, error: String(describing: error)))
 }
 
 /// A line for each change that stands in the database, of a look that was stopped too: no later look tells of it again.
@@ -77,6 +77,14 @@ struct LookLine: JournalEvent {
   enum Message: String, Encodable {
     case minute = "look: minute"
     case hour = "look: hour"
+
+    /// What a line of another message names the look by.
+    var look: String {
+      switch self {
+      case .minute: "minute"
+      case .hour: "hour"
+      }
+    }
   }
   var level: JournalLevel { .info }
   var msg: Message

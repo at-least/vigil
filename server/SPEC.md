@@ -1433,6 +1433,8 @@ Service (Problems.swift) and the journal do.
   - A rise is held against all the shares that the look asks of its service, not against its own alone, as many names asked each hour would else open problems by chance.
     It is `leastRise` times the share before at the least, as of many runs the test tells a difference that is no fault.
   - Of the rows that are there each caller counts once a day: who tries again and again says of one person what is said of many.
+    In a small shop a word that comes twice as often is told later by it, often by most of a day, and now and then not within days: of its few callers more are then
+    refused again on the same day, so the share that is counted rises by less than the word does.
   - The hours of a day whose counts were not whole are left out, and `(other)` and `cancelled` are asked of nothing: what stands under them is of any number of causes.
     `whatIsNotTold` says which days and how many groups that leaves.
   - Of an end or a slow name that holds another one in most of its runs, the inner one is told (`ofTheirOwn`), as there the fault is; and an app's end that failed

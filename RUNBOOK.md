@@ -839,8 +839,8 @@ the like) have no such bound and wait for none. Should more than `LogRateLimitBu
   open, or, with SQLite's `error`, a read or a write failed as on one that was written over or cut, or both. It is the one line of
   it, and vigil's last: vigil ends within seconds, with the status of a start that found no database, after which systemd starts no
   other. "A log without its database" says what is done.
-- `look: stopped` (`look`, `error`): the database failed under the `minute`'s or the `hour`'s look for problems. The next minute makes it again and goes on
-  from where it ended, so no run is left out.
+- `look: stopped` (`look`, `error`): the database failed under the `minute`'s or the `hour`'s look for problems, or, of the `hour`'s, as it was asked whether
+  that look is due. The next minute makes it again: the `minute`'s goes on from where it ended, so no run is left out, and the `hour`'s asks of everything anew.
 - `systemd: notify failed` (`state`, `socket`, `error`): serve could not reach systemd's socket; the watchdog will
   restart it.
 

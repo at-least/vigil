@@ -100,7 +100,8 @@ private func mended(leaving part: Double, _ state: ProblemState) -> Planted {
 private let plants: [Planted] = [
   planted(.anOrderFails, deployed: true, Told(.error, of: failedOrder), hours: 3),
   planted(.ordersAreSlower, deployed: true, Told(.slower, of: "GET /orders"), hours: 12),
-  // a word comes more on one day than on another, so a third of the traffic may take days to show that one doubled
+  // days, as a third of the traffic has some 40 of these refusals a day before and 60 to 90 after: in this seed's first two days chance
+  // leaves them under `leastRise` times the share before, 111 of 866 over 194 of 2,252, though each comes twice as likely
   planted(.aRefusalDoubles, deployed: true, Told(.more, of: "logIn"), hours: 72, days: 3),
   planted(.oneCallerTriesOn, Told(.repeated, of: "logIn"), hours: 1),
   planted(.aFaultWord, Told(.failed, of: "pay"), hours: 6),
