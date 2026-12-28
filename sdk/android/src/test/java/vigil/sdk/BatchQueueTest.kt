@@ -482,7 +482,7 @@ class BatchQueueTest {
     private fun BatchQueue.count(what: DroppedKind, count: Long, atMs: Long = 5) =
         append(
             AppRecord.dropped(Dropped(Instant.fromEpochMilliseconds(atMs), what, count)),
-            atMs,
+            atMs = atMs,
             nowMs = atMs,
         )
 
@@ -633,7 +633,7 @@ class BatchQueueTest {
             killed.begin(pay)
             killed.append(
                 AppRecord.operation(pay.ended(End(Outcome.ok, null), 1, emptyList())),
-                startMs,
+                atMs = startMs,
                 nowMs = startMs,
             )
             if (startMs == eightDays) leftWith { it + "{}" }

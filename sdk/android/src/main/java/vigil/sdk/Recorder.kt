@@ -297,8 +297,8 @@ internal class Recorder(
                     before = ring.last(),
                 ),
             ),
-            at,
-            now(),
+            atMs = at,
+            nowMs = now(),
         )
         queue.sealIfFull()
     }
@@ -422,8 +422,8 @@ internal class Recorder(
             // next launch records none that is recorded
             queue.append(
                 AppRecord.operation(begun.ended(end, durationMs, before)),
-                begun.startMs + durationMs,
-                now(),
+                atMs = begun.startMs + durationMs,
+                nowMs = now(),
             )
         }
         queue.ended(running.values)
@@ -462,7 +462,7 @@ internal class Recorder(
         val at = now()
         for ((what, count) in thrownAway) {
             val dropped = Dropped(Instant.fromEpochMilliseconds(at), what, count)
-            queue.append(AppRecord.dropped(dropped), at, nowMs = at)
+            queue.append(AppRecord.dropped(dropped), atMs = at, nowMs = at)
             queue.sealIfFull()
         }
         thrownAway.clear()

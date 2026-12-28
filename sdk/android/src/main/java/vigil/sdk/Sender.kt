@@ -107,8 +107,8 @@ internal class HttpSender(
                                 "http ${e.status}: $said",
                                 waitNamed(
                                     e.status,
-                                    transport.retryAfterSeconds,
-                                    first?.meta?.retryAfterSeconds,
+                                    headsSeconds = transport.retryAfterSeconds,
+                                    bodysSeconds = first?.meta?.retryAfterSeconds,
                                 ),
                             )
                     }
