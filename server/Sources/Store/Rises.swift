@@ -291,7 +291,7 @@ private func ofCallers(_ found: Risen, _ rows: [RowOfAnEnd]) -> Risen? {
 }
 
 /// The suspects that are a thing of their own: not one whose runs are told of already, nor one of which the most runs held something
-/// that is a suspect itself or has a problem (`hasAProblem`), as what ran innermost is where the fault is.
+/// that is a suspect itself or has a problem that is not over (`hasAProblem`), as what ran innermost is where the fault is.
 public func ofTheirOwn(_ suspects: [Suspect], hasAProblem: (Cause) throws -> Bool) rethrows
   -> [Suspect]
 {

@@ -1,5 +1,6 @@
 import Domain
 import Foundation
+import OneSQLite
 import Testing
 
 @testable import Ingest
@@ -151,6 +152,33 @@ private let second = ShopProcess(release: "c2", instance: "i2")
   #expect(durationBuckets[facts.p95] == 89_130)
   #expect(try await after(200, slow: 4).map(Told.init) == [])
   #expect(try await after(10, slow: 10, before: 70).map(Told.init) == [Told(.slower, of: "order")])
+}
+
+/// A problem of what ran inside tells of what held it while it is open, marked fixed or dismissed; one that is over tells of nothing,
+/// as what became slower now is another thing.
+@Test(arguments: ProblemState.allCases)
+func aProblemThatIsOverTellsNothingOfWhatHeldIt(state: ProblemState) async throws {
+  let told = try await problems {
+    try await $0.take(
+      ShopProcess().sent(orders(700, from: 0, at: noon), stoppedAt: noon), at: noon)
+    try await $0.store.write { tx in
+      let order: RunNameID = try #require(
+        try tx.db.row("SELECT id FROM run_names WHERE name = 'order'")?.raw("id"))
+      try tx.rose(.slow(order), titled: "order", in: state)
+    }
+  } since: {
+    let now = noon.adding(anHour)
+    let slower = orders(200, from: 1_000, at: now).map {
+      var run = $0
+      if run.kind == .request { run.durationMicroseconds *= 5 }
+      return run
+    }
+    try await $0.take(second.sent(slower, stoppedAt: now), at: now)
+  }.map(Told.init)
+  let tells = [.open, .fixed, .dismissed].contains(state)
+  #expect(
+    told == [Told(.more, state: state, of: "order")]
+      + (tells ? [] : [Told(.slower, of: "POST /orders")]))
 }
 
 /// An error of an app in each trace of a server's refusals tells nothing of their rise.

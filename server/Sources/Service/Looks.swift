@@ -213,7 +213,9 @@ extension Service {
         rose.isEmpty
         ? []
         : try await store.read { tx in
-          try ofTheirOwn(rose) { cause in try tx.problem(of: cause, in: project.id) != nil }
+          try ofTheirOwn(rose) { cause in
+            try tx.problem(of: cause, in: project.id).map { !$0.state.isOver } ?? false
+          }
         }[...]
       while !own.isEmpty {
         let page = own.prefix(judgedAPage)

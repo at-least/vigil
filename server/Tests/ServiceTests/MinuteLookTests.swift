@@ -1,5 +1,6 @@
 import Domain
 import Foundation
+import OneSQLite
 import Testing
 
 @testable import Ingest
@@ -81,7 +82,8 @@ private let noon = morning.adding(12 * anHour)
     #expect(changes.count == 2)
     guard case .takenOver(from: .end(_, .failed, word: SentText("db")))? = changes.first?.change
     else {
-      Issue.record("\(changes)")
+      Issue.record(
+        "\(changes)")
       return
     }
 
@@ -217,6 +219,27 @@ func anAppsErrorLeavesTheProblemOfAServersFlow(before: String) async throws {
     #expect(
       try await service.told() == [
         Told(.error, of: title("pay()")), Told(.failed, state: .gone, of: "ship"),
+      ])
+  }
+}
+
+/// A `warn` says that nothing failed, so one that rose once keeps no flow from its problem, whatever became of its own.
+@Test(arguments: ProblemState.allCases)
+func aWarnTellsOfNoFailure(state: ProblemState) async throws {
+  try await withService { service, _, _ in
+    try await service.take(
+      ShopProcess().sent(
+        [ran("order", .failed, "db", at: noon, trace: 1)],
+        errors: [logged("stock()", .warn, at: noon, trace: 1)]), at: noon)
+    try await service.store.write { tx in
+      let group: GroupID = try #require(
+        try tx.db.row("SELECT id FROM groups WHERE is_warning")?.raw("id"))
+      try tx.rose(.group(group), titled: "stock()", in: state)
+    }
+    try await service.lookFor(after: noon)
+    #expect(
+      try await service.told() == [
+        Told(.more, state: state, of: "stock()"), Told(.failed, of: "order"),
       ])
   }
 }

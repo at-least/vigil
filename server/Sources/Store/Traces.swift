@@ -71,8 +71,9 @@ extension ReadTx {
     }
   }
 
-  /// Whether an error of the trace, in the project's services of `kinds`, is of a group with a problem. Each group is asked for
-  /// once, the next by the index, so one that was met any number of times is read once.
+  /// Whether an error of the trace, in the project's services of `kinds`, is of a group with a problem, whatever became of it. A
+  /// `warn` says that nothing failed, so its problem tells of no failure. Each group is asked for once, the next by the index, so one
+  /// that was met any number of times is read once.
   public func hasAnErrorWithAProblem(
     trace: String, in project: ProjectID, of kinds: [ServiceKind]
   ) throws -> Bool {
@@ -90,7 +91,8 @@ extension ReadTx {
         WHERE id IN (\(sql: servicesOf(project, kind)))
         UNION ALL SELECT met.service_id, \(sql: groups(of: "met.service_id", after: "met.group_id")) FROM met
         WHERE met.group_id IS NOT NULL LIMIT \(maxLookedAtOfATrace))
-        SELECT 1 FROM met CROSS JOIN problems ON problems.group_id = met.group_id LIMIT 1
+        SELECT 1 FROM met CROSS JOIN groups ON groups.id = met.group_id AND NOT groups.is_warning
+        CROSS JOIN problems ON problems.group_id = met.group_id LIMIT 1
         """) != nil
     }
   }

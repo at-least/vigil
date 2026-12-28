@@ -221,6 +221,14 @@ public enum ProblemState: String, Equatable, Sendable, Codable, CaseIterable {
   /// Nothing was met since the fix, in too few runs to tell.
   case quiet
   case dismissed
+
+  /// Whether what the problem told of has ended, so that something that is met now is another thing.
+  public var isOver: Bool {
+    switch self {
+    case .gone, .quiet: true
+    case .open, .fixed, .dismissed: false
+    }
+  }
 }
 
 /// What somebody marked a problem with, and what it is measured against.

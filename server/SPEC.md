@@ -1425,6 +1425,7 @@ Service (Problems.swift) and the journal do.
   first problem that an end of the trace opened, or, having one, tells of it, and tells of the problem of each other end (`takeOver`).
   What an app sends tells of no server's run (`ServiceKind.toldBy`): whoever has a copy of the app chooses the trace that a request brings
   to the server. A run of a server is told of by the runs and errors of the project's servers alone, and one of an app by those of its apps and its servers.
+  An error's problem tells of the failure whatever became of it, as the error was met again; a `warn` tells of none, as its writer said that nothing failed.
   `cancelled` is no failure: a server that stops, and a caller who leaves, end a flow so.
   `repeated` asks at each refusal how often its caller had it before and after, so that a batch that came late counts as well, and finds
   each try-on once, at the refusal that reaches the number.
@@ -1439,7 +1440,8 @@ Service (Problems.swift) and the journal do.
     refused again on the same day, so the share that is counted rises by less than the word does.
   - The hours of a day whose counts were not whole are left out, and `(other)` and `cancelled` are asked of nothing: what stands under them is of any number of causes.
     `whatIsNotTold` says which days and how many groups that leaves.
-  - Of an end or a slow name that holds another one in most of its runs, the inner one is told (`ofTheirOwn`), as there the fault is; and an app's end that failed
+  - Of an end or a slow name that holds another one in most of its runs, the inner one is told (`ofTheirOwn`), as there the fault is: where it rose too, or has a
+    problem that is not over (`ProblemState.isOver`), as one that is gone or quiet says nothing of what is met now. And an app's end that failed
     while a server was silent, or whose error has a problem, is told by that. A server was silent from the last sign of the process until the next start of
     one of its service on whichever host, as one that is taken away for good leaves the others to serve.
   - `slower` asks two things: that more runs are longer than the p95 of before, which says that it is no chance, and that the p95 is

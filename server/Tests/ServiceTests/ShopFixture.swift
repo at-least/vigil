@@ -1,5 +1,6 @@
 import Domain
 import Foundation
+import OneSQLite
 import Reports
 import Testing
 
@@ -190,6 +191,18 @@ extension Service {
 }
 
 extension WriteTx {
+  /// Has the shop's server a problem of a cause that rose, which came to `state`.
+  func rose(_ cause: Cause, titled title: String, in state: ProblemState) throws {
+    let server = try ensureService(project: theShop, name: "shop-api")
+    let release = try ensureRelease(service: server.id, version: "c1", build: "", at: morning)
+    let news = try found(
+      cause, by: .more, title: SentText(title), of: server, in: release, at: morning
+    ) { .more(.init(since: Share(2, of: 2), before: Share(0, of: 2))) }
+    let id = try #require(news?.problem)
+    try db.execute(
+      "UPDATE problems SET state = \(state.rawValue) WHERE id = \(id.rawValue)")
+  }
+
   /// Has the servers' day of `now` make all the rows of counts that its runs may, as a batch then finds.
   func fillTheCounts(of project: ProjectID, at now: Timestamp) throws {
     let service = try ensureService(project: project, name: "shop-api").id
