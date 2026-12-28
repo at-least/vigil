@@ -137,12 +137,19 @@ extension Settings {
         : "A file is at \(file) now, which may lack the last writes"
     let left = [file + "-wal", file + "-journal"].filter(holdsSomething)
     let beside = left.isEmpty ? "" : ", and beside it \(left.joined(separator: " and "))"
+    let marksPath = shellWord(mark.path)
+    let asVigilsUser = "given from a root shell with the user vigil runs as"
+    // vigil makes no folder there, so nobody knows what is in one
+    let theStep =
+      mark.isAFolder
+      ? "a folder is there, which its step's `rm` does not take away: in its place "
+        + "`runuser -u <user> -- mv \(marksPath) <another folder>`, \(asVigilsUser), moves it with what is in it"
+      : "its step `runuser -u <user> -- rm \(marksPath)`, \(asVigilsUser), takes that file away"
     throw Mistake(
       words:
         "DATABASE_PATH is \(path), and vigil lost that database: \(mark.path) is there, by which it remembers that, so nothing is "
         + "opened, made or deleted. \(said). \(whatIsThere)\(beside). Read RUNBOOK.md's \"A log without its database\" and take one of "
-        + "its ways: its step `runuser -u <user> -- rm \(shellWord(mark.path))`, given from a root shell with the user vigil runs as, "
-        + "takes that file away, and no command of vigil's does. For a new database, "
+        + "its ways: \(theStep), and no command of vigil's does. For a new database, "
         + movingAway((isThere ? [file] : []) + left + [mark.path], of: file, at: path),
       exitStatus: noDatabaseExitStatus)
   }

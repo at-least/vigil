@@ -128,6 +128,29 @@ func whatHangsAtALossHoldsUpNeitherTheOtherNorTheEnd(_ hanging: Hanging) async t
   }
 }
 
+/// What a refusal gives to take the mark away does so, also where somebody made a folder there: that is moved and not deleted, as nobody
+/// knows what is in it.
+@Test(arguments: [false, true])
+func theStepOfTheRefusalTakesAwayWhatIsAtTheMarksPath(_ isAFolder: Bool) async throws {
+  try await withFolder { folder in
+    let settings = Settings(environment: [
+      "DATABASE_PATH": folder.appending(path: "vigil.db").path
+    ])
+    try shell(isAFolder ? "mkdir -p vigil.db-lost/kept" : "echo lost > vigil.db-lost", in: folder)
+    let refused = await #expect(throws: Mistake.self) { try await settings.install() }
+    #expect(refused?.exitStatus == noDatabaseExitStatus)
+    let said = try #require(refused?.words)
+    let step = try #require(
+      said.firstMatch(of: /`runuser -u <user> -- ([^`]*)`/), "\(said)")
+    try shell(
+      "mkdir away; \(step.output.1.replacing("<another folder>", with: "away"))", in: folder)
+    let isKept = FileManager.default.fileExists(
+      atPath: folder.appending(path: "away/vigil.db-lost/kept").path)
+    #expect(isKept == isAFolder)
+    _ = try await settings.install()
+  }
+}
+
 /// The mark is beside the database's own file, as its log is: a link is followed whether or not it leads to a file, at the end of the
 /// path as on the way there, and `..` is out of the folder that a link led to. What does not exist stays as it is written, and a path
 /// that is no absolute one is in the working directory.

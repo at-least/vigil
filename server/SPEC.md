@@ -146,14 +146,15 @@ ends, whatever comes back to the path. From then on:
   leads neither the mark to another database nor the lost one to a start without it. systemd's word of the loss is gone once the
   machine starts again, and what the loss left may open as if nothing was lost. While anything is at that path serve, every command
   that opens the database, and `init` end with `noDatabaseExitStatus` before they look at, open, make or delete anything else, and a
-  person alone takes it away, by RUNBOOK.md's step. It is made by serve and by each admin command that saw a loss, with the database
-  open or as it opened it; not where an open only may have met one (`StoreError.NextOpen.isNotKnown`), as that open beside a serve
-  that is well would keep the next start from a sound database, nor where a path has no database, an empty one or a log alone, where
-  each start is refused anyway and a path written wrong would leave such files about. The first is never written over, no folder is
-  made for it, and it is flushed. serve writes it on a thread of its own and the journal's line on the one that found the loss, so
-  that neither waits for the other, and ends `answersAfterALoss` after the loss whether or not they are done; a command waits for
-  the file as long. Where it cannot be written, vigil says so (`LossNotRemembered`: serve, once it runs, by a line of its journal,
-  for a disk that hangs after `marksALossWithin`; a start and a command by their error) and ends by the same status.
+  person alone takes it away, by RUNBOOK.md's step, or, where a folder stands there, by the refusal's own, which moves it. It is
+  made by serve and by each admin command that saw a loss, with the database open or as it opened it; not where an open only may
+  have met one (`StoreError.NextOpen.isNotKnown`), as that open beside a serve that is well would keep the next start from a sound
+  database, nor where a path has no database, an empty one or a log alone, where each start is refused anyway and a path written
+  wrong would leave such files about. The first is never written over, no folder is made for it, and it is flushed. serve writes it
+  on a thread of its own and the journal's line on the one that found the loss, so that neither waits for the other, and ends
+  `answersAfterALoss` after the loss whether or not they are done; a command waits for the file as long. Where it cannot be written,
+  vigil says so (`LossNotRemembered`: serve, once it runs, by a line of its journal, for a disk that hangs after `marksALossWithin`;
+  a start and a command by their error) and ends by the same status.
 - Nothing is written to the database or its other paths, and nothing is deleted there or in `BLOB_DIR`: a read or a write
   that is asked for once the loss is known is refused before it comes to the database, so it waits for no lock that another
   connection holds; a write that stood in line for the writer by then still begins its transaction, waits there for another connection's

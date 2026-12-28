@@ -36,6 +36,12 @@ struct LostDatabaseMark: Sendable {
     return text.isEmpty ? "It is empty" : "It says: \(withoutActingCharacters(text))"
   }
 
+  /// Whether a folder stands at the mark's path, which vigil never makes there.
+  var isAFolder: Bool {
+    var found = stat()
+    return unsafe lstat(path, &found) == 0 && found.st_mode & S_IFMT == S_IFDIR
+  }
+
   /// Writes the mark, but never over one that is there, as the first loss is the one to know; nil where one then stands, flushed. It
   /// waits for the disk as long as that takes.
   func remember(_ found: String) -> LossNotRemembered? {
