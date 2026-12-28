@@ -84,12 +84,36 @@ public object Vigil {
      * a launch.
      */
     public fun start(context: Context, url: String, key: String) {
-        slot.begin { startIn(context, url, key) }
+        slot.begin {
+            startIn(
+                context,
+                url,
+                key,
+                pkg = context.packageManager.getPackageInfo(context.packageName, 0),
+                osVersion = Build.VERSION.RELEASE,
+                deviceModel = Build.MODEL,
+                elapsedMs = SystemClock::elapsedRealtime,
+                processStartedElapsedMs = Process.getStartElapsedRealtime(),
+                pid = Process.myPid().toLong(),
+            )
+        }
     }
 
-    /** [start], once nothing is found to have begun: what it began in this process. */
-    private fun startIn(context: Context, url: String, key: String): Started {
-        val pkg = context.packageManager.getPackageInfo(context.packageName, 0)
+    /**
+     * [start], once nothing is found to have begun: what it began in this process. It is given what
+     * [start] reads of the app's package, the device and the process, which a test has none of.
+     */
+    internal fun startIn(
+        context: Context,
+        url: String,
+        key: String,
+        pkg: PackageInfo,
+        osVersion: String?,
+        deviceModel: String?,
+        elapsedMs: () -> Long,
+        processStartedElapsedMs: Long,
+        pid: Long,
+    ): Started {
         val debuggable = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
         val release =
             PlantedRelease(
@@ -98,15 +122,15 @@ public object Vigil {
             )
         val now = System::currentTimeMillis
         // the process started before the app's code ran
-        val startedAt = now() - (SystemClock.elapsedRealtime() - Process.getStartElapsedRealtime())
+        val startedAt = now() - (elapsedMs() - processStartedElapsedMs)
         val launch = { installID: String ->
             AppLaunch(
                 installID = installID,
                 version = release.version,
                 build = release.build,
                 environment = if (debuggable) Environment.debug else Environment.production,
-                osVersion = deviceText(Build.VERSION.RELEASE),
-                deviceModel = deviceText(Build.MODEL),
+                osVersion = deviceText(osVersion),
+                deviceModel = deviceText(deviceModel),
                 platform = Platform.android(AndroidBuild(r8MapID = r8MapId())),
                 startedAt = Instant.fromEpochMilliseconds(startedAt),
             )
@@ -138,10 +162,10 @@ public object Vigil {
                 now,
                 // since boot, deep sleep included: an operation the user waited on through it took
                 // that long, and a failed send's backoff passes in it
-                SystemClock::elapsedRealtime,
+                elapsedMs,
                 Executors.newSingleThreadScheduledExecutor(daemon("vigil")),
                 Executors.newSingleThreadExecutor(daemon("vigil-send")),
-                Process.myPid().toLong(),
+                pid,
             )
         if (am != null) r.reportExits { readExits(am) }
         Thread.setDefaultUncaughtExceptionHandler(
