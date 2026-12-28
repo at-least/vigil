@@ -291,7 +291,7 @@ public enum ProblemChange: Equatable, Sendable, Codable {
 }
 
 /// What a fix is judged by: the shares in the releases that hold it, in those that had the problem, and before it; of a rule that
-/// counts what it finds, how often in how many hours.
+/// counts what it finds, how often in how many hours that vigil heard.
 public struct FixMeasure: Equatable, Sendable, Codable {
   public var since: Share
   public var during: Share

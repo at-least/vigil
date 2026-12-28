@@ -289,39 +289,99 @@ func aRiseIsMendedOnceItsShareIsWhatItWas(refused: Int, ends: ProblemState) asyn
   }
 }
 
+/// A shop whose process on web-1 was killed six times in two days, a problem that `body` is given, marked fixed by the commit 3 that a
+/// release holds from `mended` on. Another process, `steady`, lived from long before until then, and vigil heard them all.
+private func withAFixOfRestarts(
+  _ body: (Service, _ problem: ProblemID, _ steady: ShopProcess, _ mended: Timestamp) async throws
+    -> Void
+) async throws {
+  try await withService { service, _, _ in
+    let steady = ShopProcess(
+      instance: "steady", host: "web-2", startedAt: noon.adding(-20 * aDay))
+    for time in 0..<6 {
+      let killed = noon.adding(Int64(time) * 8 * anHour)
+      try await service.hear(until: killed.adding(-3 * aMinute))
+      try await service.kill(time, in: "c1", at: killed)
+    }
+    let problem = try #require(try await service.allProblems().first)
+    try #require(Told(problem) == Told(.restarted, of: "web-1"))
+    try #require(problem.found == 6)
+    let mended = noon.adding(41 * anHour)
+    try await service.hear(until: mended)
+    try await service.take(steady.sent(), at: mended)
+    try await service.release(sha("3"), commits: [sha("3")], at: mended)
+    try await service.markFixed(problem.id, by: sha("3"), who: "claude", now: mended)
+    try await body(service, problem.id, steady, mended)
+  }
+}
+
+extension Service {
+  /// Has vigil make its minute's looks until `now`, as far as they say that it heard its servers, from the last one on.
+  fileprivate func hear(until now: Timestamp) async throws {
+    try await store.write { tx in
+      var next = try tx.read.looks()?.minuteAt.adding(awayAfter) ?? now
+      while next < now {
+        _ = try tx.beginMinute(at: next, isTheFirst: false, refused: nil)
+        next = next.adding(awayAfter)
+      }
+      _ = try tx.beginMinute(at: now, isTheFirst: false, refused: nil)
+    }
+  }
+
+  /// Has a process on web-1 fall silent at `time`, and another one come in its place.
+  fileprivate func kill(_ number: Int, in release: String, at time: Timestamp) async throws {
+    try await take(
+      ShopProcess(release: release, instance: "killed \(number)", startedAt: time).sent(), at: time)
+    let next = time.adding(aMinute)
+    try await take(
+      ShopProcess(release: release, instance: "next \(number)", startedAt: next).sent(
+        stoppedAt: next),
+      at: next)
+    try await lookFor(minutes: 8, after: time)
+  }
+}
+
 /// What is told by a caller, a process or a silence has no share: a fix of it holds once none was found for so many hours that it
 /// would have been.
 @Test func aFixOfWhatIsFoundNowAndThenIsJudgedByTheHours() async throws {
-  try await withService { service, _, _ in
-    func kill(_ number: Int, in release: String, at time: Timestamp) async throws {
-      // vigil hears it: the first look takes the days between two of them as its own absence
-      try await service.lookFor(minutes: 1, after: time.adding(-3 * aMinute))
-      try await service.take(
-        ShopProcess(release: release, instance: "killed \(number)", startedAt: time).sent(),
-        at: time)
-      let next = time.adding(aMinute)
-      try await service.take(
-        ShopProcess(release: release, instance: "next \(number)", startedAt: next).sent(
-          stoppedAt: next),
-        at: next)
-      try await service.lookFor(minutes: 8, after: time)
-    }
-    for time in 0..<6 {
-      try await kill(time, in: "c1", at: noon.adding(Int64(time) * 8 * anHour))
-    }
-    let problem = try #require(try await service.allProblems().first)
-    #expect(Told(problem) == Told(.restarted, of: "web-1"))
-    #expect(problem.found == 6)
-    let mended = noon.adding(41 * anHour)
-    try await service.release(sha("3"), commits: [sha("3")], at: mended)
-    try await service.markFixed(problem.id, by: sha("3"), who: "claude", now: mended)
-    // six in 209 hours are as unlikely as one in a hundred to be none in 242
-    for (hours, state) in [(241, ProblemState.fixed), (242, .gone)] {
-      try await service.lookHourly(at: mended.adding(Int64(hours) * anHour))
+  try await withAFixOfRestarts { service, _, steady, mended in
+    // six in 208 hours are as unlikely as one in a hundred to be none in 241
+    for (hours, state) in [(240, ProblemState.fixed), (241, .gone)] {
+      let now = mended.adding(Int64(hours) * anHour)
+      try await service.hear(until: now)
+      try await service.take(steady.sent(), at: now)
+      try await service.lookHourly(at: now)
       #expect(try await service.allProblems().first?.state == state)
     }
-    try await kill(20, in: sha("3"), at: mended.adding(29 * aDay))
+    let late = mended.adding(29 * aDay)
+    try await service.hear(until: late.adding(-3 * aMinute))
+    try await service.kill(20, in: sha("3"), at: late)
     #expect(try await service.allProblems().first?.state == .open)
+  }
+}
+
+/// Hours in which nobody could have been killed, or vigil would not have known, say nothing of a fix.
+@Test(arguments: [(vigilHears: false, aProcessLives: true), (true, false)])
+func hoursThatVigilDidNotHearSayOfNoFixThatItHolds(vigilHears: Bool, aProcessLives: Bool)
+  async throws
+{
+  try await withAFixOfRestarts { service, _, steady, mended in
+    var steady = steady
+    var now = mended.adding(250 * anHour)
+    if vigilHears { try await service.hear(until: now) }
+    try await service.lookFor(minutes: 1, after: now.adding(-aMinute))
+    if !aProcessLives {
+      try await service.take(steady.sent(stoppedAt: mended), at: mended)
+      (steady.instance, steady.startedAt) = ("steady again", now)
+    }
+    try await service.take(steady.sent(), at: now)
+    try await service.lookHourly(at: now)
+    #expect(try await service.allProblems().first?.state == .fixed)
+    now = now.adding(242 * anHour)
+    try await service.hear(until: now)
+    try await service.take(steady.sent(), at: now)
+    try await service.lookHourly(at: now)
+    #expect(try await service.allProblems().first?.state == .gone)
   }
 }
 

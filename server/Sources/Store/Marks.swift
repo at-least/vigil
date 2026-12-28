@@ -13,9 +13,10 @@ extension ReadTx {
     else { return nil }
     guard !problem.facts.rule.countsWhatItFinds else {
       let measure = FixMeasure(
-        since: Share(0, of: hours(from: first.liveAt, to: now)),
+        since: Share(0, of: try hoursHeard(of: problem.service, from: first.liveAt, to: now)),
         during: Share(
-          problem.found, of: hours(from: problem.foundFrom, to: max(fix.at, problem.foundFrom))),
+          problem.found,
+          of: max(1, try hoursHeard(of: problem.service, from: problem.foundFrom, to: fix.at))),
         before: Share(0, of: 0))
       return (measure, first.liveAt)
     }
@@ -34,7 +35,14 @@ extension ReadTx {
     )
   }
 
-  private func hours(from: Timestamp, to: Timestamp) -> Int { Int(max(0, to.hour - from.hour)) }
+  /// The whole hours of the time in which a process of the service lived and vigil heard it: in no other could anything be found that is
+  /// told by a caller, a process or a silence.
+  private func hoursHeard(of service: ServiceID, from: Timestamp, to: Timestamp) throws -> Int {
+    let lived = try lives(of: service, since: from).filter { $0.from < to }
+      .map { Absence(from: $0.from, to: min($0.to, to)) }
+    let heard = Heard(but: try absences(since: from.adding(-longestBackoff)))
+    return Int(heard.length(of: lived) / 3_600_000_000)
+  }
 
   private func releasesHoldingTheFix(of problem: ProblemID) throws -> [ReleaseID] {
     let ids: [Int64] = try db.values(
@@ -62,10 +70,11 @@ extension ReadTx {
 
   /// How often the problem comes now, as a share that a later one can be held against: that of the newest `daysOfARise` days of the kept
   /// ones in which anything of its cause's whole ran, and where nothing did the one that it was opened with; or how often it was found
-  /// in how many hours.
+  /// in how many hours, one at the least, as processes that are killed as they start live for none.
   func rate(of problem: StoredProblem, at now: Timestamp) throws -> Share {
     if problem.facts.rule.countsWhatItFinds {
-      return Share(problem.found, of: hours(from: problem.foundFrom, to: now))
+      let hours = try hoursHeard(of: problem.service, from: problem.foundFrom, to: now)
+      return Share(problem.found, of: max(1, hours))
     }
     var rate = Share(0, of: 0)
     var daysWithRuns = 0
