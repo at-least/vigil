@@ -353,6 +353,10 @@ let schema: [SQL] = [
   """
   CREATE INDEX "runs_by_trace" ON "runs"("trace_id", "service_id", "counts")
   """,
+  // a rise asks for the newest runs of an end in each release that it is counted in
+  """
+  CREATE INDEX "runs_by_end_and_release" ON "runs"("end_id", "release_id", "at") WHERE counts
+  """,
   // a refusal asks how often its caller had it lately in production
   """
   CREATE INDEX "runs_refused_by_caller" ON "runs"("caller", "end_id", "at") WHERE \(sql: countsForACaller)

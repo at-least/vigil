@@ -22,6 +22,18 @@ public struct CountedIn: Equatable, Sendable {
     self.leftOut = leftOut
   }
 
+  /// Its hours as times, those without a break together: from each first one until the second, which is not of it.
+  var wholeTimes: [[Int64]] {
+    var times: [[Int64]] = []
+    var next = from
+    for hour in leftOut.sorted() where hour >= next {
+      if hour > next { times.append([next, hour]) }
+      next = hour + 1
+    }
+    times.append([next, .max])
+    return times.map { $0.map { Timestamp(clampingHours: $0).rawValue } }
+  }
+
   /// The condition on a table with a release and an hour.
   func holds() throws -> SQL {
     let ids = try storedJSON(releases.map(\.rawValue))

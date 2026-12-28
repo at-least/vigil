@@ -199,6 +199,88 @@ func aProblemThatIsOverTellsNothingOfWhatHeldIt(state: ProblemState) async throw
     told == [Told(.error, of: "Shop/Orders.swift cart(): cart()"), Told(.more, of: "order")])
 }
 
+/// So many runs of `order`, the first of them refused, each by the caller of its number.
+private func asked(
+  _ count: Int, refused: Int, by caller: (Int) -> String, from trace: Int, at time: Timestamp
+) -> [PlannedRun] {
+  (0..<count).map {
+    ran(
+      "order", $0 < refused ? .refused : .ok, $0 < refused ? "soldOut" : "",
+      at: time.adding(Int64($0)), trace: trace + $0, caller: caller($0))
+  }
+}
+
+/// How many refusals of one caller are more than a rule looks at.
+private let ofOneCaller = maxRowsOfASuspect + 100
+
+/// Whoever has a copy of the app makes up a version, whose refusals say nothing of how many callers those of a live one are of.
+@Test func aMadeUpVersionHidesNoRiseOfALiveOne() async throws {
+  try await withService { service, _, _ in
+    try await service.goLive("1", at: noon)
+    try await service.lookFor(minutes: 1, after: noon)
+    let now = noon.adding(anHour)
+    try await service.goLive("2", at: now)
+    func sent(_ version: String, _ runs: [PlannedRun]) async throws {
+      try await service.take(phone(runs, version: version), at: now)
+    }
+    try await sent(
+      "1", asked(700, refused: 35, by: { "device:\($0)" }, from: 0, at: noon))
+    try await sent("2", asked(200, refused: 60, by: { "device:\($0)" }, from: 1_000, at: now))
+    try await sent(
+      "made up",
+      asked(
+        ofOneCaller, refused: ofOneCaller, by: { _ in "device:a" }, from: 10_000,
+        at: now.adding(aMinute)))
+    try await service.lookHourly(at: now.adding(2 * aMinute))
+    #expect(try await service.told() == [Told(.more, of: "order")])
+  }
+}
+
+/// The hours that a share leaves out say nothing of its callers either.
+@Test func theRowsOfAnHourThatIsNotWholeHideNoRise() async throws {
+  try await withService { service, _, _ in
+    try await service.take(
+      ShopProcess().sent(
+        asked(700, refused: 35, by: { "browser:\($0)" }, from: 0, at: noon), stoppedAt: noon),
+      at: noon)
+    try await service.lookFor(minutes: 1, after: noon)
+    let now = noon.adding(anHour)
+    try await service.take(
+      second.sent(
+        asked(200, refused: 60, by: { "browser:\($0)" }, from: 1_000, at: now), stoppedAt: now),
+      at: now)
+    let full = now.adding(anHour)
+    try await service.store.write { tx in try tx.fillTheCounts(of: theShop, at: full) }
+    try await service.take(
+      second.sent(
+        asked(
+          ofOneCaller, refused: ofOneCaller, by: { _ in "browser:a" }, from: 10_000, at: full),
+        stoppedAt: full), at: full)
+    try await service.lookHourly(at: full.adding(aMinute))
+    #expect(try await service.told() == [Told(.more, of: "order")])
+  }
+}
+
+/// The callers of before are counted however many rows came since: 140 refusals of one caller among 700 are one person's, so the share
+/// of now, whose callers were refused twice each, is far more.
+@Test func theCallersOfBeforeAreCountedBesideManyRowsSince() async throws {
+  let told = try await problems {
+    try await $0.take(
+      ShopProcess().sent(
+        asked(
+          700, refused: 140, by: { $0 < 140 ? "browser:a" : "browser:\($0)" }, from: 0, at: noon),
+        stoppedAt: noon), at: noon)
+  } since: {
+    let now = noon.adding(anHour)
+    try await $0.take(
+      second.sent(
+        asked(
+          2 * ofOneCaller, refused: ofOneCaller, by: { "browser:\($0 / 2)" }, from: 1_000,
+          at: now), stoppedAt: now), at: now)
+  }.map(Told.init)
+  #expect(told == [Told(.more, of: "order")])
+}
+
 /// The rises that a full day's counts and the names past their bounds make up are none: of such hours no share is asked, and it is
 /// said which they are.
 @Test func whatIsCountedUnderOtherNamesOpensNoProblem() async throws {

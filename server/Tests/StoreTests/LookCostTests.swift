@@ -136,3 +136,61 @@ private func steps(ofAPageOfFailedFlowsBeside others: Int) async throws -> Int {
   let few = try await steps(ofAPageOfFailedFlowsBeside: 300)
   #expect(try await steps(ofAPageOfFailedFlowsBeside: 3_000) <= few)
 }
+
+/// The steps that asking of a name takes whose refusals rose in the second of two live releases, beside so many refusals of a version that
+/// is not live, and as many of an hour whose counts are not whole.
+private func steps(ofARiseBeside others: Int) async throws -> Int {
+  try await withFolder { folder in
+    let path = folder.appending(path: "vigil.db").path
+    try await Store.make(at: path)
+    let store = try await Store(path: path)
+    let (api, name, live) = try await store.write { tx in
+      let project = try #require(try tx.insertProject(slug: "shop"))
+      let api = try tx.ensureService(project: project, name: "api")
+      let order = try tx.runName("order", kind: .flow, of: api.id)
+      let sound = try tx.runEnd(of: order, part: "", outcome: .ok, word: "")
+      let refused = try tx.runEnd(of: order, part: "", outcome: .refused, word: "soldOut")
+      func made(_ version: String) throws -> ReleaseID {
+        try tx.ensureRelease(service: api.id, version: version, build: "", at: noon)
+      }
+      func refuse(_ count: Int, in release: ReleaseID, from time: Timestamp) throws {
+        for number in 0..<count {
+          var one = run(of: refused, at: time.adding(Int64(number)))
+          one.caller = "device:\(number)"
+          _ = try tx.insertRun(one, of: api.id, release: release, instance: "i")
+        }
+      }
+      let live = [try made("c1"), try made("c2")]
+      for (release, count) in zip(live, [35, 140]) {
+        try refuse(count, in: release, from: noon)
+        for (end, runs) in [(sound, 700 - count), (refused, count)] {
+          var durations = RunDurations()
+          for _ in 0..<runs {
+            durations.add(microseconds: 5, databaseMicroseconds: 1, outsideMicroseconds: 1)
+          }
+          try tx.addRuns(durations, of: end, release: release, hour: noon.hour)
+        }
+      }
+      try refuse(others, in: try made("made up"), from: noon.adding(aMinute))
+      try refuse(others, in: live[1], from: noon.adding(60 * aMinute))
+      return (api, order, live)
+    }
+    let looked = try await statementsThatRan(on: store.database) {
+      let asked = try await store.read { tx in
+        try tx.askOf(
+          AskedName(id: name, name: "order"), of: api,
+          releases: live.map { LiveRelease(id: $0, liveAt: noon) },
+          in: CountedIn(releases: live, from: noon.hour - 24, leftOut: [noon.hour + 1]))
+      }
+      try #require(asked.suspects.map(\.facts.rule) == [.more])
+    }
+    try await store.close()
+    return looked.reduce(0) { $0 + $1.steps }
+  }
+}
+
+/// A rise reads the rows that it is counted in alone, so what stands beside them costs it no step more.
+@Test func aRiseCostsNoMoreBesideMoreRowsThatItIsNotCountedIn() async throws {
+  let few = try await steps(ofARiseBeside: 300)
+  #expect(try await steps(ofARiseBeside: 3_000) <= few)
+}

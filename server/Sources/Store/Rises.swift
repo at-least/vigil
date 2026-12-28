@@ -26,7 +26,8 @@ public struct Asked: Equatable, Sendable {
   public init() {}
 }
 
-/// The most rows of an end that say how often one caller had it, the newest, and of how many of them it is asked what ran inside.
+/// The most rows of an end that say how often one caller had it, the newest of the releases since a rise and of those before it, each the
+/// half of it, and of how many of them it is asked what ran inside.
 /// Guesses, measured on no app.
 let maxRowsOfASuspect = 5_000
 let runsLookedInto = 40
@@ -80,7 +81,8 @@ extension ReadTx {
       }
       guard let found = risen(shares) else { continue }
       let rows = try rowsOfAnEnd(
-        of: name.id, outcome: outcome, word: word, slowerThan: nil, in: counted)
+        of: name.id, outcome: outcome, word: word, slowerThan: nil, roseIn: found.release,
+        in: counted)
       guard let risen = ofCallers(found, rows) else { continue }
       asked.suspects.append(
         try suspect(
@@ -96,7 +98,7 @@ extension ReadTx {
       let rows = try rowsOfAnEnd(
         of: name.id, outcome: .ok, word: nil,
         slowerThan: durationBuckets[min(slowed.facts.p95Before, durationBuckets.count - 1)],
-        in: counted)
+        roseIn: slowed.release, in: counted)
       let found = Risen(
         since: slowed.facts.longer, before: slowed.facts.longerBefore, release: slowed.release,
         chance: slowed.chance)
@@ -177,25 +179,33 @@ extension ReadTx {
     }
   }
 
-  /// The newest rows of the runs of a name that ended so, or that took longer than so many microseconds, a page of each of its ends.
+  /// The newest rows of the runs of a name that ended so, or that took longer than so many microseconds, of what its share was counted in
+  /// alone: of each of its ends a page of the releases since the one that rose, and one of those before it. Neither takes the other's
+  /// place, nor does a version that is not live, or an hour whose counts are not whole. Each release says its newest of an end by the index.
   private func rowsOfAnEnd(
     of name: RunNameID, outcome: RunOutcome, word: String?, slowerThan bound: Int64?,
-    in counted: CountedIn
+    roseIn rose: ReleaseID, in counted: CountedIn
   ) throws -> [RowOfAnEnd] {
     let ofWord: SQL = word.map { " AND word = \($0)" } ?? ""
     let ends: [Int64] = try db.values(
       """
       SELECT id FROM run_ends WHERE name_id = \(name.rawValue) AND outcome = \(outcome.rawValue)\(sql: ofWord) ORDER BY id
       """)
-    let from = Timestamp(clampingHours: counted.from)
+    let since = counted.releases.filter { $0.rawValue >= rose.rawValue }
+    let before = counted.releases.filter { $0.rawValue < rose.rawValue }
+    let whole = try storedJSON(counted.wholeTimes)
+    let most = maxRowsOfASuspect / 2
     return try ends.flatMap { end in
-      try db.rows(
-        """
-        SELECT * FROM (SELECT release_id, at, caller, trace_id, span_id, duration_us FROM runs WHERE end_id = \(end)
-        AND at >= \(from.rawValue) AND counts ORDER BY at DESC LIMIT \(maxRowsOfASuspect))
-        WHERE duration_us > \(bound ?? -1)
-        """
-      ).map {
+      try [since, before].flatMap { releases in
+        try db.rows(
+          """
+          SELECT release_id, at, caller, trace_id, span_id FROM (SELECT taken.id FROM json_each(\(try storedJSON(releases.map(\.rawValue))))
+          AS made CROSS JOIN json_each(\(whole)) AS whole CROSS JOIN runs AS taken ON taken.id IN (SELECT id FROM runs
+          WHERE end_id = \(end) AND release_id = made.value AND at >= whole.value ->> 0 AND at < whole.value ->> 1 AND counts
+          ORDER BY at DESC LIMIT \(most)) ORDER BY taken.at DESC LIMIT \(most)) AS newest
+          CROSS JOIN runs ON runs.id = newest.id WHERE duration_us > \(bound ?? -1)
+          """)
+      }.map {
         RowOfAnEnd(
           release: try $0.raw("release_id"), at: try $0.raw("at"), caller: try $0["caller"],
           trace: try $0["trace_id"], span: try $0["span_id"])
