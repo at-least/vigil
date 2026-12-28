@@ -128,13 +128,12 @@ private func waitForState(_ notify: FakeNotifySocket, _ state: String, count: In
   try await withFolder { folder in
     try await withServer(in: folder) { server in
       _ = try await createProject(server, "shop")
-      _ = try command([
-        "sqlite3", "-bail", server.folder.appending(path: "vigil.db").path,
+      try change(
+        server,
         """
         WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 60000)
         INSERT INTO batches (project_id, batch_id, received_at) SELECT 1, i, i FROM n
-        """,
-      ])
+        """)
     }
     let lever = lever(in: folder)
     let freeWrites = 10

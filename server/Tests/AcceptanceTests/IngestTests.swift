@@ -45,14 +45,13 @@ import VigilWire
   try await withServer { server in
     let key = try await createProject(server, "shop")
     #expect(try await sendAppBatch(server, key: key, appBatch([])).status == 200)
-    try command([
-      "sqlite3", "-bail", server.folder.appending(path: "vigil.db").path,
+    try change(
+      server,
       """
       WITH RECURSIVE made(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM made WHERE i < 199)
       INSERT INTO releases (service_id, version, build, made_day, seen_day)
       SELECT service_id, 'made up ' || i, build, made_day, seen_day FROM releases, made
-      """,
-    ])
+      """)
     for _ in 0..<3 {
       let refused = try await sendAppBatch(
         server, key: key,
