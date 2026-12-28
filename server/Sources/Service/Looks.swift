@@ -83,9 +83,10 @@ private struct LookUnderWay {
 
   /// Makes the pages of a look at a service's processes, each of which answers after which the next one goes on.
   mutating func processes(
-    _ page: @Sendable (WriteTx, _ passed: String?) throws -> (
-      last: String?, problems: [ProblemNews]
-    )
+    _ page:
+      @Sendable (WriteTx, _ passed: String?) throws -> (
+        last: String?, problems: [ProblemNews]
+      )
   ) async throws {
     var passed: String?
     repeat {

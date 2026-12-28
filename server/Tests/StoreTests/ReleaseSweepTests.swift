@@ -162,10 +162,12 @@ private let hangingOnARelease = [groupHoursOfARelease] + ofARelease
 // lookup: the reason, found by the table and its column
 private let namingNoSweptRelease = [
   "groups.first_release_id": "groupsMovedOn gives the group another release, or takeOut deletes it",
-  "reports.release_id": "a release is swept once nobody named it in the kept days, and its reports went before",
+  "reports.release_id":
+    "a release is swept once nobody named it in the kept days, and its reports went before",
   "batch_launches.release_id": "they go with their batches, before the releases",
   "instances.release_id": "it is of servers' processes, and a server's release is not swept",
-  "problems.release_id": "a problem opens in a live release alone, which is registered or a server's",
+  "problems.release_id":
+    "a problem opens in a live release alone, which is registered or a server's",
   "problem_fix_releases.release_id": "only a registered release or a server's holds a fix",
 ]
 
