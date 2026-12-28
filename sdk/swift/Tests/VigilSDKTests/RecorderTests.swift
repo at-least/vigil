@@ -343,9 +343,9 @@ import VigilWire
   #expect(sent.map(\.launchStart) == [true, true, false, true])
 }
 
-/// A time to wait that vigil names is the wait, shorter or longer than the backoff, and never longer than the longest
-/// backoff.
-@Test(.ownFolder, arguments: [(40, 40), (604_800, 1_800), (Int.max, 1_800)])
+/// A time to wait that vigil names is the wait, shorter or longer than the backoff, which is 30 s here, and never longer than
+/// the longest backoff.
+@Test(.ownFolder, arguments: [(20, 20), (40, 40), (604_800, 1_800), (Int.max, 1_800)])
 func theWaitThatVigilNamesIsTheWait(named: Int, waited: Int) async throws {
   let device = Device()
   device.sender.answer = .later("http 429", after: .seconds(named))

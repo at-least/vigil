@@ -10,9 +10,14 @@ set -euo pipefail
 cd "$(dirname "$0")"
 ndk=29.0.14206865
 bin=${ANDROID_HOME:?the Android SDK}/ndk/$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin
-version=$("$bin/llvm-symbolizer" --version | sed -n 's/.*LLVM version //p')
+# one that is missing or fails leaves no version, which is refused below, with all it printed
+if said=$("$bin/llvm-symbolizer" --version 2>&1); then
+  version=$(sed -n 's/.*LLVM version //p' <<<"$said")
+else
+  version=
+fi
 [ -n "$version" ] ||
-  { echo "record-llvm-symbolizer.sh: no version read from $bin/llvm-symbolizer --version: sdkmanager --install \"ndk;$ndk\"" >&2; exit 1; }
+  { echo "record-llvm-symbolizer.sh: no version read from $bin/llvm-symbolizer --version, which printed '$said': sdkmanager --install \"ndk;$ndk\"" >&2; exit 1; }
 mkdir -p llvm-symbolizer
 trap 'rm -f llvm-symbolizer/*.tmp' EXIT
 record() {

@@ -7,8 +7,9 @@ enum Sent: Equatable {
   case stored
   /// A 400 with vigil's error body: vigil never stores this batch, which is deleted.
   case refused(String)
-  /// Every other answer (a 401, a 429, a 503, and whatever does not read as vigil's, a 200 and a 400 among them) and the
-  /// network: the same batch, later. `after` is the time to wait that a 429 or a 503 named, nil where none did.
+  /// Every other answer (a 401, a 429, a 503, and whatever does not read as vigil's or is longer than is read of one, a 200
+  /// and a 400 among them) and the network: the same batch, later. `after` is the time to wait that a 429 or a 503 named, nil
+  /// where none did.
   case later(String, after: Duration? = nil)
 }
 
@@ -20,6 +21,10 @@ protocol Sender: Sendable {
 /// The most bytes of a reason a line carries: a proxy's page is said as it is, cut short. Of bytes, as one Character may be a
 /// letter with any number of marks.
 private let maxReasonBytes = 200
+
+/// The most bytes of an answer that are read: vigil's own is far under it, and whatever else answers at its address would be
+/// held whole in the app's memory.
+private let maxAnswerBytes = 64 << 10
 
 /// Sends a batch with the API's `sendBatch` over URLSession, plain: Foundation deflates and has no gzip frame.
 struct HTTPSender: Sender {
@@ -43,14 +48,20 @@ struct HTTPSender: Sender {
     let transport = Transport(base: url, key: key, session: session)
     do {
       let stored = try await transport.sendBatch(batch).batchID
-      return stored == batch.batchID
+      // by bytes, as the name is as long as the answer's writer made it, and one of marks takes a comparison of Strings long
+      return stored.utf8.elementsEqual(batch.batchID.utf8)
         ? .stored : .later("http 200: not vigil's answer: it names another batch")
     } catch {
       switch error {
-      case .sendFailed(_, let failure):
+      case .sendFailed(_, .cutAnswer(let status, let beginning)):
+        let said = cutBytes(beginning, to: maxReasonBytes)
+        return .later(
+          "http \(status): not vigil's answer, as it is longer than \(maxAnswerBytes) bytes: \(said)",
+          after: Self.timeToWait(namedBy: status, head: await transport.retryAfter))
+      case .sendFailed(_, .noAnswer(let why)):
         // among them a call that broke as what answered closed before it had read the body: no other call asks for its
         // answer, as all it could tell is the time to wait that a 429 names
-        return .later(failure.description)
+        return .later(why)
       case .unwritableInput(_, let why):
         // a batch JSON cannot hold is one it never will
         return .refused(why.description)
@@ -63,8 +74,8 @@ struct HTTPSender: Sender {
           : .later(
             "http \(status): \(said)",
             after: Self.timeToWait(
-              namedBy: status, seconds: await transport.retryAfter ?? first?.meta?.retryAfterSeconds
-            ))
+              namedBy: status, head: await transport.retryAfter,
+              body: first?.meta?.retryAfterSeconds))
       case .unreadableAnswer(_, let response, _):
         // a proxy's or a captive portal's, whose 200 stored no batch and whose 400 refused none: taken for vigil's, it
         // would delete the whole queue in one tick
@@ -72,16 +83,18 @@ struct HTTPSender: Sender {
         let said = page.isEmpty ? "an empty body" : cutBytes(page, to: maxReasonBytes)
         return .later(
           "http \(response.status): not vigil's answer: \(said)",
-          after: Self.timeToWait(namedBy: response.status, seconds: await transport.retryAfter))
+          after: Self.timeToWait(namedBy: response.status, head: await transport.retryAfter))
       }
     }
   }
 
-  /// The time that a `status` which means later names by `seconds`: nil where that is no time to wait. One longer than any
-  /// backoff is cut to one by who waits.
-  private static func timeToWait(namedBy status: Int, seconds: Int?) -> Duration? {
+  /// The time that a `status` which means later names, in its `head` or else in its `body`: the first of the two numbers of
+  /// seconds that is a time to wait, nil where neither is. One longer than any backoff is cut to one by who waits.
+  private static func timeToWait(namedBy status: Int, head: Int?, body: Int? = nil) -> Duration? {
     // too many requests, and unavailable
-    guard status == 429 || status == 503, let seconds, seconds > 0 else { return nil }
+    guard status == 429 || status == 503,
+      let seconds = [head, body].compactMap(\.self).first(where: { $0 > 0 })
+    else { return nil }
     return .seconds(seconds)
   }
 }
@@ -101,13 +114,12 @@ private actor Transport: OneRPCSignedInTransport {
     self.session = session
   }
 
-  struct Failure: Error, CustomStringConvertible {
-    let description: String
+  enum Failure: Error {
+    /// No whole answer came, and why.
+    case noAnswer(String)
+    /// An answer of more than `maxAnswerBytes`, whose `beginning` is what was read.
+    case cutAnswer(status: Int, beginning: String)
   }
-
-  /// The most bytes of an answer that are read: vigil's own is far under it, and whatever else answers at its
-  /// address would be held whole in the app's memory.
-  private static let maxAnswerBytes = 64 << 10
 
   func send(_ request: OneRPCRequest) async throws(Failure) -> OneRPCResponse {
     var http = URLRequest(url: base.appendingPathComponent(request.path))
@@ -118,17 +130,18 @@ private actor Transport: OneRPCSignedInTransport {
     do {
       let (bytes, answer) = try await session.bytes(for: http, delegate: NoRedirects())
       guard let response = answer as? HTTPURLResponse else {
-        throw Failure(description: "no HTTP response")
+        throw Failure.noAnswer("no HTTP response")
       }
       retryAfter = response.value(forHTTPHeaderField: "Retry-After").flatMap {
         Int($0.trimmingCharacters(in: .whitespaces))
       }
       var body = Data()
       for try await byte in bytes {
-        // what is past it is left unread: an answer so cut does not read, and is taken for none of vigil's
-        guard body.count < Self.maxAnswerBytes else {
+        guard body.count < maxAnswerBytes else {
           bytes.task.cancel()
-          break
+          // thrown before the API's client reads it: up to the cut it may be JSON of vigil's
+          throw Failure.cutAnswer(
+            status: response.statusCode, beginning: String(decoding: body, as: UTF8.self))
         }
         body.append(byte)
       }
@@ -136,7 +149,7 @@ private actor Transport: OneRPCSignedInTransport {
     } catch let failure as Failure {
       throw failure
     } catch {
-      throw Failure(description: error.localizedDescription)
+      throw .noAnswer(error.localizedDescription)
     }
   }
 }

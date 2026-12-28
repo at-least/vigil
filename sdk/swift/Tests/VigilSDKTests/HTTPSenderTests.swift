@@ -17,6 +17,14 @@ private struct Stubbed {
 /// vigil's answer to a stored batch: its id.
 private let storedAnswer = #"{"batchID":"0b6f3a5e-6c1d-4e5f-9a7b-2c3d4e5f6a7b"}"#
 
+/// The most bytes of an answer that the SDK reads.
+private let mostAnswerBytes = 65_536
+
+/// What the first bytes of a long answer are: vigil's own whole answer, or nothing of the kind.
+enum AnswerBegun: Sendable {
+  case asVigils, asNoneOfVigils
+}
+
 private let stubbed = Mutex(Stubbed())
 
 private final class StubProtocol: URLProtocol {
@@ -127,8 +135,8 @@ private final class StubProtocol: URLProtocol {
     #expect(try await sender().send(batch) == .later("http 401: unknown ingest key"))
   }
 
-  /// A 429 and a 503 may name the time to wait: by the header, a proxy's too, or by vigil's own field. No other status
-  /// does, and what is no number of seconds is none.
+  /// A 429 and a 503 may name the time to wait: by the header, a proxy's too, or, where that is no number of seconds past 0,
+  /// by vigil's own field. No other status does.
   @Test func theTimeToWaitIsTheAnswers() async throws {
     let detail = { (status: Int, seconds: String) in
       #"{"errors":[{"code":"CODE","detail":"wait","status":"\#(status)","title":"Title","#
@@ -145,6 +153,11 @@ private final class StubProtocol: URLProtocol {
       (429, "0", refusal(429, "wait"), nil),
       (429, "-7", refusal(429, "wait"), nil),
       (429, "Wed, 21 Oct 2026 07:28:00 GMT", refusal(429, "wait"), nil),
+      (429, "0", detail(429, "9"), .seconds(9)),
+      (503, "-7", detail(503, "9"), .seconds(9)),
+      (429, "Wed, 21 Oct 2026 07:28:00 GMT", detail(429, "9"), .seconds(9)),
+      (429, "0", detail(429, "0"), nil),
+      (429, "7", detail(429, "0"), .seconds(7)),
       (401, "7", refusal(401, "wait"), nil),
       (502, "7", "<html>Bad Gateway</html>", nil),
     ]
@@ -174,6 +187,18 @@ private final class StubProtocol: URLProtocol {
     #expect(
       try await sender().send(batch)
         == .later("http 200: not vigil's answer: it names another batch"))
+  }
+
+  /// Two Strings of other bytes may be equal, and comparing two that hold long runs of marks takes long.
+  @Test func aBatchIsStoredWhereTheAnswerNamesItByItsBytes() async throws {
+    var named = batch
+    named.batchID = "caf\u{E9}"
+    StubProtocol.answer = (200, #"{"batchID":"cafe\#u{301}"}"#)
+    #expect(
+      try await sender().send(named)
+        == .later("http 200: not vigil's answer: it names another batch"))
+    StubProtocol.answer = (200, #"{"batchID":"caf\#u{E9}"}"#)
+    #expect(try await sender().send(named) == .stored)
   }
 
   /// A 400 that does not read as vigil's error body is another's (a captive portal's page, a proxy's whose TLS or Host is
@@ -212,35 +237,66 @@ private final class StubProtocol: URLProtocol {
     #expect(reason.utf8.elementsEqual(("e" + String(repeating: "\u{301}", count: 99)).utf8))
   }
 
-  /// Whatever answers at vigil's address would be held whole in the app's memory: one past the most that is read stored
-  /// nothing, a 400 too, which is not vigil's then. This one promises 1,000,000 bytes and sends one past the most and then
-  /// nothing, so a call that read on would end by its time, of 10 seconds here.
-  @Test(.timeLimit(.minutes(1)), arguments: ["200 OK", "400 Bad Request", "429 Too Many Requests"])
-  func anAnswerPastTheMostIsReadNoFurtherAndIsLater(status: String) async throws {
-    let most = 64 << 10
+  /// Whatever answers at vigil's address would be held whole in the app's memory, so no more than a bound is read of it, and
+  /// one that is longer is vigil's of no kind, whatever stands before the cut: taken for a stored or a refused one, it would
+  /// delete a batch that vigil may never have had. The time that its head names counts, and that of its body, which is not
+  /// known whole, does not. This one promises 1,000,000 bytes and sends one past the most and then nothing, so a call that
+  /// read on would end by its time, of 10 seconds here.
+  @Test(
+    .timeLimit(.minutes(1)),
+    arguments: [
+      "200 OK", "400 Bad Request", "429 Too Many Requests", "500 Internal Server Error",
+      "503 Service Unavailable",
+    ], [AnswerBegun.asVigils, .asNoneOfVigils])
+  func anAnswerPastTheMostIsReadNoFurtherAndIsLater(status: String, begun: AnswerBegun) async throws
+  {
+    let code = try #require(Int(status.prefix(3)))
+    let body = try padded(begun, code, to: mostAnswerBytes + 1)
+    let head = "HTTP/1.1 \(status)\r\nContent-Length: 1000000\r\n"
     let listener = try Listener([
-      .whole(status, body: String(repeating: "x", count: most)),
-      Listener.Answer(
-        text: "HTTP/1.1 \(status)\r\nContent-Length: 1000000\r\nRetry-After: 40\r\n\r\n"
-          + String(repeating: "x", count: most + 1), after: .isSilent),
+      Listener.Answer(text: head + "Retry-After: 40\r\n\r\n" + body, after: .isSilent),
+      Listener.Answer(text: head + "\r\n" + body, after: .isSilent),
     ])
     defer { listener.stop() }
     let sender = HTTPSender(
       url: try listener.url, key: "key-1", session: HTTPSender.session(timeout: 10))
-    let code = status.prefix(3)
+    let said =
+      "http \(code): not vigil's answer, as it is longer than 65536 bytes: \(body.prefix(200))"
     // each before its #expect, which shows no value of a call that it awaits
-    let atTheMost = await sender.send(batch)
+    let named = await sender.send(batch)
     #expect(
-      atTheMost
-        == .later("http \(code): not vigil's answer: \(String(repeating: "x", count: 200))"),
-      "one at the most is read")
-    let pastTheMost = await sender.send(batch)
-    #expect(
-      pastTheMost
-        == .later(
-          "http \(code): not vigil's answer: \(String(repeating: "x", count: 200))",
-          after: code == "429" ? .seconds(40) : nil),
+      named == .later(said, after: code == 429 || code == 503 ? .seconds(40) : nil),
       "what its head says is taken")
+    let unnamed = await sender.send(batch)
+    #expect(unnamed == .later(said))
+  }
+
+  /// An answer of exactly the most bytes that are read is whole.
+  @Test func anAnswerOfTheMostBytesIsRead() async throws {
+    StubProtocol.answer = (200, try padded(.asVigils, 200, to: mostAnswerBytes))
+    #expect(try await sender().send(batch) == .stored)
+    StubProtocol.answer = (400, try padded(.asVigils, 400, to: mostAnswerBytes))
+    #expect(try await sender().send(batch) == .refused("not now"))
+    StubProtocol.answer = (503, try padded(.asVigils, 503, to: mostAnswerBytes))
+    #expect(try await sender().send(batch) == .later("http 503: not now", after: .seconds(7)))
+    let page = try padded(.asNoneOfVigils, 200, to: mostAnswerBytes)
+    StubProtocol.answer = (200, page)
+    #expect(
+      try await sender().send(batch) == .later("http 200: not vigil's answer: \(page.prefix(200))"))
+  }
+
+  /// An answer of `code` in `bytes` bytes. vigil's own has spaces behind it, so that any part that ends in them reads as the
+  /// whole does.
+  private func padded(_ begun: AnswerBegun, _ code: Int, to bytes: Int) throws -> String {
+    let text =
+      switch begun {
+      case .asNoneOfVigils: String(repeating: "x", count: bytes)
+      case .asVigils where code == 200: storedAnswer
+      case .asVigils:
+        #"{"errors":[{"code":"CODE","detail":"not now","status":"\#(code)","title":"Title","#
+          + #""meta":{"retry_after_seconds":7}}]}"#
+      }
+    return text + String(repeating: " ", count: bytes - text.utf8.count)
   }
 
   /// No later try could write it either, so the recorder drops it, with a line that names the field.

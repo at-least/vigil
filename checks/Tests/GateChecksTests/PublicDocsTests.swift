@@ -58,6 +58,34 @@ import Testing
       public static func begin() {}
     """
   #expect(said(swift: deprecated) == ["\(swift):4"])
+  // where a remark stands between two of them, Swift joins them across the blank line above it, and not below it
+  #expect(
+    said(
+      swift:
+        "  /// At most 128 bytes.\n\n  // why\n  /// Begins.\n  public static func begin() {}")
+      == ["\(swift):3"])
+  #expect(
+    said(
+      swift:
+        "  /// At most 128 bytes.\n  // why\n\n  /// Begins.\n  public static func begin() {}")
+      == [])
+  // annotations of several lines stand between a Kotlin declaration and its doc comment, whatever their text holds
+  let longAnnotations = """
+      /** At most 8. */
+      @Deprecated(
+        message = "gone) (",
+        replaceWith = ReplaceWith("end()"),
+      )
+      @JvmName(
+        "begun") @JvmStatic
+      public fun begin() {}
+    """
+  #expect(said(kotlin: longAnnotations) == ["\(kotlin):3"])
+  // a declaration that begins on its annotation's line ends the one above it, on one line or on several
+  for other in ["@Volatile internal var a = 1", "@JvmStatic internal fun a(\n    x: Int,\n  )"] {
+    #expect(
+      said(kotlin: "  /** Takes 5. */\n  \(other)\n  public fun begin() {}") == [], "\(other)")
+  }
   // one comment of two names is told once
   #expect(
     said(swift: "  /// At most 8.\n  public static let a = 1,\n    b = 2") == ["\(swift):3"])

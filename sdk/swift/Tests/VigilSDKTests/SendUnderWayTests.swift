@@ -179,6 +179,55 @@ extension Recorder {
   #expect(device.said.lines.count == 1, "\(device.said.lines)")
 }
 
+/// A batch that was picked and is not on its way yet as the recorder stops is not sent: it stays for the next launch. The
+/// stop is given to the recorder's queue behind the start, which picks the launch's first batch, and so before the first step
+/// of the task that sends it.
+@Test(.ownFolder) func aBatchPickedBeforeTheRecorderStoppedIsNotSentAfterIt() async throws {
+  let dir = try temporaryDirectory()
+  let device = Device()
+  let recorder = try device.recorder(dir: dir)
+  recorder.whileHeld {
+    recorder.start()
+    recorder.stop(CocoaError(.fileWriteOutOfSpace))
+  }
+  await recorder.settleWrites()
+  await recorder.settle()
+  #expect(device.sent.isEmpty)
+  #expect(try sealed(in: dir).map(\.head.launchStart) == [true])
+  let held = await recorder.idOfTheBatchPicked
+  #expect(held == nil, "a batch may be some MB, held for the life of the process")
+}
+
+/// Nor does a recorder hold a batch that it picked where what stops it is that the count of one thrown away before it cannot
+/// be written: at a send of its own, and as an answer brings the next.
+@Test(.ownFolder, arguments: [false, true])
+func aBatchPickedByWhatStopsTheRecorderIsLetGo(asAnAnswerIsTaken: Bool) async throws {
+  let dir = try temporaryDirectory()
+  let device = Device()
+  let sender = HeldSender()
+  let recorder = try device.recorder(dir: dir, sender: sender)
+  recorder.start()
+  let start = try await sender.next()
+  if !asAnAnswerIsTaken {
+    start.answer(.stored)
+    await recorder.settle()
+  }
+  // before the payload's in the queue's order
+  try Data("{}\n".utf8).write(to: dir.appending(path: "0000000000001-cut.batch"))
+  // a folder stands where the count is written
+  try FileManager.default.createDirectory(
+    at: dir.appending(path: "current.records"), withIntermediateDirectories: false)
+  recorder.report(crash)
+  await recorder.settleWrites()
+  if asAnAnswerIsTaken { start.answer(.stored) }
+  await recorder.settle()
+  #expect(device.said.lines.last?.hasPrefix("vigil stopped recording: ") == true)
+  #expect(try batchNames(in: dir) == ["0000000000002.batch"], "the payload's, for the next launch")
+  #expect(sender.count == 1, "the start alone")
+  let held = await recorder.idOfTheBatchPicked
+  #expect(held == nil)
+}
+
 /// A failure's wait holds back what was sealed while the failing call was under way too.
 @Test(.ownFolder) func aFailureHoldsBackWhatWasSealedMeanwhile() async throws {
   let device = Device()

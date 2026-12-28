@@ -452,7 +452,7 @@ internal class Recorder(
 
     /** Counts [count] more of [what] as thrown away, which the next [send] records. */
     private fun threwAway(what: DroppedKind, count: Long) {
-        if (count > 0) thrownAway[what] = (thrownAway[what] ?: 0) + count
+        if (count > 0) thrownAway[what] = together(thrownAway[what] ?: 0, count)
     }
 
     private fun threwAway(counts: List<Dropped>) = counts.forEach { threwAway(it.what, it.count) }
@@ -475,13 +475,14 @@ internal class Recorder(
     }
 
     /**
-     * Seals the launch's records. Counts of what was thrown away are no reason alone to seal a
-     * batch while the last call failed or the queue has no room for it: each would push out a
-     * batch, which is counted in turn, and an app that does nothing offline would lose them all.
+     * Seals the launch's records, counts alone as of now ([BatchQueue.sealAsOf]). Counts of what
+     * was thrown away are no reason alone to seal a batch while the last call failed or the queue
+     * has no room for it: each would push out a batch, which is counted in turn, and an app that
+     * does nothing offline would lose them all.
      */
     private fun sealUnlessCountsWait() {
         val waits = queue.holdsCountsAlone() && (failures > 0 || !queue.hasRoomForPending())
-        if (!waits) queue.seal()
+        if (!waits) queue.sealAsOf(now())
     }
 
     /**

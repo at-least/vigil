@@ -9,7 +9,6 @@ import VigilHarness
 /// What `systemctl show` answers of a unit as deploy/vigil.service is, but for the memory's bounds and the like, which `changed` has.
 private func given(_ changed: [String: String], in folder: URL) throws -> [String] {
   let programs = folder.appending(path: "bin")
-  try FileManager.default.createDirectory(at: programs, withIntermediateDirectories: true)
   let properties = [
     "User": "vigil", "Group": "vigil", "StateDirectory": "vigil", "StateDirectoryMode": "0750",
     "EnvironmentFiles": "/etc/vigil/vigil.env (ignore_errors=no)",
@@ -23,9 +22,8 @@ private func given(_ changed: [String: String], in folder: URL) throws -> [Strin
     ("systemctl", #"exec cat "$(dirname "$0")/../${2#--property=}""#),
     ("systemd-run", #"printf '%s\n' "$@""#),
   ] {
-    let program = programs.appending(path: name)
-    try Data("#!/bin/sh\n\(script)\n".utf8).write(to: program)
-    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program.path)
+    // a stand-in that is still open for writing does not run, and sh then takes the machine's own further along the PATH
+    try writeProgram("#!/bin/sh\n\(script)\n", to: programs.appending(path: name))
   }
   let path = ProcessInfo.processInfo.environment["PATH"] ?? ""
   return try command(

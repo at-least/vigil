@@ -63,6 +63,60 @@ import Testing
   }
 }
 
+#if os(Linux)
+  /// Linux runs no program that is open for writing, and a child holds what the tests hold open until its exec. The
+  /// program's file is a named pipe here, so its writing stands until it is read; a child is started then, and stands before
+  /// its exec, opening its standard error, a named pipe that nothing reads yet.
+  @Test func aChildStartedWhileAProgramIsWrittenDoesNotHoldItOpenForWriting() async throws {
+    try await withFolder { folder in
+      let program = folder.appending(path: "program")
+      let opened = folder.appending(path: "opened").path
+      let held = folder.appending(path: "held").path
+      try #require(unsafe mkfifo(program.path, 0o600) == 0)
+      try #require(unsafe mkfifo(held, 0o600) == 0)
+      let reader = unsafe open(program.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
+      try #require(reader >= 0)
+      var release: Int32 = -1
+      defer {
+        close(reader)
+        if release >= 0 { close(release) }
+      }
+      // more than a pipe holds (64 KiB), less than one argument of a program may be (128 KiB)
+      let text = String(repeating: "x", count: 100_000)
+      try await onThreadsOfItsOwn {
+        async let writing: Void = writeProgram(text, to: program)
+        var readable = pollfd(fd: reader, events: Int16(POLLIN), revents: 0)
+        let isBeingWritten = try await becomesTrue { unsafe poll(&readable, 1, 0) == 1 }
+        try #require(isBeingWritten, "nothing was written into \(program.path)")
+        async let child = spawn(
+          "/bin/true", [], environment: [], output: opened, errorOutput: held)
+        // before the waits for the two that end this scope, which would be for ever
+        let letGo = {
+          if release < 0 { release = unsafe open(held, O_RDONLY | O_CLOEXEC | O_NONBLOCK) }
+        }
+        defer { letGo() }
+        let hasStarted = try await becomesTrue { FileManager.default.fileExists(atPath: opened) }
+        try #require(hasStarted, "the child opened no standard output")
+
+        var buffer = [UInt8](repeating: 0, count: 1 << 16)
+        var count = 0
+        let isRead = try await becomesTrue {
+          let got = unsafe read(reader, &buffer, buffer.count)
+          count += max(got, 0)
+          return count == text.utf8.count
+        }
+        try #require(isRead, "\(count) bytes of the program were read")
+        try await writing
+        // 0 is the end of the pipe, which no one holds open for writing; -1 is one that may yet be written
+        let end = unsafe read(reader, &buffer, 1)
+        #expect(end == 0, "the child holds the written program open for writing")
+        letGo()
+        #expect(reap(try await child) == .exited(0))
+      }
+    }
+  }
+#endif
+
 /// Runs `body` and stops `child`, which would run on for an hour, whether `body` returned or threw.
 func stopping<T>(_ child: Child, after body: () async throws -> T) async throws -> T {
   let ran: Result<T, any Error>

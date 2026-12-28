@@ -328,10 +328,11 @@ the device's clock as the call is made, which the file never holds, as vigil set
 deleted unsent. What the SDK throws away is counted in a record `dropped`, by what it was: such a batch, one trimmed as the queue was full or that does not read
 (`batches`, with what the counts in it had said), a record or an operation that a kill cut, a call of an error or an operation dropped as too much waited, a
 MetricKit payload past a batch's limit and an operation never ended that began longer ago than vigil takes, whose batch would go with it (`records`), and a line that a kill cut or that was dropped so (`lines`).
-In the Android SDK such records alone seal no batch while the last call failed or the queue has no room for one, at a tick or in a crash's drain, as it would push out a batch that is counted in turn; they go with the
-next record, or once vigil answers. Those that a launch left alone are the next one's, under its release: they wait there as its own do, one of each kind (`writeCounts`).
-The Android SDK writes no record behind others that vigil is not sent, as they do not read or began too long ago (a launch left them, or the process stood still
-for days as the device slept): it would be deleted with them, so those are sealed first, by themselves (`append`).
+In both apps' SDKs such records alone seal no batch at a launch, nor at a tick or in the Android SDK's drain of a crash while the last call failed or the queue has no room for one, as it would push out a batch that is counted
+in turn: they wait on the disk, one of each kind (`writeCounts`), and go with the next record, which dates them, or once vigil answers. Sealed so by themselves, both SDKs' are of when they are sealed (`sealAsOf`). Those that a launch left alone are the next one's, under its release. A batch that held them
+alone and is thrown away is not itself counted, and what it said is.
+The apps' SDKs write no record behind others that vigil is not sent, as they do not read or began too long ago (a launch left them, or the process stood still
+for days, its device asleep or its app suspended): it would be deleted with them, so those are sealed first, by themselves (`append`).
 
 An app's event is the launch that met it: an app that fails in a loop would send thousands, and one device's loop would
 outweigh every other install's launches. A server counts occurrences instead (5.4), as its process lives for days.
@@ -346,7 +347,7 @@ batch goes again by its backoff, as behind a 5xx, so while such a proxy stands n
 either. None of the SDKs follows a redirect, as what answers at vigil's
 address may name any other, which would be sent the device's lines and the project's key: it is an answer that
 stored nothing, and the batch goes again. A 429 or a 503 that names a time to wait (`Retry-After`, or `retry_after_seconds` in its error) has the apps' SDKs try again after
-that time (Android's after the first of the two that is more than 0) and not at a tick, at most after its longest backoff: vigil's own says a second, and a queue that waited half a minute for each would take an hour to go.
+that time (the first of the two that is more than 0) and not at a tick, at most after its longest backoff: vigil's own says a second, and a queue that waited half a minute for each would take an hour to go.
 
 **An answer before the body is read.** A server that answers without reading the body, as Caddy does by `respond` and as its proxy does where vigil refuses at once,
 closes the connection once some hundred KB of it are left unread, and the write of the rest breaks. On the JVM HttpURLConnection reads the
@@ -361,11 +362,11 @@ Android sends gzipped (`java.util.zip`); iOS sends plain, as
 Foundation has deflate and not the gzip frame. Each
 SDK has a limit of the whole queue (`queueLimitBytes`, `QUEUE_LIMIT_BYTES`), several times a batch's, so what is handed
 over together (two MetricKit payloads, a launch's exit records) is kept and sent, and one order: every tick, the
-start's among them, seals what is pending, deletes the oldest batches past that limit, and then sends. It does so
+start's among them, seals what is pending (but counts that wait, above), deletes the oldest batches past that limit, and then sends. It does so
 whether vigil answers, fails or has not answered yet, so neither an app that logs faster than its batches go nor
 launches that each end before their first answer fill a device. The batch being sent is never among them, as its answer
 alone deletes it, but its bytes count. The apps' SDKs read an answer up to `maxAnswerBytes` (`MAX_ANSWER_BYTES`), as what answers may be no vigil, and each SDK says at most
-`maxReasonBytes` of its words. The Android SDK takes one that is longer for none of vigil's, whatever its status and whatever stands before the cut. An answer that comes slowly or never ends fails its send, as it would hold up every other of the launch, and so does a
+`maxReasonBytes` of its words. The apps' SDKs take one that is longer for none of vigil's, whatever its status and whatever stands before the cut. An answer that comes slowly or never ends fails its send, as it would hold up every other of the launch, and so does a
 body that the network does not take. Both give a whole call `callTimeout` (`CALL_TIMEOUT_MS`), URLSession's own limit in Swift, and on Android a
 `disconnect()` from a thread beside the call, as HttpURLConnection has a limit of each read alone. Each SDK waits a failure's backoff out by a monotonic clock, so a device's date set
 back holds no send up, and makes no further call in the turn that took the failure, so a device that slept through the wait sends no later batch first, and awaits vigil's answer beside the queue or the thread that writes, one call at a time: a line,

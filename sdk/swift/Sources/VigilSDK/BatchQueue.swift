@@ -7,7 +7,7 @@ struct BatchHead: Codable, Equatable {
   var launch: API.AppLaunch
   var launchStart: Bool
   /// When the first of its records was, by the device's clock.
-  var beganAtMs: Int64
+  @TimeOnDisk var beganAtMs: Int64
 }
 
 /// A batch as its file holds it, which says nothing of when it is sent.
@@ -25,6 +25,13 @@ struct SealedBatch: Equatable {
 
 /// How much the SDK threw away, by what it was.
 typealias ThrownAway = [API.DroppedKind: Int]
+
+/// Two counts of what was thrown away as one, at the most what an Int holds: they are read from the disk, where one may be any
+/// number, and a sum that overflowed would end the app's process at each launch.
+func together(_ one: Int, _ other: Int) -> Int {
+  let (sum, isPastTheMost) = one.addingReportingOverflow(other)
+  return isPastTheMost ? .max : sum
+}
 
 /// The records on the disk until vigil has them, so a crash or an OS kill loses none.
 ///
@@ -84,6 +91,12 @@ final class BatchQueue {
   private var pendingRecords = 0
   private var pendingBytes = 0
 
+  /// When what is pending began, nil where nothing is or where it does not read.
+  private var pendingBeganAtMs: Int64?
+
+  /// How many of them count what was thrown away (`holdsCountsAlone`).
+  private var pendingCounts = 0
+
   /// How often the site of each logged error in `current.records` came until now: `seal` writes them, as each stands there
   /// with the count 1.
   private var times: [API.SwiftSite: Int] = [:]
@@ -113,7 +126,10 @@ final class BatchQueue {
 
   /// Opens the queue for `launch`, which the batches of this launch name, and seals its first batch, the launch's start, at
   /// `now`. What the launch before left is sealed first, under that launch, the operations that it never ended among it with
-  /// `previousLines`, the last that it logged. Answers how many records could not be read.
+  /// `previousLines`, the last that it logged; but counts that it left alone become this launch's and wait as its own do
+  /// (`holdsCountsAlone`), as sealed they would push out a batch at each launch of a full queue. What of it does not read or
+  /// is too old for vigil is sealed by itself, and counted as it is read to be sent. Answers how many records are lost: those
+  /// that could not be read, and the operations never ended that are too old for vigil.
   func open(launch: API.AppLaunch, at now: Date, previousLines: [API.LineBefore] = []) throws -> Int
   {
     let files = try list(dir)
@@ -136,10 +152,13 @@ final class BatchQueue {
       } else {
         pendingBytes = left.count
         pendingRecords = lines - 1
+        let batch = try readWhole(current, isSaid: false)
+        pendingBeganAtMs = batch?.head.beganAtMs
+        pendingCounts = counts(in: batch).count
       }
     }
     unreadable += try recordNotEnded(under: previousLaunch ?? launch, at: now, previousLines)
-    try seal()
+    if try !holdsCountsAlone || !writeCounts([], at: now, under: launch) { try seal() }
     // before the launch is kept as current: a kill between the two leaves its start counted
     try writeBatch(head(launch, at: now, launchStart: true), [])
     try writeAtomically(jsonLine(launch), to: currentLaunch)
@@ -148,8 +167,10 @@ final class BatchQueue {
 
   /// Records each operation the launch before began and never ended as `failed`, `notEnded`, its duration running to the last
   /// line that launch logged if that came after its start, else 0. Each leaves `operations.running` as its record is
-  /// written, and one whose record is there already, as a kill came between the two, is recorded no second time. Answers how
-  /// many are recorded as nothing: those that could not be read, and those begun more than `oldestTakenMs` before `now`, which
+  /// written, and one whose record is there already, as a kill came between the two, is recorded no second time: it leaves
+  /// the file before anything is sealed, as a record is looked for in `current.records` alone, in each line that reads. What
+  /// is pending is sealed before a record that it has no room for or that it would take with it (`append`). Answers how many
+  /// are recorded as nothing: those that could not be read, and those begun more than `oldestTakenMs` before `now`, which
   /// vigil does not take and whose batch would be deleted for them with the others in it.
   private func recordNotEnded(
     under launch: API.AppLaunch, at now: Date, _ previousLines: [API.LineBefore]
@@ -160,30 +181,39 @@ final class BatchQueue {
       readOrNil(
         Begun.self, from: Data($0), nameOfTheWhole: "a line of \(running.lastPathComponent)")
     }
-    let recorded: Set<String> =
-      pendingBytes == 0
-      ? []
-      : Set(
-        (try readWhole(current)?.records ?? []).compactMap {
-          if case .operation(let operation) = $0 { operation.spanID } else { nil }
-        })
+    let recorded = try spansOfOperationsPending()
     let unrecorded = left.filter { !recorded.contains($0.spanID) }
     var notEnded = unrecorded.filter { !isTooOld($0.startMs, at: now) }[...]
     let tooOld = unrecorded.count - notEnded.count
     let lastAt = previousLines.last.map { milliseconds($0.at) }
-    while let begun = notEnded.popFirst() {
+    try ended(stillRunning: notEnded)
+    while !notEnded.isEmpty {
+      try sealIfFull()
+      let begun = notEnded.removeFirst()
       try append(
         .operation(
           begun.record(
             End(outcome: .failed, word: Self.notEnded),
             durationMs: lastAt.map { $0 - begun.startMs } ?? 0, before: previousLines)),
-        at: date(ofMilliseconds: begun.startMs), under: launch)
+        at: date(ofMilliseconds: begun.startMs), now: now, under: launch)
       try ended(stillRunning: notEnded)
-      try sealIfFull()
     }
-    // one left behind would be recorded at every launch after
-    try removeIfPresent(running)
     return texts.count - left.count + tooOld
+  }
+
+  /// The spans of the operations that `current.records` holds, in each of its lines that reads: one that does not is said
+  /// where the batch is read to be sent.
+  private func spansOfOperationsPending() throws -> Set<String> {
+    guard pendingBytes > 0 else { return [] }
+    return try autoreleasepool {
+      let lines = try Data(contentsOf: current).split(separator: newline).dropFirst()
+      return Set(
+        lines.compactMap {
+          let record = readOrNil(
+            API.AppRecord.self, from: Data($0), nameOfTheWhole: "a record", isSaid: false)
+          return if case .operation(let operation) = record { operation.spanID } else { nil }
+        })
+    }
   }
 
   private func isTooOld(_ milliseconds: Int64, at now: Date) -> Bool {
@@ -207,20 +237,84 @@ final class BatchQueue {
     try writeAtomically(Data(try stillRunning.map { try jsonLine($0) }.joined()), to: running)
   }
 
-  /// Appends `record`, which was at `time`, to what is sealed next, under the launch that runs.
-  func append(_ record: API.AppRecord, at time: Date) throws {
-    try append(record, at: time, under: opened())
+  /// Appends `record`, which was at `time`, to what is sealed next, under the launch that runs. What is pending is sealed by
+  /// itself before it where it does not read or began more than `oldestTakenMs` before `now`: such a batch is deleted unsent,
+  /// and the record would be with it. Counts that waited alone are of the time of the first record that joins them: vigil
+  /// takes a batch by when it began, and one that they began days ago would take the record along. A count that joins them is
+  /// added to the one of its kind, so that they are never as many as `sealIfFull` seals.
+  func append(_ record: API.AppRecord, at time: Date, now: Date) throws {
+    try append(record, at: time, now: now, under: opened())
   }
 
   /// `append` under `launch`, which is the one before at `open` alone, which seals it.
-  private func append(_ record: API.AppRecord, at time: Date, under launch: API.AppLaunch) throws {
-    var bytes = pendingBytes == 0 ? try jsonLine(head(launch, at: time)) : Data()
+  private func append(
+    _ record: API.AppRecord, at time: Date, now: Date, under launch: API.AppLaunch
+  ) throws {
+    var count: API.Dropped?
+    if case .dropped(let dropped) = record { count = dropped }
+    if holdsCountsAlone {
+      let isWritten = try writeCounts(count.map { [$0] } ?? [], at: time, under: launch)
+      if count != nil && isWritten { return }
+      if !isWritten { try seal() }
+    } else if pendingBeganAtMs.map({ isTooOld($0, at: now) }) ?? true {
+      // where nothing is pending, it seals nothing
+      try seal()
+    }
+    var bytes = Data()
+    if pendingBytes == 0 {
+      let head = head(launch, at: time)
+      bytes = try jsonLine(head)
+      pendingBeganAtMs = head.beganAtMs
+    }
     bytes += try jsonLine(record)
     // in one write, so that no kill leaves a head whose record is sealed under another
     try VigilSDK.append(bytes, to: current)
     pendingRecords += 1
+    if count != nil { pendingCounts += 1 }
     pendingBytes += bytes.count
     if let site = Self.site(of: record) { times[site] = 1 }
+  }
+
+  /// Whether nothing is pending but counts of what was thrown away.
+  var holdsCountsAlone: Bool { pendingCounts > 0 && pendingCounts == pendingRecords }
+
+  /// Whether what is pending has room beside the batches: sealed without, it pushes one out.
+  func hasRoomForPending() throws -> Bool {
+    try sizes(of: batches()).values.reduce(pendingBytes, +) <= limits.queue
+  }
+
+  /// Writes what is pending, which is counts alone, anew: one for each kind, with `more` added, as of `time` and under that
+  /// launch. The file is replaced whole by one rename, so a kill leaves each count in it once, the ones before or the ones
+  /// after. Answers whether it did, and not where the file does not read, which is said where the batch is read to be sent.
+  private func writeCounts(_ more: [API.Dropped], at time: Date, under launch: API.AppLaunch)
+    throws -> Bool
+  {
+    guard var waited = try readWhole(current, isSaid: false) else { return false }
+    // each kind where it first came, so that the same counts make the same file
+    var sums: [API.Dropped] = []
+    for count in counts(in: waited) + more {
+      if let index = sums.firstIndex(where: { $0.what == count.what }) {
+        sums[index].count = together(sums[index].count, count.count)
+      } else {
+        sums.append(count)
+      }
+    }
+    for index in sums.indices { sums[index].at = time }
+    waited.head.launch = launch
+    waited.head.beganAtMs = milliseconds(time)
+    let bytes = try text(waited.head, sums.map(API.AppRecord.dropped))
+    try writeAtomically(bytes, to: current)
+    pendingRecords = sums.count
+    pendingCounts = sums.count
+    pendingBeganAtMs = waited.head.beganAtMs
+    pendingBytes = bytes.count
+    return true
+  }
+
+  private func counts(in batch: SealedBatch?) -> [API.Dropped] {
+    (batch?.records ?? []).compactMap {
+      if case .dropped(let dropped) = $0 { dropped } else { nil }
+    }
   }
 
   /// Counts one more time that `site` came, where its error is not sealed yet, and answers whether it was so.
@@ -235,6 +329,14 @@ final class BatchQueue {
     if pendingRecords >= Self.maxRecordsPerBatch || pendingBytes >= Self.sealBytes { try seal() }
   }
 
+  /// Makes what is pending a batch, as `seal` does, and counts alone as of `now`: ones that waited for days, the app
+  /// suspended, would be deleted as too old, or left out by vigil a moment before that. Ones that do not read are sealed as
+  /// they are, and counted as the batch is read to be sent.
+  func sealAsOf(_ now: Date) throws {
+    if holdsCountsAlone { _ = try writeCounts([], at: now, under: opened()) }
+    try seal()
+  }
+
   /// Makes what is pending a batch, each logged error with the times its site came.
   func seal() throws {
     guard pendingBytes > 0 else { return }
@@ -244,6 +346,8 @@ final class BatchQueue {
     try rename(current, to: nextFile())
     times = [:]
     pendingRecords = 0
+    pendingCounts = 0
+    pendingBeganAtMs = nil
     pendingBytes = 0
   }
 
@@ -361,7 +465,8 @@ final class BatchQueue {
     return batch
   }
 
-  /// What `file` holds, or nil where any line of it does not read, which is said where it `isSaid`.
+  /// What `file` holds, or nil where any line of it does not read, a count under 0 among them, which is said where it
+  /// `isSaid`.
   private func readWhole(_ file: URL, isSaid: Bool = true) throws -> SealedBatch? {
     // what reading takes goes with this batch, and not with the last of a queue's
     try autoreleasepool {
@@ -379,6 +484,14 @@ final class BatchQueue {
             API.AppRecord.self, from: Data(line), nameOfTheWhole: "a record of \(name)",
             isSaid: isSaid)
         else { return nil }
+        if case .dropped(let dropped) = record, dropped.count < 0 {
+          if isSaid {
+            say(
+              "vigil could not read a record of \(name): dropped.count: expected a number of 0 or more, found one under 0"
+            )
+          }
+          return nil
+        }
         records.append(record)
       }
       return SealedBatch(head: head, records: records)
@@ -404,25 +517,34 @@ final class BatchQueue {
   func trim(beingSent: URL?) throws -> ThrownAway {
     let files = try batches()
     listed = files.filter { !isSame($0, beingSent) }[...]
-    var sizes: [URL: Int] = [:]
-    for file in files {
-      sizes[file] = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-    }
+    let sizes = try sizes(of: files)
     var total = sizes.values.reduce(0, +)
     var gone: ThrownAway = [:]
     while total > limits.queue, let oldest = listed.popFirst() {
       total -= sizes[oldest] ?? 0
-      gone.merge(try throwAway(oldest), uniquingKeysWith: +)
+      gone.merge(try throwAway(oldest), uniquingKeysWith: together)
     }
     return gone
   }
 
+  private func sizes(of files: [URL]) throws -> [URL: Int] {
+    var sizes: [URL: Int] = [:]
+    for file in files {
+      sizes[file] = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+    }
+    return sizes
+  }
+
   /// Deletes the batch `file` unsent, and answers what went with it: itself, and what the counts in it say went before, which
-  /// vigil would else never be told. What of it does not read is not said here: `read` said it of one that was to be sent.
+  /// vigil would else never be told. One that held counts alone is no batch lost, as they go on. What of it does not read is
+  /// not said here: `read` said it of one that was to be sent.
   func throwAway(_ file: URL) throws -> ThrownAway {
-    var gone: ThrownAway = [.batches: 1]
-    for record in try readWhole(file, isSaid: false)?.records ?? [] {
-      if case .dropped(let dropped) = record { gone[dropped.what, default: 0] += dropped.count }
+    let batch = try readWhole(file, isSaid: false)
+    let counts = counts(in: batch)
+    var gone: ThrownAway = [:]
+    for count in counts { gone[count.what] = together(gone[count.what] ?? 0, count.count) }
+    if counts.isEmpty || counts.count != batch?.records.count {
+      gone[.batches] = together(gone[.batches] ?? 0, 1)
     }
     try FileManager.default.removeItem(at: file)
     return gone

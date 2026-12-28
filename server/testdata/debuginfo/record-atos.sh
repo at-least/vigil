@@ -17,7 +17,15 @@ mkdir -p atos
 # file of that name: it is given the file under a name without the suffix
 links=$(mktemp -d "$PWD/recording.XXXXXX")
 trap 'rm -rf "$links"' EXIT
-version="atos of $(xcodebuild -version | tr '\n' ' ' | sed 's/ $//')"
+# one that is missing or fails leaves no version, which is refused below
+if said=$(xcodebuild -version); then
+  version=$(tr '\n' ' ' <<<"$said" | sed 's/ *$//')
+else
+  version=
+fi
+[ -n "$version" ] ||
+  { echo "record-atos.sh: no version read from \`xcodebuild -version\`, which printed on stdout '$said', with its errors above: sudo xcode-select -s /Applications/Xcode.app" >&2; exit 1; }
+version="atos of $version"
 record() {
   file=$1 arch=$2
   name=$file${arch:+.$arch}
