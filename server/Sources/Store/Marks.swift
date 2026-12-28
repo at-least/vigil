@@ -95,6 +95,55 @@ extension ReadTx {
   }
 }
 
+/// The newest commit that a row of `releases` lists, or a server's that nobody registered is named by.
+private let newestCommit: SQL =
+  "COALESCE(json_extract(commits, '$[0]'), CASE WHEN build = '' THEN version END)"
+
+extension ReadTx {
+  /// Those of the newest `maxReleasesRead` releases of the service, registered or a server's, that hold the commit: that list it or are named by
+  /// it, and then each that lists the newest commit of one of these, and so on.
+  fileprivate func releases(of service: ServiceID, reaching commit: CommitSHA) throws -> [ReleaseID]
+  {
+    let newest: SQL = """
+      (SELECT id, version, build, commits FROM releases INDEXED BY releases_registered
+      WHERE service_id = \(service.rawValue) AND \(sql: isRegisteredOrAServers) ORDER BY seen_day DESC LIMIT \(maxReleasesRead)) AS made
+      """
+    // lookup: the newest commit of a release
+    var newestOf: [ReleaseID: String] = [:]
+    // lookup: the releases that hold a commit by themselves, for `commit` and each of the newest ones
+    var holding: [String: [ReleaseID]] = [:]
+    for row in try db.rows(
+      """
+      SELECT id, CASE WHEN build = '' THEN version END AS name, \(sql: newestCommit) AS newest FROM \(sql: newest)
+      """)
+    {
+      let release: ReleaseID = try row.raw("id")
+      newestOf[release] = try row["newest"]
+      if let name: String = try row["name"] { holding[name, default: []].append(release) }
+    }
+    let asked = try storedJSON((Array(newestOf.values) + [commit.rawValue]).sorted())
+    for row in try db.rows(
+      """
+      SELECT made.id, held.value FROM \(sql: newest), json_each(made.commits) AS held
+      WHERE held.value IN (\(sql: idsListed(asked)))
+      """)
+    {
+      holding[try row["value"], default: []].append(try row.raw("id"))
+    }
+    // lookup: whether a release was reached
+    var isReached: Set<ReleaseID> = []
+    var reached: [ReleaseID] = []
+    var toAsk = [commit.rawValue]
+    while let next = toAsk.popLast() {
+      for release in holding[next] ?? [] where isReached.insert(release).inserted {
+        reached.append(release)
+        if let newest = newestOf[release] { toAsk.append(newest) }
+      }
+    }
+    return reached
+  }
+}
+
 extension WriteTx {
   private func set(
     _ mark: ProblemMark, _ state: ProblemState, on problem: ProblemID, at now: Timestamp
@@ -113,13 +162,12 @@ extension WriteTx {
   ) throws {
     try set(.fixed(.init(commit: commit, at: now)), .fixed, on: problem.id, at: now)
     try log(.fixed(commit: commit), of: problem.id, who: who, at: now)
+    let holding = try storedJSON(
+      read.releases(of: problem.service, reaching: commit).map(\.rawValue))
     try db.execute(
       """
-      INSERT INTO problem_fix_releases (problem_id, release_id) SELECT \(problem.id.rawValue), made.id
-      FROM (SELECT id, version, build, commits FROM releases INDEXED BY releases_registered
-      WHERE service_id = \(problem.service.rawValue) AND \(sql: isRegisteredOrAServers)
-      ORDER BY seen_day DESC LIMIT \(maxReleasesRead)) AS made WHERE (made.build = '' AND made.version = \(commit.rawValue))
-      OR EXISTS (SELECT 1 FROM json_each(made.commits) WHERE value = \(commit.rawValue))
+      INSERT INTO problem_fix_releases (problem_id, release_id)
+      SELECT \(problem.id.rawValue), holding.value FROM json_each(\(holding)) AS holding
       """)
   }
 
@@ -146,17 +194,24 @@ extension WriteTx {
   }
 
   /// Says of each problem of the service that is marked with a commit whether the release holds it, which `commits` lists, the newest first:
-  /// itself, or the newest commit of a release that does, as a list ends and a fix may be older than that.
+  /// itself, or the newest commit of any of the newest `maxReleasesRead` that hold it, as a list ends and a fix may be older than that. With
+  /// it hold the fix the releases that were there and reach this one.
   func holdFixes(_ release: ReleaseID, of service: ServiceID, commits: [CommitSHA]) throws {
+    guard let newest = commits.first,
+      try !read.markedProblems(of: service, after: nil, limit: 1).isEmpty
+    else { return }
     let held = try storedJSON(commits.map(\.rawValue))
+    let holding = try storedJSON(
+      read.releases(of: service, reaching: newest).map(\.rawValue))
     try db.execute(
       """
-      INSERT INTO problem_fix_releases (problem_id, release_id) SELECT problems.id, \(release.rawValue)
-      FROM problems INDEXED BY problems_marked WHERE problems.service_id = \(service.rawValue) AND problems.mark IS NOT NULL
+      INSERT INTO problem_fix_releases (problem_id, release_id) SELECT problems.id, holding.value
+      FROM problems INDEXED BY problems_marked CROSS JOIN json_each(\(holding)) AS holding
+      WHERE problems.service_id = \(service.rawValue) AND problems.mark IS NOT NULL
       AND (json_extract(problems.mark, '$.fixed._0.commit') IN (\(sql: idsListed(held)))
-      OR (SELECT json_extract(releases.commits, '$[0]') FROM problem_fix_releases AS holds CROSS JOIN releases
-      ON releases.id = holds.release_id WHERE holds.problem_id = problems.id ORDER BY holds.release_id DESC LIMIT 1)
-      IN (\(sql: idsListed(held)))) ON CONFLICT DO NOTHING
+      OR EXISTS (SELECT 1 FROM (SELECT release_id FROM problem_fix_releases WHERE problem_id = problems.id
+      ORDER BY release_id DESC LIMIT \(maxReleasesRead)) AS holds CROSS JOIN releases ON releases.id = holds.release_id
+      WHERE \(sql: newestCommit) IN (\(sql: idsListed(held))))) ON CONFLICT DO NOTHING
       """)
   }
 

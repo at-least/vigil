@@ -431,3 +431,48 @@ func whatAReleaseMetBeforeItWasLiveBringsAFixedProblemBack(state: ProblemState) 
     #expect(try await service.lookHourly(at: now.adding(3 * anHour)).problems == [])
   }
 }
+
+/// What comes to a problem that the commit 3 fixes, in its order.
+private enum Came: CustomTestStringConvertible {
+  case mark
+  case release(String, String)
+  /// A server that nobody registered, of the commit.
+  case server(Character)
+  var testDescription: String {
+    switch self {
+    case .mark: "mark"
+    case .release(let name, let commits): "\(name): \(commits)"
+    case .server(let commit): "server \(commit)"
+    }
+  }
+}
+
+/// A release whose list ends before the fix holds it by the newest commit of any that does, whichever of them came first and
+/// whatever came between them.
+@Test(arguments: [
+  [Came.mark, .release("c4", "43"), .release("hotfix", "a32"), .release("last", "54")],
+  [.mark, .release("c4", "43"), .server("3"), .release("last", "54")],
+  [.release("c4", "43"), .release("c5", "54"), .release("last", "65"), .mark],
+  [.mark, .release("last", "65"), .release("c5", "54"), .release("c4", "43")],
+  [.release("last", "54"), .mark, .release("c4", "43")],
+])
+private func aReleaseHoldsTheFixByAnyThatDoes(came: [Came]) async throws {
+  try await withAnError { service, problem, now in
+    try await service.release("other", commits: [sha("b"), sha("2")], at: now)
+    for one in came {
+      switch one {
+      case .mark: try await service.markFixed(problem, by: sha("3"), who: "claude", now: now)
+      case .release(let name, let commits):
+        try await service.release(name, commits: commits.map(sha), at: now)
+      case .server(let commit):
+        try await service.take(ShopProcess(release: sha(commit)).sent(stoppedAt: now), at: now)
+      }
+    }
+    let other = try await service.take(
+      orders(9, failed: 1, in: "other", from: 3_000, at: now), at: now)
+    #expect(other.problems == [])
+    let back = try await service.take(
+      orders(9, failed: 1, in: "last", from: 4_000, at: now), at: now)
+    #expect(back.problems.map(\.what) == [.back])
+  }
+}

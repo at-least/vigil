@@ -1460,7 +1460,8 @@ Service (Problems.swift) and the journal do.
 
 - **A fix is a commit**, whole, or short where one commit of the service's releases begins so. The releases that hold it are rows
   (`problem_fix_releases`), written with the mark and with each registration, so a commit that no release holds yet waits for one. A release whose list no longer
-  reaches back to the fix holds it where it lists the newest commit of one that does. A server that nobody registers is named by its commit, which it holds.
+  reaches back to the fix holds it where it lists the newest commit of any that does, and so on from one to the next, in whichever order they were registered and
+  the problem was marked: of the newest `maxReleasesRead` releases. A server that nobody registers is named by its commit, which it holds.
   Counted for the fix are the runs of those releases alone, as old versions of an app go on for months.
 - **`gone`**: the share since fell by the test of chance, and little is left of what it had risen by (`leftOfAFixedRise`) over the share before the problem. Until then
   `isFixed` says how many runs would tell.
