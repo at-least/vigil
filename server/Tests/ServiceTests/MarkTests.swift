@@ -37,6 +37,38 @@ private func orders(
     }, errors: (0..<failed).map { logged("pay()", at: time, trace: trace + $0) }, stoppedAt: time)
 }
 
+/// So many runs of the flow `order` in a release, of which the first `refused` are refused with `soldOut`, each by `caller`.
+private func flows(
+  _ count: Int, _ refused: Int, in release: String, from trace: Int, at time: Timestamp,
+  caller: String? = nil, rules: [PlannedRule] = []
+) -> PlannedBatch {
+  ShopProcess(release: release, instance: release).sent(
+    (0..<count).map {
+      ran(
+        "order", $0 < refused ? .refused : .ok, $0 < refused ? "soldOut" : "", at: time,
+        trace: trace + $0, caller: $0 < refused ? caller : nil)
+    }, rules: rules, stoppedAt: time)
+}
+
+/// A shop in which 100 of 1,000 orders were refused in c1 and 120 of 400 in c2, whose problem `body` is given. It is marked fixed by
+/// the commit 3, which c3 holds.
+private func withAMendedRise(
+  _ body: (Service, _ problem: ProblemID, _ now: Timestamp) async throws -> Void
+) async throws {
+  try await withService { service, _, _ in
+    try await service.take(flows(1_000, 100, in: "c1", from: 0, at: noon), at: noon)
+    try await service.lookFor(minutes: 1, after: noon)
+    let now = noon.adding(anHour)
+    try await service.take(flows(400, 120, in: "c2", from: 2_000, at: now), at: now)
+    try await service.lookHourly(at: now)
+    let problems = try await service.allProblems()
+    try #require(problems.map(Told.init) == [Told(.more, of: "order")])
+    try await service.release("c3", commits: [sha("3")], at: now)
+    try await service.markFixed(problems[0].id, by: sha("3"), who: "claude", now: now)
+    try await body(service, problems[0].id, now)
+  }
+}
+
 /// A fix counts the requests of the releases that hold its commit alone: it says how many would tell while they are too few, and is
 /// gone once they do. The commit may be of no release yet, and be written short where one release holds it.
 @Test func aFixThatHoldsIsGoneOnceEnoughRunsTell() async throws {
@@ -131,16 +163,6 @@ private func orders(
   (refused: 10, ends: ProblemState.gone), (refused: 18, ends: .fixed), (refused: 30, ends: .open),
 ])
 func aRiseIsMendedOnceItsShareIsWhatItWas(refused: Int, ends: ProblemState) async throws {
-  func flows(_ count: Int, _ refused: Int, in release: String, from trace: Int, at time: Timestamp)
-    -> PlannedBatch
-  {
-    ShopProcess(release: release, instance: release).sent(
-      (0..<count).map {
-        ran(
-          "order", $0 < refused ? .refused : .ok, $0 < refused ? "soldOut" : "", at: time,
-          trace: trace + $0)
-      }, stoppedAt: time)
-  }
   try await withService { service, _, _ in
     try await service.take(flows(1_000, 50, in: "c1", from: 0, at: noon), at: noon)
     try await service.lookFor(minutes: 1, after: noon)
@@ -166,6 +188,26 @@ func aRiseIsMendedOnceItsShareIsWhatItWas(refused: Int, ends: ProblemState) asyn
       }
     default: break
     }
+  }
+}
+
+/// A share that was 10 in 100, rose to 30 and was mended to 1 may be 8 again: that is a rise since the mend, and still less than before
+/// the problem.
+@Test func aMendedRiseThatStaysUnderWhatItWasIsNotBack() async throws {
+  try await withAMendedRise { service, _, now in
+    try await service.take(flows(1_000, 10, in: "c3", from: 3_000, at: now), at: now)
+    #expect(try await service.lookHourly(at: now).problems.map(\.what) == [.gone])
+    // the releases before the fix are of no share by then
+    let later = now.adding(8 * aDay)
+    try await service.take(flows(1_000, 10, in: "c3", from: 5_000, at: later), at: later)
+    try await service.release("c4", commits: [sha("4"), sha("3")], at: later)
+    try await service.take(flows(1_000, 80, in: "c4", from: 7_000, at: later), at: later)
+    let look = try await service.lookHourly(at: later)
+    #expect(look.problems == [])
+    #expect(try await service.allProblems().first?.state == .gone)
+    let muchLater = later.adding(anHour)
+    try await service.take(flows(1_000, 500, in: "c4", from: 9_000, at: muchLater), at: muchLater)
+    #expect(try await service.lookHourly(at: muchLater).problems.map(\.what) == [.back])
   }
 }
 

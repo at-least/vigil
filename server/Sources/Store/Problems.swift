@@ -127,7 +127,8 @@ func share(
 extension WriteTx {
   /// The one place that opens a problem, joins a rule to it and opens it again. A rule says what it found in a release, and `facts`
   /// are asked only where a change is written. Answers what changed: nil where the release is not live, or the problem stands and
-  /// this rule found it before, or is dismissed, or is fixed and the release does not hold the fix.
+  /// this rule found it before, or is dismissed, or is fixed and the release does not hold the fix, or is a fixed rise that rose:
+  /// `judge` holds that one against the share before the problem.
   public func found(
     _ cause: Cause, by rule: Rule, title: SentText, of service: StoredService,
     in release: ReleaseID,
@@ -179,7 +180,12 @@ extension WriteTx {
       return nil
     case .fixed, .gone, .quiet:
       // one that nobody marked is gone as another told of it
-      guard try held.mark == nil || read.holdsTheFix(release, of: held.id) else { return nil }
+      if held.mark != nil {
+        // a rise is met in every release: whether it is back over the share before the problem is `judge`'s to say
+        guard !(rule.isOfARise && held.facts.rule.isOfARise),
+          try read.holdsTheFix(release, of: held.id)
+        else { return nil }
+      }
       let facts = try facts().over(held.facts)
       try reopen(held, .back(facts), facts: facts, in: release, found: times, who: nil, at: now)
       return news(.back, held.id)
