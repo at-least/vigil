@@ -190,8 +190,10 @@ extension WriteTx {
       let held = try read.problem(of: cause, in: service.project)
       let fixLiveAt = try held.flatMap { try read.firstRelease(holdingTheFixOf: $0.id)?.liveAt }
       let since = [lastOK, from, fixLiveAt].compactMap(\.self).max() ?? from
-      // each silence is found once
-      if let held, held.foundAt >= since { continue }
+      // each silence is found once, but one that goes on though its fix is live is so again, whenever it was found
+      if let held, held.state == .open || held.state == .dismissed, held.foundAt >= since {
+        continue
+      }
       let lived = try read.lives(of: service.id, since: since)
       let heard = Heard(but: try read.absences(since: since.adding(-longestBackoff)))
       guard Timestamp(rawValue: 0).adding(seconds: longest).rawValue <= heard.length(of: lived)

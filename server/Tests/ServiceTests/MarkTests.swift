@@ -360,6 +360,59 @@ extension Service {
   }
 }
 
+/// A fix may be live before the hour's look finds what it is to mend. A flow that has no `ok` for its time since then is back; one that
+/// had one is not, and neither is one whose silence was dismissed, or that nobody marked: each silence of these is found once.
+@Test(arguments: [
+  (marked: ProblemState.fixed, runs: false, ends: ProblemState.open, found: 1, changes: 3),
+  (.fixed, true, .fixed, 1, 2), (.dismissed, false, .dismissed, 0, 2), (.open, false, .open, 1, 1),
+])
+func aSilentFlowWhoseFixWasLiveBeforeItsProblemIsBack(
+  marked: ProblemState, runs: Bool, ends: ProblemState, found: Int, changes: Int
+) async throws {
+  try await withService { service, _, _ in
+    try await service.lookFor(minutes: 1, after: noon.adding(-2 * aMinute))
+    var problem: ProblemID?
+    for minute in stride(from: 0, through: 6 * 60, by: 5) {
+      let now = noon.adding(Int64(minute) * aMinute)
+      // the fix goes live after 130 minutes, and the look after 180 opens the problem
+      if minute == 130 { try await service.release(sha("3"), commits: [sha("3")], at: now) }
+      let isOK = minute == 0 || runs && minute == 240
+      let process =
+        minute < 130
+        ? ShopProcess()
+        : ShopProcess(release: sha("3"), instance: "i3", startedAt: noon.adding(130 * aMinute))
+      try await service.take(
+        process.sent(
+          isOK ? [ran("sweep", at: now, trace: minute)] : [],
+          rules: [rule("sweep", longestSilence: 9_000)],
+          stoppedAt: minute == 125 ? now : nil), at: now)
+      try await service.hear(until: now)
+      if minute % 60 == 0 { try await service.lookHourly(at: now) }
+      if minute == 185 {
+        let opened = try #require(try await service.allProblems().first)
+        #expect(Told(opened) == Told(.silent, of: "sweep"))
+        problem = opened.id
+        if marked == .fixed {
+          try await service.markFixed(opened.id, by: sha("3"), who: "claude", now: now)
+        }
+        if marked == .dismissed {
+          try await service.dismiss(opened.id, reason: "by hand now", who: "claude", now: now)
+        }
+      }
+      // 150 minutes since the fix was live are over after 280
+      if minute == 240 {
+        #expect(try await service.allProblems().first?.state == marked)
+      }
+    }
+    let told = try #require(problem)
+    let (held, log, _) = try #require(
+      try await service.problem(told, changes: 9, now: noon.adding(6 * anHour)))
+    #expect(held.state == ends)
+    #expect(held.found == found)
+    #expect(log.count == changes)
+  }
+}
+
 /// Hours in which nobody could have been killed, or vigil would not have known, say nothing of a fix.
 @Test(arguments: [(vigilHears: false, aProcessLives: true), (true, false)])
 func hoursThatVigilDidNotHearSayOfNoFixThatItHolds(vigilHears: Bool, aProcessLives: Bool)

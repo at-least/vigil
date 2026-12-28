@@ -1468,6 +1468,8 @@ Service (Problems.swift) and the journal do.
   - `slower` asks two things: that more runs are longer than the p95 of before, which says that it is no chance, and that the p95 is
     longer too, which says that it is worth a look.
 - **`silent` is found once a silence**, of a process, of a flow and of a run that was not followed. A process that another one came after is `restarted`'s.
+  That is of a problem that is open or dismissed: a flow whose problem is marked fixed is back once it had no `ok` for its time since the fix was live, though the look
+  that opened the problem came after that.
   A flow's silence and a follower's time count only while a process of the service lived, as else a server that went down would open a
   problem for each of its flows. `awaited` holds each `ok` run that another is to follow until that is known: one whose follower may have come and was not stored,
   as its day was full or its name one too many, opens nothing.
