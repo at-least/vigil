@@ -362,15 +362,14 @@ func aReleaseLikeThoseBeforeItIsNotBack(isAfterOthers: Bool, comes: [ProblemNews
 }
 
 /// A shop whose process on web-1 was killed six times in two days, a problem that `body` is given, marked fixed by the commit 3 that a
-/// release holds from `mended` on. Another process lived from long before until then, and vigil heard them all; `steady` is the one of
-/// that release that came in its place.
+/// release holds from `mended` on. Another process lived from so many days before the first until then, or none for any time where
+/// that is nil, and vigil heard them all; `steady` is the one of that release that came in its place.
 private func withAFixOfRestarts(
+  besideOneOfDaysBefore days: Int64? = 20,
   _ body: (Service, _ problem: ProblemID, _ steady: ShopProcess, _ mended: Timestamp) async throws
     -> Void
 ) async throws {
   try await withService { service, _, _ in
-    let before = ShopProcess(
-      instance: "before", host: "web-2", startedAt: noon.adding(-20 * aDay))
     for time in 0..<6 {
       let killed = noon.adding(Int64(time) * 8 * anHour)
       try await service.hear(until: killed.adding(-3 * aMinute))
@@ -381,7 +380,11 @@ private func withAFixOfRestarts(
     try #require(problem.found == 6)
     let mended = noon.adding(41 * anHour)
     try await service.hear(until: mended)
-    try await service.take(before.sent(stoppedAt: mended), at: mended)
+    if let days {
+      let before = ShopProcess(
+        instance: "before", host: "web-2", startedAt: noon.adding(-days * aDay))
+      try await service.take(before.sent(stoppedAt: mended), at: mended)
+    }
     try await service.release(sha("3"), commits: [sha("3")], at: mended)
     try await service.markFixed(problem.id, by: sha("3"), who: "claude", now: mended)
     let steady = ShopProcess(
@@ -424,11 +427,12 @@ extension Service {
 }
 
 /// What is told by a caller, a process or a silence has no share: a fix of it holds once none was found for so many hours that it
-/// would have been.
-@Test func aFixOfWhatIsFoundNowAndThenIsJudgedByTheHours() async throws {
-  try await withAFixOfRestarts { service, _, steady, mended in
-    // six in 208 hours are as unlikely as one in a hundred to be none in 241
-    for (hours, state) in [(240, ProblemState.fixed), (241, .gone)] {
+/// would have been. The hours of the problem are those in which vigil heard a living process, and one at the least: six in 208 hours are as
+/// unlikely as one in a hundred to be none in 241, six in 41 hours to be none in 48, and six in one to be none in two.
+@Test(arguments: [(besideOneOfDaysBefore: 20, gone: 241), (0, 48), (nil, 2)] as [(Int64?, Int)])
+func aFixOfWhatIsFoundNowAndThenIsJudgedByTheHours(days: Int64?, gone: Int) async throws {
+  try await withAFixOfRestarts(besideOneOfDaysBefore: days) { service, _, steady, mended in
+    for (hours, state) in [(gone - 1, ProblemState.fixed), (gone, .gone)] {
       let now = mended.adding(Int64(hours) * anHour)
       try await service.hear(until: now)
       try await service.take(steady.sent(), at: now)
@@ -438,6 +442,42 @@ extension Service {
     let late = mended.adding(29 * aDay)
     try await service.hear(until: late.adding(-3 * aMinute))
     try await service.kill(20, in: sha("3"), at: late)
+    #expect(try await service.allProblems().first?.state == .open)
+  }
+}
+
+/// So is the rate of one that is dismissed: it says nothing as it comes as often, and is back as it comes at twice that rate.
+@Test(
+  arguments: [
+    (besideOneOfDaysBefore: 20, rate: Share(6, of: 208)), (0, Share(6, of: 41)),
+    (nil, Share(6, of: 1)),
+  ] as [(Int64?, Share)])
+func aDismissedProblemOfWhatIsFoundNowAndThenReturnsAtTwiceItsRate(days: Int64?, rate: Share)
+  async throws
+{
+  try await withAFixOfRestarts(besideOneOfDaysBefore: days) { service, problem, steady, mended in
+    try await service.dismiss(problem, reason: "the host's", who: "claude", now: mended)
+    let mark = try await service.allProblems().first?.mark
+    guard case .dismissed(let dismissal)? = mark else {
+      Issue.record("wanted the problem to be dismissed, and its mark is \(mark as Any)")
+      return
+    }
+    #expect(dismissal.rate == rate)
+    var now = mended
+    func isKilled(_ times: Range<Int>, each spacing: Int64) async throws -> [ProblemNews.What] {
+      for time in times {
+        now = now.adding(spacing)
+        try await service.hear(until: now.adding(-3 * aMinute))
+        try await service.kill(time, in: sha("3"), at: now)
+      }
+      now = now.adding(10 * aMinute)
+      try await service.hear(until: now)
+      if days != nil { try await service.take(steady.sent(), at: now) }
+      return try await service.lookHourly(at: now).problems.map(\.what)
+    }
+    #expect(try await isKilled(10..<12, each: 20 * anHour) == [])
+    #expect(try await service.allProblems().first?.state == .dismissed)
+    #expect(try await isKilled(20..<80, each: 12 * aMinute) == [.moreOften])
     #expect(try await service.allProblems().first?.state == .open)
   }
 }
@@ -779,8 +819,9 @@ func aProblemDismissedAfterAQuietWeekReturnsAsItComesMoreOften(
         orders(runsYesterday, failed: 0, in: "c2", from: 2_000, at: yesterday), at: yesterday)
     }
     try await service.dismiss(problem, reason: "the bank's test card", who: "claude", now: quiet)
-    guard case .dismissed(let dismissal)? = try await service.allProblems().first?.mark else {
-      Issue.record("wanted the problem to be dismissed")
+    let mark = try await service.allProblems().first?.mark
+    guard case .dismissed(let dismissal)? = mark else {
+      Issue.record("wanted the problem to be dismissed, and its mark is \(mark as Any)")
       return
     }
     #expect(dismissal.rate == rate)

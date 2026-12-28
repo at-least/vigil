@@ -211,6 +211,36 @@ func aSecondSilenceOfAHostTellsOfWhatAnAppFailedBy(isDismissed: Bool) async thro
   #expect(try await after(10, slow: 10, before: 70).map(Told.init) == [Told(.slower, of: "order")])
 }
 
+/// The runs that took longer are said with each caller counted once a day, as the test of chance asked them: 100 of 200 by 50 callers, and 20
+/// of 700 before by one.
+@Test func aSlowerNameSaysItsLongerRunsWithEachCallerOnceADay() async throws {
+  func runs(
+    _ count: Int, slow: Int, by caller: (Int) -> String, from trace: Int, at time: Timestamp
+  ) -> [PlannedRun] {
+    (0..<count).map {
+      ran("order", at: time, trace: trace + $0, ms: $0 < slow ? 80 : 20, caller: caller($0))
+    }
+  }
+  let slower = try await problems {
+    try await $0.take(
+      ShopProcess().sent(
+        runs(700, slow: 20, by: { $0 < 20 ? "browser:a" : "browser:\($0)" }, from: 0, at: noon),
+        stoppedAt: noon), at: noon)
+  } since: {
+    let now = noon.adding(anHour)
+    try await $0.take(
+      second.sent(
+        runs(200, slow: 100, by: { "browser:\($0 / 2)" }, from: 1_000, at: now), stoppedAt: now),
+      at: now)
+  }
+  guard case .slower(let facts)? = slower.first?.facts else {
+    Issue.record("wanted the first problem to be of a name that became slower: \(slower)")
+    return
+  }
+  #expect(facts.longer == Share(50, of: 200))
+  #expect(facts.longerBefore == Share(1, of: 700))
+}
+
 /// A problem of what ran inside tells of what held it while it is open, marked fixed or dismissed; one that is over tells of nothing,
 /// as what became slower now is another thing.
 @Test(arguments: ProblemState.allCases)
