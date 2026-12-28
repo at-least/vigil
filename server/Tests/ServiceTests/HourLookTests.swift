@@ -243,7 +243,8 @@ func theProcessesOfAServiceAreLookedAtByPages(replaced: Int, silent: Int) async 
     }
     let look = try await service.lookHourly(at: now)
     #expect(look.problems.count == silent)
-    #expect(try await service.told().allSatisfy { $0.rules == [.silent] })
+    let rules = try await service.told().map(\.rules)
+    #expect(rules == Array(repeating: [.silent], count: silent))
   }
 }
 

@@ -198,7 +198,8 @@ func aLostDatabaseEndsVigilWithOneLineAndNoFileIsChanged(_ loss: Loss, _ finder:
       let before = try files(in: folder)
       try server.clock.advance(seconds: 60)
       #expect(try await whatIsWrong(withTheEndOf: server, for: .deleted, files: before) == [])
-      #expect(try server.journal().filter { $0.contains("look: stopped") } == [])
+      let stopped = try server.journal().filter { $0.contains("look: stopped") }
+      #expect(stopped == [])
     }
   }
 }

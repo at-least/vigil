@@ -8,7 +8,7 @@ import VigilHarness
 @testable import Store
 
 // The rules tried on made days: with nothing wrong they open nothing, and each planted fault opens its one problem. A shop of a third
-// of the traffic is what the gate has time for; SPEC.md 8 names the command for the whole one, for a month of many seeds, and for the costs.
+// of the traffic is what the gate has time for; server/SPEC.md 8 names the command for the whole one, for a month of many seeds, and for the costs.
 
 private func setting(_ name: String) -> Int? {
   ProcessInfo.processInfo.environment[name].flatMap(Int.init)
@@ -160,9 +160,11 @@ private let plants: [Planted] = [
           let came = Comment(rawValue: "\(plant): \(text(made, from: start))")
           print("made \(came)")
           #expect(try await service.told() == plant.told, came)
-          let (at, release) = try #require(made.opened.first.map { ($0.at, $0.release) }, came)
-          #expect(at <= start.adding(plant.hours * anHour), came)
-          if let number = plant.release { #expect(release == releaseBefore + Int64(number), came) }
+          let opened = try #require(made.opened.first, came)
+          #expect(opened.at <= start.adding(plant.hours * anHour), came)
+          if let number = plant.release {
+            #expect(opened.release == releaseBefore + Int64(number), came)
+          }
           try await service.store.close()
         }
       }
