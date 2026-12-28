@@ -1,6 +1,5 @@
 import Domain
 import Foundation
-import OneSQLite
 import Testing
 
 @testable import Ingest
@@ -162,9 +161,9 @@ func aProblemThatIsOverTellsNothingOfWhatHeldIt(state: ProblemState) async throw
     try await $0.take(
       ShopProcess().sent(orders(700, from: 0, at: noon), stoppedAt: noon), at: noon)
     try await $0.store.write { tx in
-      let order: RunNameID = try #require(
-        try tx.db.row("SELECT id FROM run_names WHERE name = 'order'")?.raw("id"))
-      try tx.rose(.slow(order), titled: "order", in: state)
+      let server = try tx.ensureService(project: theShop, name: "shop-api").id
+      let order = try tx.read.namesAsked(of: server).first { $0.name == "order" }
+      try tx.rose(.slow(try #require(order).id), titled: "order", in: state)
     }
   } since: {
     let now = noon.adding(anHour)

@@ -202,6 +202,14 @@ extension WriteTx {
     try log(change, of: held.id, who: who, at: now)
   }
 
+  /// Says what the problem came to, from now on; its change is logged beside it.
+  func set(_ state: ProblemState, of problem: ProblemID, at now: Timestamp) throws {
+    try db.execute(
+      """
+      UPDATE problems SET state = \(state.rawValue), state_since = \(now.rawValue) WHERE id = \(problem.rawValue)
+      """)
+  }
+
   func log(_ change: ProblemChange, of problem: ProblemID, who: String?, at now: Timestamp) throws {
     try db.execute(
       """
@@ -298,11 +306,7 @@ extension WriteTx {
         all.append(news(.takenOver))
         continue
       }
-      try db.execute(
-        """
-        UPDATE problems SET state = \(ProblemState.gone.rawValue), state_since = \(now.rawValue)
-        WHERE id = \(ofEnd.id.rawValue)
-        """)
+      try set(.gone, of: ofEnd.id, at: now)
       try log(.toldBy(ofGroup.id), of: ofEnd.id, who: nil, at: now)
       all.append(news(.toldByAnother))
     }

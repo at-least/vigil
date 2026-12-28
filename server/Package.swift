@@ -153,7 +153,6 @@ let package = Package(
       dependencies: [
         "AgentAnswers", "Service", "Store", "Blobs", "Ingest", "Reports",
         "Budget", "Domain", "Grouping", "Symbolicate", "VigilHarness",
-        .product(name: "OneSQLite", package: "one-sqlite"),
         .product(name: "VigilWire", package: "swift"),
         .product(name: "VigilServerWire", package: "swift"),
       ],

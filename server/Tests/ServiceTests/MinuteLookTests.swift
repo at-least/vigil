@@ -1,6 +1,5 @@
 import Domain
 import Foundation
-import OneSQLite
 import Testing
 
 @testable import Ingest
@@ -140,8 +139,10 @@ func anAppsErrorLeavesTheProblemOfAServersFlow(before: String) async throws {
       try await service.told()
         == (before == "none"
           ? [Told(.failed, of: "order"), ofTheError] : [ofTheError, Told(.failed, of: "order")]))
-    let order = try #require(try await service.allProblems().first { $0.title.rawValue == "order" })
-    #expect(try await service.store.read { try $0.service(order.service).kind } == .server)
+    let ofTheFlow = try await service.allProblems().first { $0.title.rawValue == "order" }
+    let order = try #require(ofTheFlow)
+    let kind = try await service.store.read { try $0.service(order.service).kind }
+    #expect(kind == .server)
   }
 }
 
@@ -232,9 +233,9 @@ func aWarnTellsOfNoFailure(state: ProblemState) async throws {
         [ran("order", .failed, "db", at: noon, trace: 1)],
         errors: [logged("stock()", .warn, at: noon, trace: 1)]), at: noon)
     try await service.store.write { tx in
-      let group: GroupID = try #require(
-        try tx.db.row("SELECT id FROM groups WHERE is_warning")?.raw("id"))
-      try tx.rose(.group(group), titled: "stock()", in: state)
+      // the one group there is
+      let group = try tx.read.askOfGroups(after: GroupID(rawValue: 0), limit: 1, at: noon).last
+      try tx.rose(.group(try #require(group)), titled: "stock()", in: state)
     }
     try await service.lookFor(after: noon)
     #expect(
@@ -259,7 +260,8 @@ func whatOthersSentUnderATraceHidesNothing(of whom: String) async throws {
     let errors = (0..<ofOthers).map { _ in logged("other()", .warn, at: noon, trace: 1) }
     switch whom {
     case "another project":
-      let other = try #require(try await service.store.write { try $0.insertProject(slug: "bank") })
+      let bank = try await service.store.write { try $0.insertProject(slug: "bank") }
+      let other = try #require(bank)
       _ = try await service.store(
         ShopProcess().sent(runs + runs, errors: errors), of: other, at: noon)
     case "the app":

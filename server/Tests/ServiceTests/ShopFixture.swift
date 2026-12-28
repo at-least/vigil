@@ -1,6 +1,5 @@
 import Domain
 import Foundation
-import OneSQLite
 import Reports
 import Testing
 
@@ -199,8 +198,7 @@ extension WriteTx {
       cause, by: .more, title: SentText(title), of: server, in: release, at: morning
     ) { .more(.init(since: Share(2, of: 2), before: Share(0, of: 2))) }
     let id = try #require(news?.problem)
-    try db.execute(
-      "UPDATE problems SET state = \(state.rawValue) WHERE id = \(id.rawValue)")
+    try set(state, of: id, at: morning)
   }
 
   /// Has the servers' day of `now` make all the rows of counts that its runs may, as a batch then finds.

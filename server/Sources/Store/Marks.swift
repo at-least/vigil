@@ -171,10 +171,7 @@ extension WriteTx {
     func set(_ state: ProblemState, _ change: ProblemChange, _ what: ProblemNews.What) throws
       -> ProblemNews
     {
-      try db.execute(
-        """
-        UPDATE problems SET state = \(state.rawValue), state_since = \(now.rawValue) WHERE id = \(id.rawValue)
-        """)
+      try self.set(state, of: id, at: now)
       try log(change, of: id, who: nil, at: now)
       return news(what)
     }
