@@ -75,7 +75,7 @@ class LaunchTest {
         val message = "x".repeat(BATCH_LIMIT_BYTES.toInt() - 2_000)
         repeat(6) {
             val nowMs = device.nowMs
-            earlier.append(errorOf(message, atMs = nowMs), atMs = nowMs, nowMs)
+            earlier.append(errorOf(message, atMs = nowMs), atMs = nowMs, nowMs = nowMs)
             earlier.seal()
         }
         val names = earlier.batches().map { it.name }

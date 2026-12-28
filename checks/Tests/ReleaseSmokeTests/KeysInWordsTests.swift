@@ -110,7 +110,11 @@ func aWarningDoesNotSpoilTheStatusAndAStatusThatIsNoneIsToldWhole() async {
             """)
       }
     } catch {
-      Issue.record("\(error)")
+      Issue.record(
+        """
+        smoke(in:secret:status:), over stand-ins in a folder made for it: wanted no error for a status that has the batch, \
+        whatever stands on its errors, and Refused for one that is none, came \(error)
+        """)
     }
   }
 }
@@ -131,7 +135,11 @@ func aStatusThatIsStoppedPastItsBoundIsSaidWithNoArgumentOfACall() async {
       let said = try #require(refused).description
       #expect(said.hasSuffix("Its answer: status\nIt ended with \(end)"), "\(said)")
     } catch {
-      Issue.record("\(error)")
+      Issue.record(
+        """
+        smoke(in:secret:status:), over stand-ins in a folder made for it, with a status that runs past its bound: \
+        wanted Refused, came \(error)
+        """)
     }
   }
 }
@@ -162,7 +170,11 @@ func theSmokesKeyAndTokenAreInNoProgramsWords() async throws {
             == "Authorization: Bearer key-\(secret)\nasked with token-\(secret)\n")
       }
     } catch {
-      Issue.record("\(error)")
+      Issue.record(
+        """
+        smoke(in:secret:status:), over stand-ins in a folder made for it, then a read of what they wrote down: \
+        wanted no error, came \(error)
+        """)
     }
   }
 }

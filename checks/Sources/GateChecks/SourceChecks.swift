@@ -230,17 +230,20 @@ private final class WallClockReads: SyntaxVisitor {
   }
 
   override func visit(_ node: FunctionCallExprSyntax) -> SyntaxVisitorContinueKind {
-    let called = withoutModule(node.calledExpression)
     let first = node.arguments.first
-    let isRead =
-      switch called {
+    let isADateOfNow =
+      switch withoutModule(node.calledExpression) {
       case "Date", "Date.init", "NSDate", "NSDate.init":
         first == nil || first?.label?.text == "timeIntervalSinceNow"
-      case "CFAbsoluteTimeGetCurrent": true
-      case "time", "Darwin.time": first != nil && first?.label == nil
       default: false
       }
-    if isRead { refuse(node) }
+    let isACRead =
+      switch cName(node.calledExpression) {
+      case "CFAbsoluteTimeGetCurrent": true
+      case "time": first != nil && first?.label == nil
+      default: false
+      }
+    if isADateOfNow || isACRead { refuse(node) }
     return .visitChildren
   }
 
@@ -262,29 +265,6 @@ private final class WallClockReads: SyntaxVisitor {
   override func visit(_ node: DeclReferenceExprSyntax) -> SyntaxVisitorContinueKind {
     if node.baseName.text == "CLOCK_REALTIME" { refuse(node) }
     return .visitChildren
-  }
-
-  /// Whether a pattern matches `node`, alone or as a part of what it is built of: a tuple, an optional's `?` and a case's
-  /// values.
-  private func isMatched(_ node: some SyntaxProtocol) -> Bool {
-    var part = Syntax(node)
-    while let parent = part.parent {
-      if parent.is(ExpressionPatternSyntax.self) { return true }
-      guard
-        parent.is(LabeledExprSyntax.self) || parent.is(LabeledExprListSyntax.self)
-          || parent.is(TupleExprSyntax.self) || parent.is(OptionalChainingExprSyntax.self)
-          || parent.as(FunctionCallExprSyntax.self).map(isCase) == true
-      else { return false }
-      part = parent
-    }
-    return false
-  }
-
-  /// A case is called as a member of a type or of none (`.some(…)`, `Turn.later(…)`); a function of a value
-  /// (`calendar.startOfDay(for: .now)`), or one called by its name, is given a value.
-  private func isCase(_ call: FunctionCallExprSyntax) -> Bool {
-    guard let member = call.calledExpression.as(MemberAccessExprSyntax.self) else { return false }
-    return member.base?.trimmedDescription.split(separator: ".").last?.first?.isUppercase != false
   }
 
   private func withoutModule(_ node: some ExprSyntaxProtocol) -> String {
@@ -380,6 +360,58 @@ private let cClockCalls: Set<String> = [
   "time", "clock_gettime", "gettimeofday", "clock", "mach_absolute_time", "mach_continuous_time",
   "CFAbsoluteTimeGetCurrent",
 ]
+
+/// The modules that bring the C library's and Core Foundation's functions into Swift.
+private let cModules: Set<String> = ["Glibc", "Darwin", "Foundation", "CoreFoundation"]
+
+/// The name a function of C is called by, alone or behind the module that brings it: nil for a method of anything else.
+private func cName(_ called: ExprSyntax) -> String? {
+  if let reference = called.as(DeclReferenceExprSyntax.self) { return reference.baseName.text }
+  guard let member = called.as(MemberAccessExprSyntax.self),
+    let module = member.base?.as(DeclReferenceExprSyntax.self)?.baseName.text,
+    cModules.contains(module)
+  else { return nil }
+  return member.declName.baseName.text
+}
+
+/// Whether a pattern matches `node`, alone or as a part of what it is built of: a tuple, an optional's `?` and a case's
+/// values.
+private func isMatched(_ node: some SyntaxProtocol) -> Bool {
+  var part = Syntax(node)
+  while let parent = part.parent {
+    if parent.is(ExpressionPatternSyntax.self) { return true }
+    guard
+      parent.is(LabeledExprSyntax.self) || parent.is(LabeledExprListSyntax.self)
+        || parent.is(TupleExprSyntax.self) || parent.is(OptionalChainingExprSyntax.self)
+        || parent.as(FunctionCallExprSyntax.self).map(isCase) == true
+    else { return false }
+    part = parent
+  }
+  return false
+}
+
+/// A case is a member of no base (`.some(…)`) or of a chain of names whose last is a type's (`Turn.later(…)`), generic or
+/// not, is not `init` and has no closure after it. Any other call is a function's, which is given a value.
+private func isCase(_ call: FunctionCallExprSyntax) -> Bool {
+  guard call.trailingClosure == nil,
+    let member = call.calledExpression.as(MemberAccessExprSyntax.self),
+    member.declName.baseName.text != "init"
+  else { return false }
+  guard let base = member.base else { return true }
+  return lastName(ofChain: base)?.first?.isUppercase == true
+}
+
+/// The last name of `expression` where it is names alone, each a member of the one before, generic or not.
+private func lastName(ofChain expression: ExprSyntax) -> String? {
+  if let generic = expression.as(GenericSpecializationExprSyntax.self) {
+    return lastName(ofChain: generic.expression)
+  }
+  if let reference = expression.as(DeclReferenceExprSyntax.self) { return reference.baseName.text }
+  guard let member = expression.as(MemberAccessExprSyntax.self), let base = member.base,
+    lastName(ofChain: base) != nil
+  else { return nil }
+  return member.declName.baseName.text
+}
 
 /// The C library's environment calls: the environment is read only at an executable's entry.
 private let environmentCalls: Set<String> = ["getenv", "setenv", "unsetenv", "putenv"]
@@ -679,8 +711,9 @@ private final class Checker: SyntaxVisitor {
 
   // `.now` with no base is a clock's unless it is a case matched in a pattern
   override func visitPost(_ node: MemberAccessExprSyntax) {
+    let isCalled = node.parent?.as(FunctionCallExprSyntax.self)?.calledExpression.id == node.id
     if isDecision, node.base == nil, node.declName.baseName.text == "now",
-      node.parent?.is(ExpressionPatternSyntax.self) != true
+      isCalled || !isMatched(node)
     {
       refuseClock(node, ".now")
     }
@@ -912,8 +945,8 @@ private final class Checker: SyntaxVisitor {
     refuseUnbudgetedCall(node, called: called)
     refuseOwnBudget(node)
     let isFree = node.calledExpression.is(DeclReferenceExprSyntax.self)
-    if isDecision, isFree, let called, cClockCalls.contains(called) {
-      refuseClock(node, "\(called)(…)")
+    if isDecision, let clock = cName(node.calledExpression), cClockCalls.contains(clock) {
+      refuseClock(node, "\(clock)(…)")
     }
     if isFree, let called, programCalls.contains(called), file.target != Role.harness {
       refuseProgram(node, "\(called)(…)")

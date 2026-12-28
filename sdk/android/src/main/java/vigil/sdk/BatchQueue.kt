@@ -247,7 +247,7 @@ internal class BatchQueue(
                 emptySet()
             }
         val unrecorded = left.filter { it.spanID !in recorded }
-        val notEnded = ArrayDeque(unrecorded.filter { !isTooOld(it.startMs, nowMs) })
+        val notEnded = ArrayDeque(unrecorded.filter { !isTooOld(atMs = it.startMs, nowMs = nowMs) })
         val tooOld = unrecorded.size - notEnded.size
         val lastAt = previousLines.lastOrNull()?.at?.toEpochMilliseconds()
         ended(notEnded)
@@ -257,8 +257,8 @@ internal class BatchQueue(
             val durationMs = lastAt?.let { it - begun.startMs } ?: 0
             append(
                 AppRecord.operation(begun.failed(NOT_ENDED, durationMs, previousLines)),
-                begun.startMs,
-                nowMs,
+                atMs = begun.startMs,
+                nowMs = nowMs,
                 under = launchBefore(),
             )
             ended(notEnded)
@@ -313,7 +313,7 @@ internal class BatchQueue(
         } else {
             val began = pendingBeganAtMs
             // where nothing is pending, there is nothing to seal
-            if (began == null || isTooOld(began, nowMs)) seal()
+            if (began == null || isTooOld(atMs = began, nowMs = nowMs)) seal()
         }
         val head = if (pendingBytes == 0L) lineOf(headOf(under, atMs)) else ""
         if (pendingBytes == 0L) pendingBeganAtMs = atMs
@@ -535,7 +535,7 @@ internal class BatchQueue(
      */
     fun read(file: File, nowMs: Long): SealedBatch? {
         val began = file.useLines { it.firstOrNull() }.let { headIn(it, file)?.beganAtMs }
-        if (began != null && isTooOld(began, nowMs)) {
+        if (began != null && isTooOld(atMs = began, nowMs = nowMs)) {
             System.err.println(
                 "vigil deletes the batch ${file.name} unsent: it is of more than 7 days ago",
             )

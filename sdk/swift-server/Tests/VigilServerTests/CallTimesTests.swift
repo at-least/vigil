@@ -317,12 +317,15 @@ func aCallThatEndsBesideItsOperationIsNoLongerThanThat(isAFlow: Bool) async thro
     await tracer.withSpan("orders.list") { _ in await vigil.database("orders.byAccount") {} }
   }
   let sent = recorder.sent().operations
-  #expect(sent.map(\.name) == ["orders.list", "GET /orders"])
+  try #require(sent.map(\.name) == ["orders.list", "GET /orders"])
   let (inside, around) = (sent[0], sent[1])
   #expect(inside.databaseMicroseconds < around.databaseMicroseconds)
-  #expect(inside.calls[0].microseconds < around.calls[0].microseconds)
+  let insideCall = try #require(inside.calls.first)
+  let aroundCall = try #require(around.calls.first)
+  #expect(insideCall.microseconds < aroundCall.microseconds)
   for operation in sent {
-    #expect(operation.calls[0].microseconds == operation.databaseMicroseconds)
+    let call = try #require(operation.calls.first)
+    #expect(call.microseconds == operation.databaseMicroseconds)
     #expect(operation.databaseMicroseconds < operation.durationMicroseconds)
   }
 }

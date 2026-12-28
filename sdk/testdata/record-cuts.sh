@@ -47,6 +47,6 @@ json.dump({
 }, sys.stdout, indent=2)
 print()
 PY
-texts=$(grep -c '"cut": ' cuts.json.tmp) || { echo "record-cuts.sh: no text was cut" >&2; exit 1; }
+texts=$(grep -c '"cut": ' cuts.json.tmp)
 mv cuts.json.tmp cuts.json
 echo "wrote cuts.json: $texts texts"

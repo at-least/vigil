@@ -48,6 +48,13 @@ func aNumberThatEndsInAnAddresssNameLeavesNoDigit(_ text: String, _ wanted: Stri
   #expect(masked(text) == wanted)
 }
 
+/// Of a name longer than is masked the last bytes alone are the address's, and they may begin in the midst of a number:
+/// the number's mask then reaches the address.
+@Test func aNumberThatALongAddresssNameBeginsInLeavesNoDigit() {
+  let name = "0912345678." + String(repeating: "n", count: 250)
+  #expect(masked(name + "@example.com") == "[phone][mail]")
+}
+
 /// An @ with no host behind it makes no address, and hides no number before it.
 @Test(arguments: [
   ("ann.0912345678.lee@b", "ann.[phone].lee@b"), ("0912345678@shop", "[phone]@shop"),

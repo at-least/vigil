@@ -648,6 +648,52 @@ func aJSONDecoderOfNoFunctionIsToBeMovedIntoOne(_ member: String) throws {
   #expect(places("let at = window.time(of: 3)", target: "Grouping") == [])
 }
 
+/// Lines in whose pattern a function is given `.now`, which reads the clock: a case is a member of no base or of a chain of
+/// names whose last is a type's, is not `init`, and has no closure after it.
+private let readsInAPattern = [
+  "switch day { case DateFormatter().string(from: .now): send() default: wait() }",
+  "switch day { case Calendar(identifier: id).startOfDay(for: .now): send() default: wait() }",
+  "switch day { case calendar.in(Zone.UTC).startOfDay(for: .now): send() default: wait() }",
+  "switch day { case Calendars[0].startOfDay(for: .now): send() default: wait() }",
+  "switch day { case calendar.startOfDay(for: .now): send() default: wait() }",
+  "switch day { case named(.now): send() default: wait() }",
+  "switch day { case .init(.now): send() default: wait() }",
+  "switch day { case Box.init(.now): send() default: wait() }",
+  "switch day { case (Day.of(.now) { 1 }): send() default: wait() }",
+  "let moment = CFAbsoluteTimeGetCurrent()",
+  "let moment = CoreFoundation.CFAbsoluteTimeGetCurrent()",
+  "let moment = Foundation.CFAbsoluteTimeGetCurrent()",
+  "let moment = Darwin.time(nil)",
+  "let moment = Glibc.time(nil)",
+]
+
+/// Lines that match a case with `.now`, which reads no clock.
+private let casesInAPattern = [
+  "switch turn { case .now: send() default: wait() }",
+  "switch due { case .some(.now), (.now, _), .now?, Turn.later(at: (.now, 1)): send() default: wait() }",
+  "switch due { case Vigil.Turn.at(.now), Optional<Turn>.some(.now), Turn.Box<Int>.at(.now): send() default: wait() }",
+]
+
+/// Each finding's line of the apps' SDKs' check of the wall clock.
+private func wallClockReads(_ line: String) async -> [String] {
+  await check([RepositoryFile(path: "sdk/swift/Sources/VigilSDK/BatchQueue.swift", text: line)])
+    .filter { $0.message.contains("reads the wall clock") }.map(\.place)
+}
+
+@Test(arguments: readsInAPattern) func aReadingOfTheClockInALineIsRefusedByBothChecks(line: String)
+  async
+{
+  #expect(await wallClockReads(line).count == 1, "the apps' SDKs")
+  #expect(places(line).count == 1, "the server's decision targets")
+}
+
+@Test(arguments: casesInAPattern) func aCaseNamedNowIsNoReadingOfTheClockToEitherCheck(line: String)
+  async
+{
+  #expect(await wallClockReads(line) == [], "the apps' SDKs")
+  #expect(places(line) == [], "the server's decision targets")
+}
+
 @Test func aRequestsBodyIsReadByItsOneReaderAlone() {
   let readings = "for try await part in request.body {}\nlet all = try await body.collect(upTo: 5)"
   #expect(places(readings, path: "Sources/HTTP/Symbols.swift", target: "HTTP") == ["1:23", "2:21"])

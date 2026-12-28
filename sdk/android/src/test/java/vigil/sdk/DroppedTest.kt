@@ -208,7 +208,11 @@ class DroppedTest {
         val isInterrupted = Thread.interrupted()
         busy.countDown()
         assertTrue(said, "InterruptedException" in said)
-        assertTrue("the interrupt is set again", isInterrupted)
+        assertTrue(
+            "wanted the thread still interrupted once the drain returned, found it was not; " +
+                "the drain said: $said",
+            isInterrupted,
+        )
     }
 
     /**
