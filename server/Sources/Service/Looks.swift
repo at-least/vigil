@@ -77,7 +77,8 @@ extension Service {
 
   /// Once a minute, and as vigil starts (`isTheFirst`): looks at the runs that came since the last look and at the processes
   /// that were replaced. `wentOn` is called after each transaction, as a look after a long stop may be long.
-  public func lookEachMinute(now: Timestamp, isTheFirst: Bool, wentOn: @escaping () -> Void) async throws -> Look
+  public func lookEachMinute(now: Timestamp, isTheFirst: Bool, wentOn: @escaping () -> Void)
+    async throws -> Look
   {
     var look = LookUnderWay(store: store, wentOn: wentOn)
     let refused = await refusals.take()
@@ -97,10 +98,8 @@ extension Service {
       look.came.problems += page.problems
       isLast = page.isLast
     }
-    for service in try await store.read({ tx in try tx.servers() }) {
-      guard try await store.read({ tx in try tx.hasUnheard(of: service.id, at: now) }) else {
-        continue
-      }
+    for service in try await store.read({ tx in try tx.servers() })
+    where try await store.read({ tx in try tx.hasUnheard(of: service.id, at: now) }) {
       let news = try await look.write { tx in try tx.lookForRestarts(of: service, at: now) }
       look.came.problems += news
     }
@@ -123,13 +122,16 @@ extension Service {
     for service in try await store.read({ tx in try tx.servers() }) {
       try Task.checkCancellation()
       look.came.problems += try await look.write { tx in
-        try tx.lookForSilentProcesses(of: service, at: now) + tx.lookForSilentFlows(of: service, at: now)
+        try tx.lookForSilentProcesses(of: service, at: now)
+          + tx.lookForSilentFlows(of: service, at: now)
       }
     }
     var judged = 0
     repeat {
       try Task.checkCancellation()
-      let page = try await look.write { tx in try tx.lookForWhatDidNotFollow(at: now, limit: judgedAPage) }
+      let page = try await look.write { tx in
+        try tx.lookForWhatDidNotFollow(at: now, limit: judgedAPage)
+      }
       judged = page.judged
       look.came.asked += judged
       look.came.problems += page.problems

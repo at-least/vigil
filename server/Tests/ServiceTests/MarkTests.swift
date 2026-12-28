@@ -31,7 +31,9 @@ private func orders(
 ) -> PlannedBatch {
   ShopProcess(release: release, instance: release).sent(
     (0..<count).map {
-      ran("POST /orders", $0 < failed ? .failed : .ok, $0 < failed ? "500" : "", kind: .request, at: time, trace: trace + $0)
+      ran(
+        "POST /orders", $0 < failed ? .failed : .ok, $0 < failed ? "500" : "", kind: .request,
+        at: time, trace: trace + $0)
     }, errors: (0..<failed).map { logged("pay()", at: time, trace: trace + $0) }, stoppedAt: time)
 }
 
@@ -64,9 +66,11 @@ private func orders(
     // what a release without it meets says nothing of it, and one that holds it opens the problem again
     try await service.take(orders(10, failed: 5, in: "c2", from: 5_000, at: now), at: now)
     #expect(try await state().0 == .gone)
-    let back = try await service.take(orders(10, failed: 1, in: "c5", from: 6_000, at: now), at: now)
+    let back = try await service.take(
+      orders(10, failed: 1, in: "c5", from: 6_000, at: now), at: now)
     #expect(back.problems.map(\.what) == [.back])
-    let (opened, changes, fix) = try #require(try await service.problem(problem, changes: 9, now: now))
+    let (opened, changes, fix) = try #require(
+      try await service.problem(problem, changes: 9, now: now))
     #expect(opened.state == .open && opened.mark == nil && fix == nil)
     #expect(opened.facts.before == Share(0, of: 700))
     #expect(changes.count == 4)
@@ -77,7 +81,8 @@ private func orders(
 @Test func aReleaseNamedByItsCommitHoldsTheFix() async throws {
   try await withAnError { service, problem, now in
     try await service.markFixed(problem, by: sha("3"), who: "claude", now: now)
-    let back = try await service.take(orders(9, failed: 1, in: sha("3"), from: 3_000, at: now), at: now)
+    let back = try await service.take(
+      orders(9, failed: 1, in: sha("3"), from: 3_000, at: now), at: now)
     #expect(back.problems.map(\.what) == [.back])
   }
 }
@@ -120,12 +125,18 @@ private func orders(
 
 /// A share that rose is met in every release, so a single run says nothing of its fix: it is back as it is over the share before the
 /// problem again, and gone as little is left of what it had risen by.
-@Test(arguments: [(refused: 10, ends: ProblemState.gone), (refused: 18, ends: .fixed), (refused: 30, ends: .open)])
+@Test(arguments: [
+  (refused: 10, ends: ProblemState.gone), (refused: 18, ends: .fixed), (refused: 30, ends: .open),
+])
 func aRiseIsMendedOnceItsShareIsWhatItWas(refused: Int, ends: ProblemState) async throws {
-  func flows(_ count: Int, _ refused: Int, in release: String, from trace: Int, at time: Timestamp) -> PlannedBatch {
+  func flows(_ count: Int, _ refused: Int, in release: String, from trace: Int, at time: Timestamp)
+    -> PlannedBatch
+  {
     ShopProcess(release: release, instance: release).sent(
       (0..<count).map {
-        ran("order", $0 < refused ? .refused : .ok, $0 < refused ? "soldOut" : "", at: time, trace: trace + $0)
+        ran(
+          "order", $0 < refused ? .refused : .ok, $0 < refused ? "soldOut" : "", at: time,
+          trace: trace + $0)
       }, stoppedAt: time)
   }
   try await withService { service, _, _ in
@@ -186,10 +197,12 @@ func aRiseIsMendedOnceItsShareIsWhatItWas(refused: Int, ends: ProblemState) asyn
       // vigil hears it: the first look takes the days between two of them as its own absence
       try await service.lookFor(minutes: 1, after: time.adding(-3 * aMinute))
       try await service.take(
-        ShopProcess(release: release, instance: "killed \(number)", startedAt: time).sent(), at: time)
+        ShopProcess(release: release, instance: "killed \(number)", startedAt: time).sent(),
+        at: time)
       let next = time.adding(aMinute)
       try await service.take(
-        ShopProcess(release: release, instance: "next \(number)", startedAt: next).sent(stoppedAt: next),
+        ShopProcess(release: release, instance: "next \(number)", startedAt: next).sent(
+          stoppedAt: next),
         at: next)
       try await service.lookFor(minutes: 8, after: time)
     }

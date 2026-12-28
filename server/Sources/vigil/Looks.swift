@@ -40,7 +40,8 @@ private func said(
   let startedAt = now()
   do {
     let look = try await saying(
-      after: .seconds(30), { journal(LookRunningLong(look: which.rawValue, startedAtMs: startedAt.milliseconds)) }
+      after: .seconds(30),
+      { journal(LookRunningLong(look: which.rawValue, startedAtMs: startedAt.milliseconds)) }
     ) { () async -> Result<Look, any Error> in
       do { return .success(try await look()) } catch { return .failure(error) }
     }.get()

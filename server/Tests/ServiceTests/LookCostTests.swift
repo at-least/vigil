@@ -17,7 +17,8 @@ private let noon = morning.adding(12 * anHour)
     for batch in 0..<4 {
       let runs = (0..<ofABatch).map {
         ran(
-          "coupon", .refused, "expired", at: noon.adding(Int64($0) * 1_000), trace: 1, span: batch * ofABatch + $0 + 2,
+          "coupon", .refused, "expired", at: noon.adding(Int64($0) * 1_000), trace: 1,
+          span: batch * ofABatch + $0 + 2,
           inside: 1, caller: "browser:a")
       }
       let sent = ShopProcess().sent(runs, rules: [rule("coupon", faults: ["expired"])])
@@ -26,7 +27,8 @@ private let noon = morning.adding(12 * anHour)
       longestBatch = max(longestBatch, ContinuousClock.now - began)
     }
     try await service.lookFor(minutes: 1, after: noon)
-    let look = try await service.lookEachMinute(now: noon.adding(3 * aMinute), isTheFirst: false, wentOn: {})
+    let look = try await service.lookEachMinute(
+      now: noon.adding(3 * aMinute), isTheFirst: false, wentOn: {})
     #expect(look.asked == 4 * ofABatch)
     #expect(try await service.told() == [Told(.failed, .repeated, of: "coupon")])
     // some ten times what it is, as other tests run beside this one

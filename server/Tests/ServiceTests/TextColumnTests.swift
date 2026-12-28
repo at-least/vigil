@@ -71,7 +71,8 @@ private let columns: [(name: String, held: Held)] = [
   ("runs.subject", .text(maxNameBytes)), ("runs.request_id", .text(maxNameBytes)),
   ("runs.before", .json(linesBeforeJSON)), ("run_hours.durations", .checked),
   ("sender_days.sender", .checked),
-  ("problems.cause", .checked), ("problems.title", .text(maxTitleBytes)), ("problems.rules", .checked),
+  ("problems.cause", .checked), ("problems.title", .text(maxTitleBytes)),
+  ("problems.rules", .checked),
   ("problems.facts", .checked), ("problems.state", .checked), ("problems.mark", .ofARegistration),
   ("problem_log.who", .ofARegistration), ("problem_log.change", .checked),
   // the minute's look fills it, with what the row of a run and the rule of a name hold

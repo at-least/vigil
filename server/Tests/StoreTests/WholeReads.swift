@@ -89,8 +89,10 @@ private let boundedTables: [String: String] = [
   "sender_days": "a project has two rows for each kept day",
   "problems":
     "a project has one for each cause, of which its apps open `maxNewAppProblemsPerDay` a day at the most, swept once nothing of them is met, and its servers a few",
-  "problem_fix_releases": "a problem that is marked has a row for each release that holds its commit",
-  "absences": "vigil's own stops, and at the most one a minute in which its door refused a server, for the days that are counted",
+  "problem_fix_releases":
+    "a problem that is marked has a row for each release that holds its commit",
+  "absences":
+    "vigil's own stops, and at the most one a minute in which its door refused a server, for the days that are counted",
   "looks": "one row",
 ]
 
@@ -289,8 +291,10 @@ private let excuses: [Excuse] = [
     line: "SEARCH releases USING INDEX sqlite_autoindex_releases_1 (service_id=?)",
     why: "each release of the service is asked for, each once"),
   Excuse(
-    statements: ["(registered_at IS NOT NULL OR build = '') ORDER BY seen_day DESC LIMIT ?) AS made",
-      "(registered_at IS NOT NULL OR build = '') AND commits IS NOT NULL ORDER BY seen_day DESC LIMIT ?) AS made"],
+    statements: [
+      "(registered_at IS NOT NULL OR build = '') ORDER BY seen_day DESC LIMIT ?) AS made",
+      "(registered_at IS NOT NULL OR build = '') AND commits IS NOT NULL ORDER BY seen_day DESC LIMIT ?) AS made",
+    ],
     line: "SEARCH releases USING INDEX releases_registered (service_id=?)",
     why: "the index has the days in order, so a mark takes the newest `maxReleasesRead` of them"),
   Excuse(

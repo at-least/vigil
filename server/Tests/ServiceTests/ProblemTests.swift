@@ -28,7 +28,8 @@ private let noon = morning.adding(12 * anHour)
       try await service.problem(id, changes: 10, now: noon))
     let facts = ProblemFacts.error(
       .init(
-        share: Share(1, of: 4), before: Share(0, of: 10), trace: String(repeating: "0", count: 31) + "3"))
+        share: Share(1, of: 4), before: Share(0, of: 10),
+        trace: String(repeating: "0", count: 31) + "3"))
     #expect(problem.facts == facts)
     #expect(problem.title.rawValue == "Shop/Orders.swift pay(): pay()")
     #expect(problem.release == ReleaseID(rawValue: 2))
@@ -84,7 +85,8 @@ private let noon = morning.adding(12 * anHour)
     let crashes = (0..<maxNewAppProblemsPerDay + 3).map { crashed(in: "made\($0)", at: noon) }
     try await service.take(phone(crashes: crashes), at: noon)
     var full = 0
-    while case .symbolicated(_, _, _, let problems)? = try await service.symbolicateNext(now: noon) {
+    while case .symbolicated(_, _, _, let problems)? = try await service.symbolicateNext(now: noon)
+    {
       full += problems.count { $0.what == .dayFull }
     }
     #expect(full == 1)
@@ -102,7 +104,8 @@ private let noon = morning.adding(12 * anHour)
     try await service.lookHourly(at: noon.adding(aDay))
     opened = try await service.allProblems().count
     #expect(opened == maxNewAppProblemsPerDay + 4)
-    #expect(try await service.whatIsNotTold(of: theShop, now: noon.adding(aDay)).groupsWithNone == 0)
+    #expect(
+      try await service.whatIsNotTold(of: theShop, now: noon.adding(aDay)).groupsWithNone == 0)
   }
 }
 

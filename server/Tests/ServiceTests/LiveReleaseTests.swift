@@ -41,7 +41,7 @@ private func after(_ came: [Came]) async throws -> (liveAt: Int64?, installs: In
       }
     }
     let liveAt = try await service.store.read { tx -> Timestamp? in
-      return try tx.liveSince(theOnlyRelease)
+      try tx.liveSince(theOnlyRelease)
     }
     return (
       liveAt.map { ($0.rawValue - now.rawValue) / hour },

@@ -9,7 +9,8 @@ extension StoredProblem {
       title: SentText(try row["title"]), rules: try row.json("rules"), facts: try row.json("facts"),
       openedAt: try row.raw("opened_at"), state: try row.raw("state"),
       stateSince: try row.raw("state_since"), mark: try row.jsonIfAny("mark"),
-      found: try row["found"], foundFrom: try row.raw("found_from"), foundAt: try row.raw("found_at"))
+      found: try row["found"], foundFrom: try row.raw("found_from"),
+      foundAt: try row.raw("found_at"))
   }
 }
 
@@ -128,7 +129,8 @@ extension WriteTx {
   /// are asked only where a change is written. Answers what changed: nil where the release is not live, or the problem stands and
   /// this rule found it before, or is dismissed, or is fixed and the release does not hold the fix.
   public func found(
-    _ cause: Cause, by rule: Rule, title: SentText, of service: StoredService, in release: ReleaseID,
+    _ cause: Cause, by rule: Rule, title: SentText, of service: StoredService,
+    in release: ReleaseID,
     at now: Timestamp, facts: () throws -> ProblemFacts
   ) throws -> ProblemNews? {
     guard try read.liveSince(release) != nil else { return nil }

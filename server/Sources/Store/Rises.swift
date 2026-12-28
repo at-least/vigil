@@ -76,11 +76,13 @@ extension ReadTx {
         (release: $0.id, share: Share(counts[$0.id] ?? 0, of: wholes[$0.id] ?? 0))
       }
       guard let found = risen(shares) else { continue }
-      let rows = try rowsOfAnEnd(of: name.id, outcome: outcome, word: word, slowerThan: nil, in: counted)
+      let rows = try rowsOfAnEnd(
+        of: name.id, outcome: outcome, word: word, slowerThan: nil, in: counted)
       guard let risen = ofCallers(found, rows) else { continue }
       asked.suspects.append(
         try suspect(
-          cause, name.name, of: service, facts: .more(.init(since: risen.since, before: risen.before)),
+          cause, name.name, of: service,
+          facts: .more(.init(since: risen.since, before: risen.before)),
           release: risen.release, chance: risen.chance, rows: rows))
     }
     asked.shares += 1
@@ -125,7 +127,8 @@ extension ReadTx {
       let isOfASilence =
         !ran.contains { $0.service != service.id }
         && silences.contains { $0.from <= row.at && row.at <= $0.to }
-      if try !isSlow && (isOfASilence || hasAnErrorWithAProblem(trace: trace, in: service.project)) {
+      if try !isSlow && (isOfASilence || hasAnErrorWithAProblem(trace: trace, in: service.project))
+      {
         told += 1
       }
       let causes = ran.filter { ($0.outcome == .ok) == isSlow }.map {
@@ -264,10 +267,12 @@ private func ofCallers(_ found: Risen, _ rows: [RowOfAnEnd]) -> Risen? {
   func once(_ share: Share, _ rows: [RowOfAnEnd]) -> Share {
     guard !rows.isEmpty else { return share }
     // lookup: each caller of a day once
-    let callers = Set(rows.compactMap { row in row.caller.map { CallerOfADay(caller: $0, day: row.at.day) } })
+    let callers = Set(
+      rows.compactMap { row in row.caller.map { CallerOfADay(caller: $0, day: row.at.day) } })
     let own = rows.count { $0.caller == nil }
     let part = Double(callers.count + own) / Double(rows.count)
-    return Share(max(min(share.count, 1), Int(holding: (Double(share.count) * part).rounded())), of: share.of)
+    return Share(
+      max(min(share.count, 1), Int(holding: (Double(share.count) * part).rounded())), of: share.of)
   }
   let since = once(found.since, rows.filter { $0.release.rawValue >= found.release.rawValue })
   let before = once(found.before, rows.filter { $0.release.rawValue < found.release.rawValue })
@@ -277,7 +282,9 @@ private func ofCallers(_ found: Risen, _ rows: [RowOfAnEnd]) -> Risen? {
 
 /// The suspects that are a thing of their own: not one whose runs are told of already, nor one of which the most runs held something
 /// that is a suspect itself or has a problem (`hasAProblem`), as what ran innermost is where the fault is.
-public func ofTheirOwn(_ suspects: [Suspect], hasAProblem: (Cause) throws -> Bool) rethrows -> [Suspect] {
+public func ofTheirOwn(_ suspects: [Suspect], hasAProblem: (Cause) throws -> Bool) rethrows
+  -> [Suspect]
+{
   var left = suspects.filter { !$0.isToldOf }
   // what a suspect's error or silence tells of tells of what it ran inside too
   // lookup: whether a cause is one of them

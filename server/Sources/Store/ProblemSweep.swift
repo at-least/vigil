@@ -10,7 +10,9 @@ extension WriteTx {
   )? {
     let page = try db.rows(problemsOfApps(after: passed, limit: rows)).map(StoredProblem.init(row:))
     guard let last = page.last else { return nil }
-    let going = try page.filter { try !read.isMarkedByHand($0.id) && !read.isMet($0, since: keeping.runsBefore) }
+    let going = try page.filter {
+      try !read.isMarkedByHand($0.id) && !read.isMet($0, since: keeping.runsBefore)
+    }
     var swept = Swept()
     if !going.isEmpty {
       let ids = idsListed(try storedJSON(going.map(\.id.rawValue)))
@@ -35,7 +37,8 @@ extension ReadTx {
   /// Whether somebody ever wrote to the problem's log: vigil's own changes have no `who`.
   fileprivate func isMarkedByHand(_ problem: ProblemID) throws -> Bool {
     try db.row(
-      "SELECT 1 FROM problem_log WHERE problem_id = \(problem.rawValue) AND who IS NOT NULL LIMIT 1") != nil
+      "SELECT 1 FROM problem_log WHERE problem_id = \(problem.rawValue) AND who IS NOT NULL LIMIT 1"
+    ) != nil
   }
 
   /// Whether an event of the problem's group, or a run that ended as it is of, was counted since `time`, the start of a day. One whose
@@ -47,7 +50,8 @@ extension ReadTx {
         "SELECT 1 FROM groups WHERE id = \(group.rawValue) AND seen_day >= \(time.day)") != nil
     case .end(let name, let outcome, let word):
       return try hasRuns(
-        of: name, " AND outcome = \(outcome.rawValue) AND word = \(word.rawValue)", in: problem.service, since: time)
+        of: name, " AND outcome = \(outcome.rawValue) AND word = \(word.rawValue)",
+        in: problem.service, since: time)
     case .slow(let name), .silentFlow(let name), .notFollowed(let name, _):
       return try hasRuns(of: name, "", in: problem.service, since: time)
     case .restarted, .silent:
@@ -57,8 +61,11 @@ extension ReadTx {
   }
 
   /// Release by release, as the key of the counts has the release before the hour.
-  private func hasRuns(of name: RunNameID, _ ends: SQL, in service: ServiceID, since time: Timestamp) throws -> Bool {
-    let releases = try storedJSON(liveReleases(of: service, namedSince: time.day).map(\.id.rawValue))
+  private func hasRuns(
+    of name: RunNameID, _ ends: SQL, in service: ServiceID, since time: Timestamp
+  ) throws -> Bool {
+    let releases = try storedJSON(
+      liveReleases(of: service, namedSince: time.day).map(\.id.rawValue))
     return try db.row(
       """
       SELECT 1 FROM run_ends CROSS JOIN json_each(\(releases)) AS made

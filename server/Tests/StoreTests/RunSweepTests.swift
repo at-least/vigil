@@ -146,7 +146,8 @@ private func fillHours(_ tx: WriteTx, _ shop: Shop, days: ClosedRange<Int64>) th
   let groups = try ["a", "b"].map {
     try #require(
       try tx.group(
-        fingerprint: $0, title: $0, outcome: .loggedError, isAWarning: false, release: shop.releases[0],
+        fingerprint: $0, title: $0, outcome: .loggedError, isAWarning: false,
+        release: shop.releases[0],
         on: shop.day(noon)))
   }
   for ago in days {
@@ -273,7 +274,9 @@ private func count(
     try named ?? tx.ensureRelease(service: shop.app, version: what, build: "9", at: seen)
   let day = shop.day(seen)
   let group = try #require(
-    try tx.group(fingerprint: what, title: what, outcome: .crash, isAWarning: false, release: release, on: day))
+    try tx.group(
+      fingerprint: what, title: what, outcome: .crash, isAWarning: false, release: release, on: day)
+  )
   _ = try tx.countEvents(1, in: group, release: release, at: happened, on: day)
   try tx.countLaunch(of: release, at: happened, isCrashed: true, on: day)
   let name = try tx.runName(what, kind: .app, of: shop.app)
@@ -399,7 +402,8 @@ extension Store {
       let shop = try Shop(tx)
       let group = try #require(
         try tx.group(
-          fingerprint: "a", title: "a", outcome: .loggedError, isAWarning: false, release: shop.releases[0],
+          fingerprint: "a", title: "a", outcome: .loggedError, isAWarning: false,
+          release: shop.releases[0],
           on: shop.day(noon)))
       let old = noon.adding(-40 * day)
       for hours: Int64 in [1, 2] {
@@ -430,7 +434,8 @@ extension Store {
         let release = try tx.ensureRelease(service: shop.app, version: version, build: "9", at: at)
         let group = try #require(
           try tx.group(
-            fingerprint: "g", title: "g", outcome: .crash, isAWarning: false, release: release, on: shop.day(at)))
+            fingerprint: "g", title: "g", outcome: .crash, isAWarning: false, release: release,
+            on: shop.day(at)))
         _ = try tx.countEvents(1, in: group, release: release, at: at, on: shop.day(at))
       }
     }

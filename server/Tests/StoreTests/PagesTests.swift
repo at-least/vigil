@@ -63,7 +63,8 @@ extension WriteTx {
     let end = try runEnd(of: name, part: "", outcome: .failed, word: "noAnswer")
     let ofServices = try read.service(api)
     _ = try found(
-      .end(name, .failed, word: SentText("noAnswer")), by: .failed, title: SentText("pay"), of: ofServices, in: ofServer,
+      .end(name, .failed, word: SentText("noAnswer")), by: .failed, title: SentText("pay"),
+      of: ofServices, in: ofServer,
       at: start
     ) { .failed(.init(share: Share(1, of: 1), before: Share(0, of: 0), trace: nil)) }
     let problem = try #require(try read.problems(of: project, after: nil, limit: 1).first)

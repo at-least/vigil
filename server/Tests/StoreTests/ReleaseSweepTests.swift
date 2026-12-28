@@ -242,7 +242,8 @@ func aReleaseThatIsNamedAgainBetweenTwoPagesHasAllItsRows(rows: Int) async throw
         let old = try versions.map { version in
           let release = try tx.ensureRelease(service: app, version: version, build: "1", at: first)
           _ = try tx.group(
-            fingerprint: version, title: version, outcome: .crash, isAWarning: false, release: release,
+            fingerprint: version, title: version, outcome: .crash, isAWarning: false,
+            release: release,
             on: ArrivalDay(service: app, sender: .app, at: first))
           for table in hangingOnARelease { try tx.hang(ofEach, on: release, in: table) }
           try tx.db.execute(
@@ -303,7 +304,8 @@ func aGroupThatIsMetAgainBetweenTwoPagesHasAllItsRows(rows: Int, isItsReleaseSwe
         let day = ArrivalDay(service: ServiceID(rawValue: 1), sender: .app, at: time)
         let group = try #require(
           try tx.group(
-            fingerprint: title, title: title, outcome: .crash, isAWarning: false, release: release, on: day))
+            fingerprint: title, title: title, outcome: .crash, isAWarning: false, release: release,
+            on: day))
         _ = try tx.countEvents(1, in: group, release: release, at: time, on: day)
         return group
       }
@@ -380,7 +382,9 @@ func aGroupThatIsMetAgainBetweenTwoPagesHasAllItsRows(rows: Int, isItsReleaseSwe
       for number in 1...9 {
         let title = "\(number)"
         let group = try #require(
-          try tx.group(fingerprint: title, title: title, outcome: .crash, isAWarning: false, release: old, on: day))
+          try tx.group(
+            fingerprint: title, title: title, outcome: .crash, isAWarning: false, release: old,
+            on: day))
         for hour: Int64 in 0...1 {
           let time = first.adding(hour * 3_600_000_000)
           _ = try tx.countEvents(1, in: group, release: old, at: time, on: day)

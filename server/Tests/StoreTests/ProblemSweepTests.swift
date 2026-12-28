@@ -29,12 +29,15 @@ private struct Shop {
     ofServer = try tx.ensureRelease(service: api.id, version: "c1", build: "", at: noon)
   }
 
-  func crash(_ tx: WriteTx, _ title: String, at time: Timestamp = noon, in release: ReleaseID? = nil) throws -> GroupID {
+  func crash(
+    _ tx: WriteTx, _ title: String, at time: Timestamp = noon, in release: ReleaseID? = nil
+  ) throws -> GroupID {
     let day = ArrivalDay(service: app.id, sender: .app, at: time)
     let release = release ?? ofApp
     let group = try #require(
       try tx.group(
-        fingerprint: title, title: title, outcome: .crash, isAWarning: false, release: release, on: day))
+        fingerprint: title, title: title, outcome: .crash, isAWarning: false, release: release,
+        on: day))
     _ = try tx.countEvents(1, in: group, release: release, at: time, on: day)
     _ = try tx.met(group, in: release, trace: nil, at: time)
     return group
@@ -48,7 +51,8 @@ private struct Shop {
     durations.add(microseconds: 5, databaseMicroseconds: 1, outsideMicroseconds: 1)
     try tx.addRuns(durations, of: end, release: ofApp, hour: time.hour)
     _ = try tx.found(
-      .end(id, .refused, word: SentText("full")), by: .more, title: SentText(name), of: app, in: ofApp,
+      .end(id, .refused, word: SentText("full")), by: .more, title: SentText(name), of: app,
+      in: ofApp,
       at: time
     ) { .more(.init(since: Share(1, of: 1), before: Share(0, of: 1))) }
     return id
@@ -62,7 +66,9 @@ extension Store {
     var place: SweepPlace? = .start
     for _ in 0..<2_000 {
       if let from = place {
-        let page = try await write { tx in try tx.sweepRunsPage(Keeping(at: time), from: from, rows: rows) }
+        let page = try await write { tx in
+          try tx.sweepRunsPage(Keeping(at: time), from: from, rows: rows)
+        }
         place = page?.next
         if let page { swept += page.swept }
       } else {
@@ -78,24 +84,30 @@ extension Store {
   }
 
   fileprivate func titles(of project: ProjectID) async throws -> [String] {
-    try await read { tx in try tx.problems(of: project, after: nil, limit: 100).map(\.title.rawValue) }
+    try await read { tx in
+      try tx.problems(of: project, after: nil, limit: 100).map(\.title.rawValue)
+    }
   }
 }
 
 /// An app's problem goes with its log once nothing of it was met for the kept days, as whoever has a copy of the app makes any number.
 /// One that is met still, that somebody wrote to, or that is a server's stays, and with it its group and its name, however long nothing was met.
-@Test(arguments: [1, 2, 1_000]) func whatAnAppMadeUpGoesAndWhatSomebodyMarkedStays(rows: Int) async throws {
+@Test(arguments: [1, 2, 1_000]) func whatAnAppMadeUpGoesAndWhatSomebodyMarkedStays(rows: Int)
+  async throws
+{
   try await withStore { store, _ in
     let shop = try await store.write { tx in
       let shop = try Shop(tx)
       for title in ["made up", "met still", "noted"] { _ = try shop.crash(tx, title) }
       for name in ["made up op", "op met still", "op noted"] { _ = try shop.refusal(tx, name) }
       // each call names its release
-      _ = try tx.ensureRelease(service: shop.app.id, version: "1", build: "1", at: noon.adding(10 * day))
+      _ = try tx.ensureRelease(
+        service: shop.app.id, version: "1", build: "1", at: noon.adding(10 * day))
       _ = try shop.crash(tx, "met still", at: noon.adding(10 * day))
       _ = try shop.refusal(tx, "op met still", at: noon.adding(10 * day))
       _ = try tx.found(
-        .silent(shop.api.id, host: SentText("web-1")), by: .silent, title: SentText("web-1"), of: shop.api,
+        .silent(shop.api.id, host: SentText("web-1")), by: .silent, title: SentText("web-1"),
+        of: shop.api,
         in: shop.ofServer, at: noon
       ) { .silentProcess(.init(lastSign: noon)) }
       for problem in try tx.read.problems(of: shop.project, after: nil, limit: 100)
@@ -110,14 +122,18 @@ extension Store {
     #expect(onTheDay.problems == 0, "met on a day that is kept")
     let later = try await store.sweep(at: noon.adding(Int64(keptDays + 1) * day), rows: rows)
     #expect(later.problems == 2)
-    #expect(try await store.titles(of: shop.project) == ["met still", "noted", "op met still", "op noted", "web-1"])
+    #expect(
+      try await store.titles(of: shop.project) == [
+        "met still", "noted", "op met still", "op noted", "web-1",
+      ])
     // two years on no count is left, nor the groups and the names of what went
     let end = try await store.sweep(at: noon.adding(2 * Int64(countedDays) * day), rows: rows)
     #expect(end.problems == 2)
     #expect(try await store.titles(of: shop.project) == ["noted", "op noted", "web-1"])
     #expect(try await store.storedRows("groups", ["title"]) == [["TEXT noted"]])
     #expect(try await store.storedRows("run_names", ["name"]) == [["TEXT op noted"]])
-    let logged = try await store.storedValues(["n"], "SELECT COUNT(DISTINCT problem_id) AS n FROM problem_log")
+    let logged = try await store.storedValues(
+      ["n"], "SELECT COUNT(DISTINCT problem_id) AS n FROM problem_log")
     #expect(logged == [["INTEGER 3"]], "the log of one that is gone")
   }
 }
@@ -127,12 +143,14 @@ extension Store {
   try await withStore { store, _ in
     let (shop, group) = try await store.write { tx in
       let shop = try Shop(tx)
-      let strange = try tx.ensureRelease(service: shop.app.id, version: "strange", build: "1", at: noon)
+      let strange = try tx.ensureRelease(
+        service: shop.app.id, version: "strange", build: "1", at: noon)
       _ = try shop.crash(tx, "gone", in: strange)
       let group = try shop.crash(tx, "gone")
       try tx.note("ours", on: ProblemID(rawValue: 1), who: "claude", at: noon)
       // the counts of a year ago went, and the copy of the strange release called until lately
-      try tx.db.execute(ofATest("DELETE FROM group_hours WHERE release_id = \(shop.ofApp.rawValue)"))
+      try tx.db.execute(
+        ofATest("DELETE FROM group_hours WHERE release_id = \(shop.ofApp.rawValue)"))
       return (shop, group)
     }
     let swept = try await store.sweep(at: noon.adding(Int64(keptDays + 1) * day), rows: 1_000)
@@ -157,7 +175,8 @@ extension Store {
       let problems = try tx.read.problems(of: shop.project, after: nil, limit: 9)
       #expect(problems.map(\.title.rawValue) == ["gone", "op"])
       let commit = CommitSHA(rawValue: String(repeating: "a", count: 40))
-      _ = try tx.register(service: shop.app.id, version: "2", build: "1", commits: [commit], at: noon)
+      _ = try tx.register(
+        service: shop.app.id, version: "2", build: "1", commits: [commit], at: noon)
       for problem in problems {
         #expect(try tx.read.changes(of: problem.id, limit: 9).count == 1)
         let shares = try tx.read.sharesOfAProblem(problem, days: keptDays, at: noon)
@@ -190,7 +209,10 @@ extension Store {
           faults: [], repeatedAfter: 3, longestSilenceSeconds: 60,
           followedBy: [FollowRule(word: nil, flow: "ship", withinSeconds: 60)]),
         of: pay, saidByAProcessFrom: noon, at: noon.adding(-day))
-      func add(_ count: Int, _ end: RunEndID, in release: ReleaseID, microseconds: Int64 = 5_000, subject: String? = nil) throws {
+      func add(
+        _ count: Int, _ end: RunEndID, in release: ReleaseID, microseconds: Int64 = 5_000,
+        subject: String? = nil
+      ) throws {
         var durations = RunDurations()
         for _ in 0..<count {
           durations.add(microseconds: microseconds, databaseMicroseconds: 1, outsideMicroseconds: 1)
@@ -210,14 +232,17 @@ extension Store {
       let day = ArrivalDay(service: shop.api.id, sender: .server, at: noon)
       let group = try #require(
         try tx.group(
-          fingerprint: "w", title: "w", outcome: .loggedError, isAWarning: true, release: shop.ofServer, on: day))
+          fingerprint: "w", title: "w", outcome: .loggedError, isAWarning: true,
+          release: shop.ofServer, on: day))
       _ = try tx.countEvents(9, in: group, release: later, at: noon, on: day)
       // one that the next came after on its host, and one that none did
       for (instance, host, start, last) in [
-        ("i", "web-1", -hour, 0), ("next", "web-1", minute, 20 * minute), ("lone", "web-2", -hour, 0),
+        ("i", "web-1", -hour, 0), ("next", "web-1", minute, 20 * minute),
+        ("lone", "web-2", -hour, 0),
       ] {
         try tx.sawInstance(
-          instance, host: host, of: shop.api.id, release: shop.ofServer, startedAt: noon.adding(start),
+          instance, host: host, of: shop.api.id, release: shop.ofServer,
+          startedAt: noon.adding(start),
           stoppedAt: nil, counts: true, at: noon.adding(last))
       }
       _ = try shop.crash(tx, "a crash")
@@ -231,7 +256,8 @@ extension Store {
         for minutes in stride(from: -20, through: 0, by: 4) {
           let then = now.adding(Int64(minutes) * minute)
           _ = try tx.beginMinute(
-            at: then, isTheFirst: false, refused: minutes == 0 ? Absence(from: then, to: then) : nil)
+            at: then, isTheFirst: false, refused: minutes == 0 ? Absence(from: then, to: then) : nil
+          )
           news += try tx.lookAtRuns(at: then).problems
         }
         for service in try tx.read.servers() {
@@ -246,13 +272,15 @@ extension Store {
         for service in [shop.app, shop.api] {
           let (releases, counted) = try tx.read.countedLately(of: service, at: now)
           for name in try tx.read.namesAsked(of: service.id) {
-            suspects += try tx.read.askOf(name, of: service, releases: releases, in: counted).suspects
+            suspects += try tx.read.askOf(name, of: service, releases: releases, in: counted)
+              .suspects
           }
         }
         for suspect in suspects {
           _ = try tx.found(
             suspect.cause, by: suspect.facts.rule, title: suspect.title, of: suspect.service,
-            in: suspect.release, at: now) { suspect.facts }
+            in: suspect.release, at: now
+          ) { suspect.facts }
         }
         _ = try tx.read.whatIsNotTold(of: shop.project, at: now)
         for problem in try tx.read.problems(of: shop.project, after: nil, limit: 100) {
@@ -261,7 +289,8 @@ extension Store {
         for service in [shop.app, shop.api] {
           let name = service.kind == .app ? "3" : commit.rawValue
           if service.kind == .app {
-            _ = try tx.register(service: service.id, version: name, build: "1", commits: [commit], at: now)
+            _ = try tx.register(
+              service: service.id, version: name, build: "1", commits: [commit], at: now)
           } else {
             _ = try tx.ensureRelease(service: service.id, version: name, build: "", at: now)
           }

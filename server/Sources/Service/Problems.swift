@@ -25,7 +25,8 @@ extension Service {
   /// Marks a problem as fixed by a commit, whole or abbreviated: of a whole one no release may hold it yet, and it waits for one that
   /// does. Answers the commit.
   @discardableResult
-  public func markFixed(_ id: ProblemID, by commit: String, who: String, now: Timestamp) async throws
+  public func markFixed(_ id: ProblemID, by commit: String, who: String, now: Timestamp)
+    async throws
     -> CommitSHA
   {
     try await store.write { tx in
@@ -89,13 +90,15 @@ extension Service {
     try await store.read { tx in
       guard let problem = try tx.problem(id) else { return nil }
       return (
-        problem, try tx.changes(of: id, limit: changes), try tx.fixMeasure(of: problem, at: now)?.measure
+        problem, try tx.changes(of: id, limit: changes),
+        try tx.fixMeasure(of: problem, at: now)?.measure
       )
     }
   }
 
   /// The project's problems past `passed`, a page of them.
-  public func problems(of project: ProjectID, after passed: ProblemID? = nil, limit: Int) async throws
+  public func problems(of project: ProjectID, after passed: ProblemID? = nil, limit: Int)
+    async throws
     -> [StoredProblem]
   {
     try await store.read { tx in try tx.problems(of: project, after: passed, limit: limit) }

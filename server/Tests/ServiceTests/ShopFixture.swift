@@ -49,7 +49,8 @@ func logged(
       LoggedError(
         atMilliseconds: time.milliseconds, severity: severity, message: function, count: 1,
         site: .swift(SourceFrame(fileID: "Shop/Orders.swift", function: function, line: 1)))),
-    traceID: trace.map { lowercaseHex(id($0, bytes: 16)) }, spanID: nil, requestID: nil, attributes: [],
+    traceID: trace.map { lowercaseHex(id($0, bytes: 16)) }, spanID: nil, requestID: nil,
+    attributes: [],
     before: [])
 }
 
@@ -87,7 +88,8 @@ func phone(
     batchID: id, service: "android", release: release, counts: true, instance: install,
     sender: .app(
       PlannedLaunch(
-        began: launched, launch: ReportLaunch(osVersion: "16", deviceModel: "Pixel 10", appBinaries: []),
+        began: launched,
+        launch: ReportLaunch(osVersion: "16", deviceModel: "Pixel 10", appBinaries: []),
         debugIDs: [], mapIDLeftOut: false)),
     runs: runs,
     reports: crashes.map {
@@ -169,7 +171,9 @@ extension Service {
   }
 
   /// Registers a release of the server's, or the app's with a build, with its commits, the newest first.
-  func release(_ version: String, app: Bool = false, commits: [String]? = nil, at now: Timestamp) async throws {
+  func release(_ version: String, app: Bool = false, commits: [String]? = nil, at now: Timestamp)
+    async throws
+  {
     let commits = commits ?? [String(repeating: "0", count: 40)]
     _ = try await register(
       slug: "shop", service: app ? "android" : "shop-api", version: version, build: app ? "1" : "",

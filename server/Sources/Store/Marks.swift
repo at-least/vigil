@@ -14,7 +14,8 @@ extension ReadTx {
     guard !(problem.rules.first ?? problem.facts.rule).countsWhatItFinds else {
       let measure = FixMeasure(
         since: Share(0, of: hours(from: first.liveAt, to: now)),
-        during: Share(problem.found, of: hours(from: problem.foundFrom, to: max(fix.at, problem.foundFrom))),
+        during: Share(
+          problem.found, of: hours(from: problem.foundFrom, to: max(fix.at, problem.foundFrom))),
         before: Share(0, of: 0))
       return (measure, first.liveAt)
     }
@@ -27,7 +28,8 @@ extension ReadTx {
     let opened = problem.release?.rawValue ?? 0
     return (
       FixMeasure(
-        since: sum(holding.contains), during: sum { !holding.contains($0) && $0.rawValue >= opened },
+        since: sum(holding.contains),
+        during: sum { !holding.contains($0) && $0.rawValue >= opened },
         before: problem.facts.before), first.liveAt
     )
   }
@@ -41,7 +43,9 @@ extension ReadTx {
   }
 
   /// The share of the problem's cause in each live release of so many days up to `now`.
-  func sharesOfAProblem(_ problem: StoredProblem, days: Int, from hour: Int64? = nil, at now: Timestamp) throws
+  func sharesOfAProblem(
+    _ problem: StoredProblem, days: Int, from hour: Int64? = nil, at now: Timestamp
+  ) throws
     -> [(release: ReleaseID, share: Share)]
   {
     let service = try service(problem.service)
@@ -92,7 +96,9 @@ extension ReadTx {
 }
 
 extension WriteTx {
-  private func set(_ mark: ProblemMark, _ state: ProblemState, on problem: ProblemID, at now: Timestamp) throws {
+  private func set(
+    _ mark: ProblemMark, _ state: ProblemState, on problem: ProblemID, at now: Timestamp
+  ) throws {
     try db.execute(
       """
       UPDATE problems SET mark = \(try storedJSON(mark)), state = \(state.rawValue), state_since = \(now.rawValue)
@@ -102,7 +108,9 @@ extension WriteTx {
   }
 
   /// Marks the problem fixed by the commit, which a release may hold already or come to hold.
-  public func markFixed(_ problem: StoredProblem, by commit: CommitSHA, who: String, at now: Timestamp) throws {
+  public func markFixed(
+    _ problem: StoredProblem, by commit: CommitSHA, who: String, at now: Timestamp
+  ) throws {
     try set(.fixed(.init(commit: commit, at: now)), .fixed, on: problem.id, at: now)
     try log(.fixed(commit: commit), of: problem.id, who: who, at: now)
     try db.execute(
@@ -115,11 +123,15 @@ extension WriteTx {
       """)
   }
 
-  public func dismiss(_ problem: StoredProblem, reason: String, who: String, at now: Timestamp) throws {
+  public func dismiss(_ problem: StoredProblem, reason: String, who: String, at now: Timestamp)
+    throws
+  {
     let rate = try read.rate(of: problem, at: now)
-    try set(.dismissed(.init(reason: reason, at: now, rate: rate)), .dismissed, on: problem.id, at: now)
+    try set(
+      .dismissed(.init(reason: reason, at: now, rate: rate)), .dismissed, on: problem.id, at: now)
     try db.execute(
-      "UPDATE problems SET found = 0, found_from = \(now.rawValue) WHERE id = \(problem.id.rawValue)")
+      "UPDATE problems SET found = 0, found_from = \(now.rawValue) WHERE id = \(problem.id.rawValue)"
+    )
     try log(.dismissed(reason: reason), of: problem.id, who: who, at: now)
   }
 
@@ -156,7 +168,9 @@ extension WriteTx {
     func news(_ what: ProblemNews.What) -> ProblemNews {
       ProblemNews(what, problem: id, project: problem.project, service: problem.service, rule: rule)
     }
-    func set(_ state: ProblemState, _ change: ProblemChange, _ what: ProblemNews.What) throws -> ProblemNews {
+    func set(_ state: ProblemState, _ change: ProblemChange, _ what: ProblemNews.What) throws
+      -> ProblemNews
+    {
       try db.execute(
         """
         UPDATE problems SET state = \(state.rawValue), state_since = \(now.rawValue) WHERE id = \(id.rawValue)
@@ -174,7 +188,9 @@ extension WriteTx {
           problem, days: daysOfARise, from: dismissal.at.hour + 1, at: now
         ).reduce(Share(0, of: 0)) { $0 + $1.share }
       }
-      guard since.hasRisen(over: dismissal.rate, least: returnsAt, asking: asking) else { return nil }
+      guard since.hasRisen(over: dismissal.rate, least: returnsAt, asking: asking) else {
+        return nil
+      }
       try reopen(
         problem, .moreOften(since), facts: problem.facts, in: problem.release, found: problem.found,
         who: nil, at: now)
@@ -182,7 +198,8 @@ extension WriteTx {
     }
     if rule.isOfARise, let back = try roseAgain(problem, asking: asking, at: now) {
       try reopen(
-        problem, .back(back.facts), facts: back.facts, in: back.release, found: 0, who: nil, at: now)
+        problem, .back(back.facts), facts: back.facts, in: back.release, found: 0, who: nil, at: now
+      )
       return news(.back)
     }
     guard problem.state == .fixed, let (measure, liveAt) = try read.fixMeasure(of: problem, at: now)

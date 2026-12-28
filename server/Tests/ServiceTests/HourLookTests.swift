@@ -19,8 +19,12 @@ private func orders(
     let took = number >= count - slow ? ms * 4 : ms
     let who = caller ?? "browser:\(trace + number)"
     return [
-      ran("POST /orders", outcome, word, kind: .request, at: time, trace: trace + number, ms: took + 2, caller: who),
-      ran("order", outcome, word, at: time, trace: trace + number, span: 2, inside: 1, ms: took, caller: who),
+      ran(
+        "POST /orders", outcome, word, kind: .request, at: time, trace: trace + number,
+        ms: took + 2, caller: who),
+      ran(
+        "order", outcome, word, at: time, trace: trace + number, span: 2, inside: 1, ms: took,
+        caller: who),
     ]
   }
 }
@@ -52,7 +56,9 @@ private let second = ShopProcess(release: "c2", instance: "i2")
         ShopProcess().sent(orders(700, refused: 35, from: 0, at: noon), stoppedAt: noon), at: noon)
     } since: {
       try await $0.take(
-        second.sent(orders(200, refused: refused, by: caller, from: 1_000, at: noon.adding(anHour)), stoppedAt: noon.adding(anHour)),
+        second.sent(
+          orders(200, refused: refused, by: caller, from: 1_000, at: noon.adding(anHour)),
+          stoppedAt: noon.adding(anHour)),
         at: noon.adding(anHour))
     }
   }
@@ -71,11 +77,13 @@ private let second = ShopProcess(release: "c2", instance: "i2")
   }
   let rose = try await problems {
     try await $0.take(
-      ShopProcess().sent(orders(700, from: 0, at: noon), errors: warnings(7, at: noon), stoppedAt: noon), at: noon)
+      ShopProcess().sent(
+        orders(700, from: 0, at: noon), errors: warnings(7, at: noon), stoppedAt: noon), at: noon)
   } since: {
     let now = noon.adding(anHour)
     try await $0.take(
-      second.sent(orders(200, from: 1_000, at: now), errors: warnings(20, at: now), stoppedAt: now), at: now)
+      second.sent(orders(200, from: 1_000, at: now), errors: warnings(20, at: now), stoppedAt: now),
+      at: now)
   }
   #expect(rose.map(Told.init) == [Told(.more, of: "Shop/Orders.swift stock(): stock()")])
 }
@@ -84,10 +92,12 @@ private let second = ShopProcess(release: "c2", instance: "i2")
 @Test func aNameThatBecameSlowerOpensAProblem() async throws {
   func after(_ count: Int, slow: Int, before: Int = 700) async throws -> [StoredProblem] {
     try await problems {
-      try await $0.take(ShopProcess().sent(orders(before, from: 0, at: noon), stoppedAt: noon), at: noon)
+      try await $0.take(
+        ShopProcess().sent(orders(before, from: 0, at: noon), stoppedAt: noon), at: noon)
     } since: {
       let now = noon.adding(anHour)
-      try await $0.take(second.sent(orders(count, slow: slow, from: 1_000, at: now), stoppedAt: now), at: now)
+      try await $0.take(
+        second.sent(orders(count, slow: slow, from: 1_000, at: now), stoppedAt: now), at: now)
     }
   }
   let slower = try await after(200, slow: 100)
@@ -108,12 +118,16 @@ private let second = ShopProcess(release: "c2", instance: "i2")
   func after(isFull: Bool, word: String) async throws -> (problems: [Told], notTold: NotTold) {
     try await withService { service, _, _ in
       try await service.take(
-        ShopProcess().sent(orders(700, refused: 1, word: word, from: 0, at: noon), stoppedAt: noon), at: noon)
+        ShopProcess().sent(orders(700, refused: 1, word: word, from: 0, at: noon), stoppedAt: noon),
+        at: noon)
       try await service.lookFor(minutes: 1, after: noon)
       let now = noon.adding(anHour)
       try await service.take(
-        second.sent(orders(200, refused: 60, word: word, from: 1_000, at: now), stoppedAt: now), at: now)
-      if isFull { try await service.store.write { tx in try tx.fillTheCounts(of: theShop, at: now) } }
+        second.sent(orders(200, refused: 60, word: word, from: 1_000, at: now), stoppedAt: now),
+        at: now)
+      if isFull {
+        try await service.store.write { tx in try tx.fillTheCounts(of: theShop, at: now) }
+      }
       try await service.lookHourly(at: now)
       return (try await service.told(), try await service.whatIsNotTold(of: theShop, now: now))
     }
@@ -130,7 +144,8 @@ private let second = ShopProcess(release: "c2", instance: "i2")
 @Test func aSilentProcessOpensAProblemOnce() async throws {
   try await withService { service, _, _ in
     try await service.lookFor(minutes: 1, after: noon.adding(-2 * aMinute))
-    try await service.take(ShopProcess().sent(rules: [rule("sweep", longestSilence: 1_800)]), at: noon)
+    try await service.take(
+      ShopProcess().sent(rules: [rule("sweep", longestSilence: 1_800)]), at: noon)
     try await service.lookFor(minutes: 14, after: noon)
     try await service.lookHourly(at: noon.adding(14 * aMinute))
     #expect(try await service.told() == [])
@@ -176,7 +191,10 @@ private let second = ShopProcess(release: "c2", instance: "i2")
   #expect(never.first?.found == 1)
   #expect(never.first?.facts == .silentFlow(.init(lastOK: nil, longestSeconds: 7_200)))
   #expect(try await after(3, ok: 120).isEmpty)
-  #expect(try await after(5, ok: 120).map(\.facts) == [.silentFlow(.init(lastOK: noon.adding(2 * anHour), longestSeconds: 7_200))])
+  #expect(
+    try await after(5, ok: 120).map(\.facts) == [
+      .silentFlow(.init(lastOK: noon.adding(2 * anHour), longestSeconds: 7_200))
+    ])
   // three hours of which vigil was away for two
   #expect(try await after(3, away: 30..<150, ok: nil).isEmpty)
 }
@@ -187,7 +205,8 @@ private let second = ShopProcess(release: "c2", instance: "i2")
   let rules = [
     rule("pay", followedBy: [FollowRule(word: "card", flow: "ship", withinSeconds: 3_600)])
   ]
-  func after(minutes: Int, isFull: Bool = false, followed: [String]) async throws -> [StoredProblem] {
+  func after(minutes: Int, isFull: Bool = false, followed: [String]) async throws -> [StoredProblem]
+  {
     try await withService { service, _, _ in
       try await service.lookFor(minutes: 1, after: noon.adding(-2 * aMinute))
       try await service.take(
@@ -202,13 +221,16 @@ private let second = ShopProcess(release: "c2", instance: "i2")
       for minute in 1...minutes {
         let now = noon.adding(Int64(minute) * aMinute)
         if minute % 5 == 0 {
-          let ships = minute == 30 ? followed.map { ran("ship", at: now, trace: 5, subject: $0) } : []
+          let ships =
+            minute == 30 ? followed.map { ran("ship", at: now, trace: 5, subject: $0) } : []
           try await service.take(ShopProcess().sent(ships), at: now)
         }
         _ = try await service.lookEachMinute(now: now, isTheFirst: false, wentOn: {})
       }
       let now = noon.adding(Int64(minutes) * aMinute)
-      if isFull { try await service.store.write { tx in try tx.storeProblemsAlone(of: theShop, at: now) } }
+      if isFull {
+        try await service.store.write { tx in try tx.storeProblemsAlone(of: theShop, at: now) }
+      }
       try await service.lookHourly(at: now)
       try await service.lookHourly(at: now.adding(aMinute))
       return try await service.allProblems()
@@ -216,7 +238,10 @@ private let second = ShopProcess(release: "c2", instance: "i2")
   }
   let one = try await after(minutes: 70, followed: ["a"])
   #expect(one.map(Told.init) == [Told(.silent, of: "pay")])
-  #expect(one.map(\.facts) == [.notFollowed(.init(subject: SentText("b"), at: noon, withinSeconds: 3_600))])
+  #expect(
+    one.map(\.facts) == [
+      .notFollowed(.init(subject: SentText("b"), at: noon, withinSeconds: 3_600))
+    ])
   #expect(try await after(minutes: 70, followed: ["a", "b"]).isEmpty)
   #expect(try await after(minutes: 55, followed: []).isEmpty)
   #expect(try await after(minutes: 70, followed: []).first?.found == 2)

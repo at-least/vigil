@@ -56,7 +56,8 @@ extension ReadTx {
 extension WriteTx {
   /// Begins a minute's look at `now`: writes down when vigil could not hear a server since the last one, which is all the time since then
   /// at a start or where that is too long ago, and `refused`, when its door refused one. Answers the absences that are new.
-  public func beginMinute(at now: Timestamp, isTheFirst: Bool, refused: Absence?) throws -> [Absence]
+  public func beginMinute(at now: Timestamp, isTheFirst: Bool, refused: Absence?) throws
+    -> [Absence]
   {
     guard let looks = try read.looks() else {
       try db.execute(
@@ -131,7 +132,9 @@ extension WriteTx {
       try expect(whatFollows: run, at: now)
       return []
     case .refused, .failed:
-      let news = try [failed(run, of: service, traces: &traces, now: now), repeated(run, of: service, now: now)]
+      let news = try [
+        failed(run, of: service, traces: &traces, now: now), repeated(run, of: service, now: now),
+      ]
       return news.compactMap(\.self)
     }
   }
@@ -144,7 +147,8 @@ extension WriteTx {
     let isAFault = run.rule?.faults.contains(run.word) ?? false
     guard run.outcome == .failed ? run.word != cancelledWord : isAFault else { return nil }
     let trace = lowercaseHex(run.trace)
-    let looked = try traces[run.trace]
+    let looked =
+      try traces[run.trace]
       ?? LookedAtTrace(
         hasAnErrorWithAProblem: read.hasAnErrorWithAProblem(trace: trace, in: service.project),
         runs: read.runs(ofTrace: trace, in: service.project))
@@ -172,7 +176,8 @@ extension WriteTx {
     -> ProblemNews?
   {
     // the runs of `otherRuns` were refused with any number of words
-    guard run.outcome == .refused, run.word != otherRuns, let caller = run.caller, let rule = run.rule
+    guard run.outcome == .refused, run.word != otherRuns, let caller = run.caller,
+      let rule = run.rule
     else { return nil }
     // by the time, the nearest of either side: with as many as the rule bears on one, no farther one says more
     let nearest = try [

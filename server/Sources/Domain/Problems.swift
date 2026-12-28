@@ -370,7 +370,8 @@ public struct NotTold: Equatable, Sendable {
     public var problemsFullSince: Timestamp?
 
     public init(
-      day: Int64, sender: IngestKeyKind, problemsAloneSince: Timestamp?, countsAloneSince: Timestamp?,
+      day: Int64, sender: IngestKeyKind, problemsAloneSince: Timestamp?,
+      countsAloneSince: Timestamp?,
       countsFullSince: Timestamp?, problemsFullSince: Timestamp?
     ) {
       self.day = day

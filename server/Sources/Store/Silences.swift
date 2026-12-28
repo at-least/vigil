@@ -42,7 +42,9 @@ extension ReadTx {
   }
 
   /// The first start of another process on the host at `time` or later.
-  fileprivate func start(of service: ServiceID, on host: String, but instance: String, from time: Timestamp)
+  fileprivate func start(
+    of service: ServiceID, on host: String, but instance: String, from time: Timestamp
+  )
     throws -> Timestamp?
   {
     try db.row(
@@ -68,7 +70,8 @@ extension ReadTx {
 
 extension WriteTx {
   /// The minute's look at the processes of a service: one that was killed is told by the one that started in its place.
-  public func lookForRestarts(of service: StoredService, at now: Timestamp) throws -> [ProblemNews] {
+  public func lookForRestarts(of service: StoredService, at now: Timestamp) throws -> [ProblemNews]
+  {
     var news: [ProblemNews] = []
     for process in try read.unheard(of: service.id, since: now.adding(-killedAfter)) {
       let heard = Heard(but: try read.absences(since: process.lastAt.adding(-longestBackoff)))
@@ -160,7 +163,8 @@ extension WriteTx {
       if let held, held.foundAt >= since { continue }
       let lived = try read.lives(of: service.id, since: since)
       let heard = Heard(but: try read.absences(since: since.adding(-longestBackoff)))
-      guard Timestamp(rawValue: 0).adding(seconds: longest).rawValue <= heard.length(of: lived) else {
+      guard Timestamp(rawValue: 0).adding(seconds: longest).rawValue <= heard.length(of: lived)
+      else {
         continue
       }
       news += try [
@@ -197,7 +201,8 @@ extension WriteTx {
         try db.execute("DELETE FROM awaited WHERE id = \(id)")
       }
       let follower = try db.row(
-        "SELECT id FROM run_names WHERE service_id = \(service.id.rawValue) AND name = \(flow) AND counts")
+        "SELECT id FROM run_names WHERE service_id = \(service.id.rawValue) AND name = \(flow) AND counts"
+      )
       let isFollowed = try follower.map { name in
         try db.row(
           """
@@ -217,7 +222,8 @@ extension WriteTx {
       let missing = Timestamp(rawValue: 0).adding(seconds: within).rawValue - lived
       guard missing <= 0 else {
         try db.execute(
-          "UPDATE awaited SET due_at = \(now.adding(missing).adding(waitForAFollower).rawValue) WHERE id = \(id)")
+          "UPDATE awaited SET due_at = \(now.adding(missing).adding(waitForAFollower).rawValue) WHERE id = \(id)"
+        )
         continue
       }
       try isThroughWith()
@@ -241,11 +247,12 @@ extension ReadTx {
   fileprivate func saysWhatDidNotFollow(
     of service: StoredService, from: Timestamp, to: Timestamp, hasFollower: Bool
   ) throws -> Bool {
-    let isADayFull = try db.row(
-      """
-      SELECT 1 FROM sender_days WHERE project_id = \(service.project.rawValue) AND day BETWEEN \(from.day) AND \(to.day)
-      AND sender = \(service.kind.rawValue) AND (problems_alone_since IS NOT NULL OR counts_full_since IS NOT NULL) LIMIT 1
-      """) != nil
+    let isADayFull =
+      try db.row(
+        """
+        SELECT 1 FROM sender_days WHERE project_id = \(service.project.rawValue) AND day BETWEEN \(from.day) AND \(to.day)
+        AND sender = \(service.kind.rawValue) AND (problems_alone_since IS NOT NULL OR counts_full_since IS NOT NULL) LIMIT 1
+        """) != nil
     guard !isADayFull else { return false }
     let names: Int =
       try db.value(
