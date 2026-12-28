@@ -429,7 +429,8 @@ the file: until one of the two, vigil.db is whole but for its last writes. So be
 is given at once. Then vigil is stopped, and Restore follows from its step 3 on, with that file as the backup and the blobs/ of the
 folder that was put aside. Where step 4's look does not print `ok` of it, the last backup is taken.
 
-`/proc/0/fd: No such file or directory` says that vigil does not run.
+`/proc/0/fd: No such file or directory` says that vigil does not run. The same of a `/proc/<number>/fd/<n>` is a file or a connection
+that vigil closed during the look, and no fault.
 
 ```
 systemctl stop vigil; systemctl show --property=ActiveState,MainPID vigil

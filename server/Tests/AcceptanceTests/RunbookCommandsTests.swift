@@ -211,7 +211,11 @@ private struct Box {
     cat > bin/find << 'EOF'
     #!/bin/bash
     # among the processes that the shell named one has ended since
-    case "$1" in /proc/*) set -- /proc/0/fd "$@" ;; esac
+    case "$1" in
+      /proc/*) set -- /proc/0/fd "$@" ;;
+      # vigil closed a connection during the look at its files
+      -L) echo "find: '/proc/1/fd/1000': No such file or directory" >&2 ;;
+    esac
     exec /usr/bin/find "$@"
     EOF
     cat > bin/sync << 'EOF'
@@ -346,7 +350,8 @@ private struct Box {
     try hold(try look(), ["vigil.db", "vigil.db-shm", "vigil.db-wal"], "the look before a stop")
   }
 
-  /// The files that the look before a stop prints: the names of those in /var/lib/vigil, and the whole of any other line.
+  /// The files that the look before a stop prints: the names of those in /var/lib/vigil, and the whole of any other line, but of one
+  /// for what vigil closed during the look.
   func look() throws -> [String] {
     try give("A stop", "find -L /proc").split(separator: "\n").map { line in
       let parts = line.split(separator: " ", maxSplits: 1)
@@ -354,7 +359,10 @@ private struct Box {
       let isEmptied = parts.first == "0" && path.hasSuffix("/vigil.db")
       let isOwn = !isEmptied && path.hasPrefix(state.path + "/") && !path.contains(" ")
       return isOwn ? String(path.dropFirst(state.path.count + 1)) : String(line)
-    }.filter { !$0.hasPrefix("blobs/") && !$0.hasSuffix(" \(machine.path)/journal") }.sorted()
+    }.filter {
+      !$0.hasPrefix("blobs/") && !$0.hasSuffix(" \(machine.path)/journal")
+        && !$0.contains(/find: .\/proc\/[0-9]+\/fd\/[0-9]+.: No such file or directory$/)
+    }.sorted()
   }
 
   /// Waits until vigil has ended by itself, as it does for a lost database, and answers what the page's look prints then.
@@ -886,6 +894,13 @@ private struct RunbookCommandsTests {
         #expect(try box.folders() == before, "\(section)")
       }
     }
+  }
+
+  /// The look before a stop meets what vigil closes meanwhile, which says nothing of the database.
+  @Test func thePageSaysWhatALookAtAClosedFileMeans() throws {
+    let rule =
+      "The same of a `/proc/<number>/fd/<n>` is a file or a connection that vigil closed during the look, and no fault"
+    #expect(try words(of: "RUNBOOK.md").contains(rule))
   }
 
   /// A connection that breaks before a command's answer leaves its reader with no word that it was done, and the folder
