@@ -118,6 +118,12 @@
       says: "wrote corpus/names.txt: 2 names",
       refuses: #"and there: sdkmanager --install "ndk;29.0.14206865""#),
     Recording(
+      folder: "swiftdemangle", script: "compare/collect.sh", arguments: ["corpus"],
+      makes: toolchain,
+      breaks: "printf '#!/bin/sh\\necho made to fail >&2\\nexit 1\\n' >bin/swift",
+      writes: ["corpus/names.txt"], says: "wrote corpus/names.txt: 2 names",
+      refuses: "which printed 'made to fail': put swiftly's swift first on PATH"),
+    Recording(
       folder: "swiftdemangle", script: "compare/record.sh", arguments: ["corpus"], makes: toolchain,
       breaks:
         "printf '#!/bin/sh\\nexit 1\\n' >home/.local/share/swiftly/toolchains/9.9/usr/bin/swift-demangle",
@@ -185,6 +191,14 @@
       writes: ["debuginfo/c++filt.txt"],
       says: "wrote c++filt.txt: "),
     Recording(
+      folder: "debuginfo", script: "record-cxxfilt.sh",
+      makes: "printf '#!/bin/sh\\necho \"answer of $*\"\\n' >bin/c++filt; chmod +x bin/c++filt",
+      breaks: "sed -i '2i [ \"$1\" != --version ] || { echo made to fail; exit 1; }' bin/c++filt",
+      writes: ["debuginfo/c++filt.txt"],
+      says: "wrote c++filt.txt: ",
+      refuses:
+        "which printed on stdout 'made to fail', with its errors above: apt-get install binutils"),
+    Recording(
       folder: "debuginfo", script: "record-atos.sh",
       makes: """
         printf '#!/bin/sh\\necho "Xcode 9.9"\\n' >bin/xcodebuild
@@ -194,6 +208,18 @@
       breaks: "echo 'echo made to fail >&2; exit 1' >>bin/atos",
       writes: ["debuginfo/atos/names.dSYM.arm64.txt"],
       says: "wrote atos/names.dSYM.arm64.txt: "),
+    Recording(
+      folder: "debuginfo", script: "record-atos.sh",
+      makes: """
+        printf '#!/bin/sh\\necho "Xcode 9.9"\\n' >bin/xcodebuild
+        printf '#!/bin/sh\\nfor file do :; done\\nsed "s/.*/f (in a) (a.c:1)\\\\n/" "$file"\\n' >bin/atos
+        chmod +x bin/*
+        """,
+      breaks: "printf '#!/bin/sh\\necho made to fail\\nexit 1\\n' >bin/xcodebuild",
+      writes: ["debuginfo/atos/names.dSYM.arm64.txt"],
+      says: "wrote atos/names.dSYM.arm64.txt: ",
+      refuses: "which printed on stdout 'made to fail', with its errors above: sudo xcode-select -s"
+    ),
     Recording(
       folder: "retrace", script: "record-retrace.sh",
       makes: retrace,

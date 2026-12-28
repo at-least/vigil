@@ -265,20 +265,26 @@ private final class WallClockReads: SyntaxVisitor {
   }
 
   /// Whether a pattern matches `node`, alone or as a part of what it is built of: a tuple, an optional's `?` and a case's
-  /// values. A case is what is called as a member (`.some(…)`, `Turn.later(…)`): a function called by its name is given a value.
+  /// values.
   private func isMatched(_ node: some SyntaxProtocol) -> Bool {
     var part = Syntax(node)
     while let parent = part.parent {
       if parent.is(ExpressionPatternSyntax.self) { return true }
-      let call = parent.as(FunctionCallExprSyntax.self)
       guard
         parent.is(LabeledExprSyntax.self) || parent.is(LabeledExprListSyntax.self)
           || parent.is(TupleExprSyntax.self) || parent.is(OptionalChainingExprSyntax.self)
-          || call?.calledExpression.is(MemberAccessExprSyntax.self) == true
+          || parent.as(FunctionCallExprSyntax.self).map(isCase) == true
       else { return false }
       part = parent
     }
     return false
+  }
+
+  /// A case is called as a member of a type or of none (`.some(…)`, `Turn.later(…)`); a function of a value
+  /// (`calendar.startOfDay(for: .now)`), or one called by its name, is given a value.
+  private func isCase(_ call: FunctionCallExprSyntax) -> Bool {
+    guard let member = call.calledExpression.as(MemberAccessExprSyntax.self) else { return false }
+    return member.base?.trimmedDescription.split(separator: ".").last?.first?.isUppercase != false
   }
 
   private func withoutModule(_ node: some ExprSyntaxProtocol) -> String {

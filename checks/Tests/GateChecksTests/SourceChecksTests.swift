@@ -580,6 +580,7 @@ func aJSONDecoderOfNoFunctionIsToBeMovedIntoOne(_ member: String) throws {
     switch due { case .some(.now), (.now, _), .now?, Turn.later(at: (.now, 1)): send() }
     let moment = CoreFoundation.CFAbsoluteTimeGetCurrent()
     switch day { case named(.now): send() case .at(.now.addingTimeInterval(1)): wait() }
+    switch day { case calendar.startOfDay(for: .now): send() case Turn.at(.now), Vigil.Turn.at(.now): wait() }
     """
   let kotlin = """
     open(System::currentTimeMillis)
@@ -594,10 +595,10 @@ func aJSONDecoderOfNoFunctionIsToBeMovedIntoOne(_ member: String) throws {
   let kotlinSDK = "sdk/android/src/main/java/vigil/sdk/"
   #expect(
     await lines(swiftSDK + "Vigil.swift", swift)
-      == [2, 4, 5, 6, 7, 8, 9, 10, 14, 15, 19, 20, 20].map { "\(swiftSDK)Vigil.swift:\($0)" })
+      == [2, 4, 5, 6, 7, 8, 9, 10, 14, 15, 19, 20, 20, 21].map { "\(swiftSDK)Vigil.swift:\($0)" })
   #expect(
     await lines(swiftSDK + "BatchQueue.swift", swift)
-      == [1, 2, 4, 5, 6, 7, 8, 9, 10, 14, 15, 19, 20, 20].map {
+      == [1, 2, 4, 5, 6, 7, 8, 9, 10, 14, 15, 19, 20, 20, 21].map {
         "\(swiftSDK)BatchQueue.swift:\($0)"
       })
   #expect(
