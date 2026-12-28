@@ -104,7 +104,8 @@ private let second = ShopProcess(release: "c2", instance: "i2")
   }
   #expect(try await after(anotherStarts: false) == [Told(.silent, of: "web-1")])
   let both = try await after(anotherStarts: true)
-  #expect(both.count == 2 && both.contains(Told(.silent, of: "web-1")), "\(both)")
+  #expect(both.count == 2, "\(both)")
+  #expect(both.contains(Told(.silent, of: "web-1")), "\(both)")
   #expect(both.contains(Told(.more, of: "send")), "\(both)")
 }
 
@@ -144,8 +145,10 @@ private let second = ShopProcess(release: "c2", instance: "i2")
     Issue.record("\(slower)")
     return
   }
-  #expect(facts.longer == Share(100, of: 200) && facts.longerBefore == Share(0, of: 700))
-  #expect(durationBuckets[facts.p95Before] == 22_390 && durationBuckets[facts.p95] == 89_130)
+  #expect(facts.longer == Share(100, of: 200))
+  #expect(facts.longerBefore == Share(0, of: 700))
+  #expect(durationBuckets[facts.p95Before] == 22_390)
+  #expect(durationBuckets[facts.p95] == 89_130)
   #expect(try await after(200, slow: 4).map(Told.init) == [])
   #expect(try await after(10, slow: 10, before: 70).map(Told.init) == [Told(.slower, of: "order")])
 }
@@ -203,7 +206,8 @@ private let second = ShopProcess(release: "c2", instance: "i2")
     // its flow is silent as it is, which is not said
     let first = try #require(try await service.allProblems().first)
     #expect(try await service.told() == [Told(.silent, of: "web-1")])
-    #expect(first.facts == .silentProcess(.init(lastSign: noon)) && first.found == 1)
+    #expect(first.facts == .silentProcess(.init(lastSign: noon)))
+    #expect(first.found == 1)
     try await service.take(ShopProcess().sent(), at: now)
     now = try await service.lookFor(minutes: 20, after: now)
     try await service.lookHourly(at: now)

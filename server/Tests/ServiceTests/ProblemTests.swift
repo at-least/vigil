@@ -19,7 +19,8 @@ private let noon = morning.adding(12 * anHour)
       ShopProcess(release: "c2").sent(
         Array(requests.prefix(4)), errors: [logged("pay()", at: noon, trace: 3)]), at: noon)
     let news = try #require(first.problems.first)
-    #expect(news.what == .opened && news.rule == .error)
+    #expect(news.what == .opened)
+    #expect(news.rule == .error)
     first = try await service.take(
       ShopProcess(release: "c3").sent(errors: [logged("pay()", at: noon)]), at: noon)
     #expect(first.problems == [])

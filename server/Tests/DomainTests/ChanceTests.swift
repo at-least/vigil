@@ -22,7 +22,8 @@ import Testing
   #expect(chanceOfAtMost(maxStoredCount - 5, of: maxStoredCount, odds: 1e9).terms < 100)
   // far past the mean the side away from it is summed, as the terms on the way to it are too small for a number at k
   let past = chanceOfAtMost(300_000, of: 100_000_000, odds: 1e-3)
-  #expect(past.chance == 1 && past.terms < 100)
+  #expect(past.chance == 1)
+  #expect(past.terms < 100)
 }
 
 /// Where nothing is summed any more the chance is the sum's within some thousandths of it.

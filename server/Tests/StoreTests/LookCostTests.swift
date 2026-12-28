@@ -38,13 +38,14 @@ private func steps(ofAPageBeside refusals: Int) async throws -> Int {
     _ = try await store.write { tx in try tx.lookAtRuns(at: noon) }
     let looked = try await statementsThatRan(on: store.database) {
       let page = try await store.write { tx in try tx.lookAtRuns(at: noon.adding(2 * aMinute)) }
-      #expect(page.flows == runsAPage && !page.isLast)
-      #expect(page.problems.map(\.what) == [.opened, .joined])
+      try #require(page.flows == runsAPage)
+      try #require(!page.isLast)
+      try #require(page.problems.map(\.what) == [.opened, .joined])
     }
     try await store.close()
     // the trace that all of the page's runs are of is read once
     let ofTheTrace = looked.filter { $0.sql.contains("WHERE trace_id =") }
-    #expect(ofTheTrace.count == 2 && ofTheTrace.allSatisfy { $0.runs == 1 })
+    try #require(ofTheTrace.map(\.runs) == [1, 1])
     return looked.reduce(0) { $0 + $1.steps }
   }
 }

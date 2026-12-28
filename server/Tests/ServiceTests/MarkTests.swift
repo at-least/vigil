@@ -21,7 +21,7 @@ private func withAnError(
     let now = noon.adding(anHour)
     try await service.take(orders(100, failed: 11, in: "c2", from: 1_000, at: now), at: now)
     let problems = try await service.allProblems()
-    #expect(problems.map(Told.init) == [Told(.error, of: "Shop/Orders.swift pay(): pay()")])
+    try #require(problems.map(Told.init) == [Told(.error, of: "Shop/Orders.swift pay(): pay()")])
     try await body(service, problems[0].id, now)
   }
 }
@@ -71,7 +71,9 @@ private func orders(
     #expect(back.problems.map(\.what) == [.back])
     let (opened, changes, fix) = try #require(
       try await service.problem(problem, changes: 9, now: now))
-    #expect(opened.state == .open && opened.mark == nil && fix == nil)
+    #expect(opened.state == .open)
+    #expect(opened.mark == nil)
+    #expect(fix == nil)
     #expect(opened.facts.before == Share(0, of: 700))
     #expect(changes.count == 4)
   }
@@ -196,7 +198,8 @@ func aRiseIsMendedOnceItsShareIsWhatItWas(refused: Int, ends: ProblemState) asyn
       Issue.record("not slower any more")
       return
     }
-    #expect(durationBuckets[again.p95] == 891_300 && again.p95Before == first.p95Before)
+    #expect(durationBuckets[again.p95] == 891_300)
+    #expect(again.p95Before == first.p95Before)
   }
 }
 
@@ -292,7 +295,8 @@ func aRiseIsMendedOnceItsShareIsWhatItWas(refused: Int, ends: ProblemState) asyn
     try await service.dismiss(problem, reason: "the bank's", who: "claude", now: now)
     try await service.reopen(problem, who: "user", now: now)
     let (held, changes, _) = try #require(try await service.problem(problem, changes: 3, now: now))
-    #expect(held.state == .open && held.mark == nil)
+    #expect(held.state == .open)
+    #expect(held.mark == nil)
     #expect(changes.map(\.who) == ["user", "claude", "codex"])
     #expect(
       changes.map(\.change) == [

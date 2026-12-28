@@ -200,7 +200,7 @@ extension WriteTx {
       try countLaunch(
         of: release, at: Timestamp(clampingHours: Int64(hour)), isCrashed: false, on: day)
     }
-    #expect(try findsTheCountsFull(of: project, sender: .server, at: now))
+    try #require(try findsTheCountsFull(of: project, sender: .server, at: now))
   }
 
   /// Has the servers' day of `now` use up what it has for runs that ended `ok`.
@@ -209,6 +209,6 @@ extension WriteTx {
     let reached = try addToDay(
       rows: Int(holding: Double(rowsPerSenderDay) * shareForEverything), bytes: 0, of: project,
       sender: .server, day, at: now)
-    #expect(reached == [.problemsAlone])
+    try #require(reached == [.problemsAlone])
   }
 }
