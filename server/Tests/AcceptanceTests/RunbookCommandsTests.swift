@@ -1231,6 +1231,20 @@ private struct RunbookCommandsTests {
     try await withBox { box, _ in
       let commands = try runbookCommands().map(\.text).filter { $0.contains("sqlite3 ") }
       #expect(commands.count == 5)
+      // right before the open, as the file may be emptied while what stands between runs. The copy that a command has made is not it
+      let unlooked = commands.flatMap { command in
+        command.ranges(of: "sqlite3 ").filter { found in
+          let rest = command[found.upperBound...].prefix { $0 != "\n" }
+          let before = command[..<found.lowerBound].split(whereSeparator: \.isWhitespace).suffix(5)
+            .joined(separator: " ")
+          let looked = before.firstMatch(of: /test -s (\S+) &&( exec)?$/)?.1
+          let isTheFile = looked.map {
+            rest.contains($0) || ($0 == "\"$1\"" && rest.contains("\"$@\""))
+          }
+          return isTheFile != true && !rest.contains("\"$made/vigil.db\" \"$sql\"")
+        }.map { command[$0.lowerBound...].prefix { $0 != "\n" } }
+      }
+      #expect(unlooked == [])
       let given = commands.map { command in
         "echo 'SELECT count(*) FROM projects;' | { "
           + box.onThisMachine(command).replacing("vigil-ready-<time>", with: "vigil")

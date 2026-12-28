@@ -50,6 +50,8 @@ RestartSec=2s
 # moved, deleted or replaced as it opened the database, nor after a vigil that lost its database as it ran: the next could open what
 # is there as if nothing was lost, so a person looks first, by the refusal's words or those of `database: lost`
 RestartPreventExitStatus=66
+# a third for the bodies under way, and past it the longest waits of the last write (theUnitsStopTimeHoldsTheWaitsOfTheLastWrite in
+# server/Tests/StoreTests/LostFilesTests.swift reckons them)
 TimeoutStopSec=45s
 # journald's last bound on this unit's lines, in place of the machine's own, which may be lower: 1,000 a second, as many as 200
 # kinds of the calls' lines write that are all at their bound at once (linesOfAKindPerSecond in

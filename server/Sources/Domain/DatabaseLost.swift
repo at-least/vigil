@@ -17,7 +17,7 @@ public struct DatabaseLost: Error, Equatable, Sendable, CustomStringConvertible 
   }
 
   public var files: [LostFile]
-  /// SQLite's, of a read or a write that failed as one does on a file that was written over or cut.
+  /// SQLite's, of the damage that a read or a write met first: the file was written over or cut.
   public var error: String?
 
   public init(files: [LostFile], error: String?) {

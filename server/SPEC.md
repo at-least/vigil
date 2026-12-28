@@ -129,8 +129,9 @@ A file of the database may be deleted, moved, replaced or emptied while serve ha
 nobody finds again. So each write asks last, by OneSQLite's `lostFiles`, whether the files at the paths are still those that
 are open, and stores nothing where one is not (`Store.writeAtAStop`), `/health` by its own write. A batch asks before its
 bodies are written too and an upload before its file is (`Store.lookForItsFiles`); nothing asks by a timer. What was written over in
-its place or cut has the same files: it is found where a read or a write fails of it (`SQLiteFailure.isOfDamagedFiles`), and
-not before. A full disk, a lock that another holds, a read past its time or a caller that goes is no loss, and serve goes on.
+its place or cut has the same files: it is found once a call has met it (`SQLiteDatabase.damageMet`), and not before: by that
+call itself, or, where its body caught the error or nobody waited for it any more, by the next call and at the latest by the close. What such a body wrote
+is rolled back. An error alone decides nothing, as SQLite says damage of a temporary file of its own too. A full disk, a lock that another holds, a read past its time or a caller that goes is no loss, and serve goes on.
 
 A lost database is an error, and vigil ends: what it could still save is worth less than what saving it needs, and the last backup
 goes back (RUNBOOK.md, "A log without its database"). The first loss found is the Store's alone (`lost`) and stands until the process

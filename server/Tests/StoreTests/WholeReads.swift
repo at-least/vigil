@@ -56,8 +56,9 @@ func wholeReads(in sql: String, plan: [String]) -> [String] {
   var isOfEachRow = false
   return plan.compactMap { line in
     // SQLite makes an index of the whole table for this one statement
-    if line.contains(" AUTOMATIC ") { return line }
-    guard line.hasPrefix("SCAN ") || line.hasPrefix("SEARCH ") else {
+    if line.utf8.contains(" AUTOMATIC ".utf8) { return line }
+    // by the bytes: to Swift a blank and an accent that a name begins with are one Character
+    guard line.utf8.starts(with: "SCAN ".utf8) || line.utf8.starts(with: "SEARCH ".utf8) else {
       if line.contains(/^(CORRELATED |(SCALAR|LIST) SUBQUERY |MATERIALIZE |CO-ROUTINE )/) {
         isOfEachRow = line.hasPrefix("CORRELATED ")
       }
@@ -191,7 +192,10 @@ private struct Step {
   /// Nil for a line that reads no table: what a list of the call's own, a CTE or a subquery gave, whose own lines say what
   /// they read, or how rows are sorted or put together.
   init?(_ line: String, in sql: String) {
-    guard let step = line.firstMatch(of: /^(SCAN|SEARCH) (\w+)/), !line.contains(" VIRTUAL TABLE "),
+    guard
+      let step = line.firstMatch(
+        of: /^(SCAN|SEARCH) ([^\s(]\S*)/.matchingSemantics(.unicodeScalar)),
+      !line.contains(" VIRTUAL TABLE "),
       line != "SCAN CONSTANT ROW"
     else { return nil }
     let name = String(step.output.2)
@@ -291,6 +295,8 @@ private let excuses: [Excuse] = [
   for line in [
     "SCAN runs", "SCAN runs USING INDEX runs_by_time",
     "SEARCH runs USING AUTOMATIC COVERING INDEX (detail=?)", "SEARCH runs",
+    // an accent that a name begins with is of one Character with the blank before it
+    "SCAN \u{301}runs", "SEARCH runs USING AUTOMATIC \u{301}INDEX (detail=?)",
     // the time that it asks by reached no index
     "SEARCH runs USING INDEX runs_by_end (end_id=?)",
   ] {

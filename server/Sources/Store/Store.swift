@@ -11,7 +11,8 @@ public final class Store: Sendable {
   let database: SQLiteDatabase
   /// As it was opened.
   public let path: String
-  /// What was found lost first, which stands until the process ends, whatever comes back to the path. A lock, as the body of a
+  /// What was found lost first, which stands until the process ends, whatever comes back to the path. `SQLiteDatabase.damageMet` keeps
+  /// damage by itself, but not a lost file, which a later look may not show, nor that `whenLost` was called. A lock, as the body of a
   /// write reads it, which the writer's thread calls and no task awaits.
   private let firstLoss = Mutex<DatabaseLost?>(nil)
   private let whenLost: @Sendable (DatabaseLost) -> Void
@@ -56,12 +57,13 @@ public final class Store: Sendable {
         throw StoreError.otherSchema(path: path, version: version)
       }
     } catch {
-      let open = await database.close().whyItIsOpen(at: path)
-      if case SQLiteError.failed(let failure) = error, failure.isOfDamagedFiles {
-        // the close met the same damage, and may name lost files beside it
-        throw DatabaseLost(files: (open as? DatabaseLost)?.files ?? [], error: failure.words)
+      if let damage = await damageMet() {
+        // left open, as a close of a damaged one is refused
+        throw damage
       }
-      if let open { throw NotClosedEither(first: error, close: open) }
+      if let open = await database.close().whyItIsOpen(at: path) {
+        throw NotClosedEither(first: error, close: open)
+      }
       throw error
     }
   }
@@ -121,9 +123,12 @@ public final class Store: Sendable {
   /// are left in the `-wal` file beside it, for the next open to read. Where it throws, the database is open still, and nothing
   /// of it was copied or deleted: `DatabaseLost` of one that is lost, which is asked no more, as a file that was put back at the
   /// path could be written then, and `StoreError.notClosed` where the system did not say whether one is.
-  public func close() async throws {
-    try refuseALostOne()
-    switch await database.close().whyItIsOpen(at: path) {
+  public func close() async throws { try await close { await database.close() } }
+
+  /// `close`, by a `closing` that a test counts: it is called once, whatever it answers.
+  func close(by closing: () async -> SQLiteClose) async throws {
+    try await refuseALostOne()
+    switch await closing().whyItIsOpen(at: path) {
     case nil: return
     case let found as DatabaseLost: throw lose(found)
     case let error?: throw error
@@ -138,15 +143,37 @@ public final class Store: Sendable {
   /// What was found lost of the database, nil while nothing was.
   public var lost: DatabaseLost? { firstLoss.withLock { $0 } }
 
-  private func refuseALostOne() throws {
+  /// Throws what was found lost, by any call before.
+  private func refuseALostOne() async throws {
     if let lost { throw lost }
+    if let damage = await damageMet() { throw lose(damage) }
+  }
+
+  /// `refuseALostOne` inside the body of a write, which is rolled back by it: `tellingALoss` then tells the damage as the loss.
+  private func refuseALostOneInAWrite() throws {
+    if let lost { throw lost }
+    if let met = database.damageMet { throw met }
+  }
+
+  /// The damage that a call on the database has met, one whose body caught the error or whose caller had gone too, and nil where none
+  /// has. `lostFiles()` sees nothing of a file that was written over or cut; what it sees beside it is told too, as where the file was
+  /// emptied, or moved after it was written over.
+  private func damageMet() async -> DatabaseLost? {
+    guard let met = database.damageMet else { return nil }
+    var found = DatabaseLost(files: [], error: met.wordsOfItsFailure)
+    do {
+      found.files = try await database.lostFiles().map(DatabaseLost.LostFile.init)
+    } catch {
+      found.error = "\(met.wordsOfItsFailure), and its files could not be looked at: \(error)"
+    }
+    return found
   }
 
   /// Asks the system whether the files at the path are those that are open here, for what comes before a write and is not to be
   /// done where they are not: a write asks by itself. It takes some microseconds, and waits where every reader has a read under
   /// way, as it is one of them that is asked.
   public func lookForItsFiles() async throws {
-    try refuseALostOne()
+    try await refuseALostOne()
     try refuse(lost: try await database.lostFiles())
   }
 
@@ -167,20 +194,13 @@ public final class Store: Sendable {
     return found
   }
 
-  /// `call`, whose failure is the loss where it is one that a file gives which was written over or cut, as `lostFiles()` sees
-  /// neither. What they see is told with it, as where the file was emptied too, or moved after it was written over.
+  /// `call`, in whose place the loss is told where the database has met damage by its end: what a damaged file answered is no answer. An
+  /// error that says damage while the database has met none, as of a temporary file of SQLite's, is one like any other.
   private func tellingALoss<T>(_ call: () async throws -> T) async throws -> T {
-    do {
-      return try await call()
-    } catch SQLiteError.failed(let failure) where failure.isOfDamagedFiles {
-      var found = DatabaseLost(files: [], error: failure.words)
-      do {
-        found.files = try await database.lostFiles().map(DatabaseLost.LostFile.init)
-      } catch {
-        found.error = "\(failure.words), and its files could not be looked at: \(error)"
-      }
-      throw lose(found)
-    }
+    let ended: Result<T, any Error>
+    do { ended = .success(try await call()) } catch { ended = .failure(error) }
+    if database.damageMet != nil { try await refuseALostOne() }
+    return try ended.get()
   }
 
   /// Runs `body` in one write transaction, committed when it returns and rolled back when it throws. Its closure is
@@ -203,10 +223,11 @@ public final class Store: Sendable {
     return try await tellingALoss {
       try await database.write { tx in
         // on the writer's thread, so that a write that waited as the loss was found is not begun
-        try refuseALostOne()
+        try refuseALostOneInAWrite()
         let result = try body(WriteTx(db: tx))
-        // last, so that a loss that came while the body ran is seen, also one that a read met, and nothing is written
-        try refuseALostOne()
+        // last, so that a loss that came while the body ran is seen, also one that a read met or this body caught, which SQLite
+        // could commit after, and nothing is written
+        try refuseALostOneInAWrite()
         try refuse(lost: try tx.lostFiles())
         return result
       }
@@ -248,7 +269,7 @@ public final class Store: Sendable {
 
   /// Runs `body` on a snapshot, beside the writer. None is begun once a loss was found.
   public func read<T: Sendable>(_ body: @Sendable (ReadTx) throws -> T) async throws -> T {
-    try refuseALostOne()
+    try await refuseALostOne()
     try failByLever(reading: true)
     return try await tellingALoss {
       try await database.read { tx in try body(ReadTx(db: tx)) }
@@ -260,7 +281,7 @@ public final class Store: Sendable {
   public func read<T: Sendable>(
     within limit: Duration, _ body: @Sendable (ReadTx) throws -> T
   ) async throws -> T {
-    try refuseALostOne()
+    try await refuseALostOne()
     switch leverText {
     case "late": throw StoreError.timedOut(limit)
     case "crowded": throw StoreError.noReader(waited: limit)
