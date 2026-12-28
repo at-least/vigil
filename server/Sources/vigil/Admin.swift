@@ -67,7 +67,10 @@ extension Settings {
     let path = try requireDatabasePath()
     let mark = LostDatabaseMark(ofTheDatabaseAt: path)
     try refuseALostOne(at: path, mark)
-    return try await mark.rememberingALoss { try await makeBoth(at: path) }
+    let made = try await mark.rememberingALoss { try await makeBoth(at: path) }
+    // opened as any command opens it, which keeps its files from others' reading
+    try await withService(self) { _ in }
+    return made
   }
 
   private func makeBoth(at path: String) async throws -> (database: String, blobs: URL) {
@@ -109,8 +112,6 @@ extension Settings {
       throw Mistake(
         words: "DATABASE_PATH is \(path), where SQLite could not make a database: \(error)")
     }
-    let store = try await openStore(at: path, whenLost: { _ in })
-    do { try await store.close() } catch { throw words(notClosed: error) }
     return (path, place.root)
   }
 
@@ -442,32 +443,31 @@ extension Settings {
     "Where a database was there, read RUNBOOK.md's \"A log without its database\" before anything is made or moved"
   }
 
-  /// Opens the database at `path`, and keeps it from others' reading.
   private func openStore(
     at path: String, whenLost: @escaping @Sendable (DatabaseLost) -> Void
   ) async throws -> Store {
-    let files = FileManager.default
-    let store: Store
     do {
-      store = try await Store(
+      return try await Store(
         path: path, failingWhileFileAt: databaseFailsWhile, whenLost: whenLost)
     } catch let both as NotClosedEither {
       throw words(notClosed: both.close, after: refusal(of: path, both.first))
     } catch {
       throw refusal(of: path, error)
     }
-    // a file made before the umask was set, or copied in, may be readable by all
-    for file in [path, path + "-wal", path + "-shm"] where files.fileExists(atPath: file) {
+  }
+
+  /// Keeps the files of the open database from others' reading: one made before the umask was set, or copied in, may be readable by all.
+  fileprivate func keepTheDatabaseFromOthers() throws {
+    let path = try requireDatabasePath()
+    for file in [path, path + "-wal", path + "-shm"]
+    where FileManager.default.fileExists(atPath: file) {
       guard unsafe chmod(file, 0o640) == 0 else {
-        let refusal = Mistake(
+        throw Mistake(
           words:
             "DATABASE_PATH is \(path), and \(file) is another user's file, which vigil cannot keep from "
             + "others' reading: chown it to the user vigil runs as")
-        do { try await store.close() } catch { throw words(notClosed: error, after: refusal) }
-        throw refusal
       }
     }
-    return store
   }
 
   /// What is said of the database at `path` that was not opened, for `error`.
@@ -730,6 +730,7 @@ func withService<T>(
       })
     let ended: Result<T, any Error>
     do {
+      try settings.keepTheDatabaseFromOthers()
       ended = .success(try await body(service))
     } catch {
       ended = .failure(error)
