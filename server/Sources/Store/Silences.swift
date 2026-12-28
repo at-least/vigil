@@ -60,8 +60,7 @@ extension ReadTx {
     of service: StoredService, from: Timestamp, to: Timestamp,
     holdingTheFixOf problem: ProblemID? = nil
   ) throws -> Int64 {
-    var time = TimeHeard(
-      Heard(but: try absences(since: from.adding(-longestBackoff), of: service.project)))
+    var time = TimeHeard(try heard(of: service.project, from: from, to: to))
     let isAsked: SQL =
       problem.map {
         "release_id IN (SELECT release_id FROM problem_fix_releases WHERE problem_id = \($0.rawValue))"
@@ -129,9 +128,7 @@ extension ReadTx {
     let page = try unheard(
       of: service.id, since: now.adding(-silence), after: passed, limit: limit)
     guard let earliest = page.map(\.lastAt).min() else { return (nil, []) }
-    let heard = Heard(
-      but: try absences(since: earliest.adding(-startsBefore - longestBackoff), of: service.project)
-    )
+    let heard = try heard(of: service.project, from: earliest.adding(-startsBefore), to: now)
     var lost: [LostProcess] = []
     for process in page where heard.length(from: process.lastAt, to: now) >= silence {
       let next = try nextStart(after: process, of: service.id)

@@ -37,15 +37,23 @@ extension ReadTx {
     }
   }
 
-  /// The absences that ended after `time` in which vigil could not hear the servers of the project: its own, and those of every one.
-  public func absences(since time: Timestamp, of project: ProjectID) throws -> [Absence] {
-    try db.rows(
+  /// What vigil heard of the servers of the project from `from` to `to`: all but its absences then, its own and those of every one. They
+  /// are read one by one in the order in which they ended, and those that touch are held as one.
+  func heard(of project: ProjectID, from: Timestamp, to: Timestamp) throws -> Heard {
+    var heard = Heard()
+    // a process may still have waited after one that ended before
+    let ended = from.adding(-longestBackoff).rawValue
+    try db.forEachRow(
       """
-      SELECT from_at, to_at FROM absences WHERE project_id IS NULL AND to_at > \(time.rawValue)
+      SELECT from_at, to_at FROM absences WHERE project_id IS NULL AND to_at > \(ended) AND from_at < \(to.rawValue)
       UNION ALL
-      SELECT from_at, to_at FROM absences WHERE project_id = \(project.rawValue) AND to_at > \(time.rawValue)
+      SELECT from_at, to_at FROM absences WHERE project_id = \(project.rawValue) AND to_at > \(ended) AND from_at < \(to.rawValue)
+      ORDER BY to_at
       """
-    ).map { Absence(from: try $0.raw("from_at"), to: try $0.raw("to_at")) }
+    ) { row in
+      heard.leaveOut(Absence(from: try row.raw("from_at"), to: try row.raw("to_at")))
+    }
+    return heard
   }
 
   fileprivate func newestRun() throws -> Int64 {

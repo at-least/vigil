@@ -54,12 +54,28 @@ public let awayAfter: Int64 = 300_000_000
 
 /// What of the time vigil heard: all but its absences, each with the time in which an SDK may still wait after it.
 public struct Heard: Equatable, Sendable {
-  /// In order, those that touch as one: they are put so once, however many spans are asked of.
-  fileprivate var absences: [Absence]
+  /// In order, those that touch as one, so that a door that refuses a call each minute leaves one, however long it does.
+  fileprivate var absences: [Absence] = []
+
+  public init() {}
 
   public init(but absences: [Absence]) {
-    self.absences = joined(
-      absences.map { Absence(from: $0.from, to: $0.to.adding(longestBackoff)) })
+    self.init()
+    for absence in absences.sorted(by: { $0.to < $1.to }) { leaveOut(absence) }
+  }
+
+  /// Takes the next absence, which ends no earlier than the one before it. One of a moment alone, as a refusal is, counts by what an SDK
+  /// may wait after it.
+  public mutating func leaveOut(_ absence: Absence) {
+    var span = Absence(from: absence.from, to: absence.to.adding(longestBackoff))
+    while let last = absences.last, span.from <= last.to {
+      guard last.to <= span.to else {
+        fatalError("an absence that ends at \(absence.to) came after one that ended later")
+      }
+      span.from = min(span.from, last.from)
+      absences.removeLast()
+    }
+    absences.append(span)
   }
 
   public func length(from: Timestamp, to: Timestamp) -> Int64 {
@@ -123,19 +139,6 @@ public struct TimeHeard: Sendable {
     }
     return length
   }
-}
-
-/// The spans in order, those that touch as one.
-private func joined(_ spans: [Absence]) -> [Absence] {
-  var joined: [Absence] = []
-  for span in spans.filter({ $0.from < $0.to }).sorted(by: { $0.from < $1.from }) {
-    if let last = joined.last, span.from <= last.to {
-      joined[joined.count - 1].to = max(last.to, span.to)
-    } else {
-      joined.append(span)
-    }
-  }
-  return joined
 }
 
 /// Whether the last of `times`, which are of one caller's refusals, is the one by which there are `count` within `span`: not where

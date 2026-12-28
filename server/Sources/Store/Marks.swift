@@ -62,15 +62,24 @@ extension ReadTx {
     -> [(release: ReleaseID, share: Share)]
   {
     let service = try service(problem.service)
-    let from = max(now.hour - Int64(days) * 24, hour ?? 0)
-    let releases = try liveReleases(of: service.id, namedSince: from / 24).map(\.id)
+    return try sharesOfAProblem(
+      problem,
+      in: counted(of: service, from: max(now.hour - Int64(days) * 24, hour ?? 0)))
+  }
+
+  /// The live releases of the hours from `from` on, and those whose counts are whole.
+  private func counted(of service: StoredService, from: Int64) throws -> CountedIn {
+    CountedIn(
+      releases: try liveReleases(of: service.id, namedSince: from / 24).map(\.id), from: from,
+      leftOut: try hoursNotWhole(of: service.project, sender: service.kind, from: from))
+  }
+
+  private func sharesOfAProblem(_ problem: StoredProblem, in counted: CountedIn) throws
+    -> [(release: ReleaseID, share: Share)]
+  {
     var place: Int?
     if case .slower(let slowdown) = problem.facts { place = slowdown.p95Before }
-    return try shares(
-      of: problem.cause, longerThan: place,
-      in: CountedIn(
-        releases: releases, from: from,
-        leftOut: try hoursNotWhole(of: service.project, sender: service.kind, from: from)))
+    return try shares(of: problem.cause, longerThan: place, in: counted)
   }
 
   /// How often the problem comes now, as a share that a later one can be held against: that of the newest `daysOfARise` days of the kept
@@ -83,11 +92,15 @@ extension ReadTx {
     }
     var rate = Share(0, of: 0)
     var daysWithRuns = 0
-    for days in 1...keptDays where daysWithRuns < daysOfARise {
-      let longer = try sharesOfAProblem(problem, days: days, at: now)
+    // each day is read once, the newest first, whose hours go on until now
+    var day = try counted(of: service(problem.service), from: now.hour - Int64(keptDays) * 24)
+    for back in 1...Int64(keptDays) where daysWithRuns < daysOfARise {
+      day.from = now.hour - back * 24
+      let ofTheDay = try sharesOfAProblem(problem, in: day)
         .reduce(Share(0, of: 0)) { $0 + $1.share }
-      if longer.of > rate.of { daysWithRuns += 1 }
-      rate = longer
+      if ofTheDay.of > 0 { daysWithRuns += 1 }
+      rate = rate + ofTheDay
+      day.to = day.from
     }
     return rate.of > 0 ? rate : problem.facts.share ?? rate
   }
@@ -396,7 +409,7 @@ extension ReadTx {
       }
     }
     let ofCallers = try sharesByCaller(
-      found.map(\.rise), of: cause, longerThan: slowdown?.p95Before, shares: shares, in: counted)
+      found.map(\.rise), of: cause, longerThan: slowdown?.p95Before, in: counted)
     let rises = zip(found, ofCallers).compactMap { found, shares in
       let (since, earlier) = shares
       return since.chanceOfRise(over: facts.before, and: earlier).map {

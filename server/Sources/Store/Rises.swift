@@ -52,8 +52,8 @@ public struct Asked: Equatable, Sendable {
   public init() {}
 }
 
-/// The most rows of an end that say how often one caller had it, the newest of the releases since a rise and of those before it, each the
-/// half of it, and of how many of them it is asked what ran inside.
+/// The most rows of a rise that say how often one caller had it, the newest of each of its ends in the releases since it and in those before
+/// it, each side the half of it, and of how many of them it is asked what ran inside.
 /// Guesses, measured on no app.
 let maxRowsOfASuspect = 5_000
 let runsLookedInto = 40
@@ -108,7 +108,7 @@ extension ReadTx {
       }
       guard let found = risen(shares) else { continue }
       let rows = try rowsOfAnEnd(
-        of: name.id, outcome: outcome, word: word, slowerThan: nil, runs: counts,
+        of: name.id, outcome: outcome, word: word, slowerThan: nil,
         roseIn: found.release, in: counted)
       guard let risen = ofCallers(found, rows) else { continue }
       asked.suspects.append(
@@ -124,8 +124,7 @@ extension ReadTx {
     {
       let rows = try rowsOfAnEnd(
         of: name.id, outcome: .ok, word: nil,
-        slowerThan: slowed.facts.p95Before, runs: durations.mapValues(\.runs),
-        roseIn: slowed.release, in: counted)
+        slowerThan: slowed.facts.p95Before, roseIn: slowed.release, in: counted)
       let found = Risen(
         since: slowed.facts.longer, before: slowed.facts.longerBefore, release: slowed.release,
         chance: slowed.chance)
@@ -189,27 +188,21 @@ extension ReadTx {
       """) != nil
   }
 
-  /// The shares since and before each of the rises with each caller counted once a day, by rows that are read once for all of them. `shares` are the
-  /// cause's in the releases of `counted`. The events of a group say no caller.
+  /// The shares since and before each of the rises with each caller counted once a day, by rows that are read once for all of them. The events of a
+  /// group say no caller.
   func sharesByCaller(
-    _ rises: [Risen], of cause: Cause, longerThan place: Int?,
-    shares: [(release: ReleaseID, share: Share)], in counted: CountedIn
+    _ rises: [Risen], of cause: Cause, longerThan place: Int?, in counted: CountedIn
   ) throws -> [(since: Share, before: Share)] {
     guard !rises.isEmpty, let first = counted.releases.first else { return [] }
-    // lookup: how many runs a release has of what is read, found by the release
-    func runs(_ count: (Share) -> Int) -> [ReleaseID: Int] {
-      Dictionary(uniqueKeysWithValues: shares.map { ($0.release, count($0.share)) })
-    }
     let rows: [RowOfAnEnd]
     switch cause {
     case .end(let name, let outcome, let word):
       rows = try rowsOfAnEnd(
-        of: name, outcome: outcome, word: word.rawValue, slowerThan: nil, runs: runs(\.count),
-        roseIn: first, in: counted)
+        of: name, outcome: outcome, word: word.rawValue, slowerThan: nil, roseIn: first, in: counted
+      )
     case .slow(let name):
       rows = try rowsOfAnEnd(
-        of: name, outcome: .ok, word: nil, slowerThan: place, runs: runs(\.of), roseIn: first,
-        in: counted)
+        of: name, outcome: .ok, word: nil, slowerThan: place, roseIn: first, in: counted)
     case .group, .restarted, .silent, .silentFlow, .notFollowed: rows = []
     }
     return rises.map { rise in
@@ -223,50 +216,50 @@ extension ReadTx {
   }
 
   /// The newest rows of the runs of a name that ended so, or that took longer than those of the bucket of `durationBuckets`, of what its share was counted in
-  /// alone: so many of each of its ends in the releases since the one that rose, and as many of those before it, however many releases
-  /// and breaks of the hours these lie in. No release takes another's place: each has an even part of what is left when it is asked, the one with the
-  /// fewest `runs` first, so that what one does not fill is the next ones'. `runs` says how many each release has by the counts.
-  // lookup: a release's runs, found by the release
+  /// alone: the half of `maxRowsOfASuspect` in the releases since the one that rose, and as many in those before it, however many ends the
+  /// name has, and however many releases and breaks of the hours they lie in. No end of a release takes another's place: each has an even
+  /// part of what is left when it is asked, the one with the fewest runs by the counts first, so that what one does not fill is the next
+  /// ones'. Where there are more of them than rows to read, those with the most runs have one each.
   private func rowsOfAnEnd(
     of name: RunNameID, outcome: RunOutcome, word: String?, slowerThan place: Int?,
-    runs: [ReleaseID: Int], roseIn rose: ReleaseID, in counted: CountedIn
+    roseIn rose: ReleaseID, in counted: CountedIn
   ) throws -> [RowOfAnEnd] {
     let bound = place.map { durationBuckets[min($0, durationBuckets.count - 1)] } ?? -1
     let ofWord: SQL = word.map { " AND word = \($0)" } ?? ""
-    let ends: [Int64] = try db.values(
+    let ends = try db.rows(
       """
-      SELECT id FROM run_ends WHERE name_id = \(name.rawValue) AND outcome = \(outcome.rawValue)\(sql: ofWord) ORDER BY id
-      """)
-    let met = counted.releases.map { (release: $0, runs: runs[$0] ?? 0) }.filter { $0.runs > 0 }
-      .sorted { $0.runs < $1.runs }.map(\.release)
+      SELECT end_id, release_id FROM run_ends CROSS JOIN run_hours ON end_id = run_ends.id AND \(sql: try counted.holds())
+      WHERE name_id = \(name.rawValue) AND outcome = \(outcome.rawValue)\(sql: ofWord)
+      GROUP BY end_id, release_id ORDER BY SUM(runs), end_id, release_id
+      """
+    ).map { (end: try $0["end_id"] as Int64, release: try $0.raw("release_id") as ReleaseID) }
     let whole = counted.wholeTimes.reversed()
     var rows: [RowOfAnEnd] = []
-    for end in ends {
-      for releases in [
-        met.filter { $0.rawValue >= rose.rawValue }, met.filter { $0.rawValue < rose.rawValue },
-      ] {
-        var left = maxRowsOfASuspect / 2
-        for (asked, release) in releases.enumerated() {
-          var ofIt = left / (releases.count - asked)
-          for time in whole where ofIt > 0 {
-            var read = 0
-            try db.forEachRow(
-              """
-              SELECT at, caller, trace_id, span_id, duration_us FROM runs INDEXED BY runs_by_end_and_release WHERE end_id = \(end)
-              AND release_id = \(release.rawValue) AND at >= \(time[0]) AND at < \(time[1]) AND counts ORDER BY at DESC LIMIT \(ofIt)
-              """
-            ) { row in
-              read += 1
-              let duration: Int64 = try row["duration_us"]
-              guard duration > bound else { return }
-              rows.append(
-                RowOfAnEnd(
-                  release: release, at: try row.raw("at"), caller: try row["caller"],
-                  trace: try row["trace_id"], span: try row["span_id"]))
-            }
-            ofIt -= read
-            left -= read
+    for side in [
+      ends.filter { $0.release.rawValue >= rose.rawValue },
+      ends.filter { $0.release.rawValue < rose.rawValue },
+    ] {
+      var left = maxRowsOfASuspect / 2
+      for (asked, (end, release)) in side.enumerated() {
+        var ofIt = left / (side.count - asked)
+        for time in whole where ofIt > 0 {
+          var read = 0
+          try db.forEachRow(
+            """
+            SELECT at, caller, trace_id, span_id, duration_us FROM runs INDEXED BY runs_by_end_and_release WHERE end_id = \(end)
+            AND release_id = \(release.rawValue) AND at >= \(time[0]) AND at < \(time[1]) AND counts ORDER BY at DESC LIMIT \(ofIt)
+            """
+          ) { row in
+            read += 1
+            let duration: Int64 = try row["duration_us"]
+            guard duration > bound else { return }
+            rows.append(
+              RowOfAnEnd(
+                release: release, at: try row.raw("at"), caller: try row["caller"],
+                trace: try row["trace_id"], span: try row["span_id"]))
           }
+          ofIt -= read
+          left -= read
         }
       }
     }

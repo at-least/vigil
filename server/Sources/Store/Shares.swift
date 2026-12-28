@@ -12,13 +12,16 @@ public struct LiveRelease: Equatable, Sendable {
 public struct CountedIn: Equatable, Sendable {
   public var releases: [ReleaseID]
   public var from: Int64
+  /// The first hour after them, nil where they go on until now.
+  public var to: Int64?
   /// Hours of days on which the rows of counts were all made (`maxNewRunCountsPerDay`): what would have wanted a new row then is
   /// counted under another name, so a share of such an hour would say what is not so.
   public var leftOut: [Int64]
 
-  public init(releases: [ReleaseID], from: Int64, leftOut: [Int64]) {
+  public init(releases: [ReleaseID], from: Int64, to: Int64? = nil, leftOut: [Int64]) {
     self.releases = releases
     self.from = from
+    self.to = to
     self.leftOut = leftOut
   }
 
@@ -26,22 +29,24 @@ public struct CountedIn: Equatable, Sendable {
   var wholeTimes: [[Int64]] {
     var times: [[Int64]] = []
     var next = from
-    for hour in leftOut.sorted() where hour >= next {
+    let end = to ?? .max
+    for hour in leftOut.sorted() where hour >= next && hour < end {
       if hour > next { times.append([next, hour]) }
       next = hour + 1
     }
-    times.append([next, .max])
+    if next < end { times.append([next, end]) }
     return times.map { $0.map { Timestamp(clampingHours: $0).rawValue } }
   }
 
   /// The condition on a table with a release and an hour.
   func holds() throws -> SQL {
     let ids = try storedJSON(releases.map(\.rawValue))
+    let hours: SQL = to.map { "hour >= \(from) AND hour < \($0)" } ?? "hour >= \(from)"
     guard !leftOut.isEmpty else {
-      return "release_id IN (\(sql: idsListed(ids))) AND hour >= \(from)"
+      return "release_id IN (\(sql: idsListed(ids))) AND \(sql: hours)"
     }
     return """
-      release_id IN (\(sql: idsListed(ids))) AND hour >= \(from)
+      release_id IN (\(sql: idsListed(ids))) AND \(sql: hours)
       AND hour NOT IN (\(sql: idsListed(try storedJSON(leftOut))))
       """
   }
