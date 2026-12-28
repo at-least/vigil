@@ -1,0 +1,77 @@
+# A trial: every step of the gate on macOS on GitHub's standard Mac, for the commit TESTED, at the push of the branch that has this file.
+# It notes no pass, is given no secret and pushes nothing. It is never merged.
+name: trial-macos
+on:
+  push:
+    branches: ["fleet/**"]
+permissions:
+  contents: read
+env:
+  TESTED: 073402ab868f72d1b5e6d6f681a7716446b72e34
+  ONE_GATE: v0.57.0
+  # the machine's default is another Xcode
+  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+jobs:
+  gate:
+    # GitHub's own name of its free standard Mac; a label that ends in -large or -xlarge costs money
+    runs-on: xcode-27
+    timeout-minutes: 120
+    steps:
+      - name: what the machine is
+        run: |
+          set -euo pipefail
+          sw_vers
+          xcodebuild -version
+          swift --version
+          echo "$(sysctl -n hw.ncpu) cores, $(($(sysctl -n hw.memsize) / 1048576)) MB of memory"
+          df -h "$HOME"
+          xcrun simctl list runtimes
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TESTED }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: the commit and the tree that are tested
+        run: git rev-parse HEAD 'HEAD^{tree}'
+      - name: xcodegen, which the machine lacks
+        run: |
+          set -euo pipefail
+          brew install --quiet xcodegen
+          xcodegen --version
+      - uses: actions/checkout@v7
+        with:
+          repository: at-least/one-gate
+          ref: ${{ env.ONE_GATE }}
+          path: one-gate-source
+          persist-credentials: false
+      - name: one-gate is built from its tag
+        run: |
+          set -euo pipefail
+          swift build --package-path one-gate-source --product one-gate
+          built=$(swift build --package-path one-gate-source --product one-gate --show-bin-path)
+          mkdir -p "$HOME/.local/bin"
+          install "$built/one-gate" "$HOME/.local/bin/one-gate"
+          rm -rf one-gate-source
+          echo "$HOME/.local/bin" >>"$GITHUB_PATH"
+          "$HOME/.local/bin/one-gate" version
+      - name: one-gate test --all
+        timeout-minutes: 90
+        run: |
+          set -uo pipefail
+          sysctl vm.swapusage
+          status=0
+          began=$SECONDS
+          one-gate test --all || status=$?
+          echo "one-gate test --all ended with $status after $((SECONDS - began)) s"
+          sysctl vm.swapusage
+          git status --short
+          exit "$status"
+      # the whole output of each program that failed
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: failures-macOS
+          path: ~/.cache/one-gate/failures
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 14
