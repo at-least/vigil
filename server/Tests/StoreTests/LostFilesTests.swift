@@ -62,7 +62,9 @@ private func whileAnotherWrites<T>(at path: String, _ body: () async throws -> T
     try await losing(.sharedMemory, duringTheOpenOf: path) {
       let error = await #expect(throws: StoreError.self) { _ = try await Store(path: path) }
       guard case .cannotOpen(path, let why, .losesRows)? = error else {
-        Issue.record("\(String(describing: error))")
+        Issue.record(
+          "Store(path:) as the -shm file went gave \(String(describing: error)), wanted StoreError.cannotOpen with .losesRows"
+        )
         return
       }
       #expect(why.contains("-shm"), "\(why)")
@@ -85,7 +87,9 @@ private func whileAnotherWrites<T>(at path: String, _ body: () async throws -> T
     try await losing(.sharedMemory, duringTheOpenOf: path) {
       let error = await #expect(throws: SQLiteError.self) { try await Store.make(at: path) }
       guard case .cannotOpen(_, _, let failure)? = error else {
-        Issue.record("\(String(describing: error))")
+        Issue.record(
+          "Store.make(at:) as the -shm file went gave \(String(describing: error)), wanted SQLiteError.cannotOpen"
+        )
         return
       }
       #expect(failure.filesChangedDuringTheOpen)
@@ -513,7 +517,8 @@ func anOrdinaryFailureIsNoLossAndTheNextCallIsServed(_ code: Int32, _ isAWrites:
       }
     }
     guard case .notClosed(path, _)? = refused else {
-      Issue.record("\(String(describing: refused))")
+      Issue.record(
+        "store.close() gave \(String(describing: refused)), wanted StoreError.notClosed of \(path)")
       return
     }
     #expect(closes == 1)
@@ -536,7 +541,9 @@ func anOpenBesideALinkInTheLogsPlaceSaysWhatToDo(_ name: String) async throws {
       atPath: path + name, withDestinationPath: target.path)
     let error = await #expect(throws: StoreError.self) { _ = try await Store(path: path) }
     guard case .cannotOpen(path, let why, let nextOpen)? = error else {
-      Issue.record("\(String(describing: error))")
+      Issue.record(
+        "Store(path:) beside a link at \(name) gave \(String(describing: error)), wanted StoreError.cannotOpen of \(path)"
+      )
       return
     }
     #expect(nextOpen == .isNotKnown)

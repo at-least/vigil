@@ -689,7 +689,7 @@ func words(_ refusal: AdminRefusal) -> Mistake {
 }
 
 /// Runs `body` on the service the settings name, and closes it however `body` ends. A database that could not be closed is an
-/// error. `whenLost` is `Store`'s; where `isServe`, it ends the process.
+/// error. Where `isServe`, a loss of the database ends the process (`endServe`).
 func withService<T>(
   _ settings: Settings, isServe: Bool = false, _ body: (Service) async throws -> T
 ) async throws -> T {
