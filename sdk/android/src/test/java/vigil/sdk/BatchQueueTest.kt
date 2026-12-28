@@ -657,6 +657,17 @@ class BatchQueueTest {
         assertEquals(listOf("a"), q.sentAndNot(10).first.flatMap { it.messages() })
     }
 
+    /** A count that meets counts which no longer read begins a record of its own, and is kept. */
+    @Test
+    fun countsThatDoNotReadLeaveANewCountItsBatch() {
+        val q = opened()
+        q.count(DroppedKind.lines, 3)
+        leftWith { it + "{}" }
+        saidOnSystemErr { q.count(DroppedKind.records, 1) }
+        q.seal()
+        assertEquals(listOf("records" to 1L), q.sentAndNot(10).first.flatMap(::counts))
+    }
+
     /**
      * A time on the disk that is none, near the ends of what a Long holds, is not taken for a new
      * one: what it stands in does not read, which is said and counted.
