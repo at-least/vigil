@@ -153,8 +153,50 @@ func aRiseIsMendedOnceItsShareIsWhatItWas(refused: Int, ends: ProblemState) asyn
     try await service.lookHourly(at: now)
     let after = try #require(try await service.allProblems().first)
     #expect(after.state == ends)
-    guard ends == .open else { return }
-    #expect(after.facts == .more(.init(since: Share(30, of: 200), before: Share(50, of: 1_000))))
+    switch ends {
+    case .open:
+      #expect(after.facts == .more(.init(since: Share(30, of: 200), before: Share(50, of: 1_000))))
+    case .fixed:
+      // between the two the runs will tell, for as long as any of those that met it counts
+      for (days, state) in [(30, ProblemState.fixed), (31, .quiet)] {
+        try await service.lookHourly(at: now.adding(Int64(days) * aDay))
+        #expect(try await service.allProblems().first?.state == state)
+      }
+    default: break
+    }
+  }
+}
+
+/// One that became slow again after its fix says how slow it is now, in the releases that hold the fix.
+@Test func aSlowNameThatIsBackSaysHowSlowItIsNow() async throws {
+  func sent(_ count: Int, ms: Int64, in release: String, from trace: Int, at time: Timestamp)
+    -> PlannedBatch
+  {
+    ShopProcess(release: release, instance: release).sent(
+      (0..<count).map { ran("order", at: time, trace: trace + $0, ms: ms) }, stoppedAt: time)
+  }
+  try await withService { service, _, _ in
+    try await service.take(sent(700, ms: 20, in: "c1", from: 0, at: noon), at: noon)
+    try await service.lookFor(minutes: 1, after: noon)
+    let now = noon.adding(anHour)
+    try await service.take(sent(200, ms: 80, in: "c2", from: 1_000, at: now), at: now)
+    try await service.lookHourly(at: now)
+    let problem = try #require(try await service.allProblems().first)
+    guard case .slower(let first) = problem.facts else {
+      Issue.record("\(problem)")
+      return
+    }
+    #expect(durationBuckets[first.p95] == 89_130)
+    try await service.release("c3", commits: [sha("3")], at: now)
+    try await service.markFixed(problem.id, by: sha("3"), who: "claude", now: now)
+    try await service.take(sent(200, ms: 800, in: "c3", from: 2_000, at: now), at: now)
+    let look = try await service.lookHourly(at: now)
+    #expect(look.problems.map(\.what) == [.back])
+    guard case .slower(let again)? = try await service.allProblems().first?.facts else {
+      Issue.record("not slower any more")
+      return
+    }
+    #expect(durationBuckets[again.p95] == 891_300 && again.p95Before == first.p95Before)
   }
 }
 
@@ -186,6 +228,18 @@ func aRiseIsMendedOnceItsShareIsWhatItWas(refused: Int, ends: ProblemState) asyn
     let look = try await service.lookHourly(at: next.adding(aMinute))
     #expect(look.problems.map(\.what) == [.moreOften])
     #expect(try await service.allProblems().first?.state == .open)
+  }
+}
+
+/// 13 in 100 where 8 were met when it was dismissed is what was dismissed, however many runs show that it is no chance.
+@Test func aDismissedProblemThatComesALittleMoreOftenStaysDismissed() async throws {
+  try await withAnError { service, problem, now in
+    try await service.take(orders(1_900, failed: 209, in: "c2", from: 2_000, at: now), at: now)
+    try await service.dismiss(problem, reason: "the bank's test card", who: "claude", now: now)
+    let next = now.adding(anHour)
+    try await service.take(orders(2_000, failed: 260, in: "c2", from: 4_000, at: next), at: next)
+    #expect(try await service.lookHourly(at: next).problems == [])
+    #expect(try await service.allProblems().first?.state == .dismissed)
   }
 }
 

@@ -46,11 +46,9 @@ extension ReadTx {
     ).map { Absence(from: try $0.raw("from_at"), to: try $0.raw("to_at")) }
   }
 
-  private func newestRun() throws -> Int64 {
+  fileprivate func newestRun() throws -> Int64 {
     try db.value("SELECT COALESCE(MAX(id), 0) FROM runs") ?? 0
   }
-
-  fileprivate func nextRun() throws -> Int64 { try newestRun() }
 }
 
 extension WriteTx {
@@ -63,7 +61,7 @@ extension WriteTx {
       try db.execute(
         """
         INSERT INTO looks (id, minute_at, runs_through, runs_next, runs_next_at)
-        VALUES (1, \(now.rawValue), 0, \(try read.nextRun()), \(now.rawValue))
+        VALUES (1, \(now.rawValue), 0, \(try read.newestRun()), \(now.rawValue))
         """)
       return []
     }
@@ -93,7 +91,7 @@ extension WriteTx {
     guard looks.runsThrough < looks.runsNext, looks.runsNextAt.adding(waitForAnError) <= now else {
       // the next ones are known from now on
       if looks.runsThrough >= looks.runsNext {
-        let next = try read.nextRun()
+        let next = try read.newestRun()
         if next > looks.runsNext {
           try db.execute(
             "UPDATE looks SET runs_next = \(next), runs_next_at = \(now.rawValue) WHERE id = 1")
@@ -114,7 +112,7 @@ extension WriteTx {
       answer.problems += try look(at: run, of: service, traces: &traces, now: now)
     }
     answer.isLast = through >= looks.runsNext
-    let next = answer.isLast ? try read.nextRun() : looks.runsNext
+    let next = answer.isLast ? try read.newestRun() : looks.runsNext
     try db.execute(
       """
       UPDATE looks SET runs_through = \(through), runs_next = \(next),

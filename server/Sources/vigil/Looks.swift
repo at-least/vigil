@@ -24,7 +24,7 @@ struct LookTimes {
     do {
       guard try await service.isTheHoursLookDue(at: now) else { return }
     } catch {
-      // the minute's look after this one says what the database fails by
+      journalTheStop(of: .hour, by: error)
       return
     }
     _ = await said(.hour, wentOn: wentOn) {
@@ -45,19 +45,31 @@ private func said(
     ) { () async -> Result<Look, any Error> in
       do { return .success(try await look()) } catch { return .failure(error) }
     }.get()
-    for absence in look.absences { journal(NotHeard(absence)) }
-    for news in look.problems { journal(ProblemLine(news)) }
+    journalWhatItWrote(look)
     // a minute in which no flow ran has nothing to say
     if which == .hour || look.asked > 0 || !look.problems.isEmpty { journal(LookLine(which, look)) }
     return true
-  } catch is CancellationError {
-    return false
-  } catch is DatabaseLost {
+  } catch let stopped as StoppedLook {
+    // of a lost database, what the look wrote is lost with it
+    if !(stopped.error is DatabaseLost) { journalWhatItWrote(stopped.came) }
+    journalTheStop(of: which, by: stopped.error)
     return false
   } catch {
-    journal(LookStopped(look: which.rawValue, error: String(describing: error)))
+    journalTheStop(of: which, by: error)
     return false
   }
+}
+
+/// Says by what a look was stopped, but where vigil ends: at a stop no look follows, and a lost database is said by the end's own line.
+private func journalTheStop(of look: LookLine.Message, by error: any Error) {
+  guard !(error is DatabaseLost), !(error is CancellationError) else { return }
+  journal(LookStopped(look: look.rawValue, error: String(describing: error)))
+}
+
+/// A line for each change that stands in the database, of a look that was stopped too: no later look tells of it again.
+private func journalWhatItWrote(_ look: Look) {
+  for absence in look.absences { journal(NotHeard(absence)) }
+  for news in look.problems { journal(ProblemLine(news)) }
 }
 
 /// What a look asked, what it found and how long it took.

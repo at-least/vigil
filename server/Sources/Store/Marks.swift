@@ -205,7 +205,8 @@ extension WriteTx {
     guard problem.state == .fixed, let (measure, liveAt) = try read.fixMeasure(of: problem, at: now)
     else { return nil }
     if measure.told == .holds { return try set(.gone, .gone(measure), .gone) }
-    guard liveAt.adding(quietAfter) <= now else { return nil }
+    // of one that is met still the runs will tell, and it stays marked until they do
+    guard measure.since.count == 0, liveAt.adding(quietAfter) <= now else { return nil }
     return try set(.quiet, .quiet(measure), .quiet)
   }
 
@@ -223,6 +224,7 @@ extension WriteTx {
     switch problem.facts {
     case .slower(var slowdown):
       slowdown.longer = since
+      if let p95 = try p95(of: problem, in: holding.map(\.release), at: now) { slowdown.p95 = p95 }
       return (.slower(slowdown), release)
     default:
       return (.more(.init(since: since, before: problem.facts.before)), release)
@@ -230,8 +232,20 @@ extension WriteTx {
   }
 }
 
+extension WriteTx {
+  /// The place of the p95 of the slow name's runs in the releases together, of the days that a rise is asked of.
+  private func p95(of problem: StoredProblem, in releases: [ReleaseID], at now: Timestamp) throws
+    -> Int?
+  {
+    guard let name = problem.cause.name else { return nil }
+    let counted = try read.countedLately(of: read.service(problem.service), at: now).in
+    let durations = try read.durations(of: name, in: counted)
+    return releases.compactMap { durations[$0] }.reduce(into: RunDurations()) { $0 += $1 }.p95
+  }
+}
+
 /// How many times the rate at which it was dismissed a problem comes at when it is opened again.
 public let returnsAt = 2.0
 
-/// How long after its fix went live a problem of which too little is known is quiet, in microseconds.
+/// How long after its fix went live a problem of which nothing was met since, in too few runs to tell, is quiet, in microseconds.
 public let quietAfter = Int64(keptDays) * 86_400_000_000

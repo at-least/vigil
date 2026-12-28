@@ -262,8 +262,8 @@ extension Store {
         }
         for service in try tx.read.servers() {
           _ = try tx.read.hasUnheard(of: service.id, at: now)
-          news += try tx.lookForRestarts(of: service, at: now)
-          news += try tx.lookForSilentProcesses(of: service, at: now)
+          news += try tx.lookForRestarts(of: service, after: nil, limit: 9, at: now).problems
+          news += try tx.lookForSilentProcesses(of: service, after: nil, limit: 9, at: now).problems
           news += try tx.lookForSilentFlows(of: service, at: now)
         }
         news += try tx.lookForWhatDidNotFollow(at: now.adding(hour), limit: 100).problems

@@ -8,7 +8,7 @@ disagree, one of them is a bug, and the change that settles it corrects both; wh
 this file's until that stage is built. "The Go server" in it is the first vigil, which this one replaces; its code
 is not in this repository.
 
-NEXT.md, at the root, holds what is decided and not built yet: what opens a problem, and the words by which an agent reads
+NEXT.md, at the root, holds what is decided and not built yet, first of all the words by which an agent reads a problem
 and mends one. MCP, which this file describes, goes by it, and nothing new is built on it.
 
 ## 1. What vigil is for
@@ -32,8 +32,8 @@ written has a bound for each day (6.7), and what is kept grows with problems and
 
 CI and a server's deploy step register each release with its commits, and an app's release step uploads its symbol
 files. An agent reads three answers: `status`, with what keeps vigil from telling all that happened and each service's newest
-release; `groups`, a service's crashes, hangs and logged errors by their cause; and `report`, one of them whole. No rule of
-vigil's says yet which of them is new, rose or is mended: NEXT.md says what will.
+release; `groups`, a service's crashes, hangs and logged errors by their cause; and `report`, one of them whole. Which of them is
+new, rose or is mended vigil's rules know (6.8), and none of the three says so yet: NEXT.md has the words that will.
 
 It is one process and one SQLite file on one machine, for one developer who debugs their own apps and servers.
 
@@ -1436,7 +1436,8 @@ Service (Problems.swift) and the journal do.
   - The hours of a day whose counts were not whole are left out, and `(other)` and `cancelled` are asked of nothing: what stands under them is of any number of causes.
     `whatIsNotTold` says which days and how many groups that leaves.
   - Of an end or a slow name that holds another one in most of its runs, the inner one is told (`ofTheirOwn`), as there the fault is; and an app's end that failed
-    while a server was silent, or whose error has a problem, is told by that.
+    while a server was silent, or whose error has a problem, is told by that. A server was silent from the last sign of the process until the next start of
+    one of its service on whichever host, as one that is taken away for good leaves the others to serve.
   - `slower` asks two things: that more runs are longer than the p95 of before, which says that it is no chance, and that the p95 is
     longer too, which says that it is worth a look.
 - **`silent` is found once a silence**, of a process, of a flow and of a run that was not followed. A process that another one came after is `restarted`'s.
@@ -1460,12 +1461,14 @@ Service (Problems.swift) and the journal do.
   `slower` it is that the share rose again over the one before the problem, as such an end is met in every release and one of it says nothing.
 - **What `repeated`, `restarted` and `silent` find has no share**, as it is a caller, a process or a silence. The problem's own row counts how often, and its rate is by
   the hour, from `daysOfARise` before it was opened, as one finding in the hour of its opening would say that it comes every hour.
-- **`quiet`**: a month after the fix went live nothing was decided, and it is said that too few runs tell, and not that it is mended.
+- **`quiet`**: nothing was met in the month since the fix went live, and it is said that too few runs tell, and not that it is mended. One that
+  was met since stays `fixed` until the runs tell.
 - **A dismissed one** opens again as it comes `returnsAt` times as often as when it was dismissed, and by the test of chance, so that a second event of a rare thing does not.
 - A mark that is taken back, and one that a new opening ends, is forgotten by the row. The log has both.
 
 **What is bounded.** Each statement takes a page or what one release, trace or name has, and each change is a transaction of its own, so a batch waits no longer for a look than for
-another batch. A look reads beside the writer and holds it for what it found. An app's key is in every copy of the app, so a project's
+another batch. A look reads beside the writer and holds it for what it found; what it asks of a trace or a caller for one run is bounded too, as whoever has a key
+can write any number into either. One that is stopped tells the journal what it had written, as no later look tells of it again. An app's key is in every copy of the app, so a project's
 apps open `maxNewAppProblemsPerDay` in a day, which leaves its servers' alone; what is past it stays in the counts, `sender_days` and the journal say since when, and a later day's look
 opens it while it is met. A problem of an app that nobody wrote to goes with its log once nothing of it was met for the kept days
 (`sweepProblems`), as those rows would else grow by whatever a stranger makes up. Every other one is kept, and the sweep leaves its group and its name.
@@ -1776,6 +1779,16 @@ Each was met in the Go server this one replaces or in the Swift ports, but 17, w
   `temporaryDirectory()` asks for, and the Kotlin ones by JUnit's `TemporaryFolder` rule with `assureDeletion()`. A
   folder that cannot be deleted fails the test. The repository's checks refuse a test that takes the temporary folder
   itself.
+- **The rules of what is a problem** (6.8), each by tests of its own in ServiceTests and StoreTests, and all together by the made
+  days (MadeDaysTests), of which the gate runs a shop of a part of the traffic. Three runs are by hand, in the release build,
+  after a change to a rule, to the test of chance or to what a look reads. The `…` in each stands for
+  `swift test -c release -Xswiftc -enable-testing --package-path server --build-system native --filter`:
+  - `VIGIL_MADE_PER_DAY=18000 … madeDaysOpenNoProblemButThoseThatArePlanted`, the whole shop with each fault;
+  - `VIGIL_MADE_PER_DAY=18000 VIGIL_MADE_MONTHS=20 … aMonthWithNothingWrongOpensOneProblemAtTheMost`, a month of the whole shop
+    for each of so many seeds, as what one look opens by chance is not what a month of them does;
+  - `VIGIL_MADE_PER_DAY=180000 VIGIL_MADE_MONTHS=1 …` of the same test, for what the looks cost over a store of ten times the traffic.
+
+  Each prints what opened and when, how long the looks took, and their longest transaction, on the lines that begin `made`.
 - **The API**: GenerateAPITests holds the generated files to the schemas of sdk/swift/Schema, and OneRPC's own tests
   hold its wire format on Linux's and Apple's Foundation and in Kotlin; `Ingest.plan`'s unit tests hold what ingest
   refuses, skips and counts; MacAcceptanceTests (the SDK is Apple's alone) runs the Swift SDK's real queue and

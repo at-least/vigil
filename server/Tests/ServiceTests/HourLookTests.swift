@@ -70,6 +70,44 @@ private let second = ShopProcess(release: "c2", instance: "i2")
   #expect(try await after(40, by: "browser:a").map(Told.init) == [])
 }
 
+/// What an app's work failed by while the server was silent is told of by that silence, which ends as the service starts again, on
+/// whichever host: past it, the app's own failures open a problem.
+@Test func whatAnAppFailedByWhileTheServerWasSilentOpensNone() async throws {
+  func after(anotherStarts: Bool) async throws -> [Told] {
+    try await withService { service, _, _ in
+      func sent(_ version: String, _ count: Int, failed: Int, from trace: Int, at time: Timestamp)
+        -> PlannedBatch
+      {
+        phone(
+          (0..<count).map {
+            ran(
+              "send", $0 < failed ? .failed : .ok, $0 < failed ? "offline" : "", kind: .work,
+              at: time, trace: trace + $0, caller: "device:\(trace + $0)")
+          }, version: version)
+      }
+      try await service.goLive("1", at: noon)
+      try await service.goLive("2", at: noon.adding(aMinute))
+      try await service.lookFor(minutes: 1, after: noon.adding(-aMinute))
+      try await service.take(sent("1", 700, failed: 35, from: 0, at: noon), at: noon)
+      try await service.take(ShopProcess().sent(), at: noon)
+      var now = try await service.lookFor(minutes: 30, after: noon)
+      if anotherStarts {
+        try await service.take(
+          ShopProcess(instance: "i2", host: "web-2", startedAt: now).sent(stoppedAt: now), at: now)
+      }
+      now = now.adding(aMinute)
+      try await service.take(sent("2", 200, failed: 60, from: 1_000, at: now), at: now)
+      now = try await service.lookFor(after: now)
+      try await service.lookHourly(at: now)
+      return try await service.told()
+    }
+  }
+  #expect(try await after(anotherStarts: false) == [Told(.silent, of: "web-1")])
+  let both = try await after(anotherStarts: true)
+  #expect(both.count == 2 && both.contains(Told(.silent, of: "web-1")), "\(both)")
+  #expect(both.contains(Told(.more, of: "send")), "\(both)")
+}
+
 /// A `warn`, which opens none by itself, does once more of the requests have it.
 @Test func aWarnOpensAProblemOnceItRose() async throws {
   func warnings(_ count: Int, at time: Timestamp) -> [PlannedReport] {
@@ -115,16 +153,23 @@ private let second = ShopProcess(release: "c2", instance: "i2")
 /// The rises that a full day's counts and the names past their bounds make up are none: of such hours no share is asked, and it is
 /// said which they are.
 @Test func whatIsCountedUnderOtherNamesOpensNoProblem() async throws {
-  func after(isFull: Bool, word: String) async throws -> (problems: [Told], notTold: NotTold) {
-    try await withService { service, _, _ in
+  func after(isFull: Bool, word: String, name: String? = nil) async throws -> (
+    problems: [Told], notTold: NotTold
+  ) {
+    func made(_ count: Int, refused: Int, from trace: Int, at time: Timestamp) -> [PlannedRun] {
+      orders(count, refused: refused, word: word, from: trace, at: time).map {
+        var run = $0
+        run.name = name ?? run.name
+        return run
+      }
+    }
+    return try await withService { service, _, _ in
       try await service.take(
-        ShopProcess().sent(orders(700, refused: 1, word: word, from: 0, at: noon), stoppedAt: noon),
-        at: noon)
+        ShopProcess().sent(made(700, refused: 1, from: 0, at: noon), stoppedAt: noon), at: noon)
       try await service.lookFor(minutes: 1, after: noon)
       let now = noon.adding(anHour)
       try await service.take(
-        second.sent(orders(200, refused: 60, word: word, from: 1_000, at: now), stoppedAt: now),
-        at: now)
+        second.sent(made(200, refused: 60, from: 1_000, at: now), stoppedAt: now), at: now)
       if isFull {
         try await service.store.write { tx in try tx.fillTheCounts(of: theShop, at: now) }
       }
@@ -134,6 +179,7 @@ private let second = ShopProcess(release: "c2", instance: "i2")
   }
   #expect(try await after(isFull: false, word: "soldOut").problems == [Told(.more, of: "order")])
   #expect(try await after(isFull: false, word: otherRuns).problems == [])
+  #expect(try await after(isFull: false, word: "soldOut", name: otherRuns).problems == [])
   let full = try await after(isFull: true, word: "soldOut")
   #expect(full.problems == [])
   #expect(full.notTold.days.map(\.countsFullSince) == [noon.adding(anHour)])
@@ -162,6 +208,38 @@ private let second = ShopProcess(release: "c2", instance: "i2")
     now = try await service.lookFor(minutes: 20, after: now)
     try await service.lookHourly(at: now)
     #expect(try await service.allProblems().first?.found == 2)
+  }
+}
+
+/// The hour's look goes through a service's processes by pages, each past the last, though those of a page stay as they are: one behind
+/// so many that others came after is told, and so is each of more than a page.
+@Test(arguments: [(replaced: 110, silent: 1), (replaced: 0, silent: 110)])
+func theProcessesOfAServiceAreLookedAtByPages(replaced: Int, silent: Int) async throws {
+  try await withService { service, _, _ in
+    try await service.lookFor(minutes: 1, after: noon.adding(-2 * aMinute))
+    let next = noon.adding(aMinute)
+    for number in 0..<replaced {
+      let host = "job-\(number)"
+      try await service.take(ShopProcess(instance: "a\(number)", host: host).sent(), at: noon)
+      try await service.take(
+        ShopProcess(instance: "b\(number)", host: host, startedAt: next).sent(stoppedAt: next),
+        at: next)
+    }
+    for number in 0..<silent {
+      try await service.take(
+        ShopProcess(instance: "z\(number)", host: "web-\(number)").sent(), at: noon)
+    }
+    // vigil heard it all, and no minute's look was made that tells of those that were replaced
+    let now = noon.adding(20 * aMinute)
+    for minute in 1...20 {
+      try await service.store.write { tx in
+        _ = try tx.beginMinute(
+          at: noon.adding(Int64(minute) * aMinute), isTheFirst: false, refused: nil)
+      }
+    }
+    let look = try await service.lookHourly(at: now)
+    #expect(look.problems.count == silent)
+    #expect(try await service.told().allSatisfy { $0.rules == [.silent] })
   }
 }
 
@@ -257,4 +335,34 @@ private let second = ShopProcess(release: "c2", instance: "i2")
     #expect(try await !service.isTheHoursLookDue(at: noon.adding(59 * aMinute)))
     #expect(try await service.isTheHoursLookDue(at: noon.adding(anHour)))
   }
+}
+
+/// The time in which vigil was down is of no process's silence and of no follower's time: each begins to count again once vigil hears.
+@Test func whileVigilWasDownNothingWasSilentAndNothingWasLate() async throws {
+  func after(minutesBack: Int, sendsAgain: Bool) async throws -> [Told] {
+    try await withService { service, _, _ in
+      try await service.lookFor(minutes: 1, after: noon.adding(-2 * aMinute))
+      let rules = [
+        rule("pay", followedBy: [FollowRule(word: nil, flow: "ship", withinSeconds: 1_800)])
+      ]
+      try await service.take(
+        ShopProcess().sent([ran("pay", at: noon, trace: 1, subject: "a")], rules: rules), at: noon)
+      try await service.lookFor(minutes: 1, after: noon)
+      let back = noon.adding(2 * anHour)
+      _ = try await service.lookEachMinute(now: back, isTheFirst: true, wentOn: {})
+      try await service.lookHourly(at: back)
+      #expect(try await service.told() == [])
+      for minute in 1...minutesBack {
+        let now = back.adding(Int64(minute) * aMinute)
+        if sendsAgain, minute % 5 == 1 { try await service.take(ShopProcess().sent(), at: now) }
+        _ = try await service.lookEachMinute(now: now, isTheFirst: false, wentOn: {})
+      }
+      try await service.lookHourly(at: back.adding(Int64(minutesBack) * aMinute))
+      return try await service.told()
+    }
+  }
+  #expect(try await after(minutesBack: 12, sendsAgain: false) == [])
+  #expect(try await after(minutesBack: 20, sendsAgain: false) == [Told(.silent, of: "web-1")])
+  #expect(try await after(minutesBack: 25, sendsAgain: true) == [])
+  #expect(try await after(minutesBack: 40, sendsAgain: true) == [Told(.silent, of: "pay")])
 }

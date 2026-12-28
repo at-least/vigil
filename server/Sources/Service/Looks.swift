@@ -36,6 +36,12 @@ public struct Look: Equatable, Sendable {
   public var longestTransaction = Duration.zero
 }
 
+/// A look that did not come to its end, by `error`. What it had written stands, and `came` tells of it.
+public struct StoppedLook: Error {
+  public var came: Look
+  public var error: any Error
+}
+
 /// A look under way: the store that it asks, and what it came to so far.
 private struct LookUnderWay {
   let store: Store
@@ -59,13 +65,39 @@ private struct LookUnderWay {
     return answer
   }
 
-  mutating func ended() -> Look {
+  /// Makes the look, and answers what it came to; one that is stopped throws that too.
+  mutating func make(_ look: (inout LookUnderWay) async throws -> Void) async throws -> Look {
+    do {
+      try await look(&self)
+    } catch {
+      throw StoppedLook(came: timed(), error: error)
+    }
+    return timed()
+  }
+
+  private func timed() -> Look {
+    var came = came
     came.duration = clock.now - began
     return came
   }
+
+  /// Makes the pages of a look at a service's processes, each of which answers after which the next one goes on.
+  mutating func processes(
+    _ page: @Sendable (WriteTx, _ passed: String?) throws -> (
+      last: String?, problems: [ProblemNews]
+    )
+  ) async throws {
+    var passed: String?
+    repeat {
+      try Task.checkCancellation()
+      let (last, problems) = try await write { [passed] tx in try page(tx, passed) }
+      came.problems += problems
+      passed = last
+    } while passed != nil
+  }
 }
 
-/// The groups of a page of the hour's look, and the marked problems and awaited runs of a transaction of it.
+/// The groups of a page of the hour's look, and the processes, the awaited runs, the marked problems and the rises of one.
 private let groupsAPage = 200
 private let judgedAPage = 100
 
@@ -81,6 +113,14 @@ extension Service {
     async throws -> Look
   {
     var look = LookUnderWay(store: store, wentOn: wentOn)
+    return try await look.make { look in
+      try await makeTheMinutes(&look, now: now, isTheFirst: isTheFirst)
+    }
+  }
+
+  private func makeTheMinutes(_ look: inout LookUnderWay, now: Timestamp, isTheFirst: Bool)
+    async throws
+  {
     let refused = await refusals.take()
     do {
       look.came.absences = try await look.write { tx in
@@ -100,10 +140,10 @@ extension Service {
     }
     for service in try await store.read({ tx in try tx.servers() })
     where try await store.read({ tx in try tx.hasUnheard(of: service.id, at: now) }) {
-      let news = try await look.write { tx in try tx.lookForRestarts(of: service, at: now) }
-      look.came.problems += news
+      try await look.processes { tx, passed in
+        try tx.lookForRestarts(of: service, after: passed, limit: judgedAPage, at: now)
+      }
     }
-    return look.ended()
   }
 
   /// Whether the hour's look is due: an hour after the last one, which the database knows, so one that a stop left out is made as
@@ -118,12 +158,18 @@ extension Service {
   /// writer for what it found alone.
   public func lookEachHour(now: Timestamp, wentOn: @escaping () -> Void) async throws -> Look {
     var look = LookUnderWay(store: store, wentOn: wentOn)
+    return try await look.make { look in try await makeTheHours(&look, now: now) }
+  }
+
+  private func makeTheHours(_ look: inout LookUnderWay, now: Timestamp) async throws {
     // a silence comes first, as it tells of what an app failed by
     for service in try await store.read({ tx in try tx.servers() }) {
       try Task.checkCancellation()
+      try await look.processes { tx, passed in
+        try tx.lookForSilentProcesses(of: service, after: passed, limit: judgedAPage, at: now)
+      }
       look.came.problems += try await look.write { tx in
-        try tx.lookForSilentProcesses(of: service, at: now)
-          + tx.lookForSilentFlows(of: service, at: now)
+        try tx.lookForSilentFlows(of: service, at: now)
       }
     }
     var judged = 0
@@ -156,21 +202,28 @@ extension Service {
           }
           shares += asked.shares
           suspects += asked.suspects
-          wentOn()
+          look.wentOn()
         }
         asking[service.id] = shares
         look.came.asked += shares
       }
       let rose = suspects.filter { isARise($0.chance, asking: asking[$0.service.id] ?? 1) }
-      if !rose.isEmpty {
+      var own =
+        rose.isEmpty
+        ? []
+        : try await store.read { tx in
+          try ofTheirOwn(rose) { cause in try tx.problem(of: cause, in: project.id) != nil }
+        }[...]
+      while !own.isEmpty {
+        let page = own.prefix(judgedAPage)
+        own = own.dropFirst(judgedAPage)
         look.came.problems += try await look.write { tx in
-          try ofTheirOwn(rose) { cause in try tx.read.problem(of: cause, in: project.id) != nil }
-            .compactMap { suspect in
-              try tx.found(
-                suspect.cause, by: suspect.facts.rule, title: suspect.title, of: suspect.service,
-                in: suspect.release, at: now
-              ) { suspect.facts }
-            }
+          try page.compactMap { suspect in
+            try tx.found(
+              suspect.cause, by: suspect.facts.rule, title: suspect.title, of: suspect.service,
+              in: suspect.release, at: now
+            ) { suspect.facts }
+          }
         }
       }
       for service in services {
@@ -193,7 +246,6 @@ extension Service {
       }
     }
     try await look.write { tx in try tx.endHour(at: now) }
-    return look.ended()
   }
 
   /// Opens the problems of the groups that have none yet, and answers the groups of a `warn` whose share rose.

@@ -158,6 +158,35 @@ func aGroupThatNobodyMetInTheKeptDaysGoes(rows: Int) async throws {
 /// with nothing written here.
 private let hangingOnARelease = [groupHoursOfARelease] + ofARelease
 
+/// The columns that name a release and are in no list of the sweep, each with why no row of them names one that a page takes.
+// lookup: the reason, found by the table and its column
+private let namingNoSweptRelease = [
+  "groups.first_release_id": "groupsMovedOn gives the group another release, or takeOut deletes it",
+  "reports.release_id": "a release is swept once nobody named it in the kept days, and its reports went before",
+  "batch_launches.release_id": "they go with their batches, before the releases",
+  "instances.release_id": "it is of servers' processes, and a server's release is not swept",
+  "problems.release_id": "a problem opens in a live release alone, which is registered or a server's",
+  "problem_fix_releases.release_id": "only a registered release or a server's holds a fix",
+]
+
+/// Every table that names a release, as the schema has it, is in the sweep's lists or says why it need not be: a table that is made later
+/// and left out would keep its rows, or lose them to a cascade that no page counts.
+@Test func everyTableThatNamesAReleaseIsSweptWithItOrSaysWhyNot() async throws {
+  try await withStore { store, _ in
+    let naming = try await store.read { tx in
+      try tx.db.rows(
+        ofATest(
+          """
+          SELECT made.name AS child, keys."from" AS place FROM sqlite_schema AS made
+          JOIN pragma_foreign_key_list(made.name) AS keys WHERE made.type = 'table' AND keys."table" = 'releases'
+          """)
+      ).map { "\(try $0["child"] as String).\(try $0["place"] as String)" }
+    }
+    let swept = hangingOnARelease.map { "\($0.name).\($0.column)" }
+    #expect(naming.sorted() == (swept + namingNoSweptRelease.keys).sorted())
+  }
+}
+
 extension WriteTx {
   /// Gives the release `count` rows of the table, whatever its columns are: each refers to the release and to the last row made of
   /// every other table that it names, has the number that SQLite gives it as its own id, and one of `count` in all else.

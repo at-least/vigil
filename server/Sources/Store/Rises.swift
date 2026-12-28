@@ -31,6 +31,9 @@ public struct Asked: Equatable, Sendable {
 let maxRowsOfASuspect = 5_000
 let runsLookedInto = 40
 
+/// The most hosts whose silence may tell of a failure of an app, those that fell silent last. A guess, measured on no app.
+private let maxSilencesLookedAt = 100
+
 /// A name of an operation, as the hour's look goes through them.
 public struct AskedName: Equatable, Sendable {
   public var id: RunNameID
@@ -142,14 +145,18 @@ extension ReadTx {
     return suspect
   }
 
-  /// When a server of the project was silent or away, as far as a problem tells of it: from its last sign until the next start on its host.
+  /// When a server of the project was silent, as far as the newest problems of its hosts tell of it: from the last sign of a process until
+  /// the next start of one of its service, on whichever host, as one that is taken away for good leaves the others to serve.
   private func silences(in project: ProjectID) throws -> [Absence] {
     try db.rows(
-      "SELECT cause, facts FROM problems WHERE project_id = \(project.rawValue) AND found > 0"
+      """
+      SELECT cause, facts FROM problems WHERE project_id = \(project.rawValue) AND (cause BETWEEN '{"restarted"' AND '{"restarted#'
+      OR cause BETWEEN '{"silent"' AND '{"silent#') ORDER BY found_at DESC LIMIT \(maxSilencesLookedAt)
+      """
     ).compactMap { row in
-      let (service, host): (ServiceID, SentText)
+      let service: ServiceID
       switch try row.json("cause") as Cause {
-      case .silent(let of, let on), .restarted(let of, let on): (service, host) = (of, on)
+      case .silent(let of, _), .restarted(let of, _): service = of
       case .group, .end, .slow, .silentFlow, .notFollowed: return nil
       }
       let lastSign: Timestamp
@@ -160,9 +167,9 @@ extension ReadTx {
       }
       let next: Timestamp? = try db.row(
         """
-        SELECT started_at FROM instances INDEXED BY instances_by_start WHERE service_id = \(service.rawValue)
-        AND host = \(host.rawValue) AND started_at > \(lastSign.rawValue) AND counts ORDER BY started_at LIMIT 1
-        """)?.raw("started_at")
+        SELECT MIN(started_at) AS started_at FROM instances INDEXED BY instances_by_life
+        WHERE service_id = \(service.rawValue) AND last_at > \(lastSign.rawValue) AND started_at > \(lastSign.rawValue) AND counts
+        """)?.rawIfAny("started_at")
       return Absence(from: lastSign, to: next ?? Timestamp(rawValue: .max))
     }
   }

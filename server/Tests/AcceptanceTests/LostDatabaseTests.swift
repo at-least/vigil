@@ -151,7 +151,7 @@ private func whatIsWrong(
   return wrong
 }
 
-/// Who finds the loss: a batch, by its write, /health, or a tool's call.
+/// Whose call finds the loss: a batch, by its write, /health, or a tool's.
 enum FindsTheLoss: CaseIterable {
   case batch, health, toolCall
 }
@@ -190,14 +190,29 @@ func aLostDatabaseEndsVigilWithOneLineAndNoFileIsChanged(_ loss: Loss, _ finder:
   }
 }
 
+/// The minute's look finds the loss where no call does, and says no line of its own: no later look will be made.
+@Test func aLookThatFindsTheLossEndsVigilByTheSameLine() async throws {
+  try await withFolder { folder in
+    try await withThreeStored(in: folder) { server, _ in
+      try run(Loss.deleted.line, in: folder)
+      let before = try files(in: folder)
+      try server.clock.advance(seconds: 60)
+      #expect(try await whatIsWrong(withTheEndOf: server, for: .deleted, files: before) == [])
+      #expect(try server.journal().filter { $0.contains("look: stopped") } == [])
+    }
+  }
+}
+
 /// What is under way as the loss is found.
 enum UnderWay: CaseIterable {
   /// A batch whose body is still sent, and brings enough that the server does not end it by itself.
   case aBody
   /// The reading of a report, which the lever holds.
   case aReading
+  /// The minute's look and a batch, whose writes the lever holds.
+  case aLookThatWaits
   /// The day's sweep and a batch, whose writes the lever holds.
-  case writesThatWait
+  case aSweepThatWaits
 }
 
 /// Nothing under way holds up the end: it is cut.
@@ -222,6 +237,17 @@ func whatIsUnderWayDoesNotHoldUpTheEndOfAVigilThatLostItsDatabase(_ held: UnderW
         try run("mv ../away.db vigil.db", in: folder)
         #expect(try await whatIsWrong(withTheEndOf: server, for: .deleted, files: before) == [])
       }
+      func loseWhileABatchWaits() async throws {
+        let bodies = try blobFiles(server).count
+        let batch = Task { try await sendAppBatch(server, key: key, crash(4)).status }
+        // a batch's bodies are written before it asks for the writer
+        let isWaiting = try await becomesTrue { try blobFiles(server).count > bodies }
+        #expect(isWaiting)
+        // it has its 503 where it is let go on in time, and is cut else
+        async let status = batch.result
+        try await lose()
+        if case .success(let code) = await status { #expect(code == 503) }
+      }
       switch held {
       case .aBody:
         let headers = [(name: "Authorization", value: "Bearer \(key)")]
@@ -234,18 +260,20 @@ func whatIsUnderWayDoesNotHoldUpTheEndOfAVigilThatLostItsDatabase(_ held: UnderW
         let isBegun = try await becomesTrue { try isBeingRead(server, report: 4) }
         #expect(isBegun)
         try await lose()
-      case .writesThatWait:
+      case .aLookThatWaits:
         try Data("held 0".utf8).write(to: writes)
-        try server.clock.advance(seconds: 25 * hourSeconds)
-        let bodies = try blobFiles(server).count
-        let batch = Task { try await sendAppBatch(server, key: key, crash(4)).status }
-        // a batch's bodies are written before it asks for the writer
-        let isWaiting = try await becomesTrue { try blobFiles(server).count > bodies }
-        #expect(isWaiting)
-        // it has its 503 where it is let go on in time, and is cut else
-        async let status = batch.result
-        try await lose()
-        if case .success(let code) = await status { #expect(code == 503) }
+        try server.clock.advance(seconds: 60)
+        try await loseWhileABatchWaits()
+      case .aSweepThatWaits:
+        // a look comes before a sweep that is due with it: one is made half a minute before the day is over, and the next is not due
+        let hourly = #""msg":"look: hour""#
+        // none at this start, where the server before it had made the hour's
+        let made = try server.journal().count { $0.contains(hourly) }
+        try server.clock.advance(seconds: 24 * hourSeconds - 30)
+        try await waitForJournal(server, hourly, count: made + 1)
+        try Data("held 0".utf8).write(to: writes)
+        try server.clock.advance(seconds: 45)
+        try await loseWhileABatchWaits()
       }
     }
   }

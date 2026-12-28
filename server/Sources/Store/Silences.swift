@@ -26,19 +26,23 @@ extension ReadTx {
     ).map(StoredService.init(row:))
   }
 
-  /// Production's processes of the service that never said that they stopped, sent nothing since `time`, and were not told of.
-  fileprivate func unheard(of service: ServiceID, since time: Timestamp) throws -> [Living] {
+  /// The next of production's processes of the service, past the instance `passed`, that never said that they stopped, sent nothing since
+  /// `time`, and were not told of.
+  fileprivate func unheard(
+    of service: ServiceID, since time: Timestamp, after passed: String?, limit: Int
+  ) throws -> [Living] {
     try db.rows(
       """
       SELECT instance, host, release_id, last_at FROM instances INDEXED BY instances_living
-      WHERE service_id = \(service.rawValue) AND \(sql: isLiving) AND last_at < \(time.rawValue) ORDER BY last_at, instance
+      WHERE service_id = \(service.rawValue) AND \(sql: isLiving) AND last_at < \(time.rawValue)
+      AND instance > \(passed ?? "") ORDER BY instance LIMIT \(limit)
       """
     ).map(Living.init(row:))
   }
 
   /// Whether a process of the service sent nothing for so long that another one may have come in its place.
   public func hasUnheard(of service: ServiceID, at now: Timestamp) throws -> Bool {
-    try !unheard(of: service, since: now.adding(-killedAfter)).isEmpty
+    try !unheard(of: service, since: now.adding(-killedAfter), after: nil, limit: 1).isEmpty
   }
 
   /// The first start of another process on the host at `time` or later.
@@ -69,11 +73,15 @@ extension ReadTx {
 }
 
 extension WriteTx {
-  /// The minute's look at the processes of a service: one that was killed is told by the one that started in its place.
-  public func lookForRestarts(of service: StoredService, at now: Timestamp) throws -> [ProblemNews]
-  {
+  /// The minute's look at a page of the processes of a service: one that was killed is told by the one that started in its place.
+  /// `last` is after which the next page goes on, nil once there is none.
+  public func lookForRestarts(
+    of service: StoredService, after passed: String?, limit: Int, at now: Timestamp
+  ) throws -> (last: String?, problems: [ProblemNews]) {
     var news: [ProblemNews] = []
-    for process in try read.unheard(of: service.id, since: now.adding(-killedAfter)) {
+    let page = try read.unheard(
+      of: service.id, since: now.adding(-killedAfter), after: passed, limit: limit)
+    for process in page {
       let heard = Heard(but: try read.absences(since: process.lastAt.adding(-longestBackoff)))
       guard heard.length(from: process.lastAt, to: now) >= killedAfter,
         let start = try next(process, of: service, heard)
@@ -90,15 +98,17 @@ extension WriteTx {
         }
       ].compactMap(\.self)
     }
-    return news
+    return (page.count == limit ? page.last?.instance : nil, news)
   }
 
-  /// The hour's look at them: one that sent nothing for `silentAfter`, and that none came after in that time.
-  public func lookForSilentProcesses(of service: StoredService, at now: Timestamp) throws
-    -> [ProblemNews]
-  {
+  /// The hour's look at a page of them: one that sent nothing for `silentAfter`, and that none came after in that time.
+  public func lookForSilentProcesses(
+    of service: StoredService, after passed: String?, limit: Int, at now: Timestamp
+  ) throws -> (last: String?, problems: [ProblemNews]) {
     var news: [ProblemNews] = []
-    for process in try read.unheard(of: service.id, since: now.adding(-silentAfter)) {
+    let page = try read.unheard(
+      of: service.id, since: now.adding(-silentAfter), after: passed, limit: limit)
+    for process in page {
       let heard = Heard(but: try read.absences(since: process.lastAt.adding(-longestBackoff)))
       // one that another came after is the minute's look's
       guard heard.length(from: process.lastAt, to: now) >= silentAfter,
@@ -114,7 +124,7 @@ extension WriteTx {
         }
       ].compactMap(\.self)
     }
-    return news
+    return (page.count == limit ? page.last?.instance : nil, news)
   }
 
   /// When the process started that came in the place of one that fell silent, nil where none did in `silentAfter`.

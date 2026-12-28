@@ -20,6 +20,9 @@ import Testing
   #expect(chanceOfAtMost(1_000_000, of: 2_000_100, odds: 1).terms < 20_000)
   #expect(chanceOfAtMost(maxStoredCount, of: 2 * maxStoredCount, odds: 1).terms == 0)
   #expect(chanceOfAtMost(maxStoredCount - 5, of: maxStoredCount, odds: 1e9).terms < 100)
+  // far past the mean the side away from it is summed, as the terms on the way to it are too small for a number at k
+  let past = chanceOfAtMost(300_000, of: 100_000_000, odds: 1e-3)
+  #expect(past.chance == 1 && past.terms < 100)
 }
 
 /// Where nothing is summed any more the chance is the sum's within some thousandths of it.

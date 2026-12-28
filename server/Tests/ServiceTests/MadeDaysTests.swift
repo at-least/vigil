@@ -83,7 +83,7 @@ private let failedOrder = "Shop/Orders.swift total(): total()"
 private func mended(leaving part: Double, _ state: ProblemState) -> Planted {
   Planted(
     description: "a fix that leaves \(part)", told: [Told(.error, state: state, of: failedOrder)],
-    hours: 2, days: 3, release: nil
+    hours: 3, days: 2, release: nil
   ) { shop, since, service, now in
     if since == 0 {
       shop.deploy()
@@ -100,6 +100,7 @@ private func mended(leaving part: Double, _ state: ProblemState) -> Planted {
 private let plants: [Planted] = [
   planted(.anOrderFails, deployed: true, Told(.error, of: failedOrder), hours: 3),
   planted(.ordersAreSlower, deployed: true, Told(.slower, of: "GET /orders"), hours: 12),
+  // a word comes more on one day than on another, so a third of the traffic may take days to show that one doubled
   planted(.aRefusalDoubles, deployed: true, Told(.more, of: "logIn"), hours: 72, days: 3),
   planted(.oneCallerTriesOn, Told(.repeated, of: "logIn"), hours: 1),
   planted(.aFaultWord, Told(.failed, of: "pay"), hours: 6),
@@ -120,7 +121,7 @@ private let plants: [Planted] = [
   mended(leaving: 0, .gone), mended(leaving: 0.5, .open), mended(leaving: 1, .open),
 ]
 
-/// Nine days of the shop with nothing wrong, and from each of them a copy that goes on with one thing that is.
+/// Five days of the shop with nothing wrong, a release of the app among them, and from each of them a copy that goes on with one thing that is.
 @Test func madeDaysOpenNoProblemButThoseThatArePlanted() async throws {
   try await withFolder { folder in
     func service(_ name: String) throws -> URL {
@@ -134,7 +135,7 @@ private let plants: [Planted] = [
     let usual = Service(store: try await Store(path: path), blobs: Blobs(root: first))
     try await usual.store.write { tx in _ = try tx.insertProject(slug: "shop") }
     var shop = MadeShop(seed: 1, perDay: perDay, from: morning)
-    let start = morning.adding(9 * aDay + 10 * anHour)
+    let start = morning.adding(5 * aDay + 10 * anHour)
     let made = try await usual.go(on: &shop, until: start, each: { asUsual(&$0) })
     print("made days: \(text(made, from: morning))")
     #expect(made.opened.isEmpty)
