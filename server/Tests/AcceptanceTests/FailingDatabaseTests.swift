@@ -209,11 +209,12 @@ func lever(in folder: URL) -> (file: URL, setting: String) {
   }
 }
 
-/// Where a stop finds the server: its sweep, the first at a start, or its worker once it read `read` reports, by two
-/// writes each after the start's two, where the one or the other of what the next one writes waits: that its reading
-/// begins, or what was read.
+/// Where a stop finds the server: its minute's look, the first at a start, which makes two writes; its sweep after it, which makes two;
+/// or its worker once it read `read` reports, by two writes each after those four, where the one or the other of what the next one writes
+/// waits: that its reading begins, or what was read. The hour's look is not due, as the server before it made one.
 @Test(arguments: [
-  (freeWrites: 0, read: 0), (freeWrites: 20, read: 9), (freeWrites: 21, read: 9),
+  (freeWrites: 0, read: 0), (freeWrites: 2, read: 0), (freeWrites: 22, read: 9),
+  (freeWrites: 23, read: 9),
 ])
 func aStopIsNoFailureInTheJournal(freeWrites: Int, read: Int) async throws {
   let inWorker = read > 0
@@ -232,7 +233,7 @@ func aStopIsNoFailureInTheJournal(freeWrites: Int, read: Int) async throws {
         // outside the server: a stop in the moment between the ninth's line and it passes the case too.
         try await waitForJournal(server, #""msg":"worker: symbolicated""#, count: read)
       }
-      if freeWrites == 21 {
+      if freeWrites == 23 {
         let waits = try await becomesTrue { try isBeingRead(server, report: Int64(read) + 1) }
         #expect(waits, "the next report's reading began, and what was read waits")
       }
@@ -519,10 +520,13 @@ func whileTheWriterIsHeld(_ server: Server, _ body: () async throws -> Void) asy
     try await withServer(in: folder, environment: [lever.setting]) { server in
       _ = try await createProject(server, "shop")
       try await waitForTheStartsSweep(server)
+      // the looks that are due before the sweep are made a second before it, so that it is the first to wait
+      try server.clock.advance(seconds: daySeconds - 1)
+      try await waitForJournal(server, #""msg":"look: hour""#, count: 2)
       // each write waits from here on
       try Data("held 0".utf8).write(to: lever.file)
       // the next sweep comes a day after the start's
-      try server.clock.advance(seconds: daySeconds)
+      try server.clock.advance(seconds: 1)
       let startedAt = try server.clock.milliseconds()
       let isLong = #""msg":"sweep: running long""#
       try await waitForJournal(server, isLong)
