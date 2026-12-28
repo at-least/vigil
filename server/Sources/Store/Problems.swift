@@ -108,35 +108,47 @@ extension ReadTx {
   }
 }
 
-/// The requests, runs or launches of the last days that the facts of a transaction's new problems are shares of, each service's read
-/// once: they are read of all its names, and a batch may open a problem with each of its reports. Whoever holds it counts none of them between
-/// two questions.
+/// The requests, runs or launches of the last days that the facts of a transaction's new problems are shares of. A service's are read once, of
+/// all its names, as a transaction may open many problems, and those of a release that is not among what was read (more than
+/// `maxReleasesRead` were named after it, or no call named it in these days) are read alone, and added. Whoever holds it counts
+/// none of them between two questions.
 public struct WholesReadOnce {
   let now: Timestamp
   // lookup: a release's whole, found by the release
-  fileprivate typealias OfAService = (
-    releases: [LiveRelease], in: CountedIn, wholes: [ReleaseID: Int]
-  )
-  private struct Asked: Hashable {
-    var service: ServiceID
-    /// A report may be the first in days to name its release, which is asked of only from then on.
-    var release: ReleaseID
-  }
-  // lookup: what was read, found by whose it is
-  private var held: [Asked: OfAService] = [:]
+  fileprivate typealias OfAService = (in: CountedIn, as: CountedAs, wholes: [ReleaseID: Int])
+  // lookup: what was read, found by the service that it is of
+  private var held: [ServiceID: OfAService] = [:]
 
   public init(at now: Timestamp) {
     self.now = now
   }
 
-  fileprivate mutating func of(_ service: StoredService, asOf release: ReleaseID, by read: ReadTx)
+  fileprivate mutating func of(_ service: StoredService, with release: ReleaseID, by read: ReadTx)
     throws -> OfAService
   {
-    let asked = Asked(service: service.id, release: release)
-    if let known = held[asked] { return known }
-    let (releases, counted) = try read.countedLately(of: service, at: now)
-    let answer = (releases, counted, try read.wholes(of: service, in: counted))
-    held[asked] = answer
+    var answer: OfAService
+    if let known = held[service.id] {
+      answer = known
+    } else {
+      let counted = try read.countedLately(of: service, at: now).in
+      let (kind, wholes) = try read.firstCounted(
+        of: service.kind.countedAs, of: service, in: counted)
+      answer = (counted, kind, wholes)
+    }
+    if !answer.in.releases.contains(release) {
+      var alone = answer.in
+      alone.releases = [release]
+      // where the others answered requests, this one's are asked for alone, as they are what all are held against
+      let kinds = service.kind.countedAs
+      let upToTheirs = Array(kinds.prefix { $0 != answer.as }) + [answer.as]
+      let own = try read.firstCounted(of: upToTheirs, of: service, in: alone)
+      // it answers requests, and the others none
+      if own.as != answer.as { answer.wholes = [:] }
+      answer.as = own.as
+      answer.wholes.merge(own.wholes) { _, own in own }
+      answer.in.releases.append(release)
+    }
+    held[service.id] = answer
     return answer
   }
 }
@@ -323,12 +335,12 @@ extension WriteTx {
     let cause = Cause.group(group)
     let rule: Rule = outcome.crashesItsLaunch ? .crash : .error
     func facts() throws -> ProblemFacts {
-      let (releases, counted, wholes) = try wholes.of(service, asOf: release, by: read)
+      let (counted, _, wholes) = try wholes.of(service, with: release, by: read)
       let events = try read.events(of: group, in: counted)
       let met = ProblemFacts.FirstMet(
         share: share(events, of: wholes, among: [release]),
         before: share(
-          events, of: wholes, among: releases.map(\.id).filter { $0.rawValue < release.rawValue }),
+          events, of: wholes, among: counted.releases.filter { $0.rawValue < release.rawValue }),
         trace: trace)
       return rule == .crash ? .crash(met) : .error(met)
     }

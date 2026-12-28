@@ -52,6 +52,21 @@ public struct CountedIn: Equatable, Sendable {
   }
 }
 
+/// What the events of a service's groups are shares of.
+enum CountedAs {
+  case launches, requests, allRuns
+}
+
+extension ServiceKind {
+  /// In the order in which they are asked for: the first of which there is any is the one.
+  var countedAs: [CountedAs] {
+    switch self {
+    case .app: [.launches]
+    case .server: [.requests, .allRuns]
+    }
+  }
+}
+
 /// How many runs of a name ended so in a release, whatever their part.
 public struct RunsOfAnEnd: Equatable, Sendable {
   public var outcome: RunOutcome
@@ -61,15 +76,17 @@ public struct RunsOfAnEnd: Equatable, Sendable {
 }
 
 extension ReadTx {
-  /// The newest live releases of the service that a call named on the day or later, in the order in which they were first named.
+  /// The live releases of the service that a call named on the day or later, in the order in which they were first named: the
+  /// `maxReleasesRead` that were named last, where there are more.
   public func liveReleases(of service: ServiceID, namedSince day: Int64) throws -> [LiveRelease] {
     try db.rows(
       """
-      SELECT id, live_at FROM releases INDEXED BY releases_registered WHERE service_id = \(service.rawValue)
-      AND \(sql: isRegisteredOrAServers) AND seen_day >= \(day) AND live_at IS NOT NULL
-      ORDER BY id DESC LIMIT \(maxReleasesRead)
+      SELECT id, live_at FROM releases INDEXED BY releases_live WHERE service_id = \(service.rawValue)
+      AND \(sql: isRegisteredOrAServers) AND live_at IS NOT NULL AND seen_day >= \(day)
+      ORDER BY seen_day DESC, id DESC LIMIT \(maxReleasesRead)
       """
-    ).map { LiveRelease(id: try $0.raw("id"), liveAt: try $0.raw("live_at")) }.reversed()
+    ).map { LiveRelease(id: try $0.raw("id"), liveAt: try $0.raw("live_at")) }
+      .sorted { $0.id.rawValue < $1.id.rawValue }
   }
 
   /// The hours from `hour` on whose counts of the project's apps, or its servers, are not whole.
@@ -92,25 +109,44 @@ extension ReadTx {
   public func wholes(of service: StoredService, in counted: CountedIn) throws
     -> [ReleaseID: Int]
   {
-    let rows: [SQLiteRow]
-    switch service.kind {
-    case .app:
-      rows = try db.rows(
+    try firstCounted(of: service.kind.countedAs, of: service, in: counted).wholes
+  }
+
+  /// The counts by release of the first of the kinds of which there is any, or of the last.
+  // lookup: a release's whole, found by the release
+  func firstCounted(of kinds: [CountedAs], of service: StoredService, in counted: CountedIn) throws
+    -> (as: CountedAs, wholes: [ReleaseID: Int])
+  {
+    for kind in kinds.dropLast() {
+      let wholes = try wholes(as: kind, of: service, in: counted)
+      if !wholes.isEmpty { return (kind, wholes) }
+    }
+    let last = kinds[kinds.count - 1]
+    return (last, try wholes(as: last, of: service, in: counted))
+  }
+
+  // lookup: a release's whole, found by the release
+  private func wholes(as kind: CountedAs, of service: StoredService, in counted: CountedIn) throws
+    -> [ReleaseID: Int]
+  {
+    func runs(_ kinds: SQL) throws -> [SQLiteRow] {
+      try db.rows(
         """
-        SELECT release_id, SUM(launches) AS runs FROM launch_hours WHERE \(sql: try counted.holds()) GROUP BY release_id
+        SELECT release_id, SUM(runs) AS runs FROM run_hours WHERE end_id IN (SELECT run_ends.id FROM run_names
+        CROSS JOIN run_ends ON run_ends.name_id = run_names.id WHERE run_names.service_id = \(service.id.rawValue)
+        AND run_names.counts\(sql: kinds)) AND \(sql: try counted.holds()) GROUP BY release_id
         """)
-    case .server:
-      func runs(_ kinds: SQL) throws -> [SQLiteRow] {
+    }
+    let rows =
+      switch kind {
+      case .launches:
         try db.rows(
           """
-          SELECT release_id, SUM(runs) AS runs FROM run_hours WHERE end_id IN (SELECT run_ends.id FROM run_names
-          CROSS JOIN run_ends ON run_ends.name_id = run_names.id WHERE run_names.service_id = \(service.id.rawValue)
-          AND run_names.counts\(sql: kinds)) AND \(sql: try counted.holds()) GROUP BY release_id
+          SELECT release_id, SUM(launches) AS runs FROM launch_hours WHERE \(sql: try counted.holds()) GROUP BY release_id
           """)
+      case .requests: try runs(" AND run_names.kind = \(RunKind.request.rawValue)")
+      case .allRuns: try runs("")
       }
-      let requests = try runs(" AND run_names.kind = \(RunKind.request.rawValue)")
-      rows = requests.isEmpty ? try runs("") : requests
-    }
     // lookup: as of the answer
     return Dictionary(
       uniqueKeysWithValues: try rows.map { (try $0.raw("release_id"), try $0["runs"]) })

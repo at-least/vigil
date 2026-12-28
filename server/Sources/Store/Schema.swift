@@ -82,6 +82,10 @@ let schema: [SQL] = [
   """
   CREATE INDEX "releases_registered" ON "releases"("service_id", "seen_day") WHERE \(sql: isRegisteredOrAServers)
   """,
+  // a share is asked of those that are live, beside any number that a release step registered and nobody runs yet
+  """
+  CREATE INDEX "releases_live" ON "releases"("service_id", "seen_day") WHERE \(sql: isRegisteredOrAServers) AND live_at IS NOT NULL
+  """,
   // a release asks for those whose newest commit it lists, as it holds the fixes that they hold
   """
   CREATE INDEX "releases_by_newest_commit" ON "releases"("service_id", \(sql: newestCommit)) WHERE \(sql: isRegisteredOrAServers)

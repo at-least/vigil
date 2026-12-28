@@ -17,7 +17,20 @@ private func sha(_ number: Int) -> CommitSHA {
   return CommitSHA(rawValue: String(repeating: "0", count: 40 - digits.count) + digits)
 }
 
-/// A server with so many of each thing that is kept: releases, 25 of a day, marked problems, absences, processes, runs, and hours of counts.
+/// On which days the kept releases were named last, and whether they went live: how many of them a read of the releases goes through.
+enum ReleasesNamed: String, CaseIterable {
+  case twentyFiveADay
+  case allOnOneDay
+  case allOnOneDayAndNoneIsLive
+
+  /// How many days before the newest one the release of a number was named, of so many: a later one is named no earlier.
+  fileprivate func daysAgo(of kept: Int) -> SQL {
+    self == .twentyFiveADay ? "(\(kept) - value) / 25" : "0"
+  }
+  fileprivate var liveAt: Timestamp? { self == .allOnOneDayAndNoneIsLive ? nil : noon }
+}
+
+/// A server with so many of each thing that is kept: releases, marked problems, absences, processes, runs, and hours of counts.
 struct KeptShop {
   let store: Store
   let project: ProjectID
@@ -29,7 +42,7 @@ struct KeptShop {
   /// The commit of a fix that no release holds yet.
   let fix = sha(1)
 
-  init(_ store: Store, keeping kept: Int) async throws {
+  init(_ store: Store, keeping kept: Int, _ named: ReleasesNamed) async throws {
     self.store = store
     let numbers = try storedJSON(Array(1...kept))
     (project, api, release, open) = try await store.write { tx in
@@ -40,8 +53,9 @@ struct KeptShop {
       try tx.db.execute(
         """
         INSERT INTO releases (service_id, version, build, made_day, seen_day, live_at, registered_at, commits)
-        SELECT \(api.id.rawValue), 'kept ' || value, '', \(noon.day) - value / 25, \(noon.day) - value / 25, \(noon.rawValue), \(noon.rawValue),
-        json_array(printf('%040x', 1000000 + value)) FROM json_each(\(numbers))
+        SELECT \(api.id.rawValue), 'kept ' || value, '', \(noon.day) - \(sql: named.daysAgo(of: kept)),
+        \(noon.day) - \(sql: named.daysAgo(of: kept)),
+        \(named.liveAt?.rawValue), \(noon.rawValue), json_array(printf('%040x', 1000000 + value)) FROM json_each(\(numbers))
         """)
       try tx.db.execute(
         """
@@ -162,13 +176,14 @@ extension KeptShop {
 
 /// A shop in a store of its own, whose statements nothing else notes.
 private func withShop<Answer: Sendable>(
-  keeping kept: Int, _ body: @Sendable (KeptShop) async throws -> Answer
+  keeping kept: Int, releases named: ReleasesNamed = .twentyFiveADay,
+  _ body: @Sendable (KeptShop) async throws -> Answer
 ) async throws -> Answer {
   try await withFolder { folder in
     let path = folder.appending(path: "vigil.db").path
     try await Store.make(at: path)
     let store = try await Store(path: path)
-    let answer = try await body(try await KeptShop(store, keeping: kept))
+    let answer = try await body(try await KeptShop(store, keeping: kept, named))
     try await store.close()
     return answer
   }
@@ -189,8 +204,8 @@ struct CountedWrite: CustomTestStringConvertible, Sendable {
   }
 
   /// The steps of SQLite's machine that it takes beside so many of each thing that is kept.
-  fileprivate func steps(beside kept: Int) async throws -> Int {
-    try await withShop(keeping: kept) { shop in
+  fileprivate func steps(beside kept: Int, releases named: ReleasesNamed) async throws -> Int {
+    try await withShop(keeping: kept, releases: named) { shop in
       let write = try await prepare(shop)
       let ran = try await statementsThatRan(on: shop.store.database) {
         try await shop.store.write(write)
@@ -358,58 +373,154 @@ private let writes: [CountedWrite] = [
 
 /// What holds the writer touches the rows of the one thing that it writes, by their keys: beside four times as much of everything that is
 /// kept it takes no step more. The few are more than `maxReleasesRead`, which is what a registration and a mark read of the releases.
-@Test(arguments: writes)
-private func aWriteCostsNoMoreBesideMoreThatIsKept(write: CountedWrite) async throws {
-  async let few = write.steps(beside: maxReleasesRead + 50)
-  async let many = write.steps(beside: 4 * (maxReleasesRead + 50))
+@Test(arguments: writes, ReleasesNamed.allCases)
+private func aWriteCostsNoMoreBesideMoreThatIsKept(write: CountedWrite, releases: ReleasesNamed)
+  async throws
+{
+  async let few = write.steps(beside: maxReleasesRead + 50, releases: releases)
+  async let many = write.steps(beside: 4 * (maxReleasesRead + 50), releases: releases)
   let steps = try await (few: few, many: many)
-  print("\(write.testDescription): \(steps.few) steps beside few, \(steps.many) beside many")
+  print(
+    "\(write.testDescription), releases \(releases): \(steps.few) steps beside few, \(steps.many) beside many"
+  )
   #expect(steps.many <= steps.few)
 }
 
-/// How often each statement ran that reads the counts of runs.
-private func readsOfTheCounts(_ ran: [StatementThatRan]) -> [Int] {
-  ran.filter { $0.sql.contains("SUM(runs)") }.map(\.runs)
+/// In which releases the groups of a transaction are opened.
+enum OpenedIn: String, CaseIterable {
+  case oneRelease
+  /// Each in one of its own, which a call named since.
+  case oneEach
+  /// Each in one of its own, which no call named in the days that a share is asked of.
+  case oneEachNotNamedLately
 }
 
-/// A batch or a page of a look that opens many problems reads what they are shares of once: the runs of all the service's names, and those of one
-/// name.
-@Test(arguments: [1, 40])
-func whatNewProblemsAreSharesOfIsReadOnceATransaction(opened: Int) async throws {
+/// A batch, a write of what a look judged and a page of a look that open many problems read what these are shares of once: the runs of all the
+/// service's names. Of a release that the read did not come to, its own runs alone are read.
+@Test(arguments: [1, 40], OpenedIn.allCases)
+func whatNewProblemsAreSharesOfIsReadOnceATransaction(opened: Int, in openedIn: OpenedIn)
+  async throws
+{
   try await withShop(keeping: 10) { shop in
     let store = shop.store
-    // the service has nearly all the names that one may have
-    try await store.write { tx in
+    let groups = try await shop.groups(opened)
+    let met = try await store.write { tx in
       var durations = RunDurations()
       durations.add(microseconds: 5, databaseMicroseconds: 1, outsideMicroseconds: 1)
+      // the service has nearly all the names that one may have
       for number in 3..<maxRunNames {
         let name = try tx.runName("name \(number)", kind: .flow, of: shop.api.id)
         let end = try tx.runEnd(of: name, part: "", outcome: .ok, word: "")
         try tx.addRuns(durations, of: end, release: shop.release, hour: noon.hour)
       }
+      guard openedIn != .oneRelease else {
+        return groups.map { (group: $0, release: shop.release) }
+      }
+      let end = try tx.runEnd(
+        of: tx.runName("name 3", kind: .flow, of: shop.api.id), part: "", outcome: .ok, word: "")
+      let day = ArrivalDay(service: shop.api.id, sender: .server, at: noon)
+      let namedAt = openedIn == .oneEach ? noon : noon.adding(-Int64(daysOfARise + 1) * 24 * anHour)
+      return try groups.enumerated().map { number, group in
+        let release = try tx.ensureRelease(
+          service: shop.api.id, version: "own \(number)", build: "", at: namedAt)
+        for _ in 0..<4 { try tx.addRuns(durations, of: end, release: release, hour: noon.hour) }
+        try #require(try tx.countEvents(1, in: group, release: release, at: noon, on: day))
+        return (group, release)
+      }
     }
-    let groups = try await shop.groups(opened)
     try await shop.failures(opened)
     let ofABatch = try await statementsThatRan(on: store.database) {
       try await store.write { tx in
         var wholes = WholesReadOnce(at: noon)
-        for group in groups {
-          let told = try tx.met(group, in: shop.release, trace: nil, reading: &wholes)
+        for (group, release) in met {
+          let told = try tx.met(group, in: release, trace: nil, reading: &wholes)
           try #require(told.count == 1)
         }
       }
     }
+    for (group, release) in met where openedIn != .oneRelease {
+      let problem = try await store.read { tx in try tx.problem(of: .group(group), in: shop.project)
+      }
+      guard case .error(let first)? = problem?.facts else {
+        Issue.record(
+          "wanted a problem of an error of the release \(release): \(String(describing: problem))")
+        continue
+      }
+      #expect(first.share == Share(1, of: 4))
+    }
     // of the requests, of which there are none, and then of all the runs
-    #expect(readsOfTheCounts(ofABatch) == [1, 1])
+    let ofAllReleases = ofABatch.filter { $0.sql.contains("SUM(runs)") }.reduce(0) { $0 + $1.runs }
+    #expect(ofAllReleases == (openedIn == .oneEachNotNamedLately ? 2 + 2 * opened : 2))
     let ofALook = try await statementsThatRan(on: store.database) {
       try await store.write { tx in
         let looked = try tx.lookAtRuns(at: aDayLater)
         try #require(looked.problems.count == opened)
       }
     }
-    #expect(readsOfTheCounts(ofALook) == [1])
+    let readsOfALook = ofALook.filter { $0.sql.contains("SUM(runs)") }.map(\.runs)
+    #expect(readsOfALook == [1])
+    let steps = ofABatch.reduce(0) { $0 + $1.steps }
     print(
-      "\(opened) opened: \(ofABatch.reduce(0) { $0 + $1.steps }) steps of a batch, \(ofALook.reduce(0) { $0 + $1.steps }) of a look"
+      "\(opened) opened, \(openedIn): \(steps) steps of a batch, \(ofALook.reduce(0) { $0 + $1.steps }) of a look"
     )
+  }
+}
+
+/// Of more live releases than are read, a share is asked of those that were named last, whichever was first named earlier.
+@Test func ofTooManyReleasesThoseNamedLastAreAsked() async throws {
+  try await withShop(keeping: maxReleasesRead) { shop in
+    let asked = try await shop.store.write { tx in
+      // the one that was first named before all others is named again on the last day
+      try tx.db.execute(
+        "UPDATE releases SET seen_day = seen_day + 1 WHERE id = \(shop.release.rawValue)")
+      return try tx.read.liveReleases(of: shop.api.id, namedSince: 0).map(\.id.rawValue)
+    }
+    let all = try await shop.store.read { tx in
+      try tx.db.values("SELECT id FROM releases ORDER BY id") as [Int64]
+    }
+    try #require(all.count == maxReleasesRead + 1)
+    // the first of the kept ones was named the most days ago
+    let wanted = [shop.release.rawValue] + all.dropFirst(2)
+    #expect(asked == wanted)
+  }
+}
+
+/// A release whose counts are read alone is held against what the service's others are: requests, where any of them answered one.
+@Test(arguments: [RunKind.request, .flow])
+func aReleaseReadAloneIsAShareOfWhatTheOthersAre(othersRan: RunKind) async throws {
+  try await withShop(keeping: 10) { shop in
+    let groups = try await shop.groups(2)
+    let facts = try await shop.store.write { tx in
+      var durations = RunDurations()
+      durations.add(microseconds: 5, databaseMicroseconds: 1, outsideMicroseconds: 1)
+      func ran(_ times: Int, _ kind: RunKind, in release: ReleaseID) throws {
+        let name = try tx.runName("a \(kind)", kind: kind, of: shop.api.id)
+        let end = try tx.runEnd(of: name, part: "", outcome: .ok, word: "")
+        for _ in 0..<times { try tx.addRuns(durations, of: end, release: release, hour: noon.hour) }
+      }
+      let alone = try tx.ensureRelease(
+        service: shop.api.id, version: "alone", build: "",
+        at: noon.adding(-Int64(daysOfARise + 1) * 24 * anHour))
+      if othersRan == .request { try ran(3, .request, in: shop.release) }
+      try ran(4, othersRan == .request ? .flow : .request, in: alone)
+      try #require(
+        try tx.countEvents(
+          1, in: groups[1], release: alone, at: noon,
+          on: ArrivalDay(service: shop.api.id, sender: .server, at: noon)))
+      var wholes = WholesReadOnce(at: noon)
+      return try zip(groups, [shop.release, alone]).map { group, release in
+        _ = try tx.met(group, in: release, trace: nil, reading: &wholes)
+        return try tx.read.problem(of: .group(group), in: shop.project)?.facts
+      }
+    }
+    guard case .error(let first)? = facts[0], case .error(let second)? = facts[1] else {
+      Issue.record("wanted two problems of errors: \(facts)")
+      return
+    }
+    // the shop's release ran a flow ten times
+    #expect(first.share == Share(1, of: othersRan == .request ? 3 : 10))
+    #expect(second.share == Share(1, of: othersRan == .request ? 0 : 4))
+    // of the release before it that met the group too, whose runs are none of requests
+    #expect(second.before == Share(1, of: othersRan == .request ? 3 : 0))
   }
 }
