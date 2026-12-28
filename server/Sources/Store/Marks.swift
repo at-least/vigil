@@ -60,13 +60,22 @@ extension ReadTx {
         leftOut: try hoursNotWhole(of: service.project, sender: service.kind, from: from)))
   }
 
-  /// How often the problem comes now: its share of the days that a rise is asked of, or how often it was found in how many hours.
+  /// How often the problem comes now, as a share that a later one can be held against: that of the newest `daysOfARise` days of the kept
+  /// ones in which anything of its cause's whole ran, and where nothing did the one that it was opened with; or how often it was found
+  /// in how many hours.
   func rate(of problem: StoredProblem, at now: Timestamp) throws -> Share {
     if (problem.rules.first ?? problem.facts.rule).countsWhatItFinds {
       return Share(problem.found, of: hours(from: problem.foundFrom, to: now))
     }
-    return try sharesOfAProblem(problem, days: daysOfARise, at: now)
-      .reduce(Share(0, of: 0)) { $0 + $1.share }
+    var rate = Share(0, of: 0)
+    var daysWithRuns = 0
+    for days in 1...keptDays where daysWithRuns < daysOfARise {
+      let longer = try sharesOfAProblem(problem, days: days, at: now)
+        .reduce(Share(0, of: 0)) { $0 + $1.share }
+      if longer.of > rate.of { daysWithRuns += 1 }
+      rate = longer
+    }
+    return rate.of > 0 ? rate : problem.facts.share ?? rate
   }
 
   /// The next problems of the service that somebody marked.

@@ -476,3 +476,33 @@ private func aReleaseHoldsTheFixByAnyThatDoes(came: [Came]) async throws {
     #expect(back.problems.map(\.what) == [.back])
   }
 }
+
+/// One that is dismissed while nothing runs is held against the days in which it did, and once none of them is kept against the
+/// share it was opened with, which is that of its first event.
+@Test(arguments: [
+  (days: Int64(8), runsYesterday: 0, rate: Share(11, of: 800)),
+  (8, 1, Share(11, of: 801)), (40, 0, Share(1, of: 100)),
+])
+func aProblemDismissedAfterAQuietWeekReturnsAsItComesMoreOften(
+  days: Int64, runsYesterday: Int, rate: Share
+) async throws {
+  try await withAnError { service, problem, now in
+    let quiet = now.adding(days * aDay)
+    if runsYesterday > 0 {
+      let yesterday = quiet.adding(-aDay)
+      try await service.take(
+        orders(runsYesterday, failed: 0, in: "c2", from: 2_000, at: yesterday), at: yesterday)
+    }
+    try await service.dismiss(problem, reason: "the bank's test card", who: "claude", now: quiet)
+    guard case .dismissed(let dismissal)? = try await service.allProblems().first?.mark else {
+      Issue.record("wanted the problem to be dismissed")
+      return
+    }
+    #expect(dismissal.rate == rate)
+    let next = quiet.adding(anHour)
+    try await service.take(orders(500, failed: 5, in: "c2", from: 3_000, at: next), at: next)
+    #expect(try await service.lookHourly(at: next).problems == [])
+    try await service.take(orders(500, failed: 500, in: "c2", from: 4_000, at: next), at: next)
+    #expect(try await service.lookHourly(at: next).problems.map(\.what) == [.moreOften])
+  }
+}

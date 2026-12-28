@@ -1478,6 +1478,9 @@ Service (Problems.swift) and the journal do.
 - **`quiet`**: nothing was met in the month since the fix went live, and it is said that too few runs tell, and not that it is mended. One that
   was met since stays `fixed` until the runs tell.
 - **A dismissed one** opens again as it comes `returnsAt` times as often as when it was dismissed, and by the test of chance, so that a second event of a rare thing does not.
+  The share when it was dismissed is that of the newest `daysOfARise` days of the kept ones in which anything ran, so that one that is dismissed after a quiet week, a
+  feature out of season, has a share to be held against; where nothing ran in any of them, it is the share that the problem was opened with, of an error that of its first event,
+  so that it comes back early rather than never.
 - A mark that is taken back, and one that a new opening ends, is forgotten by the row. The log has both.
 
 **What is bounded.** Each statement takes a page or what one release, trace or name has, and each change is a transaction of its own, so a batch waits no longer for a look than for

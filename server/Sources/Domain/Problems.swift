@@ -203,6 +203,16 @@ public enum ProblemFacts: Equatable, Sendable, Codable {
     }
   }
 
+  /// The share that a rule opened the problem with, nil of one that counts what it finds.
+  public var share: Share? {
+    switch self {
+    case .crash(let met), .error(let met), .failed(let met): met.share
+    case .more(let rise): rise.since
+    case .slower(let slowdown): slowdown.longer
+    case .repeated, .restarted, .silentProcess, .silentFlow, .notFollowed: nil
+    }
+  }
+
   /// The trace in which a rule that finds one event met it.
   public var trace: String? {
     switch self {
@@ -248,7 +258,8 @@ public enum ProblemMark: Equatable, Sendable, Codable {
   public struct Dismissal: Equatable, Sendable, Codable {
     public var reason: String
     public var at: Timestamp
-    /// The share, or how often it was found in how many hours, as it was dismissed.
+    /// The share of the newest days in which anything ran, or the one that it was opened with where nothing did, or how often it was
+    /// found in how many hours, as it was dismissed.
     public var rate: Share
     public init(reason: String, at: Timestamp, rate: Share) {
       self.reason = reason
