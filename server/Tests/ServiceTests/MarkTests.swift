@@ -290,14 +290,15 @@ func aRiseIsMendedOnceItsShareIsWhatItWas(refused: Int, ends: ProblemState) asyn
 }
 
 /// A shop whose process on web-1 was killed six times in two days, a problem that `body` is given, marked fixed by the commit 3 that a
-/// release holds from `mended` on. Another process, `steady`, lived from long before until then, and vigil heard them all.
+/// release holds from `mended` on. Another process lived from long before until then, and vigil heard them all; `steady` is the one of
+/// that release that came in its place.
 private func withAFixOfRestarts(
   _ body: (Service, _ problem: ProblemID, _ steady: ShopProcess, _ mended: Timestamp) async throws
     -> Void
 ) async throws {
   try await withService { service, _, _ in
-    let steady = ShopProcess(
-      instance: "steady", host: "web-2", startedAt: noon.adding(-20 * aDay))
+    let before = ShopProcess(
+      instance: "before", host: "web-2", startedAt: noon.adding(-20 * aDay))
     for time in 0..<6 {
       let killed = noon.adding(Int64(time) * 8 * anHour)
       try await service.hear(until: killed.adding(-3 * aMinute))
@@ -308,9 +309,11 @@ private func withAFixOfRestarts(
     try #require(problem.found == 6)
     let mended = noon.adding(41 * anHour)
     try await service.hear(until: mended)
-    try await service.take(steady.sent(), at: mended)
+    try await service.take(before.sent(stoppedAt: mended), at: mended)
     try await service.release(sha("3"), commits: [sha("3")], at: mended)
     try await service.markFixed(problem.id, by: sha("3"), who: "claude", now: mended)
+    let steady = ShopProcess(
+      release: sha("3"), instance: "steady", host: "web-2", startedAt: mended)
     try await body(service, problem.id, steady, mended)
   }
 }
@@ -433,6 +436,29 @@ func hoursThatVigilDidNotHearSayOfNoFixThatItHolds(vigilHears: Bool, aProcessLiv
     now = now.adding(242 * anHour)
     try await service.hear(until: now)
     try await service.take(steady.sent(), at: now)
+    try await service.lookHourly(at: now)
+    #expect(try await service.allProblems().first?.state == .gone)
+  }
+}
+
+/// After a rollback the process of an old release says nothing of a fix that it does not hold, however long it lives.
+@Test func theHoursOfAReleaseWithoutTheFixSayNothingOfIt() async throws {
+  try await withAFixOfRestarts { service, _, steady, mended in
+    var now = mended.adding(anHour)
+    try await service.hear(until: now)
+    try await service.take(steady.sent(stoppedAt: now), at: now)
+    let old = ShopProcess(instance: "old", host: "web-2", startedAt: now)
+    now = now.adding(250 * anHour)
+    try await service.hear(until: now)
+    try await service.take(old.sent(stoppedAt: now), at: now)
+    try await service.lookHourly(at: now)
+    #expect(try await service.allProblems().first?.state == .fixed)
+    // with the hour before the rollback it is as many as tell
+    let again = ShopProcess(
+      release: sha("3"), instance: "again", host: "web-2", startedAt: now)
+    now = now.adding(240 * anHour)
+    try await service.hear(until: now)
+    try await service.take(again.sent(), at: now)
     try await service.lookHourly(at: now)
     #expect(try await service.allProblems().first?.state == .gone)
   }

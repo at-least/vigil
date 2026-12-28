@@ -52,8 +52,12 @@ extension Service {
   /// Says that a problem is none to mend, and why. It is opened again once it comes at `returnsAt` times the rate of now.
   public func dismiss(_ id: ProblemID, reason: String, who: String, now: Timestamp) async throws {
     let reason = try words(reason)
+    let rate = try await store.read { tx in
+      guard let problem = try tx.problem(id) else { throw MarkRefusal.noProblem(id) }
+      return try tx.rate(of: problem, at: now)
+    }
     try await store.write { tx in
-      try tx.dismiss(held(id, in: tx), reason: reason, who: who, at: now)
+      try tx.dismiss(held(id, in: tx).id, rate: rate, reason: reason, who: who, at: now)
     }
   }
 

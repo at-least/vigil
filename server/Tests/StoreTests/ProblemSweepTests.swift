@@ -184,7 +184,9 @@ extension Store {
         #expect(events == 0)
         try tx.markFixed(problem, by: commit, who: "claude", at: noon)
         #expect(try tx.read.judge(problem.id, asking: 1, at: noon) == nil)
-        try tx.dismiss(problem, reason: "of nothing", who: "claude", at: noon)
+        try tx.dismiss(
+          problem.id, rate: tx.read.rate(of: problem, at: noon), reason: "of nothing",
+          who: "claude", at: noon)
         #expect(try tx.read.judge(problem.id, asking: 1, at: noon.adding(hour)) == nil)
       }
     }
@@ -267,9 +269,15 @@ extension Store {
           _ = try tx.read.hasUnheard(of: service.id, at: now)
           news += try tx.lookForRestarts(of: service, after: nil, limit: 9, at: now).problems
           news += try tx.lookForSilentProcesses(of: service, after: nil, limit: 9, at: now).problems
-          news += try tx.lookForSilentFlows(of: service, at: now)
+          for flow in try tx.read.flowsWithALongestSilence(of: service.id) {
+            guard let silent = try tx.read.silence(of: flow, of: service, at: now) else { continue }
+            news += try [tx.tell(of: silent, of: service, at: now)].compactMap(\.self)
+          }
         }
-        news += try tx.lookForWhatDidNotFollow(at: now.adding(hour), limit: 100).problems
+        for run in try tx.read.awaitedRuns(dueAt: now.adding(hour), limit: 100) {
+          let judged = try tx.read.judge(run, at: now.adding(hour))
+          news += try [tx.carryOut(judged, of: run, at: now.adding(hour))].compactMap(\.self)
+        }
         let groups = try tx.read.askOfGroups(after: nil, limit: 100, at: now)
         var suspects = groups.suspects
         for service in [shop.app, shop.api] {
@@ -301,7 +309,8 @@ extension Store {
           for id in try tx.read.markedProblems(of: service.id, after: nil, limit: 100) {
             _ = try tx.read.judge(id, asking: 1, at: now).map { try tx.carryOut($0, at: now) }
             let problem = try #require(try tx.read.problem(id))
-            try tx.dismiss(problem, reason: "x", who: "claude", at: now)
+            try tx.dismiss(
+              id, rate: tx.read.rate(of: problem, at: now), reason: "x", who: "claude", at: now)
             _ = try tx.read.judge(id, asking: 1, at: now).map { try tx.carryOut($0, at: now) }
             try tx.reopen(problem, who: "claude", at: now)
           }

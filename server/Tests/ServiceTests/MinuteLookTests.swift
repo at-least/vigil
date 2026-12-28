@@ -125,7 +125,9 @@ func anAppsErrorLeavesTheProblemOfAServersFlow(before: String) async throws {
     if before == "a dismissed one" {
       let ofTheApp = try #require(try await service.allProblems().first)
       try await service.store.write { tx in
-        try tx.dismiss(ofTheApp, reason: "made up", who: "claude", at: noon)
+        try tx.dismiss(
+          ofTheApp.id, rate: tx.read.rate(of: ofTheApp, at: noon), reason: "made up",
+          who: "claude", at: noon)
       }
     }
     try await service.take(

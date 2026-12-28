@@ -13,7 +13,10 @@ extension ReadTx {
     else { return nil }
     guard !problem.facts.rule.countsWhatItFinds else {
       let measure = FixMeasure(
-        since: Share(0, of: try hoursHeard(of: problem.service, from: first.liveAt, to: now)),
+        since: Share(
+          0,
+          of: try hoursHeard(
+            of: problem.service, from: first.liveAt, to: now, holdingTheFixOf: problem.id)),
         during: Share(
           problem.found,
           of: max(1, try hoursHeard(of: problem.service, from: problem.foundFrom, to: fix.at))),
@@ -36,13 +39,14 @@ extension ReadTx {
   }
 
   /// The whole hours of the time in which a process of the service lived and vigil heard it: in no other could anything be found that is
-  /// told by a caller, a process or a silence.
-  private func hoursHeard(of service: ServiceID, from: Timestamp, to: Timestamp) throws -> Int {
-    let lived = try lives(of: service, since: from).filter { $0.from < to }
-      .map { Absence(from: $0.from, to: min($0.to, to)) }
-    let heard = Heard(
-      but: try absences(since: from.adding(-longestBackoff), of: self.service(service).project))
-    return Int(heard.length(of: lived) / 3_600_000_000)
+  /// told by a caller, a process or a silence. Of a fix those say something in which a process lived of a release that holds it.
+  private func hoursHeard(
+    of service: ServiceID, from: Timestamp, to: Timestamp,
+    holdingTheFixOf problem: ProblemID? = nil
+  ) throws -> Int {
+    let heard = try timeHeard(
+      of: self.service(service), from: from, to: to, holdingTheFixOf: problem)
+    return Int(heard / 3_600_000_000)
   }
 
   private func releasesHoldingTheFix(of problem: ProblemID) throws -> [ReleaseID] {
@@ -72,7 +76,7 @@ extension ReadTx {
   /// How often the problem comes now, as a share that a later one can be held against: that of the newest `daysOfARise` days of the kept
   /// ones in which anything of its cause's whole ran, and where nothing did the one that it was opened with; or how often it was found
   /// in how many hours, one at the least, as processes that are killed as they start live for none.
-  func rate(of problem: StoredProblem, at now: Timestamp) throws -> Share {
+  public func rate(of problem: StoredProblem, at now: Timestamp) throws -> Share {
     if problem.facts.rule.countsWhatItFinds {
       let hours = try hoursHeard(of: problem.service, from: problem.foundFrom, to: now)
       return Share(problem.found, of: max(1, hours))
@@ -190,16 +194,17 @@ extension WriteTx {
       """)
   }
 
-  public func dismiss(_ problem: StoredProblem, reason: String, who: String, at now: Timestamp)
-    throws
-  {
-    let rate = try read.rate(of: problem, at: now)
+  /// Says that a problem is none to mend. `rate` is how often it came (`ReadTx.rate`), which is read beside the writer, as it goes
+  /// through all the time since the problem was found.
+  public func dismiss(
+    _ problem: ProblemID, rate: Share, reason: String, who: String, at now: Timestamp
+  ) throws {
     try set(
-      .dismissed(.init(reason: reason, at: now, rate: rate)), .dismissed, on: problem.id, at: now)
+      .dismissed(.init(reason: reason, at: now, rate: rate)), .dismissed, on: problem, at: now)
     try db.execute(
-      "UPDATE problems SET found = 0, found_from = \(now.rawValue) WHERE id = \(problem.id.rawValue)"
+      "UPDATE problems SET found = 0, found_from = \(now.rawValue) WHERE id = \(problem.rawValue)"
     )
-    try log(.dismissed(reason: reason), of: problem.id, who: who, at: now)
+    try log(.dismissed(reason: reason), of: problem, who: who, at: now)
   }
 
   public func reopen(_ problem: StoredProblem, who: String, at now: Timestamp) throws {

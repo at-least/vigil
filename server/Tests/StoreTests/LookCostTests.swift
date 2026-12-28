@@ -348,3 +348,68 @@ private func steps(ofGroupsBesideThoseOf olderDays: Int) async throws -> Int {
   let few = try await steps(ofGroupsBesideThoseOf: 1)
   #expect(try await steps(ofGroupsBesideThoseOf: 10) <= few)
 }
+
+/// The most memory that this process held at once until now, in bytes.
+private func peakMemory() -> Int {
+  var usage = rusage()
+  #if os(Linux)
+    unsafe getrusage(Int32(RUSAGE_SELF.rawValue), &usage)
+    return usage.ru_maxrss * 1_024
+  #else
+    unsafe getrusage(RUSAGE_SELF, &usage)
+    return usage.ru_maxrss
+  #endif
+}
+
+/// What the looks ask of a silent flow, and of a fix and a dismissal of what has no share, goes through every process since then, of which a
+/// server that crashes as it starts has any number: the memory does not follow it. They are asked in a process of its own, whose memory no
+/// other test's adds to.
+@Test func theLivesOfAnyNumberOfProcessesAreNotHeld() async throws {
+  await #expect(processExitsWith: .success) {
+    try await withFolder { folder in
+      let path = folder.appending(path: "vigil.db").path
+      try await Store.make(at: path)
+      let store = try await Store(path: path)
+      let processes = 300_000
+      let spacing: Int64 = 200_000
+      let now = noon.adding(Int64(processes + 1) * spacing)
+      let (api, flow, problem) = try await store.write { tx in
+        let project = try #require(try tx.insertProject(slug: "shop"))
+        let api = try tx.ensureService(project: project, name: "api")
+        let release = try tx.ensureRelease(service: api.id, version: "c1", build: "", at: noon)
+        let flow = try tx.runName("sweep", kind: .flow, of: api.id)
+        try tx.setRule(
+          FlowRule(faults: [], repeatedAfter: 5, longestSilenceSeconds: 3_600, followedBy: []),
+          of: flow, saidByAProcessFrom: noon, at: noon)
+        // each lived for half of the time until the next one
+        try tx.db.execute(
+          """
+          WITH RECURSIVE made(number) AS (SELECT 1 UNION ALL SELECT number + 1 FROM made WHERE number < \(processes))
+          INSERT INTO instances (service_id, instance, host, release_id, started_at, last_at, stopped_at, counts)
+          SELECT \(api.id.rawValue), 'made ' || number, 'web-1', \(release.rawValue), \(noon.rawValue) + number * \(spacing),
+          \(noon.rawValue) + number * \(spacing) + \(spacing / 2), \(noon.rawValue) + number * \(spacing) + \(spacing / 2), 1 FROM made
+          """)
+        let opened = try tx.found(
+          .restarted(api.id, host: SentText("web-1")), by: .restarted, title: SentText("web-1"),
+          of: api, in: release, at: noon
+        ) { .restarted(ProblemFacts.Restart(lastSign: noon, startedAt: noon)) }
+        return (api, flow, try #require(opened?.problem))
+      }
+      let before = peakMemory()
+      let asked = try await store.read { tx in
+        let restarted = try #require(try tx.problem(problem))
+        return (
+          heard: try tx.timeHeard(of: api, from: noon, to: now),
+          silent: try tx.silence(of: flow, of: api, at: now),
+          rate: try tx.rate(of: restarted, at: now)
+        )
+      }
+      let grown = peakMemory() - before
+      precondition(grown < 16 << 20, "\(grown) bytes for \(processes) processes")
+      let heard = Int64(processes) * spacing / 2
+      precondition(asked.heard == heard && asked.silent != nil, "\(asked)")
+      precondition(asked.rate == Share(1, of: Int(heard / 3_600_000_000)), "\(asked)")
+      try await store.close()
+    }
+  }
+}

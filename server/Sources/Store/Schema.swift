@@ -118,9 +118,9 @@ let schema: [SQL] = [
   """
   CREATE INDEX "instances_by_start" ON "instances"("service_id", "host", "started_at")
   """,
-  // how long of a time a process of the service lived
+  // how long of a time a process of the service lived, read from the one that lived last
   """
-  CREATE INDEX "instances_by_life" ON "instances"("service_id", "last_at")
+  CREATE INDEX "instances_by_life" ON "instances"("service_id", \(sql: livedUntil))
   """,
   """
   CREATE INDEX "instances_by_release" ON "instances"("release_id")
@@ -574,6 +574,10 @@ let schema: [SQL] = [
 /// A process that lives as far as is known, or that fell silent and no look has told of yet. The partial index
 /// `instances_living` says it in the same words, and so do the two after it theirs.
 let isLiving: SQL = "stopped_at IS NULL AND counts AND NOT is_judged"
+
+/// Until when a process lived as far as is known: its last sign, or its stop where a batch of it came later. The index
+/// `instances_by_life` says it in the same words.
+let livedUntil: SQL = "MIN(last_at, COALESCE(stopped_at, last_at))"
 
 let countsForACaller: SQL = "caller IS NOT NULL AND counts"
 let hasASubject: SQL = "subject IS NOT NULL"

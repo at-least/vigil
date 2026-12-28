@@ -1501,7 +1501,8 @@ Service (Problems.swift) and the journal do.
   rise in a release that holds its fix opens it as it would a new one.
 - **What `repeated`, `restarted` and `silent` find has no share**, as it is a caller, a process or a silence. The problem's own row counts how often, and its rate is by
   the hour, from `daysOfARise` before it was opened, as one finding in the hour of its opening would say that it comes every hour. The hours are those in which a
-  process of the service lived and vigil heard it (`Heard`), as of every silence: one in which nothing could be found says of no fix that it holds. Where a rule that
+  process of the service lived and vigil heard it (`Heard`), as of every silence: one in which nothing could be found says of no fix that it holds. The hours of the problem are of any
+  process; those since its fix went live are of the processes of the releases that hold it alone, so that after a rollback the release before the fix makes nothing `gone`. Where a rule that
   has a share finds such a problem while it is open, as `more` does the refusals that one caller was the first to have again and again, the problem has the facts
   and the release of that rule from then on, and its fix and its dismissal are
   judged by the share. One more finding in a release that holds the fix brings it back all the same.
@@ -1515,7 +1516,9 @@ Service (Problems.swift) and the journal do.
 
 **What is bounded.** Each statement takes a page or what one release, trace or name has, and each change is a transaction of its own, so a batch waits no longer for a look than for
 another batch. A look reads beside the writer and holds it for what it found: a marked problem too is judged beside it (`ReadTx.judge`), and what
-was judged is written only where the problem still stands as it was read (`WriteTx.carryOut`). The hour's look goes through the groups by the day on which each was met
+was judged is written only where the problem still stands as it was read (`WriteTx.carryOut`). So are a flow and a run that awaits another: the writer asks once more
+whether the `ok` came that was missing. How long a server's processes lived is read as a stream, from the one that lived last back, with none of them held (`timeHeard`), as a server that
+crashes as it starts has tens of thousands a day; a dismissal reads the rate of its problem so before it takes the writer. The hour's look goes through the groups by the day on which each was met
 last, those of the last `daysOfARise` days alone, and holds `maxSuspectsOfAService` suspects of a service, those that chance explains least; its line in the
 journal says how many it left out, which the next one asks of again. What it asks of a trace or a caller for one run is bounded too, as whoever has a key
 can write any number into either. Of a trace it asks for `maxLookedAtOfATrace` of production's runs of the project's servers, and as many of its apps, each by the index, and for

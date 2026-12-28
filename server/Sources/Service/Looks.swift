@@ -178,20 +178,17 @@ extension Service {
       try await look.processes { tx, passed in
         try tx.lookForSilentProcesses(of: service, after: passed, limit: judgedAPage, at: now)
       }
-      look.came.problems += try await look.write { tx in
-        try tx.lookForSilentFlows(of: service, at: now)
+      for flow in try await store.read({ tx in try tx.flowsWithALongestSilence(of: service.id) }) {
+        try Task.checkCancellation()
+        let silent = try await store.read { tx in try tx.silence(of: flow, of: service, at: now) }
+        look.wentOn()
+        guard let silent else { continue }
+        look.came.problems += try await look.write { tx in
+          try [tx.tell(of: silent, of: service, at: now)].compactMap(\.self)
+        }
       }
     }
-    var judged = 0
-    repeat {
-      try Task.checkCancellation()
-      let page = try await look.write { tx in
-        try tx.lookForWhatDidNotFollow(at: now, limit: judgedAPage)
-      }
-      judged = page.judged
-      look.came.asked += judged
-      look.came.problems += page.problems
-    } while judged == judgedAPage
+    try await lookForWhatDidNotFollow(&look, now: now)
 
     let (ofGroups, sharesOfGroups) = try await lookAtGroups(now: now, in: &look)
     for project in try await store.read({ tx in try tx.projects() }) {
@@ -266,6 +263,25 @@ extension Service {
       }
     }
     try await look.write { tx in try tx.endHour(at: now) }
+  }
+
+  /// Judges the runs that another flow was to follow by now, beside the writer, and holds it a page at a time for what that came to: each
+  /// is away then, or due later.
+  private func lookForWhatDidNotFollow(_ look: inout LookUnderWay, now: Timestamp) async throws {
+    while true {
+      let due = try await store.read { tx in try tx.awaitedRuns(dueAt: now, limit: judgedAPage) }
+      guard !due.isEmpty else { return }
+      var judged: [(run: AwaitedRun, is: AwaitedRunIs)] = []
+      for run in due {
+        try Task.checkCancellation()
+        judged.append((run, try await store.read { tx in try tx.judge(run, at: now) }))
+        look.wentOn()
+      }
+      look.came.asked += judged.count
+      look.came.problems += try await look.write { [judged] tx in
+        try judged.compactMap { try tx.carryOut($0.is, of: $0.run, at: now) }
+      }
+    }
   }
 
   /// Opens the problems of the groups that have none yet or whose fix did not hold before its release was live, and answers the groups of a `warn` whose share rose.

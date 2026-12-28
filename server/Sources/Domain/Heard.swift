@@ -54,35 +54,72 @@ public let awayAfter: Int64 = 300_000_000
 
 /// What of the time vigil heard: all but its absences, each with the time in which an SDK may still wait after it.
 public struct Heard: Equatable, Sendable {
-  private var absences: [Absence]
+  fileprivate var absences: [Absence]
 
   public init(but absences: [Absence]) {
     self.absences = absences.map { Absence(from: $0.from, to: $0.to.adding(longestBackoff)) }
   }
 
-  /// How long of `spans` vigil heard, each moment once however many of them it is in.
-  public func length(of spans: [Absence]) -> Int64 {
-    let whole = joined(spans)
-    let away = joined(absences)
-    return whole.reduce(0) { sum, span in
-      sum + (span.to.rawValue - span.from.rawValue)
-        - away.reduce(0) { lost, absence in
-          lost
-            + max(
-              0,
-              min(span.to.rawValue, absence.to.rawValue)
-                - max(span.from.rawValue, absence.from.rawValue))
-        }
-    }
-  }
-
   public func length(from: Timestamp, to: Timestamp) -> Int64 {
-    from < to ? length(of: [Absence(from: from, to: to)]) : 0
+    var time = TimeHeard(self)
+    time.add(from: from, to: to)
+    return time.length
   }
 
   /// Whether vigil heard the whole of the time.
   public func isWhole(from: Timestamp, to: Timestamp) -> Bool {
     !absences.contains { $0.from <= to && $0.to >= from }
+  }
+}
+
+/// How long of many spans vigil heard, each moment once however many of them it is in. It is given them one by one, the one that ends last
+/// first, and holds none of them but the one that it is in.
+public struct TimeHeard: Sendable {
+  /// Those that a later span may still touch, in order.
+  private var absences: [Absence]
+  /// What the spans that touch each other came to so far.
+  private var span: Absence?
+  private var ofTheSpansBefore: Int64 = 0
+
+  public init(_ heard: Heard) {
+    absences = joined(heard.absences)
+  }
+
+  /// Takes the next span, which ends no later than the one before it; one that ends before it starts is none.
+  public mutating func add(from: Timestamp, to: Timestamp) {
+    guard from < to else { return }
+    guard let open = span else {
+      span = Absence(from: from, to: to)
+      return
+    }
+    guard to <= open.to else {
+      fatalError("a span that ends at \(to) came after one that ends at \(open.to)")
+    }
+    if to >= open.from {
+      span = Absence(from: min(from, open.from), to: open.to)
+    } else {
+      ofTheSpansBefore += heard(of: open)
+      span = Absence(from: from, to: to)
+    }
+  }
+
+  /// How long of what it was given vigil heard, in microseconds.
+  public var length: Int64 {
+    var asked = self
+    return ofTheSpansBefore + (span.map { asked.heard(of: $0) } ?? 0)
+  }
+
+  /// How long of the span vigil heard. The absences that no earlier span can touch are let go.
+  private mutating func heard(of span: Absence) -> Int64 {
+    var length = span.to.rawValue - span.from.rawValue
+    while let last = absences.last {
+      length -= max(
+        0,
+        min(span.to.rawValue, last.to.rawValue) - max(span.from.rawValue, last.from.rawValue))
+      guard last.from >= span.from else { break }
+      absences.removeLast()
+    }
+    return length
   }
 }
 
