@@ -210,9 +210,8 @@ extension WriteTx {
       """)
   }
 
-  /// Says that a problem is none to mend. `rate` is how often it came (`ReadTx.rate`), which is read beside the writer, as it goes
-  /// through all the time since the problem was found.
-  public func dismiss(
+  /// Says that a problem is none to mend. `rate` is how often it came.
+  func dismiss(
     _ problem: ProblemID, rate: Share, reason: String, who: String, at now: Timestamp
   ) throws {
     try set(
@@ -272,39 +271,6 @@ extension WriteTx {
   func holdFixes(_ release: ReleaseID, of service: ServiceID, namedBy commit: CommitSHA) throws {
     try holdFixes(release, of: service, commits: [commit], reaching: [])
   }
-
-  /// Writes what a problem was judged to have come to, where it still stands as it was read: one that was opened again, or marked anew,
-  /// since then is the next look's to judge.
-  public func carryOut(_ judgement: Judgement, at now: Timestamp) throws -> ProblemNews? {
-    let asRead = judgement.problem
-    guard let problem = try read.problem(asRead.id), problem.state == asRead.state,
-      problem.mark == asRead.mark, problem.facts == asRead.facts
-    else { return nil }
-    func news(_ what: ProblemNews.What) -> ProblemNews {
-      ProblemNews(
-        what, problem: problem.id, project: problem.project, service: problem.service,
-        rule: problem.facts.rule)
-    }
-    func set(_ state: ProblemState, _ change: ProblemChange, _ what: ProblemNews.What) throws
-      -> ProblemNews
-    {
-      try self.set(state, of: problem.id, at: now)
-      try log(change, of: problem.id, who: nil, at: now)
-      return news(what)
-    }
-    switch judgement.cameTo {
-    case .moreOften(let since):
-      try reopen(
-        problem, .moreOften(since), facts: problem.facts, in: problem.release, found: problem.found,
-        who: nil, at: now)
-      return news(.moreOften)
-    case .back(let facts, let release):
-      try reopen(problem, .back(facts), facts: facts, in: release, found: 0, who: nil, at: now)
-      return news(.back)
-    case .gone(let measure): return try set(.gone, .gone(measure), .gone)
-    case .quiet(let measure): return try set(.quiet, .quiet(measure), .quiet)
-    }
-  }
 }
 
 /// What a look judged a marked problem to have come to, and the problem as it was then.
@@ -316,15 +282,118 @@ public struct Judgement: Equatable, Sendable {
     case quiet(FixMeasure)
   }
 
+  /// As it was read.
   public var problem: StoredProblem
   public var cameTo: CameTo
 }
 
+extension Judgement: Judged {
+  public var subject: ProblemID { problem.id }
+  public var basis: StoredProblem? { problem }
+
+  public static func basis(of problem: ProblemID, readBy tx: ReadTx) throws -> StoredProblem? {
+    try tx.problem(problem)
+  }
+
+  public func write(by writer: inout WriterOfWhatStands) throws -> [ProblemNews] {
+    let (tx, now) = (writer.tx, writer.now)
+    func news(_ what: ProblemNews.What) -> [ProblemNews] {
+      [
+        ProblemNews(
+          what, problem: problem.id, project: problem.project, service: problem.service,
+          rule: problem.facts.rule)
+      ]
+    }
+    func set(_ state: ProblemState, _ change: ProblemChange, _ what: ProblemNews.What) throws
+      -> [ProblemNews]
+    {
+      try tx.set(state, of: problem.id, at: now)
+      try tx.log(change, of: problem.id, who: nil, at: now)
+      return news(what)
+    }
+    switch cameTo {
+    case .moreOften(let since):
+      try tx.reopen(
+        problem, .moreOften(since), facts: problem.facts, in: problem.release, found: problem.found,
+        who: nil, at: now)
+      return news(.moreOften)
+    case .back(let facts, let release):
+      try tx.reopen(problem, .back(facts), facts: facts, in: release, found: 0, who: nil, at: now)
+      return news(.back)
+    case .gone(let measure): return try set(.gone, .gone(measure), .gone)
+    case .quiet(let measure): return try set(.quiet, .quiet(measure), .quiet)
+    }
+  }
+}
+
+/// That somebody dismisses a problem, with how often it came until then, which is read beside the writer, as it goes through all the time
+/// since the problem was found.
+public struct Dismissal: Equatable, Sendable {
+  /// As it was read.
+  var problem: StoredProblem
+  var rate: Share
+  var reason: String
+  var who: String
+}
+
+extension Dismissal: Judged {
+  public var subject: ProblemID { problem.id }
+  public var basis: StoredProblem? { problem }
+
+  public static func basis(of problem: ProblemID, readBy tx: ReadTx) throws -> StoredProblem? {
+    try tx.problem(problem)
+  }
+
+  public func write(by writer: inout WriterOfWhatStands) throws -> [ProblemNews] {
+    try writer.tx.dismiss(problem.id, rate: rate, reason: reason, who: who, at: writer.now)
+    return []
+  }
+}
+
+/// A rise as it joins the problem of its cause.
+public struct Rise: Equatable, Sendable {
+  public var suspect: Suspect
+  /// The problem that its cause had, as it was read.
+  var problem: StoredProblem?
+}
+
+extension Rise: Judged {
+  public var subject: (cause: Cause, project: ProjectID) {
+    (suspect.cause, suspect.service.project)
+  }
+  public var basis: StoredProblem? { problem }
+
+  public static func basis(of asked: (cause: Cause, project: ProjectID), readBy tx: ReadTx) throws
+    -> StoredProblem?
+  {
+    try tx.problem(of: asked.cause, in: asked.project)
+  }
+
+  public func write(by writer: inout WriterOfWhatStands) throws -> [ProblemNews] {
+    try [
+      writer.tx.found(
+        suspect.cause, by: suspect.facts.rule, title: suspect.title, of: suspect.service,
+        in: suspect.release, at: writer.now
+      ) { suspect.facts }
+    ].compactMap(\.self)
+  }
+}
+
 extension ReadTx {
+  /// What a dismissal of the problem at `now` is to write, nil where there is no such problem.
+  public func dismissal(of id: ProblemID, reason: String, who: String, at now: Timestamp) throws
+    -> Dismissal?
+  {
+    guard let problem = try Dismissal.basis(of: id, readBy: self) else { return nil }
+    return Dismissal(
+      problem: problem, rate: try rate(of: problem, at: now), reason: reason, who: who)
+  }
+
   /// Judges a problem that somebody marked: whether its fix holds, whether its share rose again, and whether one that was
   /// dismissed comes more often. `asking` is of how many a look asks. Nil where it stays as it is.
   public func judge(_ id: ProblemID, asking: Int, at now: Timestamp) throws -> Judgement? {
-    guard let problem = try problem(id), let mark = problem.mark else { return nil }
+    guard let problem = try Judgement.basis(of: id, readBy: self), let mark = problem.mark
+    else { return nil }
     let rule = problem.facts.rule
     if case .dismissed(let dismissal) = mark {
       let since: Share
@@ -368,10 +437,11 @@ extension ReadTx {
   /// The suspect as it joins the problem of its cause: one that is open and has no share, as `repeated` found it, takes a rise from its own release on.
   /// So of a rise since an older one, from before a fix as it may be, it is asked whether the releases since the problem's own rose over the
   /// same share, and the suspect is of these. Nil where they did not.
-  public func asItJoins(_ suspect: Suspect, asking: Int, at now: Timestamp) throws -> Suspect? {
-    guard let held = try problem(of: suspect.cause, in: suspect.service.project),
-      held.isOfNewerThan(suspect.release, by: suspect.facts.rule), let own = held.release
-    else { return suspect }
+  public func asItJoins(_ suspect: Suspect, asking: Int, at now: Timestamp) throws -> Rise? {
+    let held = try Rise.basis(of: (suspect.cause, suspect.service.project), readBy: self)
+    guard let held, held.isOfNewerThan(suspect.release, by: suspect.facts.rule),
+      let own = held.release
+    else { return Rise(suspect: suspect, problem: held) }
     guard
       let rise = try rise(
         of: suspect.cause, over: suspect.facts, of: suspect.service,
@@ -380,7 +450,7 @@ extension ReadTx {
     else { return nil }
     var suspect = suspect
     (suspect.facts, suspect.release, suspect.chance) = rise
-    return suspect
+    return Rise(suspect: suspect, problem: held)
   }
 
   /// The least likely rise of the cause's share over the one before the rise that `facts` are of, among the live releases of the last

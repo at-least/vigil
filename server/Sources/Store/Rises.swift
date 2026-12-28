@@ -44,6 +44,30 @@ public struct GroupPlace: Equatable, Sendable {
   public var group: GroupID
 }
 
+/// A group of which the hour's look found that its problem is to open in the release.
+public struct GroupToOpen: Equatable, Sendable {
+  public var group: GroupID
+  public var release: ReleaseID
+  var project: ProjectID
+  /// The problem that it had, as it was read.
+  var problem: StoredProblem?
+}
+
+extension GroupToOpen: Judged {
+  public var subject: (group: GroupID, project: ProjectID) { (group, project) }
+  public var basis: StoredProblem? { problem }
+
+  public static func basis(of asked: (group: GroupID, project: ProjectID), readBy tx: ReadTx)
+    throws -> StoredProblem?
+  {
+    try tx.problem(of: .group(asked.group), in: asked.project)
+  }
+
+  public func write(by writer: inout WriterOfWhatStands) throws -> [ProblemNews] {
+    try writer.tx.met(group, in: release, trace: nil, reading: &writer.wholes)
+  }
+}
+
 /// What an hour's look asked of a part of a service: how many shares, and which of them are suspects.
 public struct Asked: Equatable, Sendable {
   public var shares = 0
@@ -273,7 +297,7 @@ extension ReadTx {
   // lookup: how many shares were asked of a service, found by the service
   public func askOfGroups(after passed: GroupPlace?, limit: Int, at now: Timestamp) throws -> (
     last: GroupPlace?,
-    shares: [ServiceID: Int], suspects: [Suspect], toOpen: [(group: GroupID, release: ReleaseID)]
+    shares: [ServiceID: Int], suspects: [Suspect], toOpen: [GroupToOpen]
   ) {
     let day = now.day - Int64(daysOfARise)
     let afterIt: SQL =
@@ -281,15 +305,15 @@ extension ReadTx {
       ?? ""
     let rows = try db.rows(
       """
-      SELECT groups.id, groups.service_id, groups.title, groups.is_warning, groups.seen_day,
-      problems.id AS problem, problems.state FROM groups INDEXED BY groups_by_day LEFT JOIN problems ON problems.group_id = groups.id
+      SELECT groups.id, groups.service_id, groups.title, groups.is_warning, groups.seen_day
+      FROM groups INDEXED BY groups_by_day
       WHERE groups.has_hours = 1 AND groups.seen_day >= \(day)\(sql: afterIt)
       ORDER BY groups.seen_day DESC, groups.id DESC LIMIT \(limit)
       """)
     // lookup: as of the answer
     var shares: [ServiceID: Int] = [:]
     var suspects: [Suspect] = []
-    var toOpen: [(group: GroupID, release: ReleaseID)] = []
+    var toOpen: [GroupToOpen] = []
     // lookup: a service's counts, read once a page, found by the service
     var services:
       [ServiceID: (
@@ -306,20 +330,23 @@ extension ReadTx {
       guard let (service, live, counted, wholes) = services[id] else { continue }
       let events = try events(of: group, in: counted)
       if try !row["is_warning"] {
-        let problem: ProblemID? = try row.rawIfAny("problem")
-        let state: ProblemState? = try row.rawIfAny("state")
+        let problem = try GroupToOpen.basis(of: (group, service.project), readBy: self)
         let first = try live.first { release in
           guard events[release.id] ?? 0 > 0 else { return false }
-          guard let problem, let state else { return true }
-          switch state {
+          guard let problem else { return true }
+          switch problem.state {
           case .open, .dismissed: return false
           // of one that nobody marked no release holds a fix
           case .fixed, .gone, .quiet:
-            return try holdsTheFix(release.id, of: problem)
+            return try holdsTheFix(release.id, of: problem.id)
               && met(group, in: release, afterTheMarkOf: problem, counted)
           }
         }
-        if let first { toOpen.append((group, first.id)) }
+        if let first {
+          toOpen.append(
+            GroupToOpen(
+              group: group, release: first.id, project: service.project, problem: problem))
+        }
         continue
       }
       shares[id, default: 0] += 1
@@ -343,10 +370,10 @@ extension ReadTx {
   /// release met before. What one that was live met in the rest of the mark's hour opened the problem as it was counted; of one that was not live
   /// that hour is asked too, as nobody was told of it.
   private func met(
-    _ group: GroupID, in release: LiveRelease, afterTheMarkOf problem: ProblemID,
+    _ group: GroupID, in release: LiveRelease, afterTheMarkOf problem: StoredProblem,
     _ counted: CountedIn
   ) throws -> Bool {
-    guard case .fixed(let fix) = try self.problem(problem)?.mark else { return false }
+    guard case .fixed(let fix) = problem.mark else { return false }
     var since = counted
     since.releases = [release.id]
     since.from = max(counted.from, release.liveAt <= fix.at ? fix.at.hour + 1 : fix.at.hour)

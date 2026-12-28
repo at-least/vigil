@@ -103,7 +103,7 @@ private struct LookUnderWay {
         wentOn()
       } else {
         came.problems += try await write { tx in
-          try lost.compactMap { try tx.carryOut($0, of: service, at: now) }
+          try tx.carryOut(lost, at: now).news
         }
       }
       passed = last
@@ -188,7 +188,7 @@ extension Service {
         look.wentOn()
         guard let silent else { continue }
         look.came.problems += try await look.write { tx in
-          try [tx.tell(of: silent, of: service, at: now)].compactMap(\.self)
+          try tx.carryOut([silent], at: now).news
         }
       }
     }
@@ -230,7 +230,7 @@ extension Service {
             try tx.problem(of: cause, in: project.id).map { !$0.state.isOver } ?? false
           }
         }
-      var own: ArraySlice<Suspect> = []
+      var own: ArraySlice<Rise> = []
       for suspect in ofThemselves {
         let asking = asking[suspect.service.id] ?? 1
         if let joins = try await store.read({ tx in
@@ -244,12 +244,7 @@ extension Service {
         let page = own.prefix(judgedAPage)
         own = own.dropFirst(judgedAPage)
         look.came.problems += try await look.write { tx in
-          try page.compactMap { suspect in
-            try tx.found(
-              suspect.cause, by: suspect.facts.rule, title: suspect.title, of: suspect.service,
-              in: suspect.release, at: now
-            ) { suspect.facts }
-          }
+          try tx.carryOut(page, at: now).news
         }
       }
       for service in services {
@@ -268,7 +263,7 @@ extension Service {
             look.wentOn()
             guard let judgement else { continue }
             look.came.problems += try await look.write { tx in
-              try [tx.carryOut(judgement, at: now)].compactMap(\.self)
+              try tx.carryOut([judgement], at: now).news
             }
           }
           look.came.asked += page.count
@@ -280,20 +275,24 @@ extension Service {
   }
 
   /// Judges the runs that another flow was to follow by now, beside the writer, and holds it a page at a time for what that came to: each
-  /// is away then, or due later.
+  /// is away then, or due later, but one whose basis moved, which stays as it is and is passed.
   private func lookForWhatDidNotFollow(_ look: inout LookUnderWay, now: Timestamp) async throws {
+    var passed: AwaitedRun?
     while true {
-      let due = try await store.read { tx in try tx.awaitedRuns(dueAt: now, limit: judgedAPage) }
-      guard !due.isEmpty else { return }
-      var judged: [(run: AwaitedRun, is: AwaitedRunIs)] = []
+      let due = try await store.read { [passed] tx in
+        try tx.awaitedRuns(dueAt: now, after: passed, limit: judgedAPage)
+      }
+      guard let last = due.last else { return }
+      passed = last
+      var judged: [JudgedRun] = []
       for run in due {
         try Task.checkCancellation()
-        judged.append((run, try await store.read { tx in try tx.judge(run, at: now) }))
+        judged.append(try await store.read { tx in try tx.judge(run, at: now) })
         look.wentOn()
       }
       look.came.asked += judged.count
       look.came.problems += try await look.write { [judged] tx in
-        try judged.compactMap { try tx.carryOut($0.is, of: $0.run, at: now) }
+        try tx.carryOut(judged, at: now).news
       }
     }
   }
@@ -323,10 +322,7 @@ extension Service {
       if !page.toOpen.isEmpty {
         let toOpen = page.toOpen
         look.came.problems += try await look.write { tx in
-          var wholes = WholesReadOnce(at: now)
-          return try toOpen.flatMap {
-            try tx.met($0.group, in: $0.release, trace: nil, reading: &wholes)
-          }
+          try tx.carryOut(toOpen, at: now).news
         }
       }
     }

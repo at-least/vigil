@@ -267,20 +267,18 @@ extension Store {
           news += try tx.lookAtRuns(at: then).problems
         }
         for service in try tx.read.servers() {
-          for lost in try tx.read.killedProcesses(of: service, after: nil, limit: 9, at: now).lost {
-            news += try [tx.carryOut(lost, of: service, at: now)].compactMap(\.self)
-          }
-          for lost in try tx.read.silentProcesses(of: service, after: nil, limit: 9, at: now).lost {
-            news += try [tx.carryOut(lost, of: service, at: now)].compactMap(\.self)
-          }
+          let killed = try tx.read.killedProcesses(of: service, after: nil, limit: 9, at: now).lost
+          news += try tx.carryOut(killed, at: now).news
+          let silent = try tx.read.silentProcesses(of: service, after: nil, limit: 9, at: now).lost
+          news += try tx.carryOut(silent, at: now).news
           for flow in try tx.read.flowsWithALongestSilence(of: service.id) {
             guard let silent = try tx.read.silence(of: flow, of: service, at: now) else { continue }
-            news += try [tx.tell(of: silent, of: service, at: now)].compactMap(\.self)
+            news += try tx.carryOut([silent], at: now).news
           }
         }
-        for run in try tx.read.awaitedRuns(dueAt: now.adding(hour), limit: 100) {
+        for run in try tx.read.awaitedRuns(dueAt: now.adding(hour), after: nil, limit: 100) {
           let judged = try tx.read.judge(run, at: now.adding(hour))
-          news += try [tx.carryOut(judged, of: run, at: now.adding(hour))].compactMap(\.self)
+          news += try tx.carryOut([judged], at: now.adding(hour)).news
         }
         let groups = try tx.read.askOfGroups(after: nil, limit: 100, at: now)
         var suspects = groups.suspects
@@ -291,12 +289,8 @@ extension Store {
               .suspects
           }
         }
-        for suspect in suspects {
-          _ = try tx.found(
-            suspect.cause, by: suspect.facts.rule, title: suspect.title, of: suspect.service,
-            in: suspect.release, at: now
-          ) { suspect.facts }
-        }
+        _ = try tx.carryOut(
+          suspects.compactMap { try tx.read.asItJoins($0, asking: 1, at: now) }, at: now)
         _ = try tx.read.whatIsNotTold(of: shop.project, at: now)
         for problem in try tx.read.problems(of: shop.project, after: nil, limit: 100) {
           try tx.markFixed(problem, by: commit, who: "claude", at: now)
@@ -311,11 +305,11 @@ extension Store {
           }
           _ = try tx.read.commits(beginningWith: "bbbbbbb", of: service.id)
           for id in try tx.read.markedProblems(of: service.id, after: nil, limit: 100) {
-            _ = try tx.read.judge(id, asking: 1, at: now).map { try tx.carryOut($0, at: now) }
+            _ = try tx.read.judge(id, asking: 1, at: now).map { try tx.carryOut([$0], at: now) }
             let problem = try #require(try tx.read.problem(id))
             try tx.dismiss(
               id, rate: tx.read.rate(of: problem, at: now), reason: "x", who: "claude", at: now)
-            _ = try tx.read.judge(id, asking: 1, at: now).map { try tx.carryOut($0, at: now) }
+            _ = try tx.read.judge(id, asking: 1, at: now).map { try tx.carryOut([$0], at: now) }
             try tx.reopen(problem, who: "claude", at: now)
           }
         }

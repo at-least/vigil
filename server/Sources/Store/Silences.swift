@@ -78,15 +78,77 @@ extension ReadTx {
   }
 }
 
-/// A process that a look judged, beside the writer, to live no more, as it was read: that is written only where it still stands.
+/// A process that a look judged, beside the writer, to live no more.
 public struct LostProcess: Equatable, Sendable {
+  fileprivate var service: StoredService
   fileprivate var process: Living
-  /// The first start on its host that may be of the one in its place.
-  fileprivate var nextStart: Timestamp?
+  public fileprivate(set) var basis: AsItWasLost
   /// What is told of it: nothing where it may have said that it stopped while vigil did not hear.
   fileprivate var facts: ProblemFacts?
   /// Until when the service had no process that sent, nil where that goes on.
   fileprivate var noneSentUntil: Timestamp?
+}
+
+/// What says that a process is lost, and that nothing was heard of its service after it.
+public struct AsItWasLost: Equatable, Sendable {
+  /// Its last sign, nil where it stopped, or was judged already.
+  fileprivate var lastAt: Timestamp?
+  /// The first start on its host that may be of the one in its place.
+  fileprivate var nextStart: Timestamp?
+  /// Whether a process of the service gave a sign after its last one. When that was is not asked again, as it is read of all that lived since.
+  fileprivate var didAnySendSince: Bool
+}
+
+extension LostProcess: Judged {
+  public struct Subject {
+    fileprivate var service: ServiceID
+    fileprivate var process: Living
+  }
+  public var subject: Subject { Subject(service: service.id, process: process) }
+
+  public static func basis(of asked: Subject, readBy tx: ReadTx) throws -> AsItWasLost {
+    let (service, process) = (asked.service.rawValue, asked.process)
+    let living = try tx.db.row(
+      """
+      SELECT last_at FROM instances WHERE service_id = \(service) AND instance = \(process.instance) AND \(sql: isLiving)
+      """)
+    let sentSince = try tx.db.row(
+      """
+      SELECT 1 FROM instances INDEXED BY instances_by_life WHERE service_id = \(service)
+      AND \(sql: livedUntil) > \(process.lastAt.rawValue) AND counts LIMIT 1
+      """)
+    return AsItWasLost(
+      lastAt: try living?.raw("last_at"),
+      nextStart: try tx.nextStart(after: process, of: asked.service),
+      didAnySendSince: sentSince != nil)
+  }
+
+  /// Writes that a process lives no more, and tells of it. The silence of the service from its last sign on is written down beside it,
+  /// which goes on until the first other one started after it, or a batch comes (`sawInstance`). Where one that lived already gave a
+  /// sign after it there is none: that one served on.
+  public func write(by writer: inout WriterOfWhatStands) throws -> [ProblemNews] {
+    let tx = writer.tx
+    try tx.db.execute(
+      """
+      UPDATE instances SET is_judged = 1 WHERE service_id = \(service.id.rawValue) AND instance = \(process.instance)
+      """)
+    guard let facts else { return [] }
+    if noneSentUntil != process.lastAt {
+      try tx.db.execute(
+        """
+        INSERT INTO silences (service_id, from_at, to_at)
+        VALUES (\(service.id.rawValue), \(process.lastAt.rawValue), \(noneSentUntil?.rawValue))
+        """)
+    }
+    let host = SentText(process.host)
+    return try [
+      tx.found(
+        facts.rule == .restarted
+          ? .restarted(service.id, host: host) : .silent(service.id, host: host),
+        by: facts.rule, title: host, of: service, in: process.release, at: writer.now
+      ) { facts }
+    ].compactMap(\.self)
+  }
 }
 
 extension ReadTx {
@@ -131,16 +193,17 @@ extension ReadTx {
     let heard = try heard(of: service.project, from: earliest.adding(-startsBefore), to: now)
     var lost: [LostProcess] = []
     for process in page where heard.length(from: process.lastAt, to: now) >= silence {
-      let next = try nextStart(after: process, of: service.id)
-      let start = next.flatMap {
+      let basis = try LostProcess.basis(
+        of: LostProcess.Subject(service: service.id, process: process), readBy: self)
+      let start = basis.nextStart.flatMap {
         heard.length(from: process.lastAt, to: $0) <= silentAfter ? $0 : nil
       }
       guard let facts = judge(process, start, heard) else { continue }
       lost.append(
         LostProcess(
-          process: process, nextStart: next, facts: facts,
-          noneSentUntil: facts == nil
-            ? nil : try firstLife(of: service.id, after: process.lastAt)))
+          service: service, process: process, basis: basis, facts: facts,
+          noneSentUntil: facts != nil && basis.didAnySendSince
+            ? try firstLife(of: service.id, after: process.lastAt) : nil))
     }
     return (page.count == limit ? page.last?.instance : nil, lost)
   }
@@ -160,76 +223,62 @@ extension ReadTx {
       WHERE service_id = \(service.rawValue) AND \(sql: livedUntil) > \(time.rawValue) AND counts
       """)?.rawIfAny("from_at")
   }
-
-  /// Whether what was judged of the process is so still: it gave no sign since, none started that would be the one in its place,
-  /// and where none sent after it none did since.
-  fileprivate func stillStands(_ lost: LostProcess, of service: ServiceID) throws -> Bool {
-    let process = lost.process
-    let isUnheard =
-      try db.row(
-        """
-        SELECT 1 FROM instances WHERE service_id = \(service.rawValue) AND instance = \(process.instance)
-        AND \(sql: isLiving) AND last_at = \(process.lastAt.rawValue)
-        """) != nil
-    guard isUnheard, try nextStart(after: process, of: service) == lost.nextStart else {
-      return false
-    }
-    guard lost.facts != nil, lost.noneSentUntil == nil else { return true }
-    return try db.row(
-      """
-      SELECT 1 FROM instances INDEXED BY instances_by_life WHERE service_id = \(service.rawValue)
-      AND \(sql: livedUntil) > \(process.lastAt.rawValue) AND counts LIMIT 1
-      """) == nil
-  }
 }
 
-extension WriteTx {
-  /// Writes that a process lives no more, and tells of it, where that still stands: else the next look judges it again. The silence of the
-  /// service from its last sign on is written down beside it, which goes on until the first other one started after it, or a batch
-  /// comes (`sawInstance`). Where one that lived already gave a sign after it there is none: that one served on.
-  public func carryOut(_ lost: LostProcess, of service: StoredService, at now: Timestamp) throws
-    -> ProblemNews?
-  {
-    guard try read.stillStands(lost, of: service.id) else { return nil }
-    let process = lost.process
-    try db.execute(
-      """
-      UPDATE instances SET is_judged = 1 WHERE service_id = \(service.id.rawValue) AND instance = \(process.instance)
-      """)
-    guard let facts = lost.facts else { return nil }
-    if lost.noneSentUntil != process.lastAt {
-      try db.execute(
-        """
-        INSERT INTO silences (service_id, from_at, to_at)
-        VALUES (\(service.id.rawValue), \(process.lastAt.rawValue), \(lost.noneSentUntil?.rawValue))
-        """)
-    }
-    let host = SentText(process.host)
-    return try found(
-      facts.rule == .restarted
-        ? .restarted(service.id, host: host) : .silent(service.id, host: host),
-      by: facts.rule, title: host, of: service, in: process.release, at: now
-    ) { facts }
-  }
-}
-
-/// A flow that was read to be silent for longer than its rule says: that it is so is told only where it is still as it was.
+/// A flow that was read to be silent for longer than its rule says.
 public struct SilentFlow: Equatable, Sendable {
+  fileprivate var service: StoredService
   fileprivate var flow: BoundFlow
   /// The newest that was live, which it is told of.
   fileprivate var release: ReleaseID
 }
 
 /// A flow whose rule says how long it may be without an `ok`.
-private struct BoundFlow: Equatable, Sendable {
-  var name: RunNameID
-  var title: String
-  var longestSeconds: Int64
-  var lastOK: Timestamp?
+public struct BoundFlow: Equatable, Sendable {
+  fileprivate var name: RunNameID
+  fileprivate var title: String
+  fileprivate var longestSeconds: Int64
+  fileprivate var lastOK: Timestamp?
   /// From when on its rule bounds a silence.
-  var boundFrom: Timestamp
+  fileprivate var boundFrom: Timestamp
   /// The problem that its silence has.
-  var problem: StoredProblem?
+  fileprivate var problem: StoredProblem?
+}
+
+extension SilentFlow: Judged {
+  public var subject: (flow: RunNameID, service: StoredService) { (flow.name, service) }
+  public var basis: BoundFlow? { flow }
+
+  /// The flow as it is now, nil where no rule says how long it may be silent.
+  public static func basis(of asked: (flow: RunNameID, service: StoredService), readBy tx: ReadTx)
+    throws -> BoundFlow?
+  {
+    guard
+      let row = try tx.db.row(
+        """
+        SELECT name, rule, last_ok_at, silent_from FROM run_names WHERE id = \(asked.flow.rawValue)
+        AND silent_from IS NOT NULL AND counts
+        """)
+    else { return nil }
+    let rule: FlowRule? = try row.jsonIfAny("rule")
+    guard let longest = rule?.longestSilenceSeconds else { return nil }
+    return BoundFlow(
+      name: asked.flow, title: try row["name"], longestSeconds: longest,
+      lastOK: try row.rawIfAny("last_ok_at"), boundFrom: try row.raw("silent_from"),
+      problem: try tx.problem(of: .silentFlow(asked.flow), in: asked.service.project))
+  }
+
+  public func write(by writer: inout WriterOfWhatStands) throws -> [ProblemNews] {
+    try [
+      writer.tx.found(
+        .silentFlow(flow.name), by: .silent, title: SentText(flow.title), of: service,
+        in: release, at: writer.now
+      ) {
+        .silentFlow(
+          ProblemFacts.SilentFlow(lastOK: flow.lastOK, longestSeconds: flow.longestSeconds))
+      }
+    ].compactMap(\.self)
+  }
 }
 
 extension ReadTx {
@@ -247,7 +296,7 @@ extension ReadTx {
   public func silence(of flow: RunNameID, of service: StoredService, at now: Timestamp) throws
     -> SilentFlow?
   {
-    guard let flow = try boundFlow(flow, of: service),
+    guard let flow = try SilentFlow.basis(of: (flow, service), readBy: self),
       let newest = try liveReleases(of: service.id, namedSince: 0).last
     else { return nil }
     let fixLiveAt = try flow.problem.flatMap { try firstRelease(holdingTheFixOf: $0.id)?.liveAt }
@@ -262,43 +311,7 @@ extension ReadTx {
       try timeHeard(of: service, from: since, to: now)
         >= Timestamp(rawValue: 0).adding(seconds: flow.longestSeconds).rawValue
     else { return nil }
-    return SilentFlow(flow: flow, release: newest.id)
-  }
-
-  /// The flow as it is now, nil where no rule says how long it may be silent.
-  fileprivate func boundFlow(_ name: RunNameID, of service: StoredService) throws
-    -> BoundFlow?
-  {
-    guard
-      let row = try db.row(
-        """
-        SELECT name, rule, last_ok_at, silent_from FROM run_names WHERE id = \(name.rawValue)
-        AND silent_from IS NOT NULL AND counts
-        """)
-    else { return nil }
-    let rule: FlowRule? = try row.jsonIfAny("rule")
-    guard let longest = rule?.longestSilenceSeconds else { return nil }
-    return BoundFlow(
-      name: name, title: try row["name"], longestSeconds: longest,
-      lastOK: try row.rawIfAny("last_ok_at"), boundFrom: try row.raw("silent_from"),
-      problem: try problem(of: .silentFlow(name), in: service.project))
-  }
-}
-
-extension WriteTx {
-  /// Tells of a flow that was read to be silent, where it is still as it was: not where an `ok` came since, or somebody marked its problem.
-  public func tell(of silent: SilentFlow, of service: StoredService, at now: Timestamp) throws
-    -> ProblemNews?
-  {
-    let flow = silent.flow
-    guard try read.boundFlow(flow.name, of: service) == flow else { return nil }
-    return try found(
-      .silentFlow(flow.name), by: .silent, title: SentText(flow.title), of: service,
-      in: silent.release, at: now
-    ) {
-      .silentFlow(
-        ProblemFacts.SilentFlow(lastOK: flow.lastOK, longestSeconds: flow.longestSeconds))
-    }
+    return SilentFlow(service: service, flow: flow, release: newest.id)
   }
 }
 
@@ -314,6 +327,7 @@ public struct AwaitedRun: Equatable, Sendable {
   var subject: String
   var at: Timestamp
   var withinSeconds: Int64
+  var dueAt: Timestamp
 
   init(row: SQLiteRow) throws {
     id = try row["id"]
@@ -325,7 +339,26 @@ public struct AwaitedRun: Equatable, Sendable {
     subject = try row["subject"]
     at = try row.raw("at")
     withinSeconds = try row["within_seconds"]
+    dueAt = try row.raw("due_at")
   }
+}
+
+/// An awaited run as a look judged it.
+public struct JudgedRun: Equatable, Sendable {
+  var run: AwaitedRun
+  /// Until when it was asked what followed.
+  var until: Timestamp
+  public fileprivate(set) var basis: AsItWasAwaited
+  public fileprivate(set) var cameTo: AwaitedRunIs
+}
+
+/// What says that a run is awaited still, and that nothing followed it. Its problem is none of it: a page may hold more runs of the one
+/// cause, and each is counted.
+public struct AsItWasAwaited: Equatable, Sendable {
+  /// Nil once a look is through with it.
+  fileprivate var row: AwaitedRun?
+  fileprivate var isFollowed: Bool
+  fileprivate var saysWhatDidNotFollow: Bool
 }
 
 /// What a look judged of an awaited run.
@@ -339,35 +372,40 @@ public enum AwaitedRunIs: Equatable, Sendable {
 
 private let everyAwaitedRun: SQL = """
   SELECT awaited.id, awaited.name_id, awaited.release_id, awaited.flow, awaited.subject, awaited.at,
-  awaited.within_seconds, run_names.name, run_names.service_id FROM awaited
+  awaited.within_seconds, awaited.due_at, run_names.name, run_names.service_id FROM awaited
   CROSS JOIN run_names ON run_names.id = awaited.name_id
   """
 
 extension ReadTx {
-  /// A page of the runs that another flow was to follow by now, none once none is due.
-  public func awaitedRuns(dueAt now: Timestamp, limit: Int) throws -> [AwaitedRun] {
-    try db.rows(
+  /// The next runs after `passed` that another flow was to follow by now, those first that were due first.
+  public func awaitedRuns(dueAt now: Timestamp, after passed: AwaitedRun?, limit: Int) throws
+    -> [AwaitedRun]
+  {
+    let afterIt: SQL =
+      passed.map { " AND (awaited.due_at, awaited.id) > (\($0.dueAt.rawValue), \($0.id))" } ?? ""
+    return try db.rows(
       """
-      \(sql: everyAwaitedRun) WHERE awaited.due_at <= \(now.rawValue) ORDER BY awaited.due_at LIMIT \(limit)
+      \(sql: everyAwaitedRun) WHERE awaited.due_at <= \(now.rawValue)\(sql: afterIt)
+      ORDER BY awaited.due_at, awaited.id LIMIT \(limit)
       """
     ).map(AwaitedRun.init(row:))
   }
 
   /// The hour's look at one of them.
-  public func judge(_ run: AwaitedRun, at now: Timestamp) throws -> AwaitedRunIs {
-    let service = try service(run.service)
-    let follower = try follower(of: run)
-    // past the kept days no run says any more what followed, as of a service that never came back
-    if try isFollowed(run, by: follower) || run.at < Keeping(at: now).runsBefore
-      || !saysWhatDidNotFollow(of: service, from: run.at, to: now, hasFollower: follower != nil)
-    {
-      return .throughWith
+  public func judge(_ run: AwaitedRun, at now: Timestamp) throws -> JudgedRun {
+    let basis = try JudgedRun.basis(of: (run, now), readBy: self)
+    func judged(_ cameTo: AwaitedRunIs) -> JudgedRun {
+      JudgedRun(run: run, until: now, basis: basis, cameTo: cameTo)
     }
+    // past the kept days no run says any more what followed, as of a service that never came back
+    guard !basis.isFollowed, run.at >= Keeping(at: now).runsBefore, basis.saysWhatDidNotFollow
+    else { return judged(.throughWith) }
     let missing =
       Timestamp(rawValue: 0).adding(seconds: run.withinSeconds).rawValue
-      - (try timeHeard(of: service, from: run.at, to: now))
-    return missing <= 0
-      ? .notFollowed : .toAskAgain(at: now.adding(missing).adding(waitForAFollower))
+      - (try timeHeard(of: service(run.service), from: run.at, to: now))
+    return judged(
+      missing <= 0
+        ? .notFollowed : .toAskAgain(at: now.adding(missing).adding(waitForAFollower)))
   }
 
   /// The flow that was to follow the run, nil where the service has none of that name.
@@ -385,36 +423,42 @@ extension ReadTx {
       (SELECT id FROM run_ends WHERE name_id = \(follower.rawValue) AND outcome = \(RunOutcome.ok.rawValue)) LIMIT 1
       """) != nil
   }
-
-  fileprivate func isStillAwaited(_ run: AwaitedRun) throws -> Bool {
-    try db.row("\(sql: everyAwaitedRun) WHERE awaited.id = \(run.id)").map(AwaitedRun.init(row:))
-      == run
-  }
 }
 
-extension WriteTx {
-  /// Writes what a look judged of an awaited run, and tells of one that was not followed, where the other flow did not come since it was
-  /// read.
-  public func carryOut(_ judged: AwaitedRunIs, of run: AwaitedRun, at now: Timestamp) throws
-    -> ProblemNews?
+extension JudgedRun: Judged {
+  public var subject: (run: AwaitedRun, until: Timestamp) { (run, until) }
+
+  public static func basis(of asked: (run: AwaitedRun, until: Timestamp), readBy tx: ReadTx) throws
+    -> AsItWasAwaited
   {
-    guard try read.isStillAwaited(run) else { return nil }
-    if case .toAskAgain(let then) = judged {
-      try db.execute("UPDATE awaited SET due_at = \(then.rawValue) WHERE id = \(run.id)")
-      return nil
+    let run = asked.run
+    let follower = try tx.follower(of: run)
+    return AsItWasAwaited(
+      row: try tx.db.row("\(sql: everyAwaitedRun) WHERE awaited.id = \(run.id)")
+        .map(AwaitedRun.init(row:)),
+      isFollowed: try tx.isFollowed(run, by: follower),
+      saysWhatDidNotFollow: try tx.saysWhatDidNotFollow(
+        of: tx.service(run.service), from: run.at, to: asked.until, hasFollower: follower != nil))
+  }
+
+  public func write(by writer: inout WriterOfWhatStands) throws -> [ProblemNews] {
+    let tx = writer.tx
+    if case .toAskAgain(let then) = cameTo {
+      try tx.db.execute("UPDATE awaited SET due_at = \(then.rawValue) WHERE id = \(run.id)")
+      return []
     }
-    try db.execute("DELETE FROM awaited WHERE id = \(run.id)")
-    guard judged == .notFollowed, try !read.isFollowed(run, by: read.follower(of: run)) else {
-      return nil
-    }
-    return try found(
-      .notFollowed(run.name, by: SentText(run.flow)), by: .silent, title: SentText(run.title),
-      of: read.service(run.service), in: run.release, at: now
-    ) {
-      .notFollowed(
-        ProblemFacts.NotFollowed(
-          subject: SentText(run.subject), at: run.at, withinSeconds: run.withinSeconds))
-    }
+    try tx.db.execute("DELETE FROM awaited WHERE id = \(run.id)")
+    guard cameTo == .notFollowed else { return [] }
+    return try [
+      tx.found(
+        .notFollowed(run.name, by: SentText(run.flow)), by: .silent, title: SentText(run.title),
+        of: tx.read.service(run.service), in: run.release, at: writer.now
+      ) {
+        .notFollowed(
+          ProblemFacts.NotFollowed(
+            subject: SentText(run.subject), at: run.at, withinSeconds: run.withinSeconds))
+      }
+    ].compactMap(\.self)
   }
 }
 

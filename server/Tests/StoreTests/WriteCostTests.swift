@@ -230,7 +230,7 @@ private let writes: [CountedWrite] = [
       try tx.killedProcesses(of: shop.api, after: nil, limit: 100, at: aDayLater).lost
     }
     try #require(lost.count == 1)
-    return { tx in _ = try #require(try tx.carryOut(lost[0], of: shop.api, at: aDayLater)) }
+    return { tx in try #require(try tx.carryOut(lost, at: aDayLater).news.count == 1) }
   },
   CountedWrite("the hour's look's of a process that is silent") { shop in
     try await shop.lose("lost", next: nil)
@@ -238,7 +238,7 @@ private let writes: [CountedWrite] = [
       try tx.silentProcesses(of: shop.api, after: nil, limit: 100, at: aDayLater).lost
     }
     try #require(lost.count == 1)
-    return { tx in _ = try #require(try tx.carryOut(lost[0], of: shop.api, at: aDayLater)) }
+    return { tx in try #require(try tx.carryOut(lost, at: aDayLater).news.count == 1) }
   },
   CountedWrite("the minute's look's as it begins") { shop in
     try await shop.failures(1)
@@ -279,11 +279,13 @@ private let writes: [CountedWrite] = [
     }
     let silent = try #require(read)
     return { tx in
-      let told = try tx.tell(of: silent, of: shop.api, at: aDayLater)
-      try #require(told?.what == .back)
+      let told = try tx.carryOut([silent], at: aDayLater).news
+      try #require(told.map(\.what) == [.back])
     }
   },
   CountedWrite("the hour's look's of a run that nothing followed") { shop in
+    // a process lived for all of the time that the other flow had
+    try await shop.lose("lost", next: "next")
     let run = try await shop.store.write { tx in
       let order = try tx.runName("order", kind: .flow, of: shop.api.id)
       _ = try tx.runEnd(
@@ -293,20 +295,27 @@ private let writes: [CountedWrite] = [
         INSERT INTO awaited (name_id, release_id, flow, subject, at, within_seconds, due_at)
         VALUES (\(order.rawValue), \(shop.release.rawValue), 'receipt', 'order:1', \(noon.rawValue), 60, \(noon.rawValue))
         """)
-      return try #require(try tx.read.awaitedRuns(dueAt: noon, limit: 1).first)
+      return try #require(try tx.read.awaitedRuns(dueAt: noon, after: nil, limit: 1).first)
     }
-    return { tx in _ = try #require(try tx.carryOut(.notFollowed, of: run, at: aDayLater)) }
+    let judged = try await shop.store.read { tx in try tx.judge(run, at: aDayLater) }
+    try #require(judged.cameTo == .notFollowed)
+    return { tx in try #require(try tx.carryOut([judged], at: aDayLater).news.count == 1) }
   },
   CountedWrite("the hour's look's of a rise") { shop in
     let cause = try await shop.refusals("pay")
-    return { tx in
-      let told = try tx.found(
-        cause, by: .more, title: SentText("pay"), of: shop.api, in: shop.release, at: noon
-      ) { .more(.init(since: Share(9, of: 10), before: Share(1, of: 100))) }
-      _ = try #require(told)
-    }
+    let rise = Rise(
+      suspect: Suspect(
+        cause: cause, title: SentText("pay"), service: shop.api,
+        facts: .more(.init(since: Share(9, of: 10), before: Share(1, of: 100))),
+        release: shop.release, chance: 0))
+    return { tx in try #require(try tx.carryOut([rise], at: noon).news.count == 1) }
   },
-  CountedWrite("a batch's, or the hour's look's, of a new group of errors") { shop in
+  CountedWrite("the hour's look's of a group whose release went live") { shop in
+    let group = try await shop.groups(1)[0]
+    let toOpen = GroupToOpen(group: group, release: shop.release, project: shop.project)
+    return { tx in try #require(try tx.carryOut([toOpen], at: noon).news.count == 1) }
+  },
+  CountedWrite("a batch's of a new group of errors") { shop in
     let group = try await shop.groups(1)[0]
     return { tx in
       var wholes = WholesReadOnce(at: noon)
@@ -319,8 +328,8 @@ private let writes: [CountedWrite] = [
     let measure = FixMeasure(
       since: Share(0, of: 9), during: Share(1, of: 2), before: Share(0, of: 9))
     return { tx in
-      let told = try tx.carryOut(Judgement(problem: problem, cameTo: .gone(measure)), at: noon)
-      _ = try #require(told)
+      let told = try tx.carryOut([Judgement(problem: problem, cameTo: .gone(measure))], at: noon)
+      try #require(told.news.count == 1)
     }
   },
   CountedWrite("the hour's look's of a marked problem that is back") { shop in
@@ -328,8 +337,8 @@ private let writes: [CountedWrite] = [
     let facts = ProblemFacts.restarted(ProblemFacts.Restart(lastSign: noon, startedAt: noon))
     return { tx in
       let told = try tx.carryOut(
-        Judgement(problem: problem, cameTo: .back(facts, in: shop.release)), at: noon)
-      _ = try #require(told)
+        [Judgement(problem: problem, cameTo: .back(facts, in: shop.release))], at: noon)
+      try #require(told.news.count == 1)
     }
   },
   CountedWrite("the hour's look's as it ends") { shop in
@@ -337,9 +346,11 @@ private let writes: [CountedWrite] = [
     return { tx in try tx.endHour(at: noon) }
   },
   CountedWrite("a dismissal") { shop in
-    { tx in
-      try tx.dismiss(shop.open, rate: Share(1, of: 2), reason: "r", who: "claude", at: noon)
+    let read = try await shop.store.read { tx in
+      try tx.dismissal(of: shop.open, reason: "r", who: "claude", at: noon)
     }
+    let dismissal = try #require(read)
+    return { tx in try #require(try tx.carryOut([dismissal], at: noon).moved == 0) }
   },
 ]
 
@@ -398,49 +409,5 @@ func whatNewProblemsAreSharesOfIsReadOnceATransaction(opened: Int) async throws 
     print(
       "\(opened) opened: \(ofABatch.reduce(0) { $0 + $1.steps }) steps of a batch, \(ofALook.reduce(0) { $0 + $1.steps }) of a look"
     )
-  }
-}
-
-/// What comes between the two of a look: that it judged a process beside the writer, and that it writes what it judged.
-private enum Between: CaseIterable {
-  case nothing, itsOwnSign, oneInItsPlace, theSignOfAnother
-}
-
-/// That a process is silent is written only where it still is so as it is written, and else nothing is: the next look judges it anew.
-@Test(arguments: Between.allCases)
-private func aProcessThatWasJudgedIsToldOfWhereThatStillStands(between: Between) async throws {
-  try await withShop(keeping: 1) { shop in
-    // no other gave a sign after its last one
-    _ = try await shop.store.write { tx in try tx.db.execute("DELETE FROM instances") }
-    try await shop.lose("lost", next: nil)
-    func silent() async throws -> [LostProcess] {
-      try await shop.store.read { tx in
-        try tx.silentProcesses(of: shop.api, after: nil, limit: 9, at: aDayLater).lost
-      }
-    }
-    let lost = try #require(try await silent().first)
-    try await shop.store.write { tx in
-      func saw(_ instance: String, on host: String, from start: Timestamp) throws {
-        try tx.sawInstance(
-          instance, host: host, of: shop.api.id, release: shop.release, startedAt: start,
-          stoppedAt: nil, counts: true, at: aDayLater)
-      }
-      switch between {
-      case .nothing: break
-      case .itsOwnSign: try saw("lost", on: "lost", from: noon.adding(-anHour))
-      case .oneInItsPlace: try saw("next", on: "lost", from: noon.adding(1))
-      case .theSignOfAnother: try saw("other", on: "other", from: noon.adding(-anHour))
-      }
-    }
-    let told = try await shop.store.write { tx in
-      try tx.carryOut(lost, of: shop.api, at: aDayLater)
-    }
-    #expect((told != nil) == (between == .nothing))
-    let silences = try await shop.store.read { tx in
-      try tx.db.values("SELECT from_at FROM silences") as [Int64]
-    }
-    #expect(silences == (between == .nothing ? [noon.rawValue] : []))
-    // one that another served on beside is silent still, and the next look says so
-    #expect(try await silent().count == (between == .theSignOfAnother ? 1 : 0))
   }
 }

@@ -13,6 +13,8 @@ public enum MarkRefusal: Error, Equatable, Sendable {
   /// A dismissal says no reason, or a note no word.
   case noWords
   case isOpen(ProblemID)
+  /// The problem changed while it was read how often it comes, and nothing was written: look at it as it is now, and dismiss it again.
+  case changedMeanwhile(ProblemID)
 }
 
 /// The fewest digits of a commit's hash that are taken for one: git prints as many at the least.
@@ -52,13 +54,12 @@ extension Service {
   /// Says that a problem is none to mend, and why. It is opened again once it comes at `returnsAt` times the rate of now.
   public func dismiss(_ id: ProblemID, reason: String, who: String, now: Timestamp) async throws {
     let reason = try words(reason)
-    let rate = try await store.read { tx in
-      guard let problem = try tx.problem(id) else { throw MarkRefusal.noProblem(id) }
-      return try tx.rate(of: problem, at: now)
+    let dismissal = try await store.read { tx in
+      try tx.dismissal(of: id, reason: reason, who: who, at: now)
     }
-    try await store.write { tx in
-      try tx.dismiss(held(id, in: tx).id, rate: rate, reason: reason, who: who, at: now)
-    }
+    guard let dismissal else { throw MarkRefusal.noProblem(id) }
+    let written = try await store.write { tx in try tx.carryOut([dismissal], at: now) }
+    guard written.moved == 0 else { throw MarkRefusal.changedMeanwhile(id) }
   }
 
   /// Takes a mark back.

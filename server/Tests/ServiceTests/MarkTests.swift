@@ -883,16 +883,6 @@ func whatWasRepeatedAndThenRoseIsJudgedByItsShare(
     #expect(back.rules == found)
     #expect(try await service.version(of: back) == "c3")
     guard news.last == .joined else {
-      // nor does it take a rise that a look found since c2 before the problem was back in c3
-      let c2 = ReleaseID(rawValue: try #require(back.release).rawValue - 1)
-      let late = try await service.store.write { tx in
-        try tx.found(
-          back.cause, by: .more, title: back.title, of: tx.read.service(back.service), in: c2,
-          at: mended
-        ) { problem.facts }
-      }
-      #expect(late == nil)
-      #expect(try await service.allProblems() == [back])
       return
     }
     guard case .more(let rise) = back.facts else {
@@ -917,25 +907,258 @@ func whatWasRepeatedAndThenRoseIsJudgedByItsShare(
   }
 }
 
-/// What a look judged beside the writer is written only of the problem as it was read: one that was marked anew since then is the next look's.
-@Test(arguments: [false, true])
-func aJudgementIsOfTheMarkThatItRead(isMarkedAnew: Bool) async throws {
-  try await withAMendedRise { service, problem, now in
-    try await service.take(flows(700, 7, in: "c3", from: 5_000, at: now), at: now)
-    let judged = try await service.store.read { tx in
-      try tx.judge(problem, asking: 1, at: now.adding(anHour))
+/// What is judged beside the writer, each in a shop where it is told of.
+private enum JudgedKind: CaseIterable {
+  /// A mended share, whose problem is gone.
+  case aMarkedProblem
+  /// A dismissal of what one caller tried again and again.
+  case aDismissal
+  /// The group of a crash that a release with the fix met before the release was live.
+  case aGroupToOpen
+  /// The rise of a refusal that one caller tried again and again.
+  case aRise
+  case anAwaitedRun
+  /// One whose follower the server never ran.
+  case anAwaitedRunOfNoFollower
+  case aSilentFlow
+  case aSilentProcess
+
+  var isTold: [ProblemNews.What] {
+    switch self {
+    case .aMarkedProblem: [.gone]
+    case .aDismissal: []
+    case .aGroupToOpen: [.back]
+    case .aRise: [.joined]
+    case .anAwaitedRun, .anAwaitedRunOfNoFollower, .aSilentFlow, .aSilentProcess: [.opened]
     }
-    let judgement = try #require(judged)
-    if isMarkedAnew {
-      try await service.markFixed(problem, by: sha("3"), who: "claude", now: now.adding(aMinute))
+  }
+
+  /// What may come between the judging of it and its write.
+  var mayCome: [Comes] {
+    switch self {
+    case .aMarkedProblem:
+      [.nothing, .aMarkAnew, .aMarkTakenBack, .aDismissal, .theSame]
+    case .aDismissal: [.nothing, .aMarkAnew, .aDismissal, .aRise, .anError]
+    case .aGroupToOpen: [.nothing, .aMarkAnew, .aMarkTakenBack, .aDismissal, .anError, .theSame]
+    case .aRise: [.nothing, .aMarkAnew, .aDismissal, .anError, .theSame]
+    case .anAwaitedRun: [.nothing, .anOK, .aFullDay, .theSame]
+    case .anAwaitedRunOfNoFollower: [.nothing, .anOK, .aFullDay, .allTheNames, .theSame]
+    case .aSilentFlow: [.nothing, .anOK, .theSame]
+    case .aSilentProcess: [.nothing, .aSign, .oneInItsPlace, .aSignOfAnother, .theSame]
     }
-    let news = try await service.store.write { tx in
-      try tx.carryOut(judgement, at: now.adding(anHour))
+  }
+}
+
+private enum Comes {
+  case nothing, aMarkAnew, aMarkTakenBack, aDismissal, aRise, anError, anOK, aFullDay, allTheNames
+  case aSign, oneInItsPlace, aSignOfAnother
+  /// The write of another that judged the same.
+  case theSame
+}
+
+/// Writes what was judged, and answers what is told, nil where its basis moved.
+private typealias WriteOfWhatWasJudged = @Sendable (WriteTx) throws -> [ProblemNews]?
+
+private func write(of judged: some Judged) -> WriteOfWhatWasJudged {
+  { tx in
+    let (news, moved) = try tx.carryOut([judged], at: judgedAt)
+    return moved == 0 ? news : nil
+  }
+}
+
+private let judgedAt = noon.adding(3 * anHour)
+
+extension Service {
+  /// Judges it beside the writer at `judgedAt`, and answers what writes that.
+  fileprivate func judge(_ kind: JudgedKind) async throws -> WriteOfWhatWasJudged {
+    let process = ShopProcess(startedAt: noon)
+    let c2 = noon.adding(anHour)
+    func oneTriesOn() async throws -> StoredProblem {
+      try await lookFor(minutes: 1, after: noon.adding(-2 * aMinute))
+      try await take(
+        flows(1_000, 100, in: "c1", from: 0, at: noon, rules: [rule("order")]), at: noon)
+      try await release("c2", commits: [sha("3")], at: c2)
+      try await take(flows(20, 5, in: "c2", from: 2_000, at: c2, caller: "user:1"), at: c2)
+      try await lookFor(minutes: 8, after: c2)
+      return try #require(try await allProblems().first)
     }
-    #expect(news?.what == (isMarkedAnew ? nil : .gone))
-    #expect(
-      try await service.told() == [
-        Told(.more, state: isMarkedAnew ? .fixed : .gone, of: "order")
-      ])
+    switch kind {
+    case .aMarkedProblem:
+      try await take(flows(1_000, 100, in: "c1", from: 0, at: noon), at: noon)
+      try await lookFor(minutes: 1, after: noon)
+      try await take(flows(400, 120, in: "c2", from: 2_000, at: c2), at: c2)
+      try await lookHourly(at: c2)
+      let problem = try #require(try await allProblems().first)
+      try await release("c3", commits: [sha("3")], at: c2)
+      try await markFixed(problem.id, by: sha("3"), who: "claude", now: c2)
+      try await take(flows(700, 7, in: "c3", from: 5_000, at: c2), at: c2)
+      let judged = try await store.read { tx in
+        try tx.judge(problem.id, asking: 1, at: judgedAt)
+      }
+      return write(of: try #require(judged))
+    case .aDismissal:
+      let problem = try await oneTriesOn()
+      let dismissal = try await store.read { tx in
+        try tx.dismissal(of: problem.id, reason: "by hand", who: "claude", at: judgedAt)
+      }
+      return write(of: try #require(dismissal))
+    case .aGroupToOpen:
+      try await goLive("1", at: noon)
+      try await take(phone(crashes: [crashed(in: "save", at: noon)]), at: noon)
+      try await readAll(now: noon)
+      let problem = try #require(try await allProblems().first)
+      try await release("3", app: true, commits: [sha("3")], at: noon)
+      try await markFixed(problem.id, by: sha("3"), who: "claude", now: noon)
+      let met = noon.adding(10 * aMinute)
+      try await take(
+        phone(crashes: [crashed(in: "save", at: met)], version: "3", launched: met), at: met)
+      try await readAll(now: met)
+      for install in ["p2", "p3"] {
+        try await take(phone(install: install, version: "3", launched: c2), at: c2)
+      }
+      let toOpen = try await store.read { tx in
+        try tx.askOfGroups(after: nil, limit: 9, at: judgedAt).toOpen
+      }
+      return write(of: try #require(toOpen.first))
+    case .aRise:
+      _ = try await oneTriesOn()
+      try await take(flows(400, 120, in: "c2", from: 3_000, at: c2), at: c2)
+      let read = try await store.read { tx in
+        let api = try #require(try tx.servers().first)
+        let name = try #require(try tx.namesAsked(of: api.id).first)
+        let (releases, counted) = try tx.countedLately(of: api, at: judgedAt)
+        let asked = try tx.askOf(name, of: api, releases: releases, in: counted)
+        return try tx.asItJoins(try #require(asked.suspects.first), asking: 1, at: judgedAt)
+      }
+      return write(of: try #require(read))
+    case .anAwaitedRun, .anAwaitedRunOfNoFollower:
+      var runs = [ran("pay", at: noon, trace: 1, subject: "a")]
+      if kind == .anAwaitedRun { runs.append(ran("ship", at: noon, trace: 2, subject: "b")) }
+      try await take(
+        process.sent(
+          runs,
+          rules: [
+            rule("pay", followedBy: [FollowRule(word: nil, flow: "ship", withinSeconds: 3_600)])
+          ]), at: noon)
+      try await lookFor(minutes: 2, after: noon)
+      try await take(process.sent(), at: judgedAt)
+      let read = try await store.read { tx in
+        let run = try #require(try tx.awaitedRuns(dueAt: judgedAt, after: nil, limit: 9).first)
+        return try tx.judge(run, at: judgedAt)
+      }
+      return write(of: read)
+    case .aSilentFlow:
+      try await take(
+        process.sent(
+          [ran("sweep", at: noon, trace: 1)], rules: [rule("sweep", longestSilence: 7_200)]),
+        at: noon)
+      try await take(process.sent(), at: judgedAt)
+      let read = try await store.read { tx in
+        let api = try #require(try tx.servers().first)
+        let flow = try #require(try tx.flowsWithALongestSilence(of: api.id).first)
+        return try tx.silence(of: flow, of: api, at: judgedAt)
+      }
+      return write(of: try #require(read))
+    case .aSilentProcess:
+      try await take(process.sent(), at: noon)
+      let read = try await store.read { tx in
+        let api = try #require(try tx.servers().first)
+        return try tx.silentProcesses(of: api, after: nil, limit: 9, at: judgedAt).lost
+      }
+      return write(of: try #require(read.first))
+    }
+  }
+
+  /// Has it come to the shop in which that was judged.
+  fileprivate func come(_ comes: Comes, between kind: JudgedKind, and write: WriteOfWhatWasJudged)
+    async throws
+  {
+    let process = ShopProcess(startedAt: noon)
+    func problem() async throws -> ProblemID { try #require(try await allProblems().first).id }
+    switch comes {
+    case .nothing: break
+    case .aMarkAnew:
+      try await markFixed(problem(), by: sha("3"), who: "claude", now: judgedAt)
+    case .aMarkTakenBack: try await reopen(problem(), who: "claude", now: judgedAt)
+    case .aDismissal:
+      try await dismiss(problem(), reason: "the bank's", who: "claude", now: judgedAt)
+    case .aRise:
+      try await take(flows(400, 120, in: "c2", from: 3_000, at: judgedAt), at: judgedAt)
+      try #require(try await lookHourly(at: judgedAt).problems.map(\.what) == [.joined])
+    case .anError where kind == .aGroupToOpen:
+      let crash = crashed(in: "save", at: judgedAt)
+      try await take(phone(crashes: [crash], version: "3"), at: judgedAt)
+      try await readAll(now: judgedAt)
+    case .anError:
+      try await take(
+        flows(5, 5, in: "c2", from: 9_000, at: judgedAt, caller: "user:2"), at: judgedAt)
+      try await lookFor(minutes: 8, after: judgedAt)
+    case .anOK:
+      let flow = kind == .aSilentFlow ? "sweep" : "ship"
+      try await take(
+        process.sent([ran(flow, at: judgedAt, trace: 3, subject: "a")]), at: judgedAt)
+    case .aFullDay:
+      try await store.write { tx in try tx.storeProblemsAlone(of: theShop, at: judgedAt) }
+    case .allTheNames:
+      try await store.write { tx in
+        let api = try #require(try tx.read.servers().first)
+        var ends = RunEnds(of: api.id, sender: .server, counts: true)
+        for number in 0..<maxRunNames {
+          _ = try ends.name("name \(number)", kind: .flow, in: tx)
+        }
+      }
+    case .aSign: try await take(process.sent(), at: judgedAt)
+    case .oneInItsPlace:
+      try await take(
+        ShopProcess(instance: "i2", startedAt: noon.adding(aMinute)).sent(), at: judgedAt)
+    case .aSignOfAnother:
+      try await take(
+        ShopProcess(instance: "i2", host: "web-2", startedAt: noon).sent(), at: judgedAt)
+    case .theSame: _ = try await store.write(write)
+    }
+  }
+}
+
+/// What was judged beside the writer is written only where all that it rested on is still as it was read, and where any of it moved nothing is:
+/// the next look judges anew, and who dismissed is told to look again.
+@Test(arguments: JudgedKind.allCases.flatMap { kind in kind.mayCome.map { (kind, $0) } })
+private func whatWasJudgedIsWrittenOnlyWhereNothingItRestsOnMoved(kind: JudgedKind, comes: Comes)
+  async throws
+{
+  try await withService { service, _, _ in
+    let write = try await service.judge(kind)
+    try await service.come(comes, between: kind, and: write)
+    let before = try await service.allProblems()
+    let told = try await service.store.write(write)
+    #expect(told?.map(\.what) == (comes == .nothing ? kind.isTold : nil))
+    let after = try await service.allProblems()
+    #expect((after == before) == (comes != .nothing))
+    let left = try await service.store.read { tx in
+      let api = try #require(try tx.servers().first)
+      let awaited = try tx.awaitedRuns(dueAt: judgedAt, after: nil, limit: 9)
+      return (
+        awaited: awaited,
+        // a look goes on past a run whose basis moved
+        next: try tx.awaitedRuns(dueAt: judgedAt, after: awaited.last, limit: 9),
+        silent: try tx.silentProcesses(of: api, after: nil, limit: 9, at: judgedAt).lost.count
+      )
+    }
+    #expect(left.next == [])
+    switch kind {
+    case .aSilentProcess:
+      let silences = try await service.store.countedRows(of: "silences")
+      #expect(silences == ([.nothing, .theSame].contains(comes) ? 1 : 0))
+      // one that another served on beside is silent still, and the next look says so
+      #expect(left.silent == (comes == .aSignOfAnother ? 1 : 0))
+    case .anAwaitedRun, .anAwaitedRunOfNoFollower:
+      #expect(left.awaited.isEmpty == [.nothing, .theSame].contains(comes))
+      // the next look is through with what was followed, or says nothing any more
+      #expect(try await service.lookHourly(at: judgedAt).problems == [])
+      let stillAwaited = try await service.store.read { tx in
+        try tx.awaitedRuns(dueAt: judgedAt, after: nil, limit: 9)
+      }
+      #expect(stillAwaited == [])
+    default: break
+    }
   }
 }
