@@ -66,6 +66,11 @@ private func bound(of place: Int) -> Double {
   Double(durationBuckets[min(place, durationBuckets.count - 1)])
 }
 
+/// Whether a p95 in the bucket is worth a look beside one that was in the bucket `before`: `leastRise` times that at the least.
+public func isSlower(_ p95: Int, than before: Int) -> Bool {
+  bound(of: p95) >= leastRise * bound(of: before)
+}
+
 /// The least likely slowdown of a name, asked as `risen` asks: of more runs than before longer than the p95 of before, and a p95
 /// that is `leastRise` times that one. The share says that it is no chance, and the p95 that it is worth a look.
 public func slowed(_ durations: [(release: ReleaseID, durations: RunDurations)]) -> Slowed? {
@@ -78,9 +83,7 @@ public func slowed(_ durations: [(release: ReleaseID, durations: RunDurations)])
     suffixes.append(sum)
   }
   for ((release, durations), since) in zip(durations, suffixes.reversed()) {
-    if let p95Before = before.p95, let p95 = since.p95,
-      bound(of: p95) >= leastRise * bound(of: p95Before)
-    {
+    if let p95Before = before.p95, let p95 = since.p95, isSlower(p95, than: p95Before) {
       let (longer, longerBefore) = (since.longer(than: p95Before), before.longer(than: p95Before))
       if let chance = longer.chanceOfRise(over: longerBefore),
         chance < min(riseChance, least?.chance ?? 1)

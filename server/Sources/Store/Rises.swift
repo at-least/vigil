@@ -97,15 +97,17 @@ extension ReadTx {
     {
       let rows = try rowsOfAnEnd(
         of: name.id, outcome: .ok, word: nil,
-        slowerThan: durationBuckets[min(slowed.facts.p95Before, durationBuckets.count - 1)],
+        slowerThan: slowed.facts.p95Before,
         roseIn: slowed.release, in: counted)
       let found = Risen(
         since: slowed.facts.longer, before: slowed.facts.longerBefore, release: slowed.release,
         chance: slowed.chance)
       if let risen = ofCallers(found, rows) {
+        var facts = slowed.facts
+        (facts.longer, facts.longerBefore) = (risen.since, risen.before)
         asked.suspects.append(
           try suspect(
-            .slow(name.id), name.name, of: service, facts: .slower(slowed.facts),
+            .slow(name.id), name.name, of: service, facts: .slower(facts),
             release: slowed.release, chance: risen.chance, rows: rows))
       }
     }
@@ -179,13 +181,36 @@ extension ReadTx {
     }
   }
 
-  /// The newest rows of the runs of a name that ended so, or that took longer than so many microseconds, of what its share was counted in
+  /// The share of a problem's cause in the releases of `counted`, with each caller counted once a day, as the share was that the
+  /// problem was opened by. The events of a group say no caller.
+  func shareByCaller(_ share: Share, of cause: Cause, longerThan place: Int?, in counted: CountedIn)
+    throws -> Share
+  {
+    guard let first = counted.releases.first else { return share }
+    switch cause {
+    case .end(let name, let outcome, let word):
+      return onceACaller(
+        share,
+        try rowsOfAnEnd(
+          of: name, outcome: outcome, word: word.rawValue, slowerThan: nil, roseIn: first,
+          in: counted))
+    case .slow(let name):
+      return onceACaller(
+        share,
+        try rowsOfAnEnd(
+          of: name, outcome: .ok, word: nil, slowerThan: place, roseIn: first, in: counted))
+    case .group, .restarted, .silent, .silentFlow, .notFollowed: return share
+    }
+  }
+
+  /// The newest rows of the runs of a name that ended so, or that took longer than those of the bucket of `durationBuckets`, of what its share was counted in
   /// alone: of each of its ends a page of the releases since the one that rose, and one of those before it. Neither takes the other's
   /// place, nor does a version that is not live, or an hour whose counts are not whole. Each release says its newest of an end by the index.
   private func rowsOfAnEnd(
-    of name: RunNameID, outcome: RunOutcome, word: String?, slowerThan bound: Int64?,
+    of name: RunNameID, outcome: RunOutcome, word: String?, slowerThan place: Int?,
     roseIn rose: ReleaseID, in counted: CountedIn
   ) throws -> [RowOfAnEnd] {
+    let bound = place.map { durationBuckets[min($0, durationBuckets.count - 1)] } ?? -1
     let ofWord: SQL = word.map { " AND word = \($0)" } ?? ""
     let ends: [Int64] = try db.values(
       """
@@ -203,7 +228,7 @@ extension ReadTx {
           AS made CROSS JOIN json_each(\(whole)) AS whole CROSS JOIN runs AS taken ON taken.id IN (SELECT id FROM runs
           WHERE end_id = \(end) AND release_id = made.value AND at >= whole.value ->> 0 AND at < whole.value ->> 1 AND counts
           ORDER BY at DESC LIMIT \(most)) ORDER BY taken.at DESC LIMIT \(most)) AS newest
-          CROSS JOIN runs ON runs.id = newest.id WHERE duration_us > \(bound ?? -1)
+          CROSS JOIN runs ON runs.id = newest.id WHERE duration_us > \(bound)
           """)
       }.map {
         RowOfAnEnd(
@@ -281,21 +306,25 @@ private struct CallerOfADay: Hashable {
   var day: Int64
 }
 
-/// The rise with each caller counted once a day, by the rows that are there: who tries again and again would else say of one
-/// person what is said of many. Nil where it is none any more. A run that says no caller is one of its own.
+/// The share with each caller counted once a day, by the rows that are there of its runs: who tries again and again would else say
+/// of one person what is said of many. A run that says no caller is one of its own.
+private func onceACaller(_ share: Share, _ rows: [RowOfAnEnd]) -> Share {
+  guard !rows.isEmpty else { return share }
+  // lookup: each caller of a day once
+  let callers = Set(
+    rows.compactMap { row in row.caller.map { CallerOfADay(caller: $0, day: row.at.day) } })
+  let own = rows.count { $0.caller == nil }
+  let part = Double(callers.count + own) / Double(rows.count)
+  return Share(
+    max(min(share.count, 1), Int(holding: (Double(share.count) * part).rounded())), of: share.of)
+}
+
+/// The rise with each caller counted once a day. Nil where it is none any more.
 private func ofCallers(_ found: Risen, _ rows: [RowOfAnEnd]) -> Risen? {
-  func once(_ share: Share, _ rows: [RowOfAnEnd]) -> Share {
-    guard !rows.isEmpty else { return share }
-    // lookup: each caller of a day once
-    let callers = Set(
-      rows.compactMap { row in row.caller.map { CallerOfADay(caller: $0, day: row.at.day) } })
-    let own = rows.count { $0.caller == nil }
-    let part = Double(callers.count + own) / Double(rows.count)
-    return Share(
-      max(min(share.count, 1), Int(holding: (Double(share.count) * part).rounded())), of: share.of)
-  }
-  let since = once(found.since, rows.filter { $0.release.rawValue >= found.release.rawValue })
-  let before = once(found.before, rows.filter { $0.release.rawValue < found.release.rawValue })
+  let since = onceACaller(
+    found.since, rows.filter { $0.release.rawValue >= found.release.rawValue })
+  let before = onceACaller(
+    found.before, rows.filter { $0.release.rawValue < found.release.rawValue })
   guard let chance = since.chanceOfRise(over: before), chance < riseChance else { return nil }
   return Risen(since: since, before: before, release: found.release, chance: chance)
 }

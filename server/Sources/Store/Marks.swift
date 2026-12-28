@@ -207,37 +207,45 @@ extension WriteTx {
     return try set(.quiet, .quiet(measure), .quiet)
   }
 
-  /// Whether the share of a fixed problem is again over the one before it, in the releases that hold the fix.
+  /// Whether the share of a fixed problem is again over the one before it, in the releases that hold the fix: asked as what opened it
+  /// was, so by the runs of so many callers a day, and of a slow name by its p95 too.
   private func roseAgain(_ problem: StoredProblem, asking: Int, at now: Timestamp) throws -> (
     facts: ProblemFacts, release: ReleaseID
   )? {
     let holding = try read.sharesOfAProblem(problem, days: daysOfARise, at: now).filter {
       try read.holdsTheFix($0.release, of: problem.id)
     }
-    let since = holding.reduce(Share(0, of: 0)) { $0 + $1.share }
+    let all = holding.reduce(Share(0, of: 0)) { $0 + $1.share }
+    let before = problem.facts.before
+    // the callers are read of what rose alone: with each of them once it is no more
     guard let release = holding.last(where: { $0.share.count > 0 })?.release,
-      since.hasRisen(over: problem.facts.before, asking: asking)
+      all.hasRisen(over: before, asking: asking)
     else { return nil }
+    var counted = try read.countedLately(of: read.service(problem.service), at: now).in
+    counted.releases = holding.map(\.release)
     switch problem.facts {
     case .slower(var slowdown):
-      slowdown.longer = since
-      if let p95 = try p95(of: problem, in: holding.map(\.release), at: now) { slowdown.p95 = p95 }
+      let p95Before = slowdown.p95Before
+      let since = try read.shareByCaller(
+        all, of: problem.cause, longerThan: p95Before, in: counted)
+      guard since.hasRisen(over: before, asking: asking),
+        let p95 = try read.p95(of: problem, in: counted), isSlower(p95, than: p95Before)
+      else { return nil }
+      (slowdown.longer, slowdown.p95) = (since, p95)
       return (.slower(slowdown), release)
     default:
-      return (.more(.init(since: since, before: problem.facts.before)), release)
+      let since = try read.shareByCaller(all, of: problem.cause, longerThan: nil, in: counted)
+      guard since.hasRisen(over: before, asking: asking) else { return nil }
+      return (.more(.init(since: since, before: before)), release)
     }
   }
 }
 
-extension WriteTx {
-  /// The place of the p95 of the slow name's runs in the releases together, of the days that a rise is asked of.
-  private func p95(of problem: StoredProblem, in releases: [ReleaseID], at now: Timestamp) throws
-    -> Int?
-  {
+extension ReadTx {
+  /// The place of the p95 of the slow name's runs in the releases of `counted` together.
+  fileprivate func p95(of problem: StoredProblem, in counted: CountedIn) throws -> Int? {
     guard let name = problem.cause.name else { return nil }
-    let counted = try read.countedLately(of: read.service(problem.service), at: now).in
-    let durations = try read.durations(of: name, in: counted)
-    return releases.compactMap { durations[$0] }.reduce(into: RunDurations()) { $0 += $1 }.p95
+    return try durations(of: name, in: counted).values.reduce(into: RunDurations()) { $0 += $1 }.p95
   }
 }
 

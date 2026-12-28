@@ -347,3 +347,47 @@ func aRiseIsMendedOnceItsShareIsWhatItWas(refused: Int, ends: ProblemState) asyn
       ])
   }
 }
+
+/// A few runs that are a little longer than usual, or many long ones of one caller in a day, are no slowness that is back: what
+/// opened it asked for a longer p95 too, and counted a caller once a day.
+@Test(arguments: [
+  (slow: 9, ms: Int64(25), caller: String?.none, news: [ProblemNews.What.gone]),
+  (slow: 50, ms: 800, caller: "user:1", news: []), (slow: 50, ms: 800, caller: nil, news: [.back]),
+])
+func aMendedSlownessIsBackByWhatWouldOpenIt(
+  slow: Int, ms: Int64, caller: String?, news: [ProblemNews.What]
+) async throws {
+  func sent(
+    _ count: Int, slow: Int, ms: Int64, in release: String, from trace: Int, at time: Timestamp,
+    caller: String? = nil
+  ) -> PlannedBatch {
+    ShopProcess(release: release, instance: release).sent(
+      (0..<count).map {
+        ran("order", at: time, trace: trace + $0, ms: $0 < slow ? ms : 20, caller: caller)
+      }, stoppedAt: time)
+  }
+  try await withService { service, _, _ in
+    try await service.take(sent(700, slow: 0, ms: 20, in: "c1", from: 0, at: noon), at: noon)
+    try await service.lookFor(minutes: 1, after: noon)
+    let now = noon.adding(anHour)
+    try await service.take(sent(200, slow: 200, ms: 80, in: "c2", from: 1_000, at: now), at: now)
+    try await service.lookHourly(at: now)
+    let problem = try #require(try await service.allProblems().first)
+    try await service.release("c3", commits: [sha("3")], at: now)
+    try await service.markFixed(problem.id, by: sha("3"), who: "claude", now: now)
+    try await service.take(
+      sent(200, slow: slow, ms: ms, in: "c3", from: 2_000, at: now, caller: caller), at: now)
+    #expect(try await service.lookHourly(at: now).problems.map(\.what) == news)
+  }
+}
+
+/// 40 refusals of one caller in a day are one person's, after a fix as before it.
+@Test func aCallerWhoTriesAgainAndAgainBringsNoMendedRiseBack() async throws {
+  try await withAMendedRise { service, _, now in
+    try await service.take(
+      flows(100, 40, in: "c3", from: 3_000, at: now, caller: "user:1"), at: now)
+    #expect(try await service.lookHourly(at: now).problems == [])
+    try await service.take(flows(400, 200, in: "c3", from: 4_000, at: now), at: now)
+    #expect(try await service.lookHourly(at: now).problems.map(\.what) == [.back])
+  }
+}
