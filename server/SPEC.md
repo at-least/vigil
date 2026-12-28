@@ -137,11 +137,25 @@ A lost database is an error, and vigil ends: what it could still save is worth l
 goes back (RUNBOOK.md, "A log without its database"). The first loss found is the Store's alone (`lost`) and stands until the process
 ends, whatever comes back to the path. From then on:
 
-- serve writes `database: lost`, its one line of it, and ends with `noDatabaseExitStatus`, after which systemd starts no other
+- serve writes `database: lost`, its one line of the loss, and ends with `noDatabaseExitStatus`, after which systemd starts no other
   (`endServe` in server/Sources/vigil/LostDatabase.swift). Until then the calls under way have `answersAfterALoss` for their 503,
   with what was found and what is done, for which an SDK keeps its batch. What takes longer is cut: a body that is still sent, a
   report that is being read, the sweep. A loss that a stop finds, by its last write or its close, ends in the same line and status.
-- Nothing is written to the database or its paths, and nothing is deleted there or in `BLOB_DIR`: a read or a write
+- One file is made, `<DATABASE_PATH>-lost`, beside the database's own file (`LostDatabaseMark`), by the real path that this had
+  before the open, each link on the way followed as SQLite follows it (`placesOnTheWay`): a link that is changed or taken away since
+  leads neither the mark to another database nor the lost one to a start without it. systemd's word of the loss is gone once the
+  machine starts again, and what the loss left may open as if nothing was lost. While anything is at that path serve, every command
+  that opens the database, and `init` end with `noDatabaseExitStatus` before they look at, open, make or delete anything else, and a
+  person alone takes it away, by RUNBOOK.md's step, or, where a folder stands there, by the refusal's own, which moves it. It is
+  made by serve and by each admin command that saw a loss, with the database open or as it opened it; not where an open only may
+  have met one (`StoreError.NextOpen.isNotKnown`), as that open beside a serve that is well would keep the next start from a sound
+  database, nor where a path has no database, an empty one or a log alone, where each start is refused anyway and a path written
+  wrong would leave such files about. The first is never written over, no folder is made for it, and it is flushed. serve writes it
+  on a thread of its own and the journal's line on the one that found the loss, so that neither waits for the other, and ends
+  `answersAfterALoss` after the loss whether or not they are done; a command waits for the file as long. Where it cannot be written,
+  vigil says so (`LossNotRemembered`: serve, once it runs, by a line of its journal, for a disk that hangs after `marksALossWithin`;
+  a start and a command by their error) and ends by the same status.
+- Nothing is written to the database or its other paths, and nothing is deleted there or in `BLOB_DIR`: a read or a write
   that is asked for once the loss is known is refused before it comes to the database, so it waits for no lock that another
   connection holds; a write that stood in line for the writer by then still begins its transaction, waits there for another connection's
   lock where one is held (at the most `busyTimeout`, and serve ends within `answersAfterALoss` all the same), and is rolled back before its
@@ -151,7 +165,8 @@ ends, whatever comes back to the path. From then on:
   sweep asks for a loss right before each file that it deletes, also in the midst of a day (`Service.deleteDaysOfBodies`), so that
   one alone can go whose deletion begins in the microseconds in which the loss is found. A batch or an
   upload whose look came before the loss may still write its file, which no row names: it goes as what a kill leaves does.
-- An admin command that meets a loss, by a call or as it closes, ends with an error of the same words and the same status.
+- An admin command that meets a loss, by a call or as it closes, leaves the same file and ends with an error of the same words and
+  the same status.
 
 Every close tells whether it closed: a command that ends with a database it could not close ends with an error, which names what had
 ended it before where something had.
@@ -900,13 +915,15 @@ spoken of, as the database may be whole on a disk that is not mounted), and by t
 an emptied file too, as they may hold a database's last writes: OneSQLite refuses the log and leaves it, SQLite would
 delete the journal with a new database, and `leftByADatabase` alone says of both what they are and how they are put back
 or away, and names RUNBOOK.md's "A log without its database"; a log that went while the command opened the database, with what
-became of its writes (`logLostInTheOpen`), as the next open finds nothing amiss; a file that was moved, deleted or replaced so
-(`fileLostInTheOpen`), which the package tells by a value (`filesChangedDuringTheOpen`) that is asked before the error's code, and with it
-whatever else SQLite could not open it for, as an open does not see each such change, but a lock that another program holds and a want
-of memory or of threads, which end by themselves (`StoreError.NextOpen`); where a path has no
-database file, an empty one or a log alone, or the open was refused in one of these two ways, the command ends with `noDatabaseExitStatus`, and with 2 for every other setting: the unit
-names it in `RestartPreventExitStatus=`, so systemd makes no start after it, which could open what is there by then, or without
-what was in the log, as if nothing was lost; a `BLOB_DIR` that does not exist
+became of its writes (`logLostInTheOpen`), as the next open finds nothing amiss; a database whose `<DATABASE_PATH>-lost` is there,
+which is asked before all of these (section 4), with what that file says and what is at the path; a file that was moved, deleted
+or replaced so (`fileLostInTheOpen`), which the package tells by a value (`filesChangedDuringTheOpen`) that is asked before the
+error's code, and with it whatever else SQLite could not open it for, as an open does not see each such change, but a lock that
+another program holds and a want of memory or of threads, which end by themselves (`StoreError.NextOpen`); where a path has no
+database file, an empty one or a log alone, the mark of a loss is there, or the open was refused in one of these two ways, the
+command ends with `noDatabaseExitStatus`, and with 2 for every other setting: the unit names it in `RestartPreventExitStatus=`, so
+systemd makes no start after it, which could open what is there by then, or without what was in the log, as if nothing was lost,
+and that until the machine starts again, after which the mark alone holds; a `BLOB_DIR` that does not exist
 (but for `init`, which makes it with a new database) or takes no file (every command writes and deletes one file there,
 so a batch never meets it first as a 500), or that `serve` cannot lock or another `serve` holds; a `LISTEN_ADDR` that is
 not `<host>:<port>` split at its last colon (an IPv6 host stands in brackets), whose port is past 65535, where another

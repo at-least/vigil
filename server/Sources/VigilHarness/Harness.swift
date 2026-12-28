@@ -232,6 +232,16 @@ private func withFolderNow<T>(_ body: (URL) async throws -> T) async throws -> T
   }
 }
 
+/// The path of `folder` as the system has it, through no link: macOS's temporary folder is behind one (/var), and vigil names what
+/// lies beside a database by this path.
+public func realPath(of folder: URL) throws -> String {
+  guard let path = unsafe realpath(folder.path, nil) else {
+    throw HarnessError(description: "\(folder.path) has no real path: errno \(errno)")
+  }
+  defer { unsafe free(path) }
+  return unsafe String(cString: path)
+}
+
 /// Starts `vigil serve` on the database and blobs in `folder` (made by `vigil init` where there are none yet,
 /// or left by an earlier server of the test), its clock standing `clockOffsetSeconds` past the test's start
 /// (`ServerClock`), with `environment` beside the harness's. The server is asked to stop once `body` returns, and killed where

@@ -154,12 +154,15 @@ struct Mistake: Error {
   var words: String
   /// What the command ends with.
   var exitStatus: Int32 = 2
+  /// What was found, where the command saw that a file of its database was lost: `LostDatabaseMark.rememberingALoss` writes it down.
+  var lost: String?
 }
 
 /// What a command, serve too, ends with where DATABASE_PATH has no database file, an empty one or a log alone, or where a file of the
-/// database was, or may have been, moved, deleted, replaced or damaged as it opened the database or while it had it open: a start
-/// after it could open or meet something else there, so a person looks first, and deploy/vigil.service names it for
-/// systemd to start no other. It is EX_NOINPUT of sysexits.h, which systemd's journal writes as `66/NOINPUT`.
+/// database was, or may have been, moved, deleted, replaced or damaged as it opened the database or while it had it open, or where the
+/// mark of such a loss still stands (`LostDatabaseMark`): a start after it could open or meet something else there, so a person looks
+/// first, and deploy/vigil.service names it for systemd to start no other. That holds until the machine starts again, and the mark
+/// after it. It is EX_NOINPUT of sysexits.h, which systemd's journal writes as `66/NOINPUT`.
 let noDatabaseExitStatus: Int32 = 66
 
 struct Vigil: AsyncParsableCommand {

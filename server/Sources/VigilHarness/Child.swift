@@ -106,6 +106,16 @@ public func run(
   return (reap(pid), try String(contentsOf: output, encoding: .utf8))
 }
 
+/// Calls `body` with the pid of a program that has ended and is not reaped before `body` returns: on Linux `/proc/<pid>/exe` is then
+/// a link that nobody can read.
+public func withEndedProgram<T>(_ body: (pid_t) async throws -> T) async throws -> T {
+  let pid = try spawn("/bin/sh", ["-c", "exit"], environment: [], output: "/dev/null")
+  defer { _ = reap(pid) }
+  var info = unsafe siginfo_t()
+  while unsafe waitid(P_PID, id_t(pid), &info, WEXITED | WNOWAIT) == -1 && errno == EINTR {}
+  return try await body(pid)
+}
+
 /// Writes the program `text` to `file`, its folder made with it. A child writes it: a file this process has open for
 /// writing is open in each child another test starts at that moment too, until that child's exec, and the kernel runs
 /// no program that is open for writing ("Text file busy").

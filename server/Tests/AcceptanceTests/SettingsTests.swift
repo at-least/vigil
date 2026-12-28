@@ -88,7 +88,7 @@ let noDatabaseIsThere = ChildEnd.exited(66)
         ["DATABASE_PATH=\(noDatabase.path)"],
         [
           "DATABASE_PATH is \(noDatabase.path)", "not a database vigil made",
-          "to start on an empty one, move it to another folder, and with it the -wal and the -journal",
+          "to start on an empty one, move it to another folder, and with it the -wal, the -journal and the -lost",
           "then run `vigil-admin init`",
         ]
       ),
@@ -113,7 +113,7 @@ let noDatabaseIsThere = ChildEnd.exited(66)
           "DATABASE_PATH is \(unmade.path), an empty file and no database",
           "Where a database was there, read RUNBOOK.md's",
           "is made or moved. Else name vigil's own file",
-          "with it the -wal and the -journal where they stand beside it, as they may hold a database's last writes",
+          "with it the -wal, the -journal and the -lost where they stand beside it, as the first two may hold a database's last writes",
         ]
       ),
       (
@@ -431,8 +431,33 @@ let noDatabaseIsThere = ChildEnd.exited(66)
       "\(again.stderr)")
     #expect(
       again.stderr.contains(
-        "to start a new one, move it to another folder, and with it the -wal and the -journal"),
+        "to start a new one, move it to another folder, and with it the -wal, the -journal and the -lost"
+      ),
       "\(again.stderr)")
+  }
+}
+
+/// A new database is made beside no mark: the refusal's own move takes the mark along with what the loss left.
+@Test(arguments: [[], ["", "-wal"]]) func initGoesThroughOnceTheMarkIsMovedAsItsRefusalSays(
+  _ left: [String]
+) async throws {
+  try await withServer { server in
+    let folder = server.folder.appending(path: "second")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+    let path = folder.appending(path: "vigil.db").path
+    for ending in left + ["-lost"] {
+      try Data("left".utf8).write(to: URL(filePath: path + ending))
+    }
+    let settings = ["DATABASE_PATH=\(path)", "BLOB_DIR="]
+    let refused = try await server.run(["init"], environment: settings)
+    #expect(refused.end == noDatabaseIsThere, "\(refused.stderr)")
+    #expect(
+      refused.stderr.contains("\(try realPath(of: folder))/vigil.db-lost is there"),
+      "\(refused.stderr)")
+    let whole = (left + ["-lost"]).map { "vigil.db\($0)" }.sorted()
+    #expect(try namesOfWhatIsMoved(by: refused.stderr, in: folder) == whole)
+    let made = try await server.run(["init"], environment: settings)
+    #expect(made.end == .exited(0), "\(made.stderr)")
   }
 }
 

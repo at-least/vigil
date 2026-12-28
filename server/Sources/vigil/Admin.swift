@@ -12,9 +12,12 @@ extension Settings {
   /// The service the admin commands and serve work on: the database and the blob directory `init` made, the database
   /// opened and the blob directory seen to take a file, so a path the service cannot use is refused here, by its
   /// setting's name, and not at the first batch. A path where nothing is is refused, never made, so a path written
-  /// wrong never starts an empty database. `whenLost` is `Store`'s.
-  func service(whenLost: @escaping @Sendable (DatabaseLost) -> Void) async throws -> Service {
+  /// wrong never starts an empty database. `whenLost` is `Store`'s, and `mark` that of the database.
+  func service(
+    mark: LostDatabaseMark, whenLost: @escaping @Sendable (DatabaseLost) -> Void
+  ) async throws -> Service {
     let path = try requireDatabasePath()
+    try refuseALostOne(at: path, mark)
     try await refuseWhatIsNoFile(at: path)
     let files = FileManager.default
     guard files.fileExists(atPath: path) else {
@@ -62,6 +65,15 @@ extension Settings {
   /// database behind that a second `init` would refuse.
   func install() async throws -> (database: String, blobs: URL) {
     let path = try requireDatabasePath()
+    let mark = LostDatabaseMark(ofTheDatabaseAt: path)
+    try refuseALostOne(at: path, mark)
+    let made = try await mark.rememberingALoss { try await makeBoth(at: path) }
+    // opened as any command opens it, which keeps its files from others' reading
+    try await withService(self) { _ in }
+    return made
+  }
+
+  private func makeBoth(at path: String) async throws -> (database: String, blobs: URL) {
     try await refuseWhatIsNoFile(at: path)
     let files = FileManager.default
     guard !files.fileExists(atPath: path) else {
@@ -100,16 +112,62 @@ extension Settings {
       throw Mistake(
         words: "DATABASE_PATH is \(path), where SQLite could not make a database: \(error)")
     }
-    let store = try await openStore(at: path, whenLost: { _ in })
-    do { try await store.close() } catch { throw words(notClosed: error) }
     return (path, place.root)
   }
 
-  private func requireDatabasePath() throws -> String {
+  func requireDatabasePath() throws -> String {
     guard let databasePath else {
       throw Mistake(words: "DATABASE_PATH is required: the SQLite file vigil keeps its data in")
     }
     return databasePath
+  }
+
+  /// Refuses a database that vigil lost, by its mark, before anything else is asked: what the loss left may open as if nothing was
+  /// lost, and what `init` makes would take its place.
+  private func refuseALostOne(at path: String, _ mark: LostDatabaseMark) throws {
+    guard let said = mark.said() else { return }
+    let file = mark.database
+    var found = stat()
+    let isThere = unsafe lstat(file, &found) == 0
+    let whatIsThere =
+      !isThere
+      ? "No file is at \(file) now"
+      : found.st_size == 0
+        ? "An empty file is at \(file) now"
+        : "A file is at \(file) now, which may lack the last writes"
+    let left = [file + "-wal", file + "-journal"].filter(holdsSomething)
+    let beside = left.isEmpty ? "" : ", and beside it \(left.joined(separator: " and "))"
+    let marksPath = shellWord(mark.path)
+    let asVigilsUser = "given from a root shell with the user vigil runs as"
+    // vigil makes no folder there, so nobody knows what is in one
+    let theStep =
+      mark.isAFolder
+      ? "a folder is there, which its step's `rm` does not take away: in its place "
+        + "`runuser -u <user> -- mv \(marksPath) <another folder>`, \(asVigilsUser), moves it with what is in it"
+      : "its step `runuser -u <user> -- rm \(marksPath)`, \(asVigilsUser), takes that file away"
+    throw Mistake(
+      words:
+        "DATABASE_PATH is \(path), and vigil lost that database: \(mark.path) is there, by which it remembers that, so nothing is "
+        + "opened, made or deleted. \(said). \(whatIsThere)\(beside). Read RUNBOOK.md's \"A log without its database\" and take one of "
+        + "its ways: \(theStep), and no command of vigil's does. For a new database, "
+        + movingAway((isThere ? [file] : []) + left + [mark.path], of: file, at: path),
+      exitStatus: noDatabaseExitStatus)
+  }
+
+  /// How a new database takes the place of the one whose files `putAway` names, `file` being where its own belongs.
+  private func movingAway(_ putAway: [String], of file: String, at path: String) -> String {
+    // `init` makes no database through a link
+    let namingTheFile =
+      isALink(path) ? "have DATABASE_PATH name \(file) itself, which the link leads to, then " : ""
+    return
+      "\(namingTheFile)move \(putAway.joined(separator: " and ")) to another folder, as the user vigil runs as and not as "
+      + "root, which would write through a path that this user could have made a link of, and then run `vigil-admin init`. "
+      + whatANewOneDeletes
+  }
+
+  private func isALink(_ path: String) -> Bool {
+    var found = stat()
+    return unsafe lstat(path, &found) == 0 && found.st_mode & S_IFMT == S_IFLNK
   }
 
   /// Refuses a DATABASE_PATH that something but a file stands at or on the way to, or that a database left its log or its
@@ -161,13 +219,28 @@ extension Settings {
     let store: Store
     do {
       store = try await Store(path: path)
-    } catch StoreError.logWithoutDatabase(_, let log) {
-      throw leftByADatabase(at: path, log: log)
     } catch {
+      if let refusal = refusal(ofALookAt: path, error) { throw refusal }
       return
     }
     // a database came there since the look, which the caller opens
     do { try await store.close() } catch { throw words(notClosed: error) }
+  }
+
+  /// What `error`, which ended a look through a link at `path`, refuses the path for: a log without its database, a loss that the open
+  /// saw, or a database that it could not close. Nil of any other, as where no file is there, or where the next open may go through:
+  /// what is wrong there the caller finds by itself.
+  func refusal(ofALookAt path: String, _ error: any Error) -> Mistake? {
+    switch error {
+    case StoreError.logWithoutDatabase(_, let log): return leftByADatabase(at: path, log: log)
+    // the link led to nothing before the look too, so nothing was lost in it
+    case StoreError.noFile: return nil
+    case let both as NotClosedEither:
+      return words(notClosed: both.close, after: refusal(of: path, both.first))
+    default:
+      let refusal = refusal(of: path, error)
+      return refusal.lost == nil ? nil : refusal
+    }
   }
 
   /// `leftByADatabase(at:file:_:)` of `log`, beside which the package found the file missing or empty.
@@ -182,12 +255,10 @@ extension Settings {
   /// "A log without its database" has the way back of files that were only moved.
   private func leftByADatabase(at path: String, file: String, _ left: [String]) -> Mistake {
     let isEmptied = FileManager.default.fileExists(atPath: file)
-    var found = stat()
-    let isALink = unsafe lstat(path, &found) == 0 && found.st_mode & S_IFMT == S_IFLNK
     let all = left.joined(separator: " and ")
     let whatIsThere = isEmptied ? "an empty file and no database is" : "no database is"
     let place =
-      isALink
+      isALink(path)
       ? "a link to \(file), where \(whatIsThere), but beside \(file)"
       : "where \(whatIsThere), but beside it"
     // vigil's database is in WAL, so a journal is not its own: that, as an empty file, was put there since, and by a
@@ -199,18 +270,12 @@ extension Settings {
         + "has not, but for one that lost a file as it opened it), put every one of them back where it was, \(file) last, as a "
         + "start that finds it without its log opens it without the last writes. Else the last backup goes back"
       : "The last backup goes back"
-    // `init` makes no database through a link
-    let namingTheFile =
-      isALink ? "have DATABASE_PATH name \(file) itself, which the link leads to, then " : ""
-    let putAway = (isEmptied ? [file] : []) + left
     return Mistake(
       words:
         "DATABASE_PATH is \(path), \(place) \(left.count == 1 ? "stands" : "stand") \(all), which may hold the last "
         + "writes of the database that was there, so none is opened or made there. Read RUNBOOK.md's \"A log without its "
-        + "database\" before anything is moved. \(whatGoesBack), as it says. For a new database, \(namingTheFile)"
-        + "move \(putAway.joined(separator: " and ")) to another folder, as the user vigil runs as and not as "
-        + "root, which would write through a path that this user could have made a link of, and then run `vigil-admin init`. "
-        + whatANewOneDeletes,
+        + "database\" before anything is moved. \(whatGoesBack), as it says. For a new database, "
+        + movingAway((isEmptied ? [file] : []) + left, of: file, at: path),
       exitStatus: noDatabaseExitStatus)
   }
 
@@ -221,15 +286,15 @@ extension Settings {
   }
 
   /// What is said where the log beside the database's file went while this command opened the two. The next open finds no
-  /// loss, so this alone tells of it.
+  /// loss, so this and the mark alone tell of it.
   func logLostInTheOpen(of path: String, log: String, _ writes: StoreError.LostLogsWrites)
     -> Mistake
   {
-    Mistake(
-      words:
-        "DATABASE_PATH is \(path), and as vigil opened it something deleted its log, \(log), or put another in its "
-        + "place: \(writes.words). \(noStartIsMade)",
-      exitStatus: noDatabaseExitStatus)
+    let found =
+      "as vigil opened it something deleted its log, \(log), or put another in its place: \(writes.words)"
+    return Mistake(
+      words: "DATABASE_PATH is \(path), and \(found). \(noStartIsMade)",
+      exitStatus: noDatabaseExitStatus, lost: found)
   }
 
   /// Whether more than an empty file is at `file`: a log or a journal of no bytes holds no write, and a folder there keeps
@@ -243,31 +308,8 @@ extension Settings {
   /// Whether a name on the way to `place` is looked up in `folder`, or in a folder inside it, by whatever links and `..`
   /// the two are written with: who can write `folder` can put a link under that name, also where one there leads out again.
   private func leads(_ place: URL, through folder: URL) -> Bool {
-    let wanted = placesOnTheWay(to: folder).last ?? []
-    return placesOnTheWay(to: place).dropLast().contains { $0.starts(with: wanted) }
-  }
-
-  /// The real path of each place on the way from the root to `place`, `place` last, by its names. What does not exist has
-  /// no link in it, and stands under the real path of what does.
-  private func placesOnTheWay(to place: URL) -> [[String]] {
-    var ways = [["/"]]
-    for name in place.pathComponents.dropFirst() {
-      let folder = ways.last ?? []
-      // a real path has no link, so its `..` is the folder it is written in
-      ways.append(
-        name == ".."
-          ? Array(folder.prefix(max(1, folder.count - 1))) : realPath(of: folder + [name]))
-    }
-    return ways
-  }
-
-  /// `names` where nothing is found by them.
-  private func realPath(of names: [String]) -> [String] {
-    guard let path = unsafe realpath(NSString.path(withComponents: names), nil) else {
-      return names
-    }
-    defer { unsafe free(path) }
-    return unsafe URL(filePath: String(cString: path)).pathComponents
+    let wanted = placesOnTheWay(to: folder.path).last ?? []
+    return placesOnTheWay(to: place.path).dropLast().contains { $0.starts(with: wanted) }
   }
 
   private func refuseObstacle(at place: (root: URL, setting: String)) throws {
@@ -408,8 +450,8 @@ extension Settings {
   /// How a new database takes the place of the file at DATABASE_PATH. That may be one of another kind that was put over a
   /// database's, whose last writes the log beside it holds.
   private var startingANewOne: String {
-    "move it to another folder, and with it the -wal and the -journal where they stand beside it, as they may hold a "
-      + "database's last writes, then run `vigil-admin init`. \(whatANewOneDeletes)"
+    "move it to another folder, and with it the -wal, the -journal and the -lost where they stand beside it, as the first two may "
+      + "hold a database's last writes and beside the last no new one is made, then run `vigil-admin init`. \(whatANewOneDeletes)"
   }
 
   /// What comes before anything else is done at a path where no file is or an empty one.
@@ -417,32 +459,31 @@ extension Settings {
     "Where a database was there, read RUNBOOK.md's \"A log without its database\" before anything is made or moved"
   }
 
-  /// Opens the database at `path`, and keeps it from others' reading.
   private func openStore(
     at path: String, whenLost: @escaping @Sendable (DatabaseLost) -> Void
   ) async throws -> Store {
-    let files = FileManager.default
-    let store: Store
     do {
-      store = try await Store(
+      return try await Store(
         path: path, failingWhileFileAt: databaseFailsWhile, whenLost: whenLost)
     } catch let both as NotClosedEither {
       throw words(notClosed: both.close, after: refusal(of: path, both.first))
     } catch {
       throw refusal(of: path, error)
     }
-    // a file made before the umask was set, or copied in, may be readable by all
-    for file in [path, path + "-wal", path + "-shm"] where files.fileExists(atPath: file) {
+  }
+
+  /// Keeps the files of the open database from others' reading: one made before the umask was set, or copied in, may be readable by all.
+  fileprivate func keepTheDatabaseFromOthers() throws {
+    let path = try requireDatabasePath()
+    for file in [path, path + "-wal", path + "-shm"]
+    where FileManager.default.fileExists(atPath: file) {
       guard unsafe chmod(file, 0o640) == 0 else {
-        let refusal = Mistake(
+        throw Mistake(
           words:
             "DATABASE_PATH is \(path), and \(file) is another user's file, which vigil cannot keep from "
             + "others' reading: chown it to the user vigil runs as")
-        do { try await store.close() } catch { throw words(notClosed: error, after: refusal) }
-        throw refusal
       }
     }
-    return store
   }
 
   /// What is said of the database at `path` that was not opened, for `error`.
@@ -486,13 +527,15 @@ extension Settings {
   }
 
   /// What is said of a database that was not opened, where its file, or what is beside it, was moved, deleted or replaced
-  /// meanwhile, which the open has seen, or may have been.
+  /// meanwhile, which the open has seen, or may have been. What only may have been is not remembered by the mark: an open that failed
+  /// beside a serve that is well would keep the next start from a sound database.
   func fileLostInTheOpen(of path: String, isSeen: Bool, found: String) -> Mistake {
-    Mistake(
+    let change =
+      "as vigil opened it something \(isSeen ? "" : "may have ")moved, deleted or replaced the file or what is beside it"
+    return Mistake(
       words:
-        "DATABASE_PATH is \(path), and as vigil opened it something \(isSeen ? "" : "may have ")moved, deleted or replaced the "
-        + "file or what is beside it. \(noStartIsMade). What was found: \(found)",
-      exitStatus: noDatabaseExitStatus)
+        "DATABASE_PATH is \(path), and \(change). \(noStartIsMade). What was found: \(found)",
+      exitStatus: noDatabaseExitStatus, lost: isSeen ? "\(change): \(found)" : nil)
   }
 
   /// What is said of a start that may have lost a file of the database.
@@ -689,30 +732,41 @@ func words(_ refusal: AdminRefusal) -> Mistake {
 }
 
 /// Runs `body` on the service the settings name, and closes it however `body` ends. A database that could not be closed is an
-/// error. Where `isServe`, a loss of the database ends the process (`endServe`).
+/// error. Where `isServe`, a loss of the database ends the process (`endServe`). A loss that anything here saw is remembered by the
+/// database's mark.
 func withService<T>(
   _ settings: Settings, isServe: Bool = false, _ body: (Service) async throws -> T
 ) async throws -> T {
-  let service = try await settings.service(whenLost: { if isServe { endServe(for: $0) } })
-  let ended: Result<T, any Error>
-  do {
-    ended = .success(try await body(service))
-  } catch {
-    ended = .failure(error)
+  let mark = LostDatabaseMark(ofTheDatabaseAt: try settings.requireDatabasePath())
+  return try await mark.rememberingALoss {
+    let service = try await settings.service(
+      mark: mark,
+      whenLost: { lost in
+        if isServe { endServe(for: lost, by: mark, remember: { mark.remember("\(lost)") }) }
+      })
+    let ended: Result<T, any Error>
+    do {
+      try settings.keepTheDatabaseFromOthers()
+      ended = .success(try await body(service))
+    } catch {
+      ended = .failure(error)
+    }
+    do {
+      try await service.close()
+    } catch {
+      if isServe, service.databaseLost != nil { await waitForTheEnd(holding: service) }
+      if case .failure(let first) = ended { throw words(notClosed: error, after: first) }
+      throw words(notClosed: error)
+    }
+    return try ended.get()
   }
-  do {
-    try await service.close()
-  } catch {
-    if isServe, service.databaseLost != nil { await waitForTheEnd(holding: service) }
-    if case .failure(let first) = ended { throw words(notClosed: error, after: first) }
-    throw words(notClosed: error)
-  }
-  return try ended.get()
 }
 
 /// Runs an admin call on the service the settings name, its refusal worded.
-func admin<T>(_ call: (Service) async throws(AdminRefusal) -> T) async throws -> T {
-  try await withService(entrySettings) { service in
+func admin<T>(
+  _ settings: Settings, _ call: (Service) async throws(AdminRefusal) -> T
+) async throws -> T {
+  try await withService(settings) { service in
     do throws(AdminRefusal) {
       return try await call(service)
     } catch {
@@ -1043,7 +1097,7 @@ struct ProjectCommand: AsyncParsableCommand {
     func run() async throws {
       let settings = entrySettings
       let url = try settings.requirePublicURL()
-      let (project, key) = try await admin { service throws(AdminRefusal) in
+      let (project, key) = try await admin(settings) { service throws(AdminRefusal) in
         try await service.createProject(slug: slug, now: now())
       }
       print(
@@ -1089,7 +1143,7 @@ struct ProjectCommand: AsyncParsableCommand {
           + "may take minutes"
       )
       let began = ContinuousClock.now
-      let deleted = try await admin { service throws(AdminRefusal) in
+      let deleted = try await admin(entrySettings) { service throws(AdminRefusal) in
         try await service.deleteProject(slug: slug)
       }
       print(
@@ -1124,7 +1178,7 @@ struct KeyCommand: AsyncParsableCommand {
     var kind: IngestKeyKind = .app
 
     func run() async throws {
-      let key = try await admin { service throws(AdminRefusal) in
+      let key = try await admin(entrySettings) { service throws(AdminRefusal) in
         try await service.createKey(slug: project, kind: kind, now: now())
       }
       print("\(kind.rawValue) ingest key \(key) for \(project)")
@@ -1142,7 +1196,7 @@ struct KeyCommand: AsyncParsableCommand {
     var project: String
 
     func run() async throws {
-      let keys = try await admin { service throws(AdminRefusal) in
+      let keys = try await admin(entrySettings) { service throws(AdminRefusal) in
         try await service.keys(slug: project)
       }
       let start = try keys.last { $0.kind == .app }.map {
@@ -1207,7 +1261,9 @@ struct KeyCommand: AsyncParsableCommand {
             """.utf8))
       }
       let key = try keyOfTheInput(readsOneLine: isTerminal)
-      try await admin { service throws(AdminRefusal) in try await service.revokeKey(key) }
+      try await admin(entrySettings) { service throws(AdminRefusal) in
+        try await service.revokeKey(key)
+      }
       print("revoked \(key)")
     }
   }
@@ -1297,7 +1353,7 @@ struct BinaryCommand: AsyncParsableCommand {
           words:
             "--reason is \(reason.utf8.count) bytes: say why in 1 to \(maxReasonBytes) bytes")
       }
-      try await admin { service throws(AdminRefusal) in
+      try await admin(entrySettings) { service throws(AdminRefusal) in
         try await service.declareSymbolless(
           binary: name, slug: project, reason: reason, now: now())
       }
@@ -1316,7 +1372,7 @@ struct BinaryCommand: AsyncParsableCommand {
     var project: String
 
     func run() async throws {
-      let binaries = try await admin { service throws(AdminRefusal) in
+      let binaries = try await admin(entrySettings) { service throws(AdminRefusal) in
         try await service.symbollessBinaries(slug: project)
       }
       for binary in binaries {
@@ -1342,7 +1398,7 @@ struct BinaryCommand: AsyncParsableCommand {
     var name: String
 
     func run() async throws {
-      try await admin { service throws(AdminRefusal) in
+      try await admin(entrySettings) { service throws(AdminRefusal) in
         try await service.undeclareSymbolless(binary: name, slug: project)
       }
       print("undeclared \(name) in \(project)")
@@ -1372,7 +1428,7 @@ struct ServiceCommand: AsyncParsableCommand {
     var project: String
 
     func run() async throws {
-      let services = try await admin { service throws(AdminRefusal) in
+      let services = try await admin(entrySettings) { service throws(AdminRefusal) in
         try await service.services(slug: project)
       }
       if services.isEmpty {
@@ -1404,7 +1460,7 @@ struct TokenCommand: AsyncParsableCommand {
     var scope: TokenScope = .agent
 
     func run() async throws {
-      let secret = try await admin { service throws(AdminRefusal) in
+      let secret = try await admin(entrySettings) { service throws(AdminRefusal) in
         try await service.createToken(
           name: TokenName(rawValue: name), scope: scope, now: now())
       }
@@ -1420,7 +1476,9 @@ struct TokenCommand: AsyncParsableCommand {
       abstract: "List the tokens by name, never their secrets.")
 
     func run() async throws {
-      for token in try await admin({ service throws(AdminRefusal) in try await service.tokens() }) {
+      for token in try await admin(
+        entrySettings, { service throws(AdminRefusal) in try await service.tokens() })
+      {
         print(
           "\(token.name.rawValue)  \(token.scope.rawValue)  created \(iso8601(token.createdAt))")
       }
@@ -1436,7 +1494,7 @@ struct TokenCommand: AsyncParsableCommand {
     var name: String
 
     func run() async throws {
-      try await admin { service throws(AdminRefusal) in
+      try await admin(entrySettings) { service throws(AdminRefusal) in
         try await service.revokeToken(name: TokenName(rawValue: name))
       }
       print("revoked \(name)")
@@ -1453,7 +1511,7 @@ struct ToolCalls: AsyncParsableCommand {
   )
 
   func run() async throws {
-    let counts = try await admin { service throws(AdminRefusal) in
+    let counts = try await admin(entrySettings) { service throws(AdminRefusal) in
       try await service.toolCalls(days: keptDays, now: now())
     }
     for tool in tools.map(\.name.rawValue).sorted() {
