@@ -1473,7 +1473,9 @@ Service (Problems.swift) and the journal do.
   as its day was full or its name one too many, opens nothing.
 - **vigil's own absence is nobody's silence.** The minute's look writes when it was made last, so a start knows since when vigil heard nothing, and the
   door says when it refused a server for a reason of vigil's own. These are `absences`, and every silence is measured by the time that is left (`Heard`), with
-  what an SDK may still wait before it tries again. A process whose end fell into one may have said it to nobody, and is not told as killed.
+  what an SDK may still wait before it tries again. A process may have said to nobody that it stopped, and is not told
+  as killed, where any of the time was not heard in which it could have: from its last sign, or the start of the one in its place where that came first, until a live one would have
+  sent again (`killedAfter`).
 
 **What becomes of one.**
 

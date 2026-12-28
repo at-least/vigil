@@ -82,13 +82,17 @@ extension WriteTx {
     let page = try read.unheard(
       of: service.id, since: now.adding(-killedAfter), after: passed, limit: limit)
     for process in page {
-      let heard = Heard(but: try read.absences(since: process.lastAt.adding(-longestBackoff)))
+      let heard = Heard(
+        but: try read.absences(since: process.lastAt.adding(-startsBefore - longestBackoff)))
       guard heard.length(from: process.lastAt, to: now) >= killedAfter,
         let start = try next(process, of: service, heard)
       else { continue }
       try judge(process, of: service)
-      // one that stopped or was replaced while vigil did not hear could not say so
-      guard heard.isWhole(from: process.lastAt, to: start) else { continue }
+      // one that stopped while vigil did not hear could not say so, and it did by when it would have sent again
+      guard
+        heard.isWhole(
+          from: min(start, process.lastAt), to: process.lastAt.adding(killedAfter))
+      else { continue }
       try sawNoneSend(of: service.id, from: process.lastAt)
       news += try [
         found(

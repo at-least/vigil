@@ -451,6 +451,31 @@ func whatStoppedWhileVigilWasAwayWasNotKilled(isRefused: Bool) async throws {
   }
 }
 
+/// A process says that it stopped by when a live one would have sent again, so a refusal in that time may have been of that word, whether the
+/// one in its place started before its last sign, as in a deploy, or after it. One before or after that time takes nothing from what is told.
+@Test(
+  arguments: [-30 * aSecond, 10 * aSecond],
+  [nil, -10 * aMinute, 20 * aSecond, 4 * aMinute, 8 * aMinute])
+func aRefusalByTheLastSignOfAReplacedProcessMayHaveBeenItsStop(start: Int64, refusal: Int64?)
+  async throws
+{
+  try await withService { service, _, _ in
+    let next = ShopProcess(release: "c2", instance: "i2", startedAt: noon.adding(start))
+    for minute in -12...12 {
+      let now = noon.adding(Int64(minute) * aMinute)
+      if minute <= 0 { try await service.take(ShopProcess().sent(), at: now) }
+      if minute > 0 { try await service.take(next.sent(), at: now) }
+      if let refusal, now <= noon.adding(refusal), noon.adding(refusal) < now.adding(aMinute) {
+        await service.refusedAServer(at: noon.adding(refusal))
+      }
+      _ = try await service.lookEachMinute(
+        now: now.adding(30 * aSecond), isTheFirst: false, wentOn: {})
+    }
+    let mayHaveSaidIt = refusal.map { (0...6 * aMinute).contains($0) } ?? false
+    #expect(try await service.told() == (mayHaveSaidIt ? [] : [Told(.restarted, of: "web-1")]))
+  }
+}
+
 /// The looks go on from where they ended: what came while none was made is looked at once it is, however long ago, and once
 /// alone.
 @Test func aLookThatDidNotRunIsMadeUpFor() async throws {
