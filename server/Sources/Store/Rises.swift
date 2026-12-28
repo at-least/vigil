@@ -212,11 +212,14 @@ extension ReadTx {
       """) != nil
   }
 
-  /// The shares since and before each of the rises with each caller counted once a day, by rows that are read once for all of them. The events of a
-  /// group say no caller.
-  func sharesByCaller(
-    _ rises: [Risen], of cause: Cause, longerThan place: Int?, in counted: CountedIn
-  ) throws -> [(since: Share, before: Share)] {
+  /// The share since each of the rises with each caller counted once a day, and how often chance would have it so over `before` and over
+  /// what came earlier, counted so too: nil where it is no rise any more. The rows are read once for all of them, and the events of a group say no
+  /// caller. `durations` are those of a slow name by release, whose runs longer than `place` are the share.
+  // lookup: as of `durations`
+  func chancesByCaller(
+    _ rises: [Risen], of cause: Cause, over before: Share, longerThan place: Int?,
+    _ durations: [ReleaseID: RunDurations], in counted: CountedIn
+  ) throws -> [(since: Share, chance: Double)?] {
     guard !rises.isEmpty, let first = counted.releases.first else { return [] }
     let rows: [RowOfAnEnd]
     switch cause {
@@ -230,12 +233,23 @@ extension ReadTx {
     case .group, .restarted, .silent, .silentFlow, .notFollowed: rows = []
     }
     return rises.map { rise in
-      (
-        since: onceACaller(
-          rise.since, rows.filter { $0.release.rawValue >= rise.release.rawValue }),
-        before: onceACaller(
-          rise.before, rows.filter { $0.release.rawValue < rise.release.rawValue })
-      )
+      let rowsSince = rows.filter { $0.release.rawValue >= rise.release.rawValue }
+      let rowsBefore = rows.filter { $0.release.rawValue < rise.release.rawValue }
+      let since = onceACaller(rise.since, rowsSince)
+      var (later, earlier) = (since, onceACaller(rise.before, rowsBefore))
+      if let place, earlier.isUsual(beside: before) {
+        let durationsSince = durations.sum { $0.rawValue >= rise.release.rawValue }
+        let durationsBefore = durations.sum { $0.rawValue < rise.release.rawValue }
+        // their own p95 with each caller counted once a day, where it is longer than the one before the problem
+        var own = place
+        while !earlier.isPastTheP95 {
+          own += 1
+          earlier = onceACaller(durationsBefore, longerThan: own, rowsBefore)
+        }
+        if own > place { later = onceACaller(durationsSince, longerThan: own, rowsSince) }
+      }
+      return since.chanceOfRise(over: before, and: earlier, holding: later)
+        .map { (since: since, chance: $0) }
     }
   }
 
@@ -248,7 +262,7 @@ extension ReadTx {
     of name: RunNameID, outcome: RunOutcome, word: String?, slowerThan place: Int?,
     roseIn rose: ReleaseID, in counted: CountedIn
   ) throws -> [RowOfAnEnd] {
-    let bound = place.map { durationBuckets[min($0, durationBuckets.count - 1)] } ?? -1
+    let bound = place.map(longest(in:)) ?? -1
     let ofWord: SQL = word.map { " AND word = \($0)" } ?? ""
     let ends = try db.rows(
       """
@@ -279,6 +293,7 @@ extension ReadTx {
             guard duration > bound else { return }
             rows.append(
               RowOfAnEnd(
+                duration: duration,
                 release: release, at: try row.raw("at"), caller: try row["caller"],
                 trace: try row["trace_id"], span: try row["span_id"]))
           }
@@ -382,6 +397,7 @@ extension ReadTx {
 
 /// A run's row, as it is asked whose it is and what ran inside it.
 private struct RowOfAnEnd {
+  var duration: Int64
   var release: ReleaseID
   var at: Timestamp
   var caller: String?
@@ -405,6 +421,26 @@ private func onceACaller(_ share: Share, _ rows: [RowOfAnEnd]) -> Share {
   let part = Double(callers.count + own) / Double(rows.count)
   return Share(
     max(min(share.count, 1), Int(holding: (Double(share.count) * part).rounded())), of: share.of)
+}
+
+/// The runs longer than those of the bucket, with each caller counted once a day.
+private func onceACaller(
+  _ durations: RunDurations, longerThan place: Int, _ rows: [RowOfAnEnd]
+) -> Share {
+  onceACaller(durations.longer(than: place), rows.filter { $0.duration > longest(in: place) })
+}
+
+/// The longest duration of the bucket that is asked of rows: the bucket past them all has none longer, and is asked by the last bound.
+private func longest(in place: Int) -> Int64 {
+  durationBuckets[min(place, durationBuckets.count - 1)]
+}
+
+// lookup: as of its use
+extension [ReleaseID: RunDurations] {
+  /// Of the releases that `isAmong`, together.
+  func sum(_ isAmong: (ReleaseID) -> Bool) -> RunDurations {
+    reduce(into: RunDurations()) { if isAmong($1.key) { $0 += $1.value } }
+  }
 }
 
 /// The rise with each caller counted once a day. Nil where it is none any more.

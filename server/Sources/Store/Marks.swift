@@ -450,7 +450,7 @@ extension ReadTx {
   /// The least likely rise of the cause's share over the one before the rise that `facts` are of, among the live releases
   /// that are asked: of each of these it is asked whether it and all after it that are asked rose, as `risen` and `slowed` ask of
   /// what is new, and over that share with those of them before it. So it is with each caller counted once a day, and of a slow name by the p95
-  /// too. The facts are those of the releases from the one that it answers on.
+  /// too, that of the ones before it where theirs is the longer one. The facts are those of the releases from the one that it answers on.
   func rise(
     of cause: Cause, over facts: ProblemFacts, in counted: CountedIn
   ) throws -> (facts: ProblemFacts, release: ReleaseID, chance: Double)? {
@@ -460,21 +460,22 @@ extension ReadTx {
     var found = rises(shares, over: facts.before).map { (rise: $0, p95: 0) }
     // the callers are read of what rose alone: with each of them once it is no more
     guard !found.isEmpty else { return nil }
+    // lookup: the durations of a slow name's release, found by the release
+    var durations: [ReleaseID: RunDurations] = [:]
     if let slowdown, let name = cause.name {
-      let durations = try durations(of: name, in: counted)
+      durations = try self.durations(of: name, in: counted)
       found = found.compactMap { rise, _ in
-        let since = durations.filter { $0.key.rawValue >= rise.release.rawValue }
-          .reduce(into: RunDurations()) { $0 += $1.value }
+        let since = durations.sum { $0.rawValue >= rise.release.rawValue }
         guard let p95 = since.p95, isSlower(p95, than: slowdown.p95Before) else { return nil }
         return (rise, p95)
       }
     }
-    let ofCallers = try sharesByCaller(
-      found.map(\.rise), of: cause, longerThan: slowdown?.p95Before, in: counted)
-    let rises = zip(found, ofCallers).compactMap { found, shares in
-      let (since, earlier) = shares
-      return since.chanceOfRise(over: facts.before, and: earlier).map {
-        (since: since, release: found.rise.release, p95: found.p95, chance: $0)
+    let ofCallers = try chancesByCaller(
+      found.map(\.rise), of: cause, over: facts.before, longerThan: slowdown?.p95Before, durations,
+      in: counted)
+    let rises = zip(found, ofCallers).compactMap { found, asked in
+      asked.map {
+        (since: $0.since, release: found.rise.release, p95: found.p95, chance: $0.chance)
       }
     }
     guard let least = rises.min(by: { $0.chance < $1.chance }) else { return nil }

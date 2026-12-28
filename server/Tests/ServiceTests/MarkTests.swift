@@ -283,6 +283,97 @@ func aReleaseLikeThoseBeforeItIsNotBack(isAfterOthers: Bool, comes: [ProblemNews
   }
 }
 
+/// What the first release with a fix was, before a later one with it.
+private enum EarlierRelease: CaseIterable {
+  case good, manyByOneCaller, aLittleWorse, ofFewRuns
+}
+
+/// So many runs of the flow `order`, of which the ones that a problem would count are `bad`, each by `caller`, spread among the others:
+/// refused where `ms` is nil, and else so long, while the others take 20 ms.
+private struct Orders {
+  var count: Int
+  var bad: Int
+  var ms: Int64?
+  var caller: String?
+
+  func sent(in release: String, from trace: Int, at time: Timestamp) -> [PlannedBatch] {
+    stride(from: 0, to: count, by: 5_000).map { start in
+      ShopProcess(release: release, instance: "\(release) \(start)").sent(
+        (start..<min(start + 5_000, count)).map { number in
+          let isBad = number * bad / count != (number + 1) * bad / count
+          return ran(
+            "order", isBad && ms == nil ? .refused : .ok, isBad && ms == nil ? "soldOut" : "",
+            at: time, trace: trace + number, ms: isBad ? ms ?? 20 : 20,
+            caller: isBad ? caller : nil)
+        }, stoppedAt: time)
+    }
+  }
+}
+
+/// No earlier release with the fix hides a later bad one: neither the many runs of its one caller, nor that it was a little worse than what was
+/// before the problem. A later one that is as good as the earlier one is not back.
+@Test(
+  arguments: [Rule.more, .slower].flatMap { rule in
+    EarlierRelease.allCases.flatMap { earlier in [false, true].map { (rule, earlier, $0) } }
+  })
+private func aBadReleaseIsBackWhateverCameBeforeIt(
+  rule: Rule, earlier: EarlierRelease, isBad: Bool
+) async throws {
+  let isSlow = rule == .slower
+  let first: Orders
+  let asGood: Orders
+  switch earlier {
+  case .good:
+    first = Orders(count: 5_000, bad: 50, ms: isSlow ? 80 : nil)
+    asGood = Orders(count: 1_000, bad: 10, ms: first.ms)
+  case .manyByOneCaller:
+    first = Orders(count: 5_000, bad: 2_000, ms: isSlow ? 80 : nil, caller: "user:1")
+    asGood = Orders(count: 1_000, bad: 400, ms: first.ms, caller: "user:2")
+  case .aLittleWorse:
+    first = Orders(count: 10_000, bad: isSlow ? 2_000 : 1_300, ms: isSlow ? 25 : nil)
+    asGood = Orders(count: 500, bad: first.bad / 20, ms: first.ms)
+  case .ofFewRuns:
+    first = Orders(count: 200, bad: isSlow ? 40 : 26, ms: isSlow ? 25 : nil)
+    asGood = Orders(count: 500, bad: isSlow ? 100 : 65, ms: first.ms)
+  }
+  let bad =
+    isSlow
+    ? Orders(count: 500, bad: 100, ms: 10_000) : Orders(count: 1_000, bad: 300)
+  try await withService { service, _, _ in
+    func take(_ orders: Orders, in release: String, from trace: Int, at time: Timestamp)
+      async throws
+    {
+      for batch in orders.sent(in: release, from: trace, at: time) {
+        try await service.take(batch, at: time)
+      }
+    }
+    try await take(
+      isSlow ? Orders(count: 700, bad: 0, ms: 80) : Orders(count: 1_000, bad: 100), in: "c1",
+      from: 0, at: noon)
+    try await service.lookFor(minutes: 1, after: noon)
+    let now = noon.adding(anHour)
+    try await take(
+      isSlow ? Orders(count: 200, bad: 200, ms: 80) : Orders(count: 400, bad: 120), in: "c2",
+      from: 2_000, at: now)
+    try await service.lookHourly(at: now)
+    let problem = try #require(try await service.allProblems().first)
+    try #require(Told(problem) == Told(rule, of: "order"))
+    try await service.release("c3", commits: [sha("3")], at: now)
+    try await service.markFixed(problem.id, by: sha("3"), who: "claude", now: now)
+    try await take(first, in: "c3", from: 10_000, at: now)
+    #expect(try await !service.lookHourly(at: now).problems.map(\.what).contains(.back))
+    let nextDay = now.adding(aDay)
+    try await service.release("c4", commits: [sha("4"), sha("3")], at: nextDay)
+    try await take(isBad ? bad : asGood, in: "c4", from: 30_000, at: nextDay)
+    let look = try await service.lookHourly(at: nextDay)
+    #expect(look.problems.map(\.what).contains(.back) == isBad)
+    let after = try #require(try await service.allProblems().first)
+    #expect((after.state == .open) == isBad)
+    // few runs are taken with the share before the problem, and the rise may be since them as well
+    if isBad, earlier != .ofFewRuns { #expect(try await service.version(of: after) == "c4") }
+  }
+}
+
 /// One that became slow again after its fix says how slow it is now, in the releases that hold the fix.
 @Test func aSlowNameThatIsBackSaysHowSlowItIsNow() async throws {
   func sent(_ count: Int, ms: Int64, in release: String, from trace: Int, at time: Timestamp)

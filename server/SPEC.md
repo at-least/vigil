@@ -1507,7 +1507,9 @@ Service (Problems.swift) and the journal do.
   release hides a bad one after it, and the problem is of the one since which it rose, with the share of those. So each caller counts once a day, and of a `slower` the p95 is
   `leastRise` times the one before too. What it is held against stays the share before the problem. That one is of the runs and the days
   that there were then, may be low by chance and is asked for weeks. So the rise has to be none that chance explains over the
-  releases before that hold the fix either (`chanceOfRise(over:and:)`), which are taken with that share while they have fewer runs, and alone from then on.
+  releases before that hold the fix either (`chanceOfRise(over:and:holding:)`), which are taken with that share while they have fewer runs, and alone from then on. They hide no worse one after them: each of their
+  callers counts once a day too, so before the callers are read a release is left out by the share before the problem alone, and a slow name is held against them by their own p95 so counted, where it is
+  longer than the one before the problem: how many of the runs since are longer than that, and how many of theirs.
   Of a marked one the hour's look at the marks (`judge`) alone says that: what it finds of every name holds the newest releases against those just before them,
   which the fix may have brought under what the share was before the problem. A problem that had no share, as `repeated` found it, has none to be back over, and a
   rise in a release that holds its fix opens it as it would a new one.

@@ -32,13 +32,14 @@ public func risen(_ shares: [(release: ReleaseID, share: Share)]) -> Risen? {
 }
 
 /// Each release of `shares` since which on the share rose over `before`, a share that stands whatever these are: it with all after it, so that no
-/// good one before it hides it. `before` of each is what came earlier among `shares`.
+/// good one before it hides it. `before` of each is what came earlier among `shares`, over which it is not asked yet: the runs are counted here
+/// whoever had them, and counted once a caller what came earlier may be less, while no rise over `before` comes of it that is none now.
 public func rises(_ shares: [(release: ReleaseID, share: Share)], over before: Share) -> [Risen] {
   var earlier = Share(0, of: 0)
   var since = shares.reduce(Share(0, of: 0)) { $0 + $1.share }
   var rises: [Risen] = []
   for (release, share) in shares {
-    if let chance = since.chanceOfRise(over: before, and: earlier), chance < riseChance {
+    if let chance = since.chanceOfRise(over: before), chance < riseChance {
       rises.append(Risen(since: since, before: earlier, release: release, chance: chance))
     }
     earlier = earlier + share
@@ -75,6 +76,11 @@ extension RunDurations {
     }
     return Share(longer, of: runs)
   }
+}
+
+extension Share {
+  /// Whether so few of the runs are longer than a bucket that this one holds their p95, or one before it does.
+  public var isPastTheP95: Bool { (of - count) * 100 >= of * 95 }
 }
 
 /// The least a duration of the bucket may be past which a p95 is slower: that of the one past them all is the last bound.
