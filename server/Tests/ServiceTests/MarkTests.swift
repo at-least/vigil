@@ -274,8 +274,9 @@ func aReleaseLikeThoseBeforeItIsNotBack(isAfterOthers: Bool, comes: [ProblemNews
     try await service.release("c4", commits: [sha("4"), sha("3")], at: nextDay)
     try await service.take(sent(500, ms: 10_000, in: "c4", from: 30_000, at: nextDay), at: nextDay)
     #expect(try await service.lookHourly(at: nextDay).problems.map(\.what) == [.back])
-    guard case .slower(let again)? = try await service.allProblems().first?.facts else {
-      Issue.record("wanted the problem to be of a name that is slower: \(problem)")
+    let problems = try await service.allProblems()
+    guard case .slower(let again)? = problems.first?.facts else {
+      Issue.record("wanted the first problem to be of a name that is slower: \(problems)")
       return
     }
     #expect(again.longer == Share(500, of: 500))
