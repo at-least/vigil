@@ -7,14 +7,14 @@ import VigilHarness
 @testable import Service
 @testable import Store
 
-// The rules tried on made days: with nothing wrong they open nothing, and each planted fault opens its one problem. A shop of a third
-// of the traffic is what the gate has time for; server/SPEC.md 8 names the command for the whole one, for a month of many seeds, and for the costs.
+// The rules tried on made days: with nothing wrong they open nothing, and each planted fault opens its one problem. A shop of less
+// traffic is what the gate has time for; server/SPEC.md 8 names the command for the whole one, for a month of many seeds, and for the costs.
 
 private func setting(_ name: String) -> Int? {
   ProcessInfo.processInfo.environment[name].flatMap(Int.init)
 }
 
-private let perDay = Double(setting("VIGIL_MADE_PER_DAY") ?? 6_000)
+private let perDay = Double(setting("VIGIL_MADE_PER_DAY") ?? 5_000)
 
 /// What came of the days, as the test's message.
 private func text(_ made: MadeWhile, from start: Timestamp) -> String {
@@ -55,7 +55,8 @@ private struct Planted: Sendable, CustomStringConvertible {
   var told: [Told]
   /// Within how many hours it is to be opened.
   var hours: Int64
-  var days: Int64 = 1
+  /// For how many hours the shop goes on with it: twelve for what shows within a few, and else a day.
+  var lasting: Int64 = 12
   /// Which of the server's releases is said to have brought it, counted from the last of the usual days: nil where it is not of one.
   var release: Int?
   /// Asked before each slice, with how long it is since the start and what the shop has for problems.
@@ -64,10 +65,11 @@ private struct Planted: Sendable, CustomStringConvertible {
 
 /// A fault that a deploy brings, or that comes by itself.
 private func planted(
-  _ fault: ShopFault, deployed: Bool = false, _ told: Told, hours: Int64, days: Int64 = 1
+  _ fault: ShopFault, deployed: Bool = false, _ told: Told, hours: Int64, lasting: Int64 = 12
 ) -> Planted {
   Planted(
-    description: "\(fault)", told: [told], hours: hours, days: days, release: deployed ? 1 : nil
+    description: "\(fault)", told: [told], hours: hours, lasting: lasting,
+    release: deployed ? 1 : nil
   ) { shop, since, _, _ in
     guard since == 0 else { return }
     if deployed { shop.deploy() }
@@ -83,7 +85,7 @@ private let failedOrder = "Shop/Orders.swift total(): total()"
 private func mended(leaving part: Double, _ state: ProblemState) -> Planted {
   Planted(
     description: "a fix that leaves \(part)", told: [Told(.error, state: state, of: failedOrder)],
-    hours: 3, days: 2, release: nil
+    hours: 3, lasting: 24, release: nil
   ) { shop, since, service, now in
     if since == 0 {
       shop.deploy()
@@ -100,20 +102,19 @@ private func mended(leaving part: Double, _ state: ProblemState) -> Planted {
 private let plants: [Planted] = [
   planted(.anOrderFails, deployed: true, Told(.error, of: failedOrder), hours: 3),
   planted(.ordersAreSlower, deployed: true, Told(.slower, of: "GET /orders"), hours: 12),
-  // days, as a third of the traffic has some 40 of these refusals a day before and 60 to 90 after: in this seed's first two days chance
-  // leaves them under `leastRise` times the share before, 111 of 866 over 194 of 2,252, though each comes twice as likely
-  planted(.aRefusalDoubles, deployed: true, Told(.more, of: "logIn"), hours: 72, days: 3),
+  planted(.aRefusalDoubles, deployed: true, Told(.more, of: "logIn"), hours: 24, lasting: 24),
   planted(.oneCallerTriesOn, Told(.repeated, of: "logIn"), hours: 1),
   planted(.aFaultWord, Told(.failed, of: "pay"), hours: 6),
   planted(.aProcessIsKilled, Told(.restarted, of: "web-1"), hours: 1),
   planted(.theServerFallsSilent, Told(.silent, of: "web-1"), hours: 2),
-  planted(.aJobDoesNotRun, Told(.silent, of: "tidyUp"), hours: 30, days: 2),
+  planted(.aJobDoesNotRun, Told(.silent, of: "tidyUp"), hours: 24, lasting: 24),
   planted(.anOrderIsNotFollowed, Told(.silent, of: "pay"), hours: 6),
-  planted(.theAppCrashes, Told(.crash, of: "java.lang.Error: gone"), hours: 24),
-  planted(.aRareOneIsSlower, deployed: true, Told(.slower, of: "returnOrder"), hours: 72, days: 3),
+  planted(.theAppCrashes, Told(.crash, of: "java.lang.Error: gone"), hours: 12),
+  planted(
+    .aRareOneIsSlower, deployed: true, Told(.slower, of: "returnOrder"), hours: 24, lasting: 24),
   Planted(
     description: "three releases of a day, the second bad",
-    told: [Told(.slower, of: "GET /orders")], hours: 30, days: 2, release: 2
+    told: [Told(.slower, of: "GET /orders")], hours: 12, lasting: 24, release: 2
   ) { shop, since, _, _ in
     guard since % (3 * anHour) == 0, since <= 6 * anHour else { return }
     shop.deploy()
@@ -153,7 +154,7 @@ private let plants: [Planted] = [
         group.addTask {
           let service = Service(store: try await Store(path: copy), blobs: Blobs(root: own))
           var shop = usualShop
-          let made = try await service.go(on: &shop, until: start.adding(plant.days * aDay)) {
+          let made = try await service.go(on: &shop, until: start.adding(plant.lasting * anHour)) {
             shop in
             try await plant.each(&shop, shop.now.rawValue - start.rawValue, service, shop.now)
           }
