@@ -41,6 +41,15 @@ extension Share {
     return chanceOfAtLeast(count, of: count + before.count, odds: Double(of) / Double(before.of))
   }
 
+  /// The same of a share that is held against one that stands. `before` may be low by chance, of so few runs as there were, or of days on which
+  /// it was, and is asked again and again. The runs that came between the two, `earlier`, say what the share is too, with it while they are fewer
+  /// and better alone from then on: the rise has to be none that chance explains over that either.
+  public func chanceOfRise(over before: Share, and earlier: Share) -> Double? {
+    guard let alone = chanceOfRise(over: before) else { return nil }
+    let usual = earlier.of < before.of ? before + earlier : earlier
+    return chanceOfRise(over: usual, least: 1).map { max(alone, $0) }
+  }
+
   /// Whether the share rose over `before`, where a look asks this of so many (`asking`).
   public func hasRisen(over before: Share, least: Double = leastRise, asking: Int = 1) -> Bool {
     chanceOfRise(over: before, least: least).map { isARise($0, asking: asking) } ?? false

@@ -211,6 +211,78 @@ func aRiseIsMendedOnceItsShareIsWhatItWas(refused: Int, ends: ProblemState) asyn
   }
 }
 
+/// A release that holds the fix is held against the share before the problem with those after it, and not with the good ones before it: the
+/// one that is worse brings the problem back, with its own share, and is named. So it is with a fifth of the runs of one that came first.
+@Test func aBadReleaseAfterAGoodOneBringsAMendedRiseBack() async throws {
+  try await withAMendedRise { service, _, now in
+    try await service.take(flows(5_000, 50, in: "c3", from: 10_000, at: now), at: now)
+    #expect(try await service.lookHourly(at: now).problems.map(\.what) == [.gone])
+    let nextDay = now.adding(aDay)
+    try await service.release("c4", commits: [sha("4"), sha("3")], at: nextDay)
+    try await service.take(flows(500, 500, in: "c4", from: 20_000, at: nextDay), at: nextDay)
+    #expect(try await service.lookHourly(at: nextDay).problems.map(\.what) == [.back])
+    let back = try #require(try await service.allProblems().first)
+    #expect(
+      back.facts == .more(.init(since: Share(500, of: 500), before: Share(100, of: 1_000))))
+    #expect(try await service.version(of: back) == "c4")
+  }
+}
+
+/// The share before a problem is of the runs that there were, and may be low by chance. A release that is over that one, and not over what those
+/// with the fix before it showed the share to be, is as they are: with none of these it would be a rise.
+@Test(arguments: [
+  (isAfterOthers: true, comes: [ProblemNews.What]()), (isAfterOthers: false, comes: [.back]),
+])
+func aReleaseLikeThoseBeforeItIsNotBack(isAfterOthers: Bool, comes: [ProblemNews.What])
+  async throws
+{
+  try await withAMendedRise { service, _, now in
+    if isAfterOthers {
+      try await service.take(flows(5_000, 650, in: "c3", from: 10_000, at: now), at: now)
+      try await service.lookHourly(at: now)
+    }
+    let nextDay = now.adding(aDay)
+    try await service.release("c4", commits: [sha("4"), sha("3")], at: nextDay)
+    try await service.take(flows(500, 85, in: "c4", from: 20_000, at: nextDay), at: nextDay)
+    #expect(try await service.lookHourly(at: nextDay).problems.map(\.what) == comes)
+  }
+}
+
+/// So of a slow name: the p95 is that of the release from which on it is slow again, however many runs of a good one came before it.
+@Test func aSlowReleaseAfterAGoodOneBringsAMendedSlownessBack() async throws {
+  func sent(_ count: Int, ms: Int64, in release: String, from trace: Int, at time: Timestamp)
+    -> PlannedBatch
+  {
+    ShopProcess(release: release, instance: release).sent(
+      (0..<count).map { ran("order", at: time, trace: trace + $0, ms: ms) }, stoppedAt: time)
+  }
+  try await withService { service, _, _ in
+    try await service.take(sent(700, ms: 20, in: "c1", from: 0, at: noon), at: noon)
+    try await service.lookFor(minutes: 1, after: noon)
+    let now = noon.adding(anHour)
+    try await service.take(sent(200, ms: 80, in: "c2", from: 1_000, at: now), at: now)
+    try await service.lookHourly(at: now)
+    let problem = try #require(try await service.allProblems().first)
+    try await service.release("c3", commits: [sha("3")], at: now)
+    try await service.markFixed(problem.id, by: sha("3"), who: "claude", now: now)
+    for part in 0..<2 {
+      try await service.take(
+        sent(5_000, ms: 20, in: "c3", from: 10_000 + part * 5_000, at: now), at: now)
+    }
+    #expect(try await service.lookHourly(at: now).problems.map(\.what) == [.gone])
+    let nextDay = now.adding(aDay)
+    try await service.release("c4", commits: [sha("4"), sha("3")], at: nextDay)
+    try await service.take(sent(500, ms: 10_000, in: "c4", from: 30_000, at: nextDay), at: nextDay)
+    #expect(try await service.lookHourly(at: nextDay).problems.map(\.what) == [.back])
+    guard case .slower(let again)? = try await service.allProblems().first?.facts else {
+      Issue.record("wanted the problem to be of a name that is slower: \(problem)")
+      return
+    }
+    #expect(again.longer == Share(500, of: 500))
+    #expect(durationBuckets[again.p95] >= 10_000_000)
+  }
+}
+
 /// One that became slow again after its fix says how slow it is now, in the releases that hold the fix.
 @Test func aSlowNameThatIsBackSaysHowSlowItIsNow() async throws {
   func sent(_ count: Int, ms: Int64, in release: String, from trace: Int, at time: Timestamp)
@@ -319,6 +391,13 @@ private func withAFixOfRestarts(
 }
 
 extension Service {
+  /// The version of the release that a problem is of.
+  fileprivate func version(of problem: StoredProblem) async throws -> String? {
+    let release = try #require(problem.release)
+    let rows = try await store.storedRows("releases", ["id", "version"], by: "id")
+    return rows.first { $0[0] == "INTEGER \(release.rawValue)" }.map { String($0[1].dropFirst(5)) }
+  }
+
   /// Has vigil make its minute's looks until `now`, as far as they say that it heard its servers, from the last one on.
   fileprivate func hear(until now: Timestamp) async throws {
     try await store.write { tx in

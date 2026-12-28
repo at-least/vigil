@@ -189,32 +189,36 @@ extension ReadTx {
       """) != nil
   }
 
-  /// The share of a problem's cause in the releases of `counted`, with each caller counted once a day, as the share was that the
-  /// problem was opened by. The events of a group say no caller.
-  func shareByCaller(
-    _ shares: [(release: ReleaseID, share: Share)], of cause: Cause, longerThan place: Int?,
-    in counted: CountedIn
-  ) throws -> Share {
-    let share = shares.reduce(Share(0, of: 0)) { $0 + $1.share }
-    guard let first = counted.releases.first else { return share }
+  /// The shares since and before each of the rises with each caller counted once a day, by rows that are read once for all of them. `shares` are the
+  /// cause's in the releases of `counted`. The events of a group say no caller.
+  func sharesByCaller(
+    _ rises: [Risen], of cause: Cause, longerThan place: Int?,
+    shares: [(release: ReleaseID, share: Share)], in counted: CountedIn
+  ) throws -> [(since: Share, before: Share)] {
+    guard !rises.isEmpty, let first = counted.releases.first else { return [] }
     // lookup: how many runs a release has of what is read, found by the release
     func runs(_ count: (Share) -> Int) -> [ReleaseID: Int] {
       Dictionary(uniqueKeysWithValues: shares.map { ($0.release, count($0.share)) })
     }
+    let rows: [RowOfAnEnd]
     switch cause {
     case .end(let name, let outcome, let word):
-      return onceACaller(
-        share,
-        try rowsOfAnEnd(
-          of: name, outcome: outcome, word: word.rawValue, slowerThan: nil, runs: runs(\.count),
-          roseIn: first, in: counted))
+      rows = try rowsOfAnEnd(
+        of: name, outcome: outcome, word: word.rawValue, slowerThan: nil, runs: runs(\.count),
+        roseIn: first, in: counted)
     case .slow(let name):
-      return onceACaller(
-        share,
-        try rowsOfAnEnd(
-          of: name, outcome: .ok, word: nil, slowerThan: place, runs: runs(\.of), roseIn: first,
-          in: counted))
-    case .group, .restarted, .silent, .silentFlow, .notFollowed: return share
+      rows = try rowsOfAnEnd(
+        of: name, outcome: .ok, word: nil, slowerThan: place, runs: runs(\.of), roseIn: first,
+        in: counted)
+    case .group, .restarted, .silent, .silentFlow, .notFollowed: rows = []
+    }
+    return rises.map { rise in
+      (
+        since: onceACaller(
+          rise.since, rows.filter { $0.release.rawValue >= rise.release.rawValue }),
+        before: onceACaller(
+          rise.before, rows.filter { $0.release.rawValue < rise.release.rawValue })
+      )
     }
   }
 

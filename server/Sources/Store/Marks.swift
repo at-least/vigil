@@ -318,45 +318,60 @@ extension ReadTx {
     return Judgement(problem: problem, cameTo: .quiet(measure))
   }
 
-  /// Whether the share of a fixed problem is again over the one before it, in the releases that hold the fix: asked as what opened it
-  /// was, so by the runs of so many callers a day, and of a slow name by its p95 too.
+  /// Whether the share of a fixed problem is again over the one before it, since any of the releases that hold the fix.
   private func roseAgain(_ problem: StoredProblem, asking: Int, at now: Timestamp) throws -> (
     facts: ProblemFacts, release: ReleaseID
   )? {
-    let holding = try sharesOfAProblem(problem, days: daysOfARise, at: now).filter {
-      try holdsTheFix($0.release, of: problem.id)
-    }
-    let all = holding.reduce(Share(0, of: 0)) { $0 + $1.share }
-    let before = problem.facts.before
-    // the callers are read of what rose alone: with each of them once it is no more
-    guard let release = holding.last(where: { $0.share.count > 0 })?.release,
-      all.hasRisen(over: before, asking: asking)
+    guard
+      let rise = try rise(
+        of: problem.cause, over: problem.facts, of: service(problem.service),
+        among: { try holdsTheFix($0, of: problem.id) }, at: now),
+      isARise(rise.chance, asking: asking)
     else { return nil }
-    var counted = try countedLately(of: service(problem.service), at: now).in
-    counted.releases = holding.map(\.release)
-    switch problem.facts {
-    case .slower(var slowdown):
-      let p95Before = slowdown.p95Before
-      let since = try shareByCaller(
-        holding, of: problem.cause, longerThan: p95Before, in: counted)
-      guard since.hasRisen(over: before, asking: asking),
-        let p95 = try p95(of: problem, in: counted), isSlower(p95, than: p95Before)
-      else { return nil }
-      (slowdown.longer, slowdown.p95) = (since, p95)
-      return (.slower(slowdown), release)
-    default:
-      let since = try shareByCaller(holding, of: problem.cause, longerThan: nil, in: counted)
-      guard since.hasRisen(over: before, asking: asking) else { return nil }
-      return (.more(.init(since: since, before: before)), release)
-    }
+    return (rise.facts, rise.release)
   }
-}
 
-extension ReadTx {
-  /// The place of the p95 of the slow name's runs in the releases of `counted` together.
-  fileprivate func p95(of problem: StoredProblem, in counted: CountedIn) throws -> Int? {
-    guard let name = problem.cause.name else { return nil }
-    return try durations(of: name, in: counted).values.reduce(into: RunDurations()) { $0 += $1 }.p95
+  /// The least likely rise of the cause's share over the one before the rise that `facts` are of, among the live releases of the last
+  /// `daysOfARise` days that `isAsked`: of each of these it is asked whether it and all after it that are asked rose, as `risen` and `slowed` ask of
+  /// what is new, and over that share with those of them before it. So it is with each caller counted once a day, and of a slow name by the p95
+  /// too. The facts are those of the releases from the one that it answers on.
+  func rise(
+    of cause: Cause, over facts: ProblemFacts, of service: StoredService,
+    among isAsked: (ReleaseID) throws -> Bool, at now: Timestamp
+  ) throws -> (facts: ProblemFacts, release: ReleaseID, chance: Double)? {
+    var counted = try countedLately(of: service, at: now).in
+    counted.releases = try counted.releases.filter(isAsked)
+    var slowdown: ProblemFacts.Slowdown?
+    if case .slower(let facts) = facts { slowdown = facts }
+    let shares = try shares(of: cause, longerThan: slowdown?.p95Before, in: counted)
+    var found = rises(shares, over: facts.before).map { (rise: $0, p95: 0) }
+    // the callers are read of what rose alone: with each of them once it is no more
+    guard !found.isEmpty else { return nil }
+    if let slowdown, let name = cause.name {
+      let durations = try durations(of: name, in: counted)
+      found = found.compactMap { rise, _ in
+        let since = durations.filter { $0.key.rawValue >= rise.release.rawValue }
+          .reduce(into: RunDurations()) { $0 += $1.value }
+        guard let p95 = since.p95, isSlower(p95, than: slowdown.p95Before) else { return nil }
+        return (rise, p95)
+      }
+    }
+    let ofCallers = try sharesByCaller(
+      found.map(\.rise), of: cause, longerThan: slowdown?.p95Before, shares: shares, in: counted)
+    let rises = zip(found, ofCallers).compactMap { found, shares in
+      let (since, earlier) = shares
+      return since.chanceOfRise(over: facts.before, and: earlier).map {
+        (since: since, release: found.rise.release, p95: found.p95, chance: $0)
+      }
+    }
+    guard let least = rises.min(by: { $0.chance < $1.chance }) else { return nil }
+    guard var slowdown else {
+      return (
+        .more(.init(since: least.since, before: facts.before)), least.release, least.chance
+      )
+    }
+    (slowdown.longer, slowdown.p95) = (least.since, least.p95)
+    return (.slower(slowdown), least.release, least.chance)
   }
 }
 

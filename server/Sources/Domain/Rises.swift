@@ -31,6 +31,22 @@ public func risen(_ shares: [(release: ReleaseID, share: Share)]) -> Risen? {
   return least
 }
 
+/// Each release of `shares` since which on the share rose over `before`, a share that stands whatever these are: it with all after it, so that no
+/// good one before it hides it. `before` of each is what came earlier among `shares`.
+public func rises(_ shares: [(release: ReleaseID, share: Share)], over before: Share) -> [Risen] {
+  var earlier = Share(0, of: 0)
+  var since = shares.reduce(Share(0, of: 0)) { $0 + $1.share }
+  var rises: [Risen] = []
+  for (release, share) in shares {
+    if let chance = since.chanceOfRise(over: before, and: earlier), chance < riseChance {
+      rises.append(Risen(since: since, before: earlier, release: release, chance: chance))
+    }
+    earlier = earlier + share
+    since = Share(since.count - share.count, of: since.of - share.of)
+  }
+  return rises
+}
+
 /// A name that became slower since a release.
 public struct Slowed: Equatable, Sendable {
   public var facts: ProblemFacts.Slowdown

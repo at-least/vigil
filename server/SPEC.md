@@ -1496,7 +1496,11 @@ Service (Problems.swift) and the journal do.
   the counts of the last `daysOfARise` days; one that was dismissed stays so. What was met before the mark does not, as who marked it had seen that: of a release that was live
   then, whose events open it as they are counted, the look asks for the hours after the mark's alone, and of one that was not, for the mark's too. For `repeated`, `restarted` and `silent` it is one more finding, by the same reason. For `more` and
   `slower` it is that the share rose again over the one before the problem, as such an end is met in every release and one of it says nothing.
-  It is asked as what opened it was, so with each caller counted once a day, and of a `slower` that the p95 is `leastRise` times the one before too.
+  It is asked as what opened it was (`rise`): of each release that holds the fix, whether it and all after it that hold it rose, and the least likely is taken, so that no good
+  release hides a bad one after it, and the problem is of the one since which it rose, with the share of those. So each caller counts once a day, and of a `slower` the p95 is
+  `leastRise` times the one before too. What it is held against stays the share before the problem. That one is of the runs and the days
+  that there were then, may be low by chance and is asked for weeks. So the rise has to be none that chance explains over the
+  releases before that hold the fix either (`chanceOfRise(over:and:)`), which are taken with that share while they have fewer runs, and alone from then on.
   Of a marked one the hour's look at the marks (`judge`) alone says that: what it finds of every name holds the newest releases against those just before them,
   which the fix may have brought under what the share was before the problem. A problem that had no share, as `repeated` found it, has none to be back over, and a
   rise in a release that holds its fix opens it as it would a new one.
@@ -1835,13 +1839,15 @@ Each was met in the Go server this one replaces or in the Swift ports, but 17, w
   folder that cannot be deleted fails the test. The repository's checks refuse a test that takes the temporary folder
   itself.
 - **The rules of what is a problem** (6.8), each by tests of its own in ServiceTests and StoreTests, and all together by the made
-  days (MadeDaysTests), of which the gate runs a shop of a part of the traffic. Three runs are by hand, in the release build,
+  days (MadeDaysTests), of which the gate runs a shop of a part of the traffic. Four runs are by hand, in the release build,
   after a change to a rule, to the test of chance or to what a look reads. The `…` in each stands for
   `swift test -c release -Xswiftc -enable-testing --package-path server --build-system native --filter`:
   - `VIGIL_MADE_PER_DAY=18000 … madeDaysOpenNoProblemButThoseThatArePlanted`, the whole shop with each fault;
   - `VIGIL_MADE_PER_DAY=18000 VIGIL_MADE_MONTHS=20 … aMonthWithNothingWrongOpensOneProblemAtTheMost`, a month of the whole shop
     for each of so many seeds, as what one look opens by chance is not what a month of them does;
-  - `VIGIL_MADE_PER_DAY=180000 VIGIL_MADE_MONTHS=1 …` of the same test, for what the looks cost over a store of ten times the traffic.
+  - `VIGIL_MADE_PER_DAY=18000 VIGIL_MADE_FIXES=10 … aRiseThatIsMendedIsNotBackByChance`, two rises of it for each of so many seeds,
+    each mended, and the usual days with their deploys after that (`VIGIL_MADE_DAYS`, 14), as each release that holds a fix is asked of hour by hour;
+  - `VIGIL_MADE_PER_DAY=180000 VIGIL_MADE_MONTHS=1 …` of the month's test, for what the looks cost over a store of ten times the traffic.
 
   Each prints what opened and when, how long the looks took, and their longest transaction, on the lines that begin `made`.
 - **The API**: GenerateAPITests holds the generated files to the schemas of sdk/swift/Schema, and OneRPC's own tests
