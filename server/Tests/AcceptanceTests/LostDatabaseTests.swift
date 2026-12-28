@@ -115,8 +115,12 @@ struct Loss: CustomTestStringConvertible {
   ]
 }
 
+/// The file by which vigil remembers that it lost the database `vigil.db`, beside it.
+private let markOfALoss = "vigil.db-lost"
+
 /// What is wrong with the end of a serve that lost its database: it ends by itself, with its one line and the status after which
-/// systemd starts no other, and each file stands as `files` had it. Nothing is, where the list is empty.
+/// systemd starts no other, the one new file is the mark that tells of the loss, and each other file stands as `files` had it. Nothing
+/// is, where the list is empty.
 private func whatIsWrong(
   withTheEndOf server: Server, for loss: Loss, files before: [String: Data]
 ) async throws -> [String] {
@@ -145,7 +149,11 @@ private func whatIsWrong(
     $0.contains(#""level":"error""#) && !$0.contains(#""msg":"database: lost""#)
       || $0.contains("refused")
   }.map { "a line beside it: \($0)" }
-  let after = try files(in: server.folder)
+  var after = try files(in: server.folder)
+  let mark = after.removeValue(forKey: markOfALoss).map { String(decoding: $0, as: UTF8.self) }
+  if mark?.contains(loss.found) != true || mark?.contains("A log without its database") != true {
+    wrong.append("the mark does not tell of the loss: \(mark ?? "none is there")")
+  }
   wrong += Set(after.keys).union(before.keys).sorted().filter { after[$0] != before[$0] }
     .map { "\($0) is not as it was at the loss" }
   return wrong
@@ -187,6 +195,157 @@ func aLostDatabaseEndsVigilWithOneLineAndNoFileIsChanged(_ loss: Loss, _ finder:
       let ended = try #require(server.endedAt)
       #expect(ended - answered < mostToTheEnd)
     }
+  }
+}
+
+/// What is run once a loss has ended vigil: the start that systemd makes after a reboot, and what a person gives.
+private let runAfterALoss = [
+  ["serve"], ["project", "create", "android"], ["token", "list"], ["init"],
+]
+
+/// Runs vigil on the database in `folder`, and answers how it ended and what it said. A serve that goes through is stopped after a
+/// while, which `timeout` answers with the status 124.
+private func started(_ arguments: [String], in folder: URL) async throws -> (
+  end: ChildEnd, text: String
+) {
+  try await onThreadsOfItsOwn {
+    try outcome(
+      ["timeout", "20", checkout.appending(path: "server/.build/debug/vigil").path] + arguments,
+      in: folder,
+      environment: [
+        "DATABASE_PATH": folder.appending(path: "vigil.db").path,
+        "BLOB_DIR": folder.appending(path: "blobs").path, "LISTEN_ADDR": "127.0.0.1:0",
+        "PUBLIC_URL": "http://127.0.0.1",
+      ])
+  }
+}
+
+/// A start after the loss, as after a reboot, is refused before it opens, makes or deletes anything, also where the files that are left
+/// would open as if nothing was lost, and so is every command of an admin's.
+@Test(arguments: Loss.all)
+func nothingStartsOnWhatALossLeft(_ loss: Loss) async throws {
+  try await withFolder { folder in
+    try await withThreeStored(in: folder) { server, key in
+      try run(loss.line, in: folder)
+      #expect(try await sendAppBatch(server, key: key, crash(4)).status == 503)
+      #expect(try await server.end() == .exited(66))
+      let left = try files(in: folder)
+      let mark = folder.appending(path: markOfALoss).path
+      let isThere = FileManager.default.fileExists(atPath: folder.appending(path: "vigil.db").path)
+      for command in runAfterALoss {
+        let refused = try await started(command, in: folder)
+        #expect(refused.end == noDatabaseIsThere, "\(command): \(refused.text)")
+        for part in [
+          "\(mark) is there", "It says: vigil lost its database", loss.found,
+          isThere ? "file is at " : "No file is at ", "RUNBOOK.md's \"A log without its database\"",
+          "`runuser -u <user> -- rm \(mark)`",
+        ] {
+          #expect(refused.text.contains(part), "\(command) lacks \(part): \(refused.text)")
+        }
+        #expect(try files(in: folder) == left, "\(command)")
+      }
+      // nothing is asked of the blob directory before the mark, no trial file either
+      try run("mv blobs away", in: folder)
+      let first = try await started(["serve"], in: folder)
+      #expect(first.end == noDatabaseIsThere)
+      #expect(first.text.contains("\(mark) is there"), "\(first.text)")
+    }
+  }
+}
+
+/// The first loss is the one to know, so its mark is not written over, and nothing is said of that.
+@Test func theMarkOfTheFirstLossStaysAtASecond() async throws {
+  try await withFolder { folder in
+    try await withThreeStored(in: folder) { server, key in
+      let mark = folder.appending(path: markOfALoss)
+      try Data("the first".utf8).write(to: mark)
+      try run("rm vigil.db", in: folder)
+      #expect(try await sendAppBatch(server, key: key, crash(4)).status == 503)
+      #expect(try await server.end() == .exited(66))
+      #expect(try Data(contentsOf: mark) == Data("the first".utf8))
+      let unremembered = try server.journal().filter { $0.contains("not remembered") }
+      #expect(unremembered == [])
+    }
+  }
+}
+
+/// Where the mark cannot be made, vigil ends by the same status, and its journal says that a start would go through. RunbookCommandsTests'
+/// `filesThatStandWholeAgainAreStartedOn` has a folder that is gone.
+@Test func aLossThatCannotBeRememberedIsSaid() async throws {
+  try await withFolder { folder in
+    try await withThreeStored(in: folder) { server, key in
+      try run("rm vigil.db*; chmod 0500 .", in: folder)
+      let answer = try await sendAppBatch(server, key: key, crash(4))
+      let end = try await server.end()
+      try run("chmod 0700 .", in: folder)
+      #expect(answer.status == 503)
+      #expect(end == .exited(66))
+      #expect(try files(in: folder)[markOfALoss] == nil)
+      let lines = try server.journal().filter { $0.contains(#""msg":"database: "#) }
+        .map { try JSONDecoder().decode(Line.self, from: Data($0.utf8)) }
+      #expect(Set(lines.map(\.msg)) == ["database: lost", "database: loss not remembered"])
+      let first = lines.first { $0.msg.contains("not remembered") }
+      let unremembered = try #require(first)
+      #expect(unremembered.level == "error")
+      #expect(unremembered.error?.contains("Permission denied") == true, "\(unremembered)")
+      #expect(
+        unremembered.fix?.contains("nothing keeps the next start") == true, "\(unremembered)")
+    }
+  }
+}
+
+/// DATABASE_PATH may be a link: the mark is beside what it leads to, where the log is, and stops a start by the link and by the file's
+/// own path, also once the link leads to nothing.
+@Test func theMarkOfADatabaseBehindALinkIsBesideItsFile() async throws {
+  try await withFolder { folder in
+    try run("mkdir disk", in: folder)
+    try await withThreeStored(in: folder) { _, _ in }
+    try run("mv vigil.db disk/kept.db; ln -s disk/kept.db vigil.db", in: folder)
+    try await withServer(in: folder) { server in
+      try run("rm disk/kept.db*", in: folder)
+      try server.clock.advance(seconds: 60)
+      #expect(try await server.end() == .exited(66))
+    }
+    let mark = folder.appending(path: "disk/kept.db-lost").path
+    #expect(FileManager.default.fileExists(atPath: mark))
+    #expect(!FileManager.default.fileExists(atPath: folder.appending(path: markOfALoss).path))
+    let refused = try await started(["serve"], in: folder)
+    #expect(refused.end == noDatabaseIsThere, "\(refused.text)")
+    #expect(refused.text.contains("disk/kept.db-lost is there"), "\(refused.text)")
+  }
+}
+
+/// How a server ends, or an open is refused, that lost nothing.
+enum NoLoss: CaseIterable {
+  case aStop, aKill, anOpenThatMayHaveLostAFile
+}
+
+/// Nothing is remembered where nothing was seen to be lost, and the next start goes through. One open that met what may be a loss says
+/// so, but would keep the start of a sound database from it.
+@Test(arguments: NoLoss.allCases)
+func whatIsNoLossLeavesNoMark(_ end: NoLoss) async throws {
+  try await withFolder { folder in
+    try await withThreeStored(in: folder) { server, _ in
+      switch end {
+      case .aStop, .anOpenThatMayHaveLostAFile: try server.askToStop()
+      case .aKill: try await server.endAtOnce()
+      }
+      _ = try await server.end()
+    }
+    if end == .anOpenThatMayHaveLostAFile {
+      // SQLite follows no link there, and so cannot tell what became of the file
+      try run("rm -f vigil.db-shm; ln -s elsewhere vigil.db-shm", in: folder)
+      let refused = try await started(["serve"], in: folder)
+      #expect(refused.end == noDatabaseIsThere, "\(refused.text)")
+      #expect(refused.text.contains("something may have moved"), "\(refused.text)")
+      try run("rm vigil.db-shm", in: folder)
+    }
+    #expect(try files(in: folder)[markOfALoss] == nil)
+    try await withServer(in: folder) { server in
+      let health = try await server.send(.get, "/health")
+      #expect(health.status == 200)
+    }
+    #expect(try files(in: folder)[markOfALoss] == nil)
   }
 }
 
@@ -340,7 +499,11 @@ func aLossDuringAStopEndsVigilByTheSameLineAndStatus(_ loss: Loss, _ hasAWorker:
           "vigil: while vigil had its database open, vigil.db was deleted or moved: vigil ends"),
         "\(ended)")
       #expect(ended.stderr.contains("RUNBOOK.md's \"A log without its database\""), "\(ended)")
-      #expect(try files(in: folder) == before)
+      var after = try files(in: folder)
+      let left = after.removeValue(forKey: markOfALoss)
+      let mark = try #require(left)
+      #expect(String(decoding: mark, as: UTF8.self).contains("vigil.db was deleted or moved"))
+      #expect(after == before)
     }
   }
 }
@@ -452,6 +615,15 @@ func aStartWhoseFileGoesWhileItOpensItIsFollowedByNone(_ then: DuringTheOpen) as
       #expect(
         refused.text.contains("which SQLite could not open now, and may the next time"),
         "\(refused.text)")
+    }
+    let mark = try files(in: folder)[markOfALoss].map { String(decoding: $0, as: UTF8.self) }
+    if then == .itIsLocked {
+      #expect(mark == nil)
+    } else {
+      #expect(mark?.contains("as vigil opened it something moved") == true, "\(mark ?? "none")")
+      let next = try await started(["serve"], in: folder)
+      #expect(next.end == noDatabaseIsThere, "\(next.text)")
+      #expect(next.text.contains("\(database)-lost is there"), "\(next.text)")
     }
   }
 }

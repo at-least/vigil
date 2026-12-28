@@ -14,6 +14,12 @@ import Testing
     + "file as it is. RUNBOOK.md's \"A log without its database\" says what is done before anything starts vigil or opens the "
     + "database again"
   let ofACall = words(AdminRefusal.databaseLost(lost))
+  let mayHave = Settings(environment: [:]).fileLostInTheOpen(of: "/x", isSeen: false, found: "x")
+  #expect(mayHave.lost == nil)
+  // what the mark says
+  #expect(words(notClosed: lost, after: mayHave).lost == "\(lost)")
+  #expect(words(notClosed: lost, after: Mistake(words: "x")).lost == "\(lost)")
+  #expect(ofACall.lost == "\(lost)")
   let full = Mistake(words: "the disk is full")
   let notClosed = StoreError.notClosed(path: "/x/vigil.db", why: "disk I/O error (10)")
   for (refusal, words, status) in [

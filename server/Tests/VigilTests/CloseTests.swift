@@ -33,6 +33,8 @@ private func made(in folder: URL) async throws -> (Settings, path: String) {
     #expect(!log.isEmpty)
     #expect(try Data(contentsOf: URL(filePath: path)).isEmpty)
     #expect(try Data(contentsOf: URL(filePath: path + "-wal")) == log)
+    let mark = try String(contentsOfFile: path + "-lost", encoding: .utf8)
+    #expect(mark.contains("vigil.db was replaced by another file"))
   }
 }
 
@@ -53,3 +55,31 @@ private func made(in folder: URL) async throws -> (Settings, path: String) {
       ) == true)
   }
 }
+
+#if os(Linux)
+  /// A disk that takes no more is no loss: the command fails and leaves no mark, and the next goes through once there is room.
+  @Test func aCommandOnAFullDiskLeavesNoMark() async throws {
+    try await withFolder { folder in
+      _ = await #expect(processExitsWith: .success) { [folder = folder as URL] in
+        let (settings, path) = try await made(in: folder)
+        // no file of this process may be longer, as on a full disk
+        signal(SIGXFSZ, SIG_IGN)
+        func mayBe(_ bytes: rlim_t) throws {
+          var limit = rlimit(rlim_cur: bytes, rlim_max: rlim_t.max)
+          try #require(unsafe setrlimit(__rlimit_resource_t(RLIMIT_FSIZE.rawValue), &limit) == 0)
+        }
+        await #expect(throws: (any Error).self) {
+          try await withService(settings) { service in
+            defer { try? mayBe(rlim_t.max) }
+            try mayBe(4096)
+            _ = try await service.createProject(slug: "full", now: Timestamp(rawValue: 1))
+          }
+        }
+        #expect(!FileManager.default.fileExists(atPath: path + "-lost"))
+        try await withService(settings) { service in
+          _ = try await service.createProject(slug: "after", now: Timestamp(rawValue: 1))
+        }
+      }
+    }
+  }
+#endif
