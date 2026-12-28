@@ -212,19 +212,28 @@ extension Settings {
     let store: Store
     do {
       store = try await Store(path: path)
-    } catch StoreError.logWithoutDatabase(_, let log) {
-      throw leftByADatabase(at: path, log: log)
-    } catch StoreError.noFile {
-      return
-    } catch let both as NotClosedEither {
-      throw words(notClosed: both.close, after: refusal(of: path, both.first))
     } catch {
-      let refusal = refusal(of: path, error)
-      if refusal.lost != nil { throw refusal }
+      if let refusal = refusal(ofALookAt: path, error) { throw refusal }
       return
     }
     // a database came there since the look, which the caller opens
     do { try await store.close() } catch { throw words(notClosed: error) }
+  }
+
+  /// What `error`, which ended a look through a link at `path`, refuses the path for: a log without its database, a loss that the open
+  /// saw, or a database that it could not close. Nil of any other, as where no file is there, or where the next open may go through:
+  /// what is wrong there the caller finds by itself.
+  func refusal(ofALookAt path: String, _ error: any Error) -> Mistake? {
+    switch error {
+    case StoreError.logWithoutDatabase(_, let log): return leftByADatabase(at: path, log: log)
+    // the link led to nothing before the look too, so nothing was lost in it
+    case StoreError.noFile: return nil
+    case let both as NotClosedEither:
+      return words(notClosed: both.close, after: refusal(of: path, both.first))
+    default:
+      let refusal = refusal(of: path, error)
+      return refusal.lost == nil ? nil : refusal
+    }
   }
 
   /// `leftByADatabase(at:file:_:)` of `log`, beside which the package found the file missing or empty.

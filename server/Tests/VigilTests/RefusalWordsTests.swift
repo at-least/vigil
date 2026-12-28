@@ -1,8 +1,8 @@
 import Domain
 import Service
-import Store
 import Testing
 
+@testable import Store
 @testable import vigil
 
 /// An admin command that meets a loss of the database ends as serve does, by the same words and the same status, whether the loss
@@ -81,4 +81,41 @@ func aStartWhoseOpenLostAFileSaysWhetherItSawThat(_ isSeen: Bool, _ said: String
         + "The next start would open what is there as if nothing was lost, so none is made"))
   #expect(refusal.words.hasSuffix("What was found: what SQLite said"))
   #expect(refusal.exitStatus == noDatabaseExitStatus)
+}
+
+/// A look through a link that leads to no file refuses the path for a loss that it saw, in the open or at the close, which the mark then
+/// remembers. Of what the next open may do well it says nothing, and what only may have been a loss leaves no mark.
+@Test func aLookThroughALinkRefusesForALossThatItSawAlone() throws {
+  let path = "/nowhere/link.db"
+  let lost = DatabaseLost(files: [.init(name: "vigil.db", loss: .missing)], error: nil)
+  func cannotOpen(_ next: StoreError.NextOpen) -> StoreError {
+    .cannotOpen(path: path, why: "what SQLite said", nextOpen: next)
+  }
+  func refusal(_ error: any Error) -> Mistake? {
+    Settings(environment: [:]).refusal(ofALookAt: path, error)
+  }
+  let nothingToSay: [any Error] = [
+    StoreError.noFile(path: path), cannotOpen(.mayDo), cannotOpen(.isNotKnown),
+  ]
+  for error in nothingToSay {
+    #expect(refusal(error)?.words == nil, "\(error)")
+  }
+  let losses: [(error: any Error, found: String)] = [
+    (lost, "\(lost)"), (cannotOpen(.losesRows), "what SQLite said"),
+    (
+      StoreError.logLostInTheOpen(path: path, log: path + "-wal", writes: .inTheFile),
+      "something deleted its log"
+    ),
+    (NotClosedEither(first: cannotOpen(.mayDo), close: lost), "\(lost)"),
+  ]
+  for (error, found) in losses {
+    let said = try #require(refusal(error), "\(error)")
+    #expect(said.lost?.contains(found) == true, "\(said)")
+    #expect(said.exitStatus == noDatabaseExitStatus)
+  }
+  let notClosed = StoreError.notClosed(path: path, why: "disk I/O error (10)")
+  let open = try #require(
+    refusal(NotClosedEither(first: cannotOpen(.isNotKnown), close: notClosed)))
+  #expect(open.lost == nil)
+  #expect(open.exitStatus == noDatabaseExitStatus)
 }
