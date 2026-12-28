@@ -1854,7 +1854,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 17, w
     each mended, and the usual days with their deploys after that (`VIGIL_MADE_DAYS`, 14), as each release that holds a fix is asked of hour by hour;
   - `VIGIL_MADE_PER_DAY=180000 VIGIL_MADE_MONTHS=1 …` of the month's test, for what the looks cost over a store of ten times the traffic.
 
-  Each prints what opened and when, how long the looks took, and their longest transaction, on the lines that begin `made`.
+  Each prints what opened and when, how long the looks took, and the longest transaction of the hour's looks and that of the minute's, on the lines that begin `made`.
 - **The API**: GenerateAPITests holds the generated files to the schemas of sdk/swift/Schema, and OneRPC's own tests
   hold its wire format on Linux's and Apple's Foundation and in Kotlin; `Ingest.plan`'s unit tests hold what ingest
   refuses, skips and counts; MacAcceptanceTests (the SDK is Apple's alone) runs the Swift SDK's real queue and

@@ -403,7 +403,9 @@ struct MadeWhile {
   var runs = 0
   var asked = 0
   var hourly: [Duration] = []
+  /// The longest transaction of the hour's looks, and that of the minute's.
   var longestTransaction = Duration.zero
+  var longestOfTheMinutes = Duration.zero
   /// How long making the days, storing what they sent, the worker, and the minute's looks took.
   var making = Duration.zero
   var storing = Duration.zero
@@ -456,7 +458,9 @@ extension Service {
         try await took(problems, at: at)
       }
       made.reading += lap()
-      try await took(lookEachMinute(now: at, isTheFirst: false, wentOn: {}).problems, at: at)
+      let ofTheMinute = try await lookEachMinute(now: at, isTheFirst: false, wentOn: {})
+      made.longestOfTheMinutes = max(made.longestOfTheMinutes, ofTheMinute.longestTransaction)
+      try await took(ofTheMinute.problems, at: at)
       made.minutely += lap()
       if at.rawValue % anHour == 0 {
         let look = try await lookEachHour(now: at, wentOn: {})

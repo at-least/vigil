@@ -26,7 +26,7 @@ private func text(_ made: MadeWhile, from start: Timestamp) -> String {
   return """
     \(made.runs) runs, storing \(made.storing) reading \(made.reading), the minute's looks \(made.minutely), the hour's \
     \(hourly.reduce(.zero, +)), their median \(hourly[hourly.count / 2]) and the longest \(hourly[hourly.count - 1]) of \(made.asked) asked, \
-    the longest transaction \(made.longestTransaction); opened \
+    the longest transaction \(made.longestTransaction), that of the minute's looks \(made.longestOfTheMinutes); opened \
     \(made.opened.map { "\(when($0.at)) \($0.told)" }.joined(separator: "; ")) | changed \
     \(made.changed.map { "\(when($0.at)) \($0.what)" }.joined(separator: "; "))
     """
