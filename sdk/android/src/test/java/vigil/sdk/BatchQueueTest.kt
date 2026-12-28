@@ -438,12 +438,16 @@ class BatchQueueTest {
         assertEquals(listOf(0, 100, 1, 0), opened("220").sealed().map { it.records.size })
     }
 
-    /** What the next launch does until it could not write [cutWrite], as a kill there leaves it. */
-    private fun killedAtItsWriteOf(cutWrite: String) {
+    /**
+     * What the next launch does until it could not write [cutWrite], as a kill there leaves it.
+     * Answers what its open threw, or null where it threw nothing.
+     */
+    private fun killedAtItsWriteOf(cutWrite: String): Throwable? {
         val inTheWay = File(dir, "$cutWrite.tmp")
         File(inTheWay, "file").mkdirs()
-        assertThrows(IOException::class.java) { opened("220", nowMs = 20) }
+        val came = runCatching { opened("220", nowMs = 20) }.exceptionOrNull()
         deleteOrThrow(inTheWay)
+        return came
     }
 
     /** The records of a killed launch, the last of a full batch one whose operation still runs. */
@@ -471,7 +475,8 @@ class BatchQueueTest {
     @Test
     fun aKillAsAFullBatchIsSealedRecordsNoOperationTwice() {
         killedAtTheRecordThatFillsItsBatch()
-        killedAtItsWriteOf("operations.running")
+        val came = killedAtItsWriteOf("operations.running")
+        assertTrue("operations.running: wanted its write to fail, came $came", came is IOException)
         val operations = opened("221", nowMs = 30).sealed().flatMap { it.sentAt(0).operations }
         assertEquals(
             listOf("pay" to null, "sync" to "not_ended"),
@@ -514,7 +519,8 @@ class BatchQueueTest {
         for (cutWrite in listOf("current.records", "current.launch")) {
             dir.listFiles().orEmpty().forEach(::deleteOrThrow)
             opened().count(DroppedKind.lines, 3)
-            killedAtItsWriteOf(cutWrite)
+            val came = killedAtItsWriteOf(cutWrite)
+            assertTrue("$cutWrite: wanted its write to fail, came $came", came is IOException)
             val next = opened("221", nowMs = 30)
             next.seal()
             assertEquals(cutWrite, listOf("lines" to 3L), next.sealed().flatMap(::counts))

@@ -112,7 +112,10 @@ class HttpSenderTest {
      */
     @Test
     fun theTimeToWaitIsTheAnswers() {
-        fun wait() = (sender.send(batch) as Sent.Later).afterMs
+        fun wait(): Long? {
+            val of = "http $status, Retry-After $retryAfter, $errorBody"
+            return later(of, sender.send(batch)).afterMs
+        }
         fun vigils(meta: String) =
             """{"errors":[{"code":"BUSY","detail":"later","status":"$status","title":"Busy"$meta}]}"""
         for (http in listOf(429, 503)) {
@@ -298,6 +301,15 @@ class HttpSenderTest {
     }
 
     /**
+     * [sent], which is to keep the batch for later; of any other kind it fails, saying what came of
+     * [what].
+     */
+    private fun later(what: String, sent: Sent): Sent.Later {
+        assertTrue("$what: wanted a batch kept for later, came $sent", sent is Sent.Later)
+        return sent as Sent.Later
+    }
+
+    /**
      * [json], and spaces behind it until it is one byte longer than is read of an answer, or as
      * long as the most where it [fits]: up to the cut it reads as vigil's either way.
      */
@@ -330,7 +342,7 @@ class HttpSenderTest {
                 sender.send(batch),
             )
             retryAfter = null
-            assertEquals("$http", null, (sender.send(batch) as Sent.Later).afterMs)
+            assertEquals("$http", null, later("$http", sender.send(batch)).afterMs)
         }
     }
 
