@@ -347,7 +347,7 @@ deleted unsent. What the SDK throws away is counted in a record `dropped`, by wh
 (`batches`, with what the counts in it had said), a record or an operation that a kill cut, a call of an error or an operation dropped as too much waited, a
 MetricKit payload past a batch's limit and an operation never ended that began longer ago than vigil takes, whose batch would go with it (`records`), and a line that a kill cut or that was dropped so (`lines`).
 In both apps' SDKs such records alone seal no batch at a launch, nor at a tick or in the Android SDK's drain of a crash while the last call failed or the queue has no room for one, as it would push out a batch that is counted
-in turn: they wait on the disk, one of each kind (`writeCounts`), and go with the next record, which dates them, or once vigil answers. Sealed so by themselves, the Swift SDK's are of when they are sealed, and the Android SDK's of when the last of them was written. Those that a launch left alone are the next one's, under its release. A batch that held them
+in turn: they wait on the disk, one of each kind (`writeCounts`), and go with the next record, which dates them, or once vigil answers. Sealed so by themselves, both SDKs' are of when they are sealed (`sealAsOf`). Those that a launch left alone are the next one's, under its release. A batch that held them
 alone and is thrown away is not itself counted, and what it said is.
 The apps' SDKs write no record behind others that vigil is not sent, as they do not read or began too long ago (a launch left them, or the process stood still
 for days, its device asleep or its app suspended): it would be deleted with them, so those are sealed first, by themselves (`append`).
