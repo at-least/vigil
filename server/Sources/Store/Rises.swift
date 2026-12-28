@@ -233,7 +233,8 @@ extension ReadTx {
       """
       SELECT id FROM run_ends WHERE name_id = \(name.rawValue) AND outcome = \(outcome.rawValue)\(sql: ofWord) ORDER BY id
       """)
-    let met = counted.releases.filter { runs[$0] ?? 0 > 0 }.sorted { runs[$0]! < runs[$1]! }
+    let met = counted.releases.map { (release: $0, runs: runs[$0] ?? 0) }.filter { $0.runs > 0 }
+      .sorted { $0.runs < $1.runs }.map(\.release)
     let whole = counted.wholeTimes.reversed()
     var rows: [RowOfAnEnd] = []
     for end in ends {
