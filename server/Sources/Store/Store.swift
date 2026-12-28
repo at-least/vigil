@@ -51,17 +51,25 @@ public final class Store: Sendable {
       }
       throw StoreError.cannotOpen(path: path, why: "\(refused)", nextOpen: nextOpen)
     }
+    try await Self.readTheVersion(of: database, at: path) { [database] in await database.close() }
+  }
+
+  /// The first read of a database that was just opened: throws where it is of another version than this vigil's, or cannot be read,
+  /// once `closing` has closed it. A test calls it with a database that was damaged since its open, and counts the closes.
+  static func readTheVersion(
+    of database: SQLiteDatabase, at path: String, closing: () async -> SQLiteClose
+  ) async throws {
     do {
       let version = try await database.read { tx in try tx.value("PRAGMA user_version") ?? 0 }
       guard version == schemaVersion else {
         throw StoreError.otherSchema(path: path, version: version)
       }
     } catch {
-      if let damage = await damageMet() {
+      if let damage = await damageMet(by: database) {
         // left open, as a close of a damaged one is refused
         throw damage
       }
-      if let open = await database.close().whyItIsOpen(at: path) {
+      if let open = await closing().whyItIsOpen(at: path) {
         throw NotClosedEither(first: error, close: open)
       }
       throw error
@@ -146,7 +154,7 @@ public final class Store: Sendable {
   /// Throws what was found lost, by any call before.
   private func refuseALostOne() async throws {
     if let lost { throw lost }
-    if let damage = await damageMet() { throw lose(damage) }
+    if let damage = await Self.damageMet(by: database) { throw lose(damage) }
   }
 
   /// `refuseALostOne` inside the body of a write, which is rolled back by it: `tellingALoss` then tells the damage as the loss.
@@ -158,7 +166,7 @@ public final class Store: Sendable {
   /// The damage that a call on the database has met, one whose body caught the error or whose caller had gone too, and nil where none
   /// has. `lostFiles()` sees nothing of a file that was written over or cut; what it sees beside it is told too, as where the file was
   /// emptied, or moved after it was written over.
-  private func damageMet() async -> DatabaseLost? {
+  private static func damageMet(by database: SQLiteDatabase) async -> DatabaseLost? {
     guard let met = database.damageMet else { return nil }
     var found = DatabaseLost(files: [], error: met.wordsOfItsFailure)
     do {

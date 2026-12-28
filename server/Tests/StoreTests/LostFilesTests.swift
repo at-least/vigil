@@ -392,6 +392,36 @@ func damageThatABodyCaughtIsTheLossOfThatCall(_ isAWrites: Bool) async throws {
   }
 }
 
+/// The open itself reads the first page, so the damage comes between the two: another connection writes that page anew, which its
+/// version stands in, and the log that holds it is cut.
+@Test func damageThatTheFirstReadOfAnOpenMeetsIsTheLossAndAsksForNoClose() async throws {
+  try await withFolder { folder in
+    let path = folder.appending(path: "vigil.db").path
+    try await Store.make(at: path)
+    let opened = try SQLiteDatabase(path: path, file: .mustExist)
+    let other = try SQLiteDatabase(path: path, file: .mustExist)
+    try await other.write { tx in
+      try tx.execute(ofATest("PRAGMA user_version = \(literal: schemaVersion)"))
+    }
+    let log = try FileHandle(forUpdating: URL(filePath: path + "-wal"))
+    try log.truncate(atOffset: 100)
+    try log.close()
+    #expect(opened.damageMet == nil)
+    var closes = 0
+    let lost = await #expect(throws: DatabaseLost.self) {
+      try await Store.readTheVersion(of: opened, at: path) {
+        closes += 1
+        return await opened.close()
+      }
+    }
+    #expect(lost?.files == [])
+    #expect(lost?.error?.hasSuffix(" (522)") == true, "\(String(describing: lost))")
+    #expect(closes == 0)
+    await opened.closeGivingUpLostFiles()
+    await other.closeGivingUpLostFiles()
+  }
+}
+
 /// SQLite would commit it (779, an index without its row): what is written after the loss is stored nowhere, and its caller is told so.
 @Test func aWriteWhoseBodyCaughtTheDamageAndReturnedStoresNothing() async throws {
   try await withNotes(breakTheIndex) { store, path, told in
