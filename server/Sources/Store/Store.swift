@@ -5,7 +5,7 @@ import Synchronization
 
 /// The SQLite file, the one way to it: a write is one transaction (`write`), a read one snapshot (`read`). Each write asks
 /// last whether the files at the path are still those that are open here, and none is made from the first that finds one
-/// lost, that one's own neither.
+/// lost, that one's own neither. Once a loss is known no call comes to the database, and one under way that fails throws the loss.
 public final class Store: Sendable {
   /// Not private for this module's tests alone, which ask the plan of each statement that ran on it.
   let database: SQLiteDatabase
@@ -131,7 +131,7 @@ public final class Store: Sendable {
     switch await closing().whyItIsOpen(at: path) {
     case nil: return
     case let found as DatabaseLost: throw lose(found)
-    case let error?: throw error
+    case let error?: throw lost ?? error
     }
   }
 
@@ -174,7 +174,7 @@ public final class Store: Sendable {
   /// way, as it is one of them that is asked.
   public func lookForItsFiles() async throws {
     try await refuseALostOne()
-    try refuse(lost: try await database.lostFiles())
+    try refuse(lost: try await tellingALoss { try await database.lostFiles() })
   }
 
   private func refuse(lost files: [SQLiteLostFile]) throws {
@@ -194,12 +194,15 @@ public final class Store: Sendable {
     return found
   }
 
-  /// `call`, in whose place the loss is told where the database has met damage by its end: what a damaged file answered is no answer. An
-  /// error that says damage while the database has met none, as of a temporary file of SQLite's, is one like any other.
+  /// `call`, in whose place the loss is told where the database has met damage by its end: what a damaged file answered is no answer.
+  /// Where another call found a file lost meanwhile, a call that failed throws that loss, whatever its own error is, and one that
+  /// returned keeps its answer: a write has asked for its files last, and a read's snapshot is of before. An error that says damage
+  /// while the database has met none, as of a temporary file of SQLite's, is one like any other.
   private func tellingALoss<T>(_ call: () async throws -> T) async throws -> T {
     let ended: Result<T, any Error>
     do { ended = .success(try await call()) } catch { ended = .failure(error) }
     if database.damageMet != nil { try await refuseALostOne() }
+    if case .failure = ended, let lost { throw lost }
     return try ended.get()
   }
 
@@ -217,8 +220,10 @@ public final class Store: Sendable {
   }
 
   /// `write` for what a stop stores once it has cancelled the sweep and the worker: the lever's `held` holds it not, as nothing
-  /// cancels a stop.
+  /// cancels a stop. Once a loss is known it is refused before it comes to the writer, for which it could wait the whole
+  /// `busyTimeout`, and no transaction is begun; the two looks inside the transaction are for a loss that was found since.
   public func writeAtAStop<T: Sendable>(_ body: @Sendable (WriteTx) throws -> T) async throws -> T {
+    try await refuseALostOne()
     try failByLever(reading: false)
     return try await tellingALoss {
       try await database.write { tx in

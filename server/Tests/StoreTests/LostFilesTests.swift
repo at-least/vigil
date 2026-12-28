@@ -116,6 +116,100 @@ private func whileAnotherWrites<T>(at path: String, _ body: () async throws -> T
   }
 }
 
+/// A write that comes once the loss is known does not come to the lock that another connection holds: it would wait there for the
+/// whole `busyTimeout`, past the time that its caller has for the answer.
+@Test func aWriteAfterALossThatIsKnownIsRefusedWithoutAWaitForTheWriter() async throws {
+  try await withStore(losesItsFiles: true) { store, path in
+    let lost = DatabaseLost(files: [.init(name: "vigil.db", loss: .missing)], error: nil)
+    let begun = Mutex<[String]>([])
+    try await whileAnotherWrites(at: path) {
+      try FileManager.default.moveItem(atPath: path, toPath: path + ".away")
+      await #expect(throws: lost) { try await store.lookForItsFiles() }
+      let clock = ContinuousClock()
+      let ofAWrite = await clock.measure {
+        await #expect(throws: lost) {
+          try await store.write { _ in begun.withLock { $0 += ["write"] } }
+        }
+      }
+      #expect(ofAWrite < store.database.busyTimeout)
+      let ofOneAtAStop = await clock.measure {
+        await #expect(throws: lost) {
+          try await store.writeAtAStop { _ in begun.withLock { $0 += ["writeAtAStop"] } }
+        }
+      }
+      #expect(ofOneAtAStop < store.database.busyTimeout)
+    }
+    let bodies = begun.withLock { $0 }
+    #expect(bodies == [])
+  }
+}
+
+/// Runs a call of `store` whose body goes on to its end, `body`, only once another call has found the file at `path` lost.
+private func findingTheFileLost(
+  at path: String, duringACallOf store: Store, isAWrite: Bool,
+  _ body: @escaping @Sendable () throws -> String
+) async throws -> Result<String, any Error> {
+  let begun = AsyncStream<Void>.makeStream()
+  let isFound = DispatchSemaphore(value: 0)
+  let call = Task {
+    // one that begins no body is waited for no longer
+    defer { begun.continuation.finish() }
+    let waiting: @Sendable () throws -> String = {
+      begun.continuation.yield()
+      isFound.wait()
+      return try body()
+    }
+    return isAWrite
+      ? try await store.write { _ in try waiting() } : try await store.read { _ in try waiting() }
+  }
+  for await _ in begun.stream { break }
+  let moved = Result { try FileManager.default.moveItem(atPath: path, toPath: path + ".away") }
+  // what it found is in `store.lost`; the body goes on whatever it says
+  try? await store.lookForItsFiles()
+  isFound.signal()
+  let ended = await call.result
+  try moved.get()
+  return ended
+}
+
+/// The call's own error would have its caller take it for one that is to be mended, or not to be sent again.
+@Test(arguments: [true, false])
+func aCallThatFailsOnceAnotherFoundTheFileLostThrowsTheLoss(_ isAWrite: Bool) async throws {
+  try await withStore(losesItsFiles: true) { store, path in
+    let ended = try await findingTheFileLost(at: path, duringACallOf: store, isAWrite: isAWrite) {
+      throw Planted()
+    }
+    let lost = DatabaseLost(files: [.init(name: "vigil.db", loss: .missing)], error: nil)
+    #expect(throws: lost) { try ended.get() }
+  }
+}
+
+/// Its snapshot is of before the loss, so what it answers is whole.
+@Test func aReadThatReturnsOnceAnotherCallFoundTheFileLostKeepsItsAnswer() async throws {
+  try await withStore(losesItsFiles: true) { store, path in
+    let ended = try await findingTheFileLost(at: path, duringACallOf: store, isAWrite: false) {
+      "read"
+    }
+    #expect(try ended.get() == "read")
+    #expect(store.lost != nil)
+  }
+}
+
+/// The close was asked for before the loss was found, and its look at the files failed by another cause.
+@Test func aCloseThatFailsOnceAnotherCallFoundTheLossThrowsTheLoss() async throws {
+  try await withNotes { store, path, told in
+    let failure = try errorOfACall(.statement("SELECT 1"), extendedCode: 10, onDatabaseAt: path)
+    try cut(path)
+    let thrown = await #expect(throws: DatabaseLost.self) {
+      try await store.close {
+        _ = try? await store.read { tx in try readTheNotes(tx) }
+        return .stillOpenAsTheLookFailed(failure)
+      }
+    }
+    #expect(told() == [try #require(thrown)])
+  }
+}
+
 /// The file may go while a body runs, and what that write stores would be in no file that the next start opens: so it is refused as
 /// it ends, once for all that come after it.
 @Test func aWriteDuringWhichTheFileGoesIsRefusedAndStoresNothing() async throws {

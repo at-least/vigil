@@ -142,7 +142,8 @@ ends, whatever comes back to the path. From then on:
   with what was found and what is done, for which an SDK keeps its batch. What takes longer is cut: a body that is still sent, a
   report that is being read, the sweep. A loss that a stop finds, by its last write or its close, ends in the same line and status.
 - Nothing is written to the database or its paths, and nothing is deleted there or in `BLOB_DIR`: the Store begins no read and no write,
-  and one that waited is refused; `Store.close` is refused, as a close would write the log into a file that was emptied and delete the
+  so none waits for a lock that another connection holds, and one that waited as the loss was found is refused; a call under way that
+  fails by whatever cause throws the loss in the place of its own error; `Store.close` is refused, as a close would write the log into a file that was emptied and delete the
   log at the path, which may be another's; and no body and no symbol file goes, as the last backup's rows may name it. A batch or an
   upload whose look came before the loss may still write its file, which no row names: it goes as what a kill leaves does.
 - An admin command that meets a loss, by a call or as it closes, ends with an error of the same words and the same status.
