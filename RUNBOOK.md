@@ -527,10 +527,11 @@ aside. On a new box, Install's steps 1 to 4 and
    ```
 
    A vigil-aside-<time> may have more than the copy: step 4's look tells, with its name for vigil-ready-<time>, and step 7 has its
-   way back. A vigil.db-wal or -journal of more than 0 bytes, with no vigil.db or one of 0 bytes, has the last writes of a file
-   that was moved or lost: "A log without its database" comes first. On a box where vigil ran, no vigil.db means, but where this upgrade or restore put it aside, that it was
-   moved or deleted, or, on a box with a disk of its own for vigil, that this is not mounted (`findmnt <mount point>` then prints
-   nothing): that is settled first, and after a deletion this goes on.
+   way back. A vigil.db-lost in /var/lib/vigil says that vigil lost that database: "A log without its database" comes first, whose
+   way 3 leads back here. A vigil.db-wal or -journal of more than 0 bytes, with no vigil.db or one of 0 bytes, has the last writes
+   of a file that was moved or lost: "A log without its database" comes first. On a box where vigil ran, no vigil.db means, but
+   where this upgrade or restore put it aside, that it was moved or deleted, or, on a box with a disk of its own for vigil, that
+   this is not mounted (`findmnt <mount point>` then prints nothing): that is settled first, and after a deletion this goes on.
 2. A stop, its two commands.
 3. What is there is put aside:
 
@@ -594,9 +595,9 @@ aside. On a new box, Install's steps 1 to 4 and
    The newest batch is from shortly before the time in the name of the copy, the backup or the folder put aside, both in UTC: one
    much older says that `<time>` is of another, or that vigil took none for that long.
 
-   Where `ls /var/lib/vigil-ready-<time>/vigil.db-lost` finds that file, this is of a database that vigil had lost ("A log without its
-   database"): it may lack the last writes, whatever the look printed, and a copy or a backup from before the loss is taken where there
-   is one. Else, after the look's `ok`, this takes the file away, as vigil starts on nothing beside it, and prints nothing:
+   Where `ls /var/lib/vigil-ready-<time>/vigil.db-lost` finds that file, this is of a database that vigil had lost, and may lack the
+   last writes, whatever the look printed: way 3 of "A log without its database" says what is taken in its place. Where there is
+   nothing else, after the look's `ok`, this takes the file away, as vigil starts on nothing beside it, and prints nothing:
 
    ```
    runuser -u vigil -- rm /var/lib/vigil-ready-<time>/vigil.db-lost
@@ -675,17 +676,20 @@ All of them go back, vigil.db last: a start before that is refused, and in anoth
 left, open vigil.db without its log, a sound database that lacks the last writes. Then Restore's step 4's look, on
 /var/lib/vigil/vigil.db, way 1's `rm`, and The way back's last command.
 
-**3. Else the last backup goes back.** A filled log or journal with no vigil.db, or one of 0 bytes, is renamed first, which this
-prints:
+**3. Else the last backup from before the loss goes back.** A filled log or journal with no vigil.db, or one of 0 bytes, is renamed
+first, which this prints:
 
 ```
 runuser -u vigil -- sh -c 'cd /var/lib/vigil || exit; test -s vigil.db || for log in wal journal; do
   test ! -s vigil.db-$log || mv -v --update=none-fail vigil.db-$log lost-$log-$(date -u +%Y%m%dT%H%M%S) || exit; done'
 ```
 
-Then Restore, all its steps, with the last backup: its step 3 puts what is there aside in a folder, vigil.db-lost with it, and
-deletes nothing of it. Where there is no backup, Restore ends with that step 3: `vigil-admin init` makes a new database, and
-Install's steps 5 and 6 follow, with a project, keys and tokens made anew.
+Then Restore, all its steps, with the last backup from before the loss, or an upgrade's copy where that is newer: its step 3 puts
+what is there aside in a folder, vigil.db-lost with it, and deletes nothing of it. `found` may tell of the loss late, as of an
+emptied log or a file written over, and a backup made between the two is of what the loss left. Restore's step 4's look tells: where
+it does not print `ok`, or the newest batch is much older than the time in the backup's name, the backup before that one is taken.
+Where there is no backup, Restore ends with that step 3: `vigil-admin init` makes a new database, and Install's steps 5 and 6
+follow, with a project, keys and tokens made anew.
 
 What came since that backup is lost: the events that were answered 2xx, which no SDK sends again. What was decided by hand since is
 done again: `journalctl -g 'Started \[systemd-run\] /opt/vigil/bin/vigil '` names each run of `vigil-admin`, with its time. A project,

@@ -1340,7 +1340,7 @@ private struct RunbookCommandsTests {
       "**1. The files are whole: vigil is started.**",
       "beside it each file that `found` names; and the last `database: lost` has no `error`",
       "**2. The files were only moved: they go back.** They were moved within their disk, nothing has opened the database since (a start that was refused has not, but for one that lost a file as it opened it), and nothing was put in their place, a vigil.db-journal neither. All of them go back, vigil.db last",
-      "**3. Else the last backup goes back.** A filled log or journal with no vigil.db, or one of 0 bytes, is renamed first",
+      "**3. Else the last backup from before the loss goes back.** A filled log or journal with no vigil.db, or one of 0 bytes, is renamed first",
       "its step 3 puts what is there aside in a folder, vigil.db-lost with it, and deletes nothing of it",
       "What came since that backup is lost",
       "a key or a token revoked since, or a project deleted since, is there again until it is revoked or deleted once more",
@@ -1356,6 +1356,30 @@ private struct RunbookCommandsTests {
       page.contains(
         "the start of step 5 deletes in the new blobs/ each symbol file that the copy's rows do not name, which are those uploaded since the copy"
       ))
+  }
+
+  /// A loss may be found after a backup of what it left was made, so the page has the last one from before it taken, says how that is
+  /// told, and says so once; whoever begins at Restore is sent there by the mark.
+  @Test func thePageTakesTheLastBackupFromBeforeTheLoss() throws {
+    let page = try words(of: "RUNBOOK.md")
+    let way = try #require(
+      page.range(of: "**3. Else the last backup from before the loss goes back.**"))
+    let sections = (restore: page[..<way.lowerBound], way: page[way.upperBound...])
+    for part in [
+      "`found` may tell of the loss late",
+      "a backup made between the two is of what the loss left",
+      "Restore's step 4's look",
+      "the newest batch",
+    ] {
+      #expect(sections.way.contains(part), "\(part)")
+    }
+    let first = try #require(
+      sections.restore.components(separatedBy: "1. What there is already:").last)
+    #expect(
+      first.components(separatedBy: "2. A stop, its two commands.").first?.contains(
+        "A vigil.db-lost in /var/lib/vigil says that vigil lost that database: \"A log without its database\" comes first"
+      ) == true)
+    #expect(!sections.restore.contains("a copy or a backup from before the loss is taken"))
   }
 
   /// Without the look before it, `sqlite3` would delete the log beside an emptied file at the first statement. Each command
