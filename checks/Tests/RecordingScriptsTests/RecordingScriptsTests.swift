@@ -29,8 +29,8 @@
   /// The tools of the machine's own that the scripts and the stand-ins find on the PATH, and no other: one that a case makes a
   /// stand-in for in `makes` is not among them, so that the script finds none where the case takes the stand-in away.
   private let machinesTools = """
-    awk basename bash cat cp cut dirname find grep ln mkdir mktemp mv nproc paste perl python3 rm sed sort split tail timeout tr uniq \
-    wc xargs
+    awk basename bash cat cp cut dirname find grep ln mkdir mktemp mv nproc paste perl python3 rm sed sort split tail timeout tr \
+    uniq wc xargs
     """
 
   private let nameList = "printf '# a comment\\n$s1aD\\n$s1bD\\n' >"
@@ -255,7 +255,7 @@
         chmod -R +x machine
         PATH=$PWD/machine:/usr/bin:/bin
         for tool in \(machinesTools); do
-          path=$(type -P "$tool") || { echo "no $tool in $PATH: install it, as the scripts of server/testdata run it" >&2; exit 1; }
+          path=$(type -P "$tool") || { echo "no $tool in $PATH: install it, as the recording scripts run it" >&2; exit 1; }
           ln -s "$path" tools
         done
         """)

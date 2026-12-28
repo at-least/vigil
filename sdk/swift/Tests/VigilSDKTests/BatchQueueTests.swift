@@ -19,7 +19,9 @@ private func opened(_ dir: URL, _ version: String = "2.1", at now: Date = atOnce
 }
 
 extension BatchQueue {
-  fileprivate func append(_ message: String) throws { try append(error(message), at: atOnce) }
+  fileprivate func append(_ message: String) throws {
+    try append(error(message), at: atOnce, now: atOnce)
+  }
 }
 
 extension SealedBatch {
@@ -223,7 +225,8 @@ private func begun(_ name: String, span: Character, startMs: Int64 = 5) -> Begun
   try killed.begin(ended)
   try killed.begin(begun("sync", span: "3"))
   try killed.append(
-    .operation(ended.record(End(outcome: .ok, word: nil), durationMs: 1, before: [])), at: atOnce)
+    .operation(ended.record(End(outcome: .ok, word: nil), durationMs: 1, before: [])), at: atOnce,
+    now: atOnce)
   // killed before ended() wrote operations.running anew
   _ = try opened(dir, "2.2")
   let operations = try sealed(in: dir).flatMap(\.records).operations
@@ -359,4 +362,346 @@ private func begun(_ name: String, span: Character, startMs: Int64 = 5) -> Begun
   try killed.begin(begun("checkout", span: "3"))
   _ = try opened(dir, "2.2")
   #expect(try sealed(in: dir).map(\.records.count) == [0, 100, 1, 0])
+}
+
+extension BatchQueue {
+  fileprivate func count(_ what: API.DroppedKind, _ count: Int, at time: Date = atOnce) throws {
+    try append(.dropped(API.Dropped(at: time, what: what, count: count)), at: time, now: time)
+  }
+}
+
+extension SealedBatch {
+  /// What it counts as thrown away, each as `what count`.
+  fileprivate var counts: [String] {
+    records.compactMap(\.dropped).map { "\($0.what.rawValue) \($0.count)" }
+  }
+}
+
+/// What the next launch does until it could not write `cutWrite`, as a kill there leaves it: a folder stands where the
+/// write's temporary file goes, which the listing leaves out so that the launch does not delete it first.
+private func killed(atItsWriteOf cutWrite: String, in dir: URL) throws {
+  let inTheWay = dir.appending(path: "\(cutWrite).tmp")
+  try FileManager.default.createDirectory(
+    at: inTheWay.appending(path: "file"), withIntermediateDirectories: true)
+  let queue = BatchQueue(
+    dir: dir, say: { _ in },
+    list: {
+      try FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil)
+        .filter { $0.lastPathComponent != inTheWay.lastPathComponent }
+    })
+  _ = try #require(throws: (any Error).self) {
+    try queue.open(launch: launch("2.2"), at: atOnce)
+  }
+  try FileManager.default.removeItem(at: inTheWay)
+}
+
+/// The records of a killed launch, the last of a full batch one whose operation is still in `operations.running`.
+private func killedAtTheRecordThatFillsItsBatch(_ dir: URL) throws {
+  let killed = try opened(dir)
+  for n in 1..<BatchQueue.maxRecordsPerBatch { try killed.append("\(n)") }
+  let ended = begun("pay", span: "2")
+  try killed.begin(ended)
+  try killed.begin(begun("sync", span: "3"))
+  try killed.append(
+    .operation(ended.record(End(outcome: .ok, word: nil), durationMs: 1, before: [])), at: atOnce,
+    now: atOnce)
+}
+
+/// A kill between the record that fills a batch and its seal adds no other to the batch.
+@Test(.ownFolder) func aKillBeforeAFullBatchIsSealedAddsNoRecordToIt() throws {
+  let dir = try temporaryDirectory()
+  try killedAtTheRecordThatFillsItsBatch(dir)
+  _ = try opened(dir, "2.2")
+  #expect(try sealed(in: dir).map(\.records.count) == [0, 100, 1, 0])
+}
+
+/// Nor is one added to a batch that a kill left full by its bytes.
+@Test(.ownFolder) func aKillBeforeABatchFullByItsBytesIsSealedAddsNoRecordToIt() throws {
+  let dir = try temporaryDirectory()
+  let killed = try opened(dir)
+  try killed.append(String(repeating: "x", count: BatchQueue.sealBytes))
+  try killed.begin(begun("sync", span: "2"))
+  _ = try opened(dir, "2.2")
+  #expect(try sealed(in: dir).map(\.records.count) == [0, 1, 1, 0])
+}
+
+/// An operation that is recorded leaves `operations.running` before its record is sealed: a kill between the two has the
+/// launch after it record none a second time.
+@Test(.ownFolder) func aKillAsAFullBatchIsSealedRecordsNoOperationTwice() throws {
+  let dir = try temporaryDirectory()
+  try killedAtTheRecordThatFillsItsBatch(dir)
+  try killed(atItsWriteOf: "operations.running", in: dir)
+  _ = try opened(dir, "2.3")
+  let operations = try sealed(in: dir).flatMap(\.records).operations
+  #expect(operations.map(\.name) == ["pay", "sync"])
+  #expect(operations.map(\.word) == [nil, "not_ended"])
+}
+
+/// Counts that launch after launch leaves alone make no batch: they join each other, and go with the first record of a
+/// later launch, under that launch and as of then.
+@Test(.ownFolder) func countsLeftAloneWaitOverLaunchesForARecord() throws {
+  let dir = try temporaryDirectory()
+  try opened(dir).count(.lines, 3)
+  let later = Date(timeIntervalSince1970: 0.02)
+  for n in 1...5 { try opened(dir, "2.2.\(n)", at: later).count(.batches, 1, at: later) }
+  let last = try opened(dir, "2.3", at: later)
+  #expect(try last.batches().count == 7, "the starts alone")
+  #expect(try sealed(in: dir).flatMap(\.records).isEmpty, "with no record")
+  let at = Date(timeIntervalSince1970: 0.03)
+  try last.append(error("a", at: at), at: at, now: at)
+  try last.seal()
+  let batch = try #require(try sealed(in: dir).last)
+  #expect(batch.head.launch.version == "2.3")
+  #expect(batch.head.beganAtMs == 30)
+  #expect(batch.counts == ["lines 3", "batches 5"])
+  #expect(batch.records.count == 3)
+}
+
+/// A kill before or after the counts become the next launch's leaves each of them once.
+@Test(.ownFolder, arguments: ["current.records", "current.launch"])
+func aKillAsCountsAreTakenOverLeavesEachOnce(cutWrite: String) throws {
+  let dir = try temporaryDirectory()
+  try opened(dir).count(.lines, 3)
+  try killed(atItsWriteOf: cutWrite, in: dir)
+  try opened(dir, "2.3").seal()
+  #expect(try sealed(in: dir).flatMap(\.counts) == ["lines 3"])
+}
+
+/// Counts alone are one of each kind, however many came, so that they never fill a batch.
+@Test(.ownFolder) func countsAloneAreOneOfEachKind() throws {
+  let dir = try temporaryDirectory()
+  let queue = try opened(dir)
+  for _ in 0..<BatchQueue.maxRecordsPerBatch {
+    try queue.count(.lines, 2)
+    try queue.count(.records, 1)
+    try queue.sealIfFull()
+  }
+  #expect(try queue.batches().count == 1, "the start alone")
+  try queue.seal()
+  #expect(try sealed(in: dir).last?.counts == ["lines 200", "records 100"])
+}
+
+/// Counts that a killed launch left days ago take no operation of its with them that began since: they are as of then.
+@Test(.ownFolder) func oldCountsLeaveAnOperationNotEndedItsBatch() throws {
+  let dir = try temporaryDirectory()
+  let eightDays: Int64 = 8 * 24 * 60 * 60 * 1_000
+  let killed = try opened(dir)
+  try killed.count(.lines, 3)
+  try killed.begin(begun("sync", span: "2", startMs: eightDays))
+  try killed.begin(begun("checkout", span: "3", startMs: eightDays))
+  let now = date(ofMilliseconds: eightDays + 60_000)
+  let next = queue(dir)
+  _ = try next.open(launch: launch("2.2"), at: now)
+  let left = try #require(try next.read(try next.batches()[1], at: now))
+  #expect(left.head.beganAtMs == eightDays)
+  #expect(left.counts == ["lines 3"])
+  #expect(left.records.operations.map(\.name) == ["sync", "checkout"])
+}
+
+/// A batch that held counts alone is none that was lost: its counts go on as they were.
+@Test(.ownFolder) func aBatchOfCountsAloneIsNoBatchLost() throws {
+  let dir = try temporaryDirectory()
+  let queue = try opened(dir)
+  try queue.count(.lines, 3)
+  try queue.seal()
+  let files = try queue.batches()
+  #expect(try queue.throwAway(files[1]) == [.lines: 3])
+  #expect(try queue.throwAway(files[0]) == [.batches: 1])
+}
+
+private let eightDaysMs: Int64 = 8 * 24 * 60 * 60 * 1_000
+
+extension BatchQueue {
+  /// The batches that wait and are sent at `now`, and what is counted for those that are not.
+  fileprivate func sentAndNot(at now: Date) throws -> (sent: [SealedBatch], not: ThrownAway) {
+    var sent: [SealedBatch] = []
+    var not: ThrownAway = [:]
+    for file in try batches() {
+      if let batch = try read(file, at: now) {
+        sent.append(batch)
+      } else {
+        not.merge(try throwAway(file), uniquingKeysWith: +)
+      }
+    }
+    return (sent, not)
+  }
+}
+
+/// How the test below makes what the launch before left one that vigil is not sent.
+enum NotSent: CaseIterable, Sendable {
+  case itsHeadDoesNotRead, aRecordDoesNotRead, itBeganTooLongAgo
+}
+
+/// What the launch before left and vigil is not sent goes by itself, and is counted: the operations that never ended are a
+/// batch of their own.
+@Test(.ownFolder, arguments: NotSent.allCases)
+func whatIsNotSentOfTheLaunchBeforeTakesNoOperationNotEndedWithIt(why: NotSent) throws {
+  let dir = try temporaryDirectory()
+  let now = date(ofMilliseconds: eightDaysMs + 60_000)
+  let killed = try opened(dir, at: now)
+  try killed.append("a")
+  switch why {
+  case .itsHeadDoesNotRead:
+    let current = dir.appending(path: "current.records")
+    let lines = try Data(contentsOf: current).split(separator: newline)
+    try Data("{}\n".utf8 + lines[1] + [newline]).write(to: current)
+  case .aRecordDoesNotRead: try cutLine("{}\n", atTheEndOf: "current.records", in: dir)
+  case .itBeganTooLongAgo: break
+  }
+  try killed.begin(begun("sync", span: "2", startMs: eightDaysMs))
+  try killed.begin(begun("checkout", span: "3", startMs: eightDaysMs))
+  let next = queue(dir)
+  #expect(try next.open(launch: launch("2.2"), at: now) == 0)
+  let (sent, not) = try next.sentAndNot(at: now)
+  #expect(sent.flatMap(\.records).operations.map(\.name) == ["sync", "checkout"])
+  #expect(sent.filter { !$0.records.isEmpty }.map(\.head.launch.version) == ["2.1"])
+  #expect(not == [.batches: 1])
+}
+
+/// An operation whose record stands in what is not sent ended as that says: it is no failure too.
+@Test(.ownFolder, arguments: [eightDaysMs, 5])
+func anOperationRecordedInWhatIsNotSentIsNotRecordedAsNotEnded(startMs: Int64) throws {
+  let dir = try temporaryDirectory()
+  let now = date(ofMilliseconds: eightDaysMs + 60_000)
+  let killed = try opened(dir, at: now)
+  let pay = begun("pay", span: "2", startMs: startMs)
+  try killed.begin(pay)
+  let at = date(ofMilliseconds: startMs)
+  try killed.append(
+    .operation(pay.record(End(outcome: .ok, word: nil), durationMs: 1, before: [])), at: at, now: at
+  )
+  if startMs == eightDaysMs { try cutLine("{}\n", atTheEndOf: "current.records", in: dir) }
+  try killed.begin(begun("sync", span: "3", startMs: eightDaysMs))
+  let next = queue(dir)
+  #expect(try next.open(launch: launch("2.2"), at: now) == 0)
+  let sent = try next.sentAndNot(at: now).sent
+  #expect(sent.flatMap(\.records).operations.map(\.name) == ["sync"])
+}
+
+/// Counts that wait in a file that no longer reads take no record with them, and that it does not read is said once.
+@Test(.ownFolder) func countsThatDoNotReadLeaveANewRecordItsBatch() throws {
+  let dir = try temporaryDirectory()
+  let said = Said()
+  let queue = queue(dir, say: { said.append($0) })
+  _ = try queue.open(launch: launch("2.1"), at: atOnce)
+  try queue.count(.lines, 3)
+  try cutLine("{}\n", atTheEndOf: "current.records", in: dir)
+  try queue.append("a")
+  try queue.seal()
+  #expect(try queue.sentAndNot(at: atOnce).sent.flatMap(\.messages) == ["a"])
+  #expect(said.lines.count == 1, "\(said.lines)")
+}
+
+/// Writes `number` for each of `fields` in the file `name`.
+private func write(_ number: Int64, for fields: [String], in name: String, of dir: URL) throws {
+  let file = dir.appending(path: name)
+  var text = try String(contentsOf: file, encoding: .utf8)
+  for field in fields {
+    text.replace(try Regex("\"\(field)\":[0-9]+"), with: "\"\(field)\":\(number)")
+  }
+  try Data(text.utf8).write(to: file)
+}
+
+/// The first and the last millisecond of the years that vigil takes a time in.
+private let firstTimeMs: Int64 = -377_705_116_800_000
+private let lastTimeMs: Int64 = 253_402_300_799_999
+
+/// A time on the disk that cannot be one, near the ends of what an Int64 holds among them, ends no process: what it stands in
+/// does not read, which is said and counted.
+@Test(
+  .ownFolder, arguments: [.min, .min + 11, firstTimeMs - 1, lastTimeMs + 1, .max] as [Int64])
+func aTimeThatCannotBeOneDoesNotRead(time: Int64) throws {
+  let dir = try temporaryDirectory()
+  let killed = try opened(dir)
+  try killed.append("a")
+  try killed.begin(begun("sync", span: "2"))
+  try write(time, for: ["beganAtMs"], in: "current.records", of: dir)
+  try write(time, for: ["startMs"], in: "operations.running", of: dir)
+  let said = Said()
+  let next = queue(dir, say: { said.append($0) })
+  let lost = try next.open(
+    launch: launch("2.2"), at: atOnce, previousLines: [line("a", at: date(ofMilliseconds: -1))])
+  #expect(lost == 1, "the operation")
+  let (sent, not) = try next.sentAndNot(at: atOnce)
+  #expect(sent.flatMap(\.records).isEmpty)
+  #expect(not == [.batches: 1])
+  let why =
+    "expected a time as the milliseconds since 1970, in the years -9999 to 9999, found another number"
+  #expect(
+    said.lines == [
+      "vigil could not read a line of operations.running: startMs: \(why)",
+      "vigil could not read the head of 0000000000002.batch: beganAtMs: \(why)",
+    ])
+}
+
+/// The times that the SDK reads of its own files are those that vigil takes: the first and the last of them read, and each is
+/// one that a record is written with, where the one beside it is not.
+@Test(.ownFolder, arguments: [(firstTimeMs, firstTimeMs - 1), (lastTimeMs, lastTimeMs + 1)])
+func theTimesOfTheDiskAreThoseOfTheAPI(time: Int64, beside: Int64) throws {
+  let dir = try temporaryDirectory()
+  let queue = queue(dir)
+  _ = try queue.open(launch: launch("2.1"), at: date(ofMilliseconds: time))
+  let file = try #require(try queue.batches().first)
+  #expect(try queue.read(file, at: date(ofMilliseconds: time))?.head.beganAtMs == time)
+  _ = try jsonLine(line("a", at: date(ofMilliseconds: time)))
+  #expect(throws: OneRPCMisfit.self) {
+    try jsonLine(line("a", at: date(ofMilliseconds: beside)))
+  }
+}
+
+/// Counts whose sum no Int holds end no process, whichever way they are added up: they are the most that one holds.
+@Test(.ownFolder) func countsPastWhatAnIntHoldsAreTheMostItHolds() throws {
+  let dir = try temporaryDirectory()
+  let killed = try opened(dir)
+  try killed.count(.lines, 3)
+  try write(.max, for: ["count"], in: "current.records", of: dir)
+  let next = try opened(dir, "2.2")
+  try next.count(.lines, 5)
+  // beside a record each stands by itself
+  try next.append("a")
+  try next.count(.lines, 5)
+  try next.seal()
+  let batch = try #require(try next.batches().last)
+  #expect(try next.read(batch, at: atOnce)?.counts == ["lines \(Int.max)", "lines 5"])
+  #expect(try next.throwAway(batch) == [.lines: .max, .batches: 1])
+}
+
+/// Nor do counts that several batches of a queue hold.
+@Test(.ownFolder) func countsOfBatchesTrimmedTogetherAreTheMostAnIntHolds() throws {
+  let dir = try temporaryDirectory()
+  let queue = try opened(dir)
+  for _ in 0..<2 {
+    try queue.count(.lines, .max)
+    try queue.seal()
+  }
+  let none = BatchQueue(
+    dir: dir, limits: BatchQueue.Limits(batch: batchLimitBytes, queue: 0), say: { _ in })
+  #expect(try none.trim(beingSent: nil) == [.lines: .max, .batches: 1])
+}
+
+/// Nor does a batch that is thrown away with a count of batches in it, beside which it is one more.
+@Test(.ownFolder) func aBatchBesideTheMostBatchesAnIntHoldsIsNoOneMore() throws {
+  let queue = try opened(try temporaryDirectory())
+  try queue.count(.batches, .max)
+  try queue.append("a")
+  try queue.seal()
+  let batch = try #require(try queue.batches().last)
+  #expect(try queue.throwAway(batch) == [.batches: .max])
+}
+
+/// A count under 0 is none: it does not read, as it would take from the others.
+@Test(.ownFolder) func aCountUnderNoneDoesNotRead() throws {
+  let dir = try temporaryDirectory()
+  let killed = try opened(dir)
+  try killed.count(.lines, 3)
+  try write(.min, for: ["count"], in: "current.records", of: dir)
+  let said = Said()
+  let next = queue(dir, say: { said.append($0) })
+  #expect(try next.open(launch: launch("2.2"), at: atOnce) == 0)
+  #expect(try next.sentAndNot(at: atOnce).not == [.batches: 1])
+  #expect(
+    said.lines == [
+      "vigil could not read a record of 0000000000002.batch: dropped.count: expected a number of 0 or more, "
+        + "found one under 0"
+    ])
 }
