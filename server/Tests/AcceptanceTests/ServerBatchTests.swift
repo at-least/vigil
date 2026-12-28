@@ -338,8 +338,8 @@ private func store(_ server: Server, key: String, _ body: Data) async throws {
     try requireRows(
       server,
       """
-      SELECT (SELECT count(*) FROM runs JOIN releases ON releases.id = release_id JOIN services ON services.id = service_id
-      WHERE services.kind = 'server'), (SELECT count(*) FROM reports WHERE launch_id IS NULL)
+      SELECT (SELECT count(*) FROM runs JOIN releases ON releases.id = release_id JOIN services
+      ON services.id = releases.service_id WHERE services.kind = 'server'), (SELECT count(*) FROM reports WHERE launch_id IS NULL)
       """, is: ["2|1"])
   }
 }
