@@ -237,7 +237,9 @@ tables of runs, of counts by the hour and of a sender's day.
   binary's file name and offset where none names one; no lines); the title the first exception (a logged error's
   site) and its message's first line; `outcome` its errors' (crash, hang, loggedError).
 - **`instances`**: a server's processes alone, written once an instance and never
-  swept (a process may outlive `keptDays`, and its row is one a start).
+  swept (a process may outlive `keptDays`, and its row is one a start). `is_judged` is set once a look has told what became of one that
+  fell silent, and taken back as it sends again.
+- **`problems`**, **`problem_log`**, **`problem_fix_releases`**, **`looks`**, **`absences`**, **`awaited`** and **`first_installs`**: 6.8 and 6.1.
 - **`symbol_files`**: the ids one file answers for name that one file.
 - **`tool_days`**: how often each agent tool is called, and the bytes of what it answered.
 - **`symbolless_binaries`**: the declared symbol-less binaries, with why a person declared each.
@@ -1096,6 +1098,11 @@ none).
 - A tester's launch is `production`: TestFlight and the App Store run the same binary, as Play's testing tracks and
   production do, and no launch says which of them its install came from (a MetricKit crash does, in its payload's
   `isTestFlightApp`, which the server does not read).
+- **A release of an app is live** (`releases.live_at`) once it is registered and `installsOfALiveRelease` installs launched it in
+  production, in whichever order these come, and what is not live opens no problem. An app's key is in every copy of the app, so
+  anyone makes up installs of any version, but no registration, which takes a `ci` token; and a tester's launch says `production` as
+  a user's does, so a registered release that one device runs is not out yet. `first_installs` holds the installs until they
+  decide it, and no more of them. A server's release is live as it is named, as a server's key alone names one.
 
 ### 6.2 Symbolication and grouping
 
@@ -1269,7 +1276,8 @@ Section 6.7 says how much a day stores and how long each thing is kept. What is 
 - Rows go from the start of the day that is `keptDays` ago, so the sweep deletes them
   `rowsAPage` at a time, then each older day's directory of bodies (`<kind>/<project>/YYYY/MM/DD`, walked as the directories that exist). Symbol files are never swept: an old build stays on phones for months.
 - A group that no event was counted of since the kept days began goes in any release, a registered one too: an app's key makes any number of groups, and
-  nothing else would bound them. One that is met again is a new one.
+  nothing else would bound them. One that is met again is a new one. A group and a name that a problem is of stay as long as it does, and
+  6.8 says which problems go.
 - After the groups go the releases of apps that nobody registered and no call named since the kept days began
   (`sweepReleases`), each with its debug ids. A group that was first met in one is of the first of its
   other releases from then on, and holds that it was met before it (`first_release_is_swept`), as else the release after it would be told as the one that brought it. A registered release stays, and so does a server's.
@@ -1303,13 +1311,13 @@ Section 6.7 says how much a day stores and how long each thing is kept. What is 
 
 `serve` runs one TaskGroup: the HTTP server, the symbolication worker (woken by ingest and by the tick), and one tick a
 second that runs the sweep (at start and every 24 h, and an hour after one the database or the disk
-stopped, `sweep: stopped`), wakes the
+stopped, `sweep: stopped`), makes the minute's look for problems and the hour's (6.8; before the sweep at a start, as the first says since when vigil heard nothing), wakes the
 worker for a failed read come due, and feeds the systemd watchdog, as each page of the sweep and each day's directory
 does, so a long sweep goes on and a stuck one stops the feeding; one still
 running after `sweepRunsLongAfter` is journaled by a task of its own (`sweep: running long`, with its
 start), so the line before systemd's `Watchdog timeout` names what did not return. What is due is read from the domain rows;
 there is no schedule table, so no lost or stale schedule row exists to rebuild, and a tick that finds nothing due
-writes nothing. The sweep is idempotent, so running it again at a restart harms nothing, and tells its caller of what each page took once it is
+writes nothing. `looks` is no schedule: it says how far the looks came, and a look that the database stopped is made again a minute on from there. The sweep is idempotent, so running it again at a restart harms nothing, and tells its caller of what each page took once it is
 committed, which `sweep` sums in the journal, of one that did not end too.
 
 ### 6.7 A batch that says its own time
@@ -1386,6 +1394,82 @@ with when it happened beside when it arrived, and with what its row holds as its
   row's end leaves with nothing goes in the same pass. A flow's name with a rule said within `countedDays` stays though nothing ran: that it does not run is what its rule is to tell.
 - **A project's deletion** takes each table by its page (`tablesOfAProject`), and `runs.release_id` is no foreign key: it would want an index on
   the largest table for the deletion alone, which goes by the run's end.
+
+### 6.8 Problems
+
+A thing to do is a problem, one for each cause, so that one fault is told once whichever rule finds it, and an agent that asks what is
+wrong is given a few rows and not a count of each release. The rules stand in the Store (Problems, Looks, Rises, Silences and
+Marks.swift), the shares and the test of chance in the Domain (Chance and Rises.swift). No tool answers with a problem yet: the functions of
+Service (Problems.swift) and the journal do.
+
+- **One place opens, joins and opens again** (`WriteTx.found`), and each change is a row of `problem_log` in its transaction. The writer is
+  one, so two batches, or a batch beside a look, that find one cause open one problem. What a rule found, `facts`, has a type for each rule and
+  is what it was then, as an answer that said the numbers of now would no longer say why the problem was opened; what is true now is asked of the counts.
+  `rules` are those that found it since it was opened last. A text that a client wrote is a `SentText`, so that whoever shows it knows.
+- **A cause is a value** (`Cause`), a group, an end over all the parts of its name, a name that is slow, a host, a flow, and a problem's row is for good:
+  one that comes back has its history. A name or a group is held by the problem that is of it, and the title stands in the row where one is gone all the same.
+- **A release that is not live opens nothing** (6.1). What it met stays counted, and the hour's look opens the groups that
+  have none once it is live, which is also how a problem is opened that its day had no place for.
+
+**What finds one, and when.**
+
+- **`crash` and `error`, as the event is counted**: in the transaction of a server's batch, of a count of more errors, or of the worker's
+  reading. A new group needs no share: it is new. A `warn` opens none by itself, as its writer said that it is no error.
+- **`failed`, `repeated` and `restarted`, by the minute's look.** It goes through the runs by their ids and keeps in `looks` how far it came,
+  in the transaction of each page: a stop, a kill or a late batch leaves none out and has none looked at twice, whatever time the run says of itself. A run
+  waits `waitForAnError` before its turn, as its error may come in the next batch, and `failed` opens nothing where an
+  error of the trace has a problem, or a flow that ran inside it failed too. Where the error comes later all the same, its group takes the
+  problem over, or, having one, tells of it (`takeOver`).
+  `cancelled` is no failure: a server that stops, and a caller who leaves, end a flow so.
+  `repeated` asks at each refusal how often its caller had it before and after, so that a batch that came late counts as well, and finds
+  each try-on once, at the refusal that reaches the number.
+  `restarted` waits until a live process would have sent again (`killedAfter`), as a deploy has two of them run for a while.
+- **`more`, `slower` and `silent`, by the hour's look.** It asks each name and each group of a `warn` whether a share rose since any of the live releases of
+  the last `daysOfARise` days, all from that release on against all before it, and takes the least likely: a bad release is then told by every
+  run since, though others came after it, and is named itself.
+  - A rise is held against all the shares that the look asks of its service, not against its own alone, as many names asked each hour would else open problems by chance.
+    It is `leastRise` times the share before at the least, as of many runs the test tells a difference that is no fault.
+  - Of the rows that are there each caller counts once a day: who tries again and again says of one person what is said of many.
+  - The hours of a day whose counts were not whole are left out, and `(other)` and `cancelled` are asked of nothing: what stands under them is of any number of causes.
+    `whatIsNotTold` says which days and how many groups that leaves.
+  - Of an end or a slow name that holds another one in most of its runs, the inner one is told (`ofTheirOwn`), as there the fault is; and an app's end that failed
+    while a server was silent, or whose error has a problem, is told by that.
+  - `slower` asks two things: that more runs are longer than the p95 of before, which says that it is no chance, and that the p95 is
+    longer too, which says that it is worth a look.
+- **`silent` is found once a silence**, of a process, of a flow and of a run that was not followed. A process that another one came after is `restarted`'s.
+  A flow's silence and a follower's time count only while a process of the service lived, as else a server that went down would open a
+  problem for each of its flows. `awaited` holds each `ok` run that another is to follow until that is known: one whose follower may have come and was not stored,
+  as its day was full or its name one too many, opens nothing.
+- **vigil's own absence is nobody's silence.** The minute's look writes when it was made last, so a start knows since when vigil heard nothing, and the
+  door says when it refused a server for a reason of vigil's own. These are `absences`, and every silence is measured by the time that is left (`Heard`), with
+  what an SDK may still wait before it tries again. A process whose end fell into one may have said it to nobody, and is not told as killed.
+
+**What becomes of one.**
+
+- **A fix is a commit**, whole, or short where one commit of the service's releases begins so. The releases that hold it are rows
+  (`problem_fix_releases`), written with the mark and with each registration, so a commit that no release holds yet waits for one. A release whose list no longer
+  reaches back to the fix holds it where it lists the newest commit of one that does. A server that nobody registers is named by its commit, which it holds.
+  Counted for the fix are the runs of those releases alone, as old versions of an app go on for months.
+- **`gone`**: the share since fell by the test of chance, and little is left of what it had risen by (`leftOfAFixedRise`) over the share before the problem. Until then
+  `isFixed` says how many runs would tell.
+- **`back`**, in a release that holds the fix. For `crash`, `error` and `failed` a single one is enough: the cause is an event that the fix was to end, and one
+  that is met says that it did not. For `repeated`, `restarted` and `silent` it is one more finding, by the same reason. For `more` and
+  `slower` it is that the share rose again over the one before the problem, as such an end is met in every release and one of it says nothing.
+- **What `repeated`, `restarted` and `silent` find has no share**, as it is a caller, a process or a silence. The problem's own row counts how often, and its rate is by
+  the hour, from `daysOfARise` before it was opened, as one finding in the hour of its opening would say that it comes every hour.
+- **`quiet`**: a month after the fix went live nothing was decided, and it is said that too few runs tell, and not that it is mended.
+- **A dismissed one** opens again as it comes `returnsAt` times as often as when it was dismissed, and by the test of chance, so that a second event of a rare thing does not.
+- A mark that is taken back, and one that a new opening ends, is forgotten by the row. The log has both.
+
+**What is bounded.** Each statement takes a page or what one release, trace or name has, and each change is a transaction of its own, so a batch waits no longer for a look than for
+another batch. A look reads beside the writer and holds it for what it found. An app's key is in every copy of the app, so a project's
+apps open `maxNewAppProblemsPerDay` in a day, which leaves its servers' alone; what is past it stays in the counts, `sender_days` and the journal say since when, and a later day's look
+opens it while it is met. A problem of an app that nobody wrote to goes with its log once nothing of it was met for the kept days
+(`sweepProblems`), as those rows would else grow by whatever a stranger makes up. Every other one is kept, and the sweep leaves its group and its name.
+
+**The made days** (ServiceTests, MadeDaysTests) are a shop of a fixed seed with its usual refusals, tries again, deploys and app releases. They hold that a
+look asked every hour of every name opens nothing of them, and that each planted fault opens its one problem. The rules were set by them:
+a rule that says too much is changed, and not the days.
 
 ## 7. Hazards, and what makes each impossible
 

@@ -10,6 +10,8 @@ public struct GroupKey: Equatable, Sendable {
   public var title: String
   /// A crash, a hang or a logged error.
   public var outcome: Outcome
+  /// Whether it is of errors that were logged as `warn`: the severity is in the fingerprint, so a group is of one alone.
+  public var isAWarning: Bool
 }
 
 /// The frames of each exception a group is told by: past them, a frame is the same bug called from elsewhere.
@@ -71,7 +73,8 @@ public func grouped(_ resolved: Resolved, appBinaries: AppBinaries, symbolless: 
   return .group(
     GroupKey(
       fingerprint: lowercaseHex(digest),
-      title: beginning(of: title, atMost: maxTitleBytes), outcome: resolved.outcome))
+      title: beginning(of: title, atMost: maxTitleBytes), outcome: resolved.outcome,
+      isAWarning: resolved.outcome == .loggedError && first.type == Severity.warn.rawValue))
 }
 
 /// A logged error's frames from the app's call of the SDK's `log`: the SDK's own frames before it go, all of them

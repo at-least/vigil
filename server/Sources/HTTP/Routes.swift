@@ -99,6 +99,12 @@ struct Routes: Sendable {
       }
     } catch {
       let refusal = APIError(of: error)
+      // for a reason of vigil's own: what the server had to say, that it lives or that it stops, was not heard
+      if path == sendServerBatchPath,
+        refusal.status == .tooManyRequests || refusal.status.code >= 500
+      {
+        await service.refusedAServer(at: clock())
+      }
       await refused(request, refusal)
       return refusal.response
     }

@@ -45,6 +45,9 @@ public let maxWordsPerName = 50
 /// The name, the part and the word of what is past its bound. No enum's case is written so.
 public let otherRuns = "(other)"
 
+/// The word with which the servers' SDK ends a run that was cancelled: its server stopped, or its caller left.
+public let cancelledWord = "cancelled"
+
 /// What a batch brought that was past a bound and is counted under `otherRuns` in its place: how many names, parts of a name and
 /// words of one, each once, and the first of them.
 public struct PastTheBounds: Equatable, Sendable {

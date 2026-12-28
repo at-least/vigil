@@ -1,0 +1,227 @@
+import Domain
+import Foundation
+import Testing
+
+@testable import Ingest
+@testable import Service
+@testable import Store
+
+private let noon = morning.adding(12 * anHour)
+
+/// A flow that failed has a problem by itself, and so has a refusal that its code says is a fault; a usual refusal has none, nor has
+/// a run that a stop or a caller who left ended, nor a request, whose flow or error is told.
+@Test func aFlowThatFailedOpensAProblem() async throws {
+  try await withService { service, _, _ in
+    try await service.take(
+      ShopProcess().sent(
+        [
+          ran("order", at: noon, trace: 1), ran("order", .failed, "db", at: noon, trace: 2),
+          ran("order", .refused, "soldOut", at: noon, trace: 3),
+          ran("order", .refused, "noPrice", at: noon, trace: 4),
+          ran("order", .failed, cancelledWord, at: noon, trace: 5),
+          ran("POST /orders", .failed, "500", kind: .request, at: noon, trace: 6),
+          ran("order", .failed, "db", at: noon, trace: 7),
+        ], rules: [rule("order", faults: ["noPrice"])]), at: noon)
+    try await service.lookFor(minutes: 1, after: noon)
+    #expect(try await service.told() == [])
+    try await service.lookFor(minutes: 2, after: noon.adding(aMinute))
+    #expect(try await service.told() == [Told(.failed, of: "order"), Told(.failed, of: "order")])
+    let problems = try await service.allProblems()
+    #expect(
+      problems.map(\.facts) == [
+        .failed(
+          .init(share: Share(2, of: 6), before: Share(0, of: 0), trace: lowercaseHex(id(2, bytes: 16)))),
+        .failed(
+          .init(share: Share(1, of: 6), before: Share(0, of: 0), trace: lowercaseHex(id(4, bytes: 16)))),
+      ])
+  }
+}
+
+/// What failed a flow is its error, in the same batch or in one some seconds later; or the flow that ran inside it.
+@Test func aFlowThatFailedByWhatHasAProblemOpensNone() async throws {
+  try await withService { service, _, _ in
+    try await service.take(
+      ShopProcess().sent(
+        [
+          ran("order", .failed, "db", at: noon, trace: 1), ran("ship", .failed, "db", at: noon, trace: 2),
+          ran("charge", .failed, "bank", at: noon, trace: 3, span: 9, inside: 8),
+          ran("call bank", kind: .work, at: noon, trace: 3, span: 8, inside: 7),
+          ran("buy", .failed, "bank", at: noon, trace: 3, span: 7),
+        ], errors: [logged("order()", at: noon, trace: 1)]), at: noon)
+    try await service.lookFor(minutes: 1, after: noon)
+    try await service.take(
+      ShopProcess().sent(errors: [logged("ship()", at: noon, trace: 2)]), at: noon.adding(65 * aSecond))
+    try await service.lookFor(minutes: 3, after: noon.adding(aMinute))
+    #expect(
+      try await service.told() == [
+        Told(.error, of: "Shop/Orders.swift order(): order()"),
+        Told(.error, of: "Shop/Orders.swift ship(): ship()"), Told(.failed, of: "charge"),
+      ])
+  }
+}
+
+/// An error that came later than the look waited for takes over the problem that its trace's end opened; and where its group has one,
+/// that one tells of both, and the end's opens again once the flow fails with no error.
+@Test func anErrorThatComesLateTakesOverTheProblemOfItsEnd() async throws {
+  try await withService { service, _, _ in
+    try await service.take(
+      ShopProcess().sent([ran("order", .failed, "db", at: noon, trace: 1)]), at: noon)
+    var now = try await service.lookFor(after: noon)
+    let id = try #require(try await service.allProblems().first).id
+    let late = try await service.take(
+      ShopProcess().sent(errors: [logged("order()", at: noon, trace: 1)]), at: now)
+    #expect(late.problems.map(\.what) == [.takenOver])
+    let title = "Shop/Orders.swift order(): order()"
+    #expect(try await service.told() == [Told(.error, of: title)])
+    let (_, changes, _) = try #require(try await service.problem(id, changes: 9, now: now))
+    #expect(changes.count == 2)
+    guard case .takenOver(from: .end(_, .failed, word: SentText("db")))? = changes.first?.change else {
+      Issue.record("\(changes)")
+      return
+    }
+
+    // the same again: now the group has its own
+    try await service.take(
+      ShopProcess().sent([ran("order", .failed, "db", at: now, trace: 2)]), at: now)
+    now = try await service.lookFor(after: now)
+    #expect(try await service.told() == [Told(.error, of: title), Told(.failed, of: "order")])
+    let next = try await service.take(
+      ShopProcess().sent(errors: [logged("order()", at: now, trace: 2)]), at: now)
+    #expect(next.problems.map(\.what) == [.toldByAnother])
+    #expect(
+      try await service.told() == [Told(.error, of: title), Told(.failed, state: .gone, of: "order")])
+    try await service.take(
+      ShopProcess().sent([ran("order", .failed, "db", at: now, trace: 3)]), at: now)
+    now = try await service.lookFor(after: now)
+    #expect(try await service.told() == [Told(.error, of: title), Told(.failed, of: "order")])
+  }
+}
+
+/// One caller who is refused as often as the flow bears within ten minutes, and not one more slowly, nor as many callers once each.
+@Test func aCallerRefusedAgainAndAgainOpensAProblem() async throws {
+  func refusals(_ word: String, by caller: (Int) -> String, every: Int64, trace: Int) -> [PlannedRun] {
+    (0..<12).map {
+      ran(
+        "coupon", .refused, word, at: noon.adding(Int64($0) * every), trace: trace + $0,
+        caller: caller($0), part: "part\($0 % 2)")
+    }
+  }
+  try await withService { service, _, _ in
+    let now = noon.adding(anHour)
+    try await service.take(
+      ShopProcess().sent(
+        refusals("expired", by: { _ in "browser:a" }, every: 2 * aMinute, trace: 0)
+          + refusals("used", by: { _ in "browser:a" }, every: 3 * aMinute, trace: 100)
+          + refusals("unknown", by: { "browser:\($0)" }, every: aSecond, trace: 200)
+          + refusals(otherRuns, by: { _ in "browser:a" }, every: aSecond, trace: 300),
+        rules: [rule("coupon", repeatedAfter: 5)]), at: now)
+    try await service.lookFor(after: now)
+    let problems = try await service.allProblems()
+    #expect(problems.map(Told.init) == [Told(.repeated, of: "coupon")])
+    guard case .end(_, .refused, word: SentText("expired"))? = problems.first?.cause else {
+      Issue.record("\(problems)")
+      return
+    }
+    #expect(
+      problems.first?.facts
+        == .repeated(
+          .init(caller: SentText("browser:a"), times: 5, from: noon, to: noon.adding(8 * aMinute))))
+    // of a caller who goes on it is said once
+    #expect(problems.first?.found == 1)
+    try await service.take(
+      ShopProcess().sent(
+        (0..<5).map {
+          ran("coupon", .refused, "expired", at: now.adding(Int64($0)), trace: 400 + $0, caller: "browser:b")
+        }), at: now)
+    try await service.lookFor(after: now.adding(3 * aMinute))
+    #expect(try await service.allProblems().first?.found == 2)
+  }
+}
+
+/// A process that another one came after without a word of its end was killed; not one that said that it stops, nor one that
+/// goes on beside the next for a while, nor one on another host.
+@Test func aProcessThatWasReplacedWithoutAWordOpensAProblem() async throws {
+  for (what, isToldOf) in [
+    ("killed", true), ("stopped", false), ("goes on", false), ("another host", false), ("long ago", false),
+  ] {
+    try await withService { service, _, _ in
+      try await service.lookFor(minutes: 1, after: noon.adding(-2 * aMinute))
+      try await service.take(
+        ShopProcess().sent(stoppedAt: what == "stopped" ? noon : nil), at: noon)
+      let start = noon.adding(what == "long ago" ? 16 * aMinute : 10 * aSecond)
+      let next = ShopProcess(
+        release: "c2", instance: "i2", host: what == "another host" ? "web-2" : "web-1", startedAt: start)
+      var now = noon
+      for minute in 1...22 {
+        now = noon.adding(Int64(minute) * aMinute)
+        if now > start { try await service.take(next.sent(), at: now) }
+        if what == "goes on" { try await service.take(ShopProcess().sent(), at: now) }
+        _ = try await service.lookEachMinute(now: now, isTheFirst: false, wentOn: {})
+        // told as soon as a live one would have sent
+        if minute == 5 { #expect(try await service.told() == [], "\(what)") }
+        if minute == 7 { #expect(try await service.told().count == (isToldOf ? 1 : 0), "\(what)") }
+      }
+      #expect(try await service.told() == (isToldOf ? [Told(.restarted, of: "web-1")] : []), "\(what)")
+    }
+  }
+}
+
+/// While vigil was down a server could not say that it stops, so what started meanwhile says nothing of the one before it. The
+/// same where the door refused it.
+@Test(arguments: [false, true])
+func whatStoppedWhileVigilWasAwayWasNotKilled(isRefused: Bool) async throws {
+  try await withService { service, _, _ in
+    try await service.lookFor(minutes: 2, after: noon.adding(-2 * aMinute))
+    try await service.take(ShopProcess().sent(), at: noon)
+    if isRefused { await service.refusedAServer(at: noon.adding(20 * aSecond)) }
+    let back = noon.adding(aMinute)
+    let look = try await service.lookEachMinute(now: back, isTheFirst: !isRefused, wentOn: {})
+    #expect(
+      look.absences == [
+        isRefused
+          ? Absence(from: noon.adding(20 * aSecond), to: noon.adding(20 * aSecond))
+          : Absence(from: noon, to: back)
+      ])
+    for minute in 1...30 {
+      let now = back.adding(Int64(minute) * aMinute)
+      try await service.take(
+        ShopProcess(release: "c2", instance: "i2", startedAt: noon.adding(30 * aSecond)).sent(), at: now)
+      _ = try await service.lookEachMinute(now: now, isTheFirst: false, wentOn: {})
+    }
+    try await service.lookHourly(at: back.adding(31 * aMinute))
+    #expect(try await service.told() == [])
+  }
+}
+
+/// The looks go on from where they ended: what came while none was made is looked at once it is, however long ago, and once
+/// alone.
+@Test func aLookThatDidNotRunIsMadeUpFor() async throws {
+  try await withService { service, _, _ in
+    var now = try await service.lookFor(after: noon)
+    try await service.take(
+      ShopProcess().sent([ran("order", .failed, "db", at: now, trace: 1)], stoppedAt: now), at: now)
+    now = now.adding(20 * anHour)
+    // a phone's day without a network, a server's batch that waited: it happened before the last look and comes now
+    try await service.take(
+      ShopProcess().sent([ran("ship", .failed, "db", at: noon, trace: 2)]), at: now)
+    let look = try await service.lookEachMinute(now: now, isTheFirst: true, wentOn: {})
+    #expect(look.absences.count == 1)
+    now = try await service.lookFor(after: now)
+    #expect(try await service.told() == [Told(.failed, of: "order"), Told(.failed, of: "ship")])
+    // of what was looked at nothing is looked at again
+    let again = try await service.lookEachMinute(now: now.adding(aMinute), isTheFirst: false, wentOn: {})
+    #expect(again.asked == 0)
+  }
+}
+
+/// Many runs are looked at in pages, each a transaction, and none twice or never.
+@Test func theMinutesLookGoesByPages() async throws {
+  try await withService { service, _, _ in
+    let runs = (0..<runsAPage * 2 + 7).map { ran("order", at: noon, trace: $0) }
+    try await service.take(ShopProcess().sent(runs), at: noon)
+    _ = try await service.lookEachMinute(now: noon, isTheFirst: true, wentOn: {})
+    let look = try await service.lookEachMinute(now: noon.adding(aMinute), isTheFirst: false, wentOn: {})
+    #expect(look.asked == runs.count)
+    #expect(look.transactions == 1 + 3)
+  }
+}

@@ -20,6 +20,8 @@ public struct WaitingReport: Equatable, Sendable {
   public var body: WaitingBody
   /// When it happened, by its sender's corrected clock.
   public var at: Timestamp
+  /// The trace that it is of, in hex.
+  public var traceID: String?
   /// Whether its sender was in production: no other report counts toward launches and groups.
   public var counts: Bool
   /// Its batch's, with the binaries its frames are told by (`reportLaunch`).
@@ -39,7 +41,8 @@ extension WaitingReport {
       kind: try row.raw("kind"),
       body: try (row["logged"] as String?).map(WaitingBody.row)
         ?? .file(key: try row["blob_key"]),
-      at: try row.raw("at"), counts: try row["counts"], launch: try reportLaunch(row),
+      at: try row.raw("at"), traceID: try row["trace_id"], counts: try row["counts"],
+      launch: try reportLaunch(row),
       attempts: try row["attempts"], unendedReadings: try row["unended_readings"])
   }
 }
@@ -69,7 +72,7 @@ func reportLaunch(_ row: SQLiteRow) throws -> ReportLaunch {
 
 private let waitingReportColumns: SQL = """
   id, (SELECT project_id FROM services WHERE services.id = reports.service_id) AS project_id, service_id,
-  release_id, received_at, at, kind, blob_key, logged, counts, \(sql: reportLaunchColumns),
+  release_id, received_at, at, kind, blob_key, logged, trace_id, counts, \(sql: reportLaunchColumns),
   COALESCE(\(sql: failedAttempts), 0) AS attempts, unended_readings
   """
 

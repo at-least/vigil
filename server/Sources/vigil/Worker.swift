@@ -77,8 +77,9 @@ func drain(_ service: Service) async {
     switch step {
     case nil:
       return
-    case .symbolicated(let id, let read, let kept)?:
+    case .symbolicated(let id, let read, let kept, let problems)?:
       journal(Symbolicated(id, read, kept: kept))
+      for news in problems { journal(ProblemLine(news)) }
     case .unresolved(let id, let reason)?:
       journal(NotRead(report: id.rawValue, reason: reason.rawValue))
     case .deleted(let id)?:
@@ -252,6 +253,8 @@ struct SweepLine: JournalEvent {
   var groups: Int
   /// The ends of runs that no run and no count by the hour is left of.
   var runEnds: Int
+  /// Those of an app that nobody marked and of which nothing was met for the kept days.
+  var problems: Int
   /// The transactions that deleted those rows.
   var pages: Int
   /// The days' directories of bodies.
@@ -260,7 +263,7 @@ struct SweepLine: JournalEvent {
   var longestStepMs: Int64
 
   enum CodingKeys: String, CodingKey {
-    case msg, reports, batches, runs, releases, groups, pages, days
+    case msg, reports, batches, runs, releases, groups, problems, pages, days
     case durationMs = "duration_ms"
     case longestStepMs = "longest_step_ms"
     case hoursFolded = "hours_folded"
@@ -277,6 +280,7 @@ struct SweepLine: JournalEvent {
     releases = sweep.rows.releases
     groups = sweep.rows.groups
     runEnds = sweep.rows.runEnds
+    problems = sweep.rows.problems
     pages = sweep.pages
     days = sweep.days
     durationMs = milliseconds(sweep.duration)

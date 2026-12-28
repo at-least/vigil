@@ -27,6 +27,7 @@ extension CallersLines {
           project: project.slug, sender: sender.rawValue, service: batch.service,
           batch: batch.batchID, stores: room, detail: whatADayStores(from: sender, room)))
     }
+    for news in stored.problems { journal(ProblemLine(news)) }
     if stored.isFirstPastTheCounts {
       journal(
         SenderCountsFull(

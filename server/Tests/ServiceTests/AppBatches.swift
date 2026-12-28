@@ -19,13 +19,14 @@ func appBatch(
   _ records: [API.AppRecord], id: String = UUID().uuidString, version: String = "2",
   environment: API.Environment = .production,
   platform: API.Platform = .android(API.AndroidBuild()), launchStart: Bool = false,
+  from installID: String = install,
   at time: Timestamp = Timestamp(rawValue: 1_765_400_000_000_000)
 ) throws -> PlannedBatch {
   try plan(
     API.SendBatch.Input(
       batchID: id, sentAt: date(time),
       launch: API.AppLaunch(
-        installID: install, version: version, build: "1", environment: environment,
+        installID: installID, version: version, build: "1", environment: environment,
         osVersion: "16", deviceModel: "Pixel 10", platform: platform, startedAt: date(time)),
       launchStart: launchStart, records: records), arrival: time)
 }

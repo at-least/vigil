@@ -40,7 +40,8 @@ private func fill(_ tx: WriteTx) throws {
     let day = ArrivalDay(service: app, sender: .app, at: time)
     let group = try #require(
       try tx.group(
-        fingerprint: title, title: title, outcome: .crash, release: releases[0], on: day))
+        fingerprint: title, title: title, outcome: .crash, isAWarning: false, release: releases[0],
+        on: day))
     for release in releases {
       _ = try tx.countEvents(1, in: group, release: release, at: time, on: day)
     }
@@ -119,7 +120,8 @@ func aGroupThatNobodyMetInTheKeptDaysGoes(rows: Int) async throws {
         let day = ArrivalDay(service: app, sender: .app, at: time)
         let group = try #require(
           try tx.group(
-            fingerprint: title, title: title, outcome: .crash, release: release, on: day))
+            fingerprint: title, title: title, outcome: .crash, isAWarning: false, release: release,
+            on: day))
         _ = try tx.countEvents(1, in: group, release: release, at: time, on: day)
         return group
       }
@@ -158,7 +160,7 @@ private let hangingOnARelease = [groupHoursOfARelease] + ofARelease
 
 extension WriteTx {
   /// Gives the release `count` rows of the table, whatever its columns are: each refers to the release and to the last row made of
-  /// every other table that it names, and has a number of its own in all else.
+  /// every other table that it names, has the number that SQLite gives it as its own id, and one of `count` in all else.
   fileprivate func hang(_ count: Int, on release: ReleaseID, in table: ReferringTable) throws {
     // lookup: the table that a column refers to
     var parents: [String: String] = [:]
@@ -169,8 +171,9 @@ extension WriteTx {
         """))
     { parents[try key["child"]] = try key["parent"] }
     let columns = try db.rows(
-      ofATest("SELECT name, type FROM pragma_table_info(\(table.name)) ORDER BY cid"))
+      ofATest("SELECT name, type, pk FROM pragma_table_info(\(table.name)) ORDER BY cid"))
     try #require(!columns.isEmpty, "\(table.name) is no table")
+    let hasAnID = try columns.count { try $0["pk"] as Int > 0 } == 1
     for number in 1...count {
       var values: [SQL] = []
       for column in columns {
@@ -180,6 +183,8 @@ extension WriteTx {
           values.append("\(release.rawValue)")
         } else if let parent = parents[name] {
           values.append("(SELECT MAX(id) FROM \(identifier: parent))")
+        } else if try hasAnID && column["pk"] == 1 {
+          values.append("NULL")
         } else {
           values.append(
             type == "JSONTEXT" ? "'{}'" : type == "TEXT" ? "\("n\(number)")" : "\(number)")
@@ -237,7 +242,7 @@ func aReleaseThatIsNamedAgainBetweenTwoPagesHasAllItsRows(rows: Int) async throw
         let old = try versions.map { version in
           let release = try tx.ensureRelease(service: app, version: version, build: "1", at: first)
           _ = try tx.group(
-            fingerprint: version, title: version, outcome: .crash, release: release,
+            fingerprint: version, title: version, outcome: .crash, isAWarning: false, release: release,
             on: ArrivalDay(service: app, sender: .app, at: first))
           for table in hangingOnARelease { try tx.hang(ofEach, on: release, in: table) }
           try tx.db.execute(
@@ -298,7 +303,7 @@ func aGroupThatIsMetAgainBetweenTwoPagesHasAllItsRows(rows: Int, isItsReleaseSwe
         let day = ArrivalDay(service: ServiceID(rawValue: 1), sender: .app, at: time)
         let group = try #require(
           try tx.group(
-            fingerprint: title, title: title, outcome: .crash, release: release, on: day))
+            fingerprint: title, title: title, outcome: .crash, isAWarning: false, release: release, on: day))
         _ = try tx.countEvents(1, in: group, release: release, at: time, on: day)
         return group
       }
@@ -375,7 +380,7 @@ func aGroupThatIsMetAgainBetweenTwoPagesHasAllItsRows(rows: Int, isItsReleaseSwe
       for number in 1...9 {
         let title = "\(number)"
         let group = try #require(
-          try tx.group(fingerprint: title, title: title, outcome: .crash, release: old, on: day))
+          try tx.group(fingerprint: title, title: title, outcome: .crash, isAWarning: false, release: old, on: day))
         for hour: Int64 in 0...1 {
           let time = first.adding(hour * 3_600_000_000)
           _ = try tx.countEvents(1, in: group, release: old, at: time, on: day)

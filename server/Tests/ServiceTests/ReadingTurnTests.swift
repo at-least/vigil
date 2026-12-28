@@ -113,7 +113,7 @@ private func crash(_ pid: Int, ofRenamed: Bool) throws -> PlannedBatch {
 
 /// The one frame of the report read by `step`, as text.
 private func namedFrame(_ step: WorkerStep?) -> String? {
-  guard case .symbolicated(_, let read, _)? = step else { return nil }
+  guard case .symbolicated(_, let read, _, _)? = step else { return nil }
   return read.resolved.exceptions.first?.frames.first.map { String(describing: $0) }
 }
 

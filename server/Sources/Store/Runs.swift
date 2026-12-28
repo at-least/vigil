@@ -128,12 +128,14 @@ extension WriteTx {
 
   /// Keeps what the code of a process that started at `start` says of a flow. A process that started earlier replaces nothing:
   /// two releases that run side by side would else turn the rule back and forth.
-  public func setRule(_ rule: FlowRule, of flow: RunNameID, saidByAProcessFrom start: Timestamp)
-    throws
-  {
+  /// `now` is from when on a silence counts that the rule is the first to bound.
+  public func setRule(
+    _ rule: FlowRule, of flow: RunNameID, saidByAProcessFrom start: Timestamp, at now: Timestamp
+  ) throws {
     try db.execute(
       """
-      UPDATE run_names SET rule = \(try storedJSON(rule)), rule_from = \(start.rawValue)
+      UPDATE run_names SET rule = \(try storedJSON(rule)), rule_from = \(start.rawValue),
+      silent_from = \(sql: rule.longestSilenceSeconds == nil ? "NULL" : "COALESCE(silent_from, \(now.rawValue))")
       WHERE id = \(flow.rawValue) AND (rule_from IS NULL OR rule_from <= \(start.rawValue))
       """)
   }
@@ -199,7 +201,7 @@ extension WriteTx {
       VALUES (\(service.rawValue), \(instance), \(host), \(release.rawValue),
       \(startedAt.rawValue), \(now.rawValue), \(stoppedAt?.rawValue), \(counts))
       ON CONFLICT DO UPDATE SET release_id = excluded.release_id, started_at = excluded.started_at,
-      last_at = MAX(last_at, excluded.last_at), stopped_at = COALESCE(excluded.stopped_at, stopped_at),
+      last_at = MAX(last_at, excluded.last_at), stopped_at = COALESCE(excluded.stopped_at, stopped_at), is_judged = 0,
       counts = excluded.counts
       """)
   }

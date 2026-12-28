@@ -31,7 +31,7 @@ private func deepStack(root: String) -> String {
       let batch = try appBatch([exit(pid, stack: deepStack(root: root))])
       _ = try await service.store(batch, of: shop, at: now)
       let step = try await service.symbolicateNext(now: now)
-      guard case .symbolicated(_, let read, let kept)? = step else {
+      guard case .symbolicated(_, let read, let kept, _)? = step else {
         Issue.record("\(String(describing: step))")
         return
       }

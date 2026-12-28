@@ -228,7 +228,7 @@ func pastTheShareForEverythingADayStoresProblemsWithTheirLinesAlone(_ full: (row
         let release = try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
         for number in 0..<most {
           let group = try tx.group(
-            fingerprint: "made up \(number)", title: "made up", outcome: .crash, release: release,
+            fingerprint: "made up \(number)", title: "made up", outcome: .crash, isAWarning: false, release: release,
             on: ArrivalDay(service: service, sender: sender, at: now))
           #expect(group != nil)
         }

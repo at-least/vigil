@@ -1,0 +1,132 @@
+import Domain
+import Journal
+import Service
+import Store
+
+/// When `runPasses` makes the looks: the first of a minute at once, as vigil starts, and before the start's sweep, as what comes before
+/// it is the time in which vigil could not hear a server.
+struct LookTimes {
+  private var nextMinute: Timestamp
+  private var isTheFirst = true
+
+  init(at now: Timestamp) { nextMinute = now }
+
+  /// Makes the looks that are due. One that the database stopped is made again a minute on, from where it ended.
+  mutating func look(_ service: Service, wentOn: @escaping () -> Void) async {
+    let now = now()
+    guard now >= nextMinute else { return }
+    nextMinute = now.adding(60_000_000)
+    let isDone = await said(.minute, wentOn: wentOn) {
+      try await service.lookEachMinute(now: now, isTheFirst: isTheFirst, wentOn: wentOn)
+    }
+    guard isDone else { return }
+    isTheFirst = false
+    do {
+      guard try await service.isTheHoursLookDue(at: now) else { return }
+    } catch {
+      // the minute's look after this one says what the database fails by
+      return
+    }
+    _ = await said(.hour, wentOn: wentOn) {
+      try await service.lookEachHour(now: now, wentOn: wentOn)
+    }
+  }
+}
+
+/// Journals what a look came to, and answers whether it ended; it says that it began where it runs long.
+private func said(
+  _ which: LookLine.Message, wentOn: @escaping () -> Void, _ look: () async throws -> Look
+) async -> Bool {
+  let startedAt = now()
+  do {
+    let look = try await saying(
+      after: .seconds(30), { journal(LookRunningLong(look: which.rawValue, startedAtMs: startedAt.milliseconds)) }
+    ) { () async -> Result<Look, any Error> in
+      do { return .success(try await look()) } catch { return .failure(error) }
+    }.get()
+    for absence in look.absences { journal(NotHeard(absence)) }
+    for news in look.problems { journal(ProblemLine(news)) }
+    // a minute in which no flow ran has nothing to say
+    if which == .hour || look.asked > 0 || !look.problems.isEmpty { journal(LookLine(which, look)) }
+    return true
+  } catch is CancellationError {
+    return false
+  } catch is DatabaseLost {
+    return false
+  } catch {
+    journal(LookStopped(look: which.rawValue, error: String(describing: error)))
+    return false
+  }
+}
+
+/// What a look asked, what it found and how long it took.
+struct LookLine: JournalEvent {
+  enum Message: String, Encodable {
+    case minute = "look: minute"
+    case hour = "look: hour"
+  }
+  var level: JournalLevel { .info }
+  var msg: Message
+  /// The runs of flows that the minute's looked at; the shares, awaited runs and marked problems that the hour's asked of.
+  var asked: Int
+  /// The changes of problems, each of which has a line of its own.
+  var changes: Int
+  /// Its write transactions, and the longest with its wait for the writer.
+  var transactions: Int
+  var longestTransactionMs: Int64
+  var durationMs: Int64
+
+  enum CodingKeys: String, CodingKey {
+    case msg, asked, changes, transactions
+    case longestTransactionMs = "longest_transaction_ms"
+    case durationMs = "duration_ms"
+  }
+
+  init(_ msg: Message, _ look: Look) {
+    self.msg = msg
+    asked = look.asked
+    changes = look.problems.count
+    transactions = look.transactions
+    longestTransactionMs = milliseconds(look.longestTransaction)
+    durationMs = milliseconds(look.duration)
+  }
+}
+
+/// A time in which vigil was down or its door refused a server's call: no silence counts in it.
+struct NotHeard: JournalEvent {
+  var level: JournalLevel { .notice }
+  var msg = "look: servers not heard"
+  var fromMs: Int64
+  var toMs: Int64
+
+  enum CodingKeys: String, CodingKey {
+    case msg
+    case fromMs = "from_ms"
+    case toMs = "to_ms"
+  }
+
+  init(_ absence: Absence) {
+    fromMs = absence.from.milliseconds
+    toMs = absence.to.milliseconds
+  }
+}
+
+struct LookRunningLong: JournalEvent {
+  var level: JournalLevel { .warning }
+  var msg = "look: running long"
+  var look: String
+  var startedAtMs: Int64
+
+  enum CodingKeys: String, CodingKey {
+    case msg, look
+    case startedAtMs = "started_at_ms"
+  }
+}
+
+/// The database failed: the look is made again within a minute.
+struct LookStopped: JournalEvent {
+  var level: JournalLevel { .error }
+  var msg = "look: stopped"
+  var look: String
+  var error: String
+}
