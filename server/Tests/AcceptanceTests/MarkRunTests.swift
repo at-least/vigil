@@ -286,14 +286,16 @@ private func refusal(_ server: Server, token: String, ofReport arguments: String
   }
 }
 
-/// The line a registration is refused for is said back at its first 80 characters, and a letter with all its marks is one.
+/// The line a registration is refused for is said back at its first 80 characters, and a letter with all its marks is one. Its
+/// 64,001 bytes are within the 66,000 of a registration's body, as a longer one is refused before its lines are read.
 @Test func aRegistrationsLineOfMarkRunsIsSaidBackCut() async throws {
   try await withServer { server in
     _ = try await createProject(server, "shop")
     let ci = try await createToken(server, "deploy-step", scope: "ci")
     let answer = try await server.send(
       .post, "/api/v1/releases?project=shop&service=shop-api&version=1",
-      headers: [(name: "Authorization", value: "Bearer \(ci)")], body: Data(Text.marked.run.utf8))
+      headers: [(name: "Authorization", value: "Bearer \(ci)")],
+      body: Data(("a" + Text.marked.of(32_000)).utf8))
     #expect(answer.status == 400)
     let words = String(decoding: answer.body, as: UTF8.self)
     #expect(
