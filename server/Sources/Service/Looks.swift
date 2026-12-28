@@ -2,24 +2,30 @@ public import Domain
 import Store
 
 /// When the door refused a server's call for a reason of vigil's own (its rate limit, no room, a failure), since the last look took it:
-/// an actor, as the routes tell it and the minute's look asks.
+/// an actor, as the routes tell it and the minute's look asks. It holds one time for each project at the most, and one for the calls of
+/// which the door did not know whose they were.
 actor DoorRefusals {
-  private var refused: Absence?
+  // lookup: the time of a project's refusals, found by its slug, and by nil that of the calls of which nobody knows the project
+  private var refused: [String?: Absence] = [:]
 
-  func refusedAServer(at now: Timestamp) {
-    refused = Absence(from: min(refused?.from ?? now, now), to: max(refused?.to ?? now, now))
+  func refusedAServer(of project: String?, at now: Timestamp) {
+    add(Absence(from: now, to: now), of: project)
   }
 
-  func take() -> Absence? {
-    defer { refused = nil }
-    return refused
+  func take() -> [ServersNotHeard] {
+    defer { refused = [:] }
+    return refused.map { ServersNotHeard(project: $0.key, time: $0.value) }
+      .sorted { ($0.project ?? "") < ($1.project ?? "") }
   }
 
   /// Gives back what a look took that could not be stored.
-  func giveBack(_ absence: Absence) {
-    refused = Absence(
-      from: min(refused?.from ?? absence.from, absence.from),
-      to: max(refused?.to ?? absence.to, absence.to))
+  func giveBack(_ taken: [ServersNotHeard]) {
+    for one in taken { add(one.time, of: one.project) }
+  }
+
+  private func add(_ time: Absence, of project: String?) {
+    let held = refused[project] ?? time
+    refused[project] = Absence(from: min(held.from, time.from), to: max(held.to, time.to))
   }
 }
 
@@ -30,7 +36,7 @@ public struct Look: Equatable, Sendable {
   public var transactions = 0
   public var problems: [ProblemNews] = []
   /// The times in which vigil could not hear a server that this look was the first to know of.
-  public var absences: [Absence] = []
+  public var absences: [ServersNotHeard] = []
   public var duration = Duration.zero
   /// The longest that one of its writes held the writer, its wait for it among it.
   public var longestTransaction = Duration.zero
@@ -103,9 +109,10 @@ private let groupsAPage = 200
 private let judgedAPage = 100
 
 extension Service {
-  /// Takes that the door refused a server's call: until its SDK has sent again, vigil could not hear that it lives or stopped.
-  public func refusedAServer(at now: Timestamp) async {
-    await refusals.refusedAServer(at: now)
+  /// Takes that the door refused a call of a server of the project with the slug `project`, nil where it failed before it knew whose the
+  /// call was: until the server's SDK has sent again, vigil could not hear that it lives or stopped.
+  public func refusedAServer(of project: String?, at now: Timestamp) async {
+    await refusals.refusedAServer(of: project, at: now)
   }
 
   /// Once a minute, and as vigil starts (`isTheFirst`): looks at the runs that came since the last look and at the processes
@@ -128,7 +135,7 @@ extension Service {
         try tx.beginMinute(at: now, isTheFirst: isTheFirst, refused: refused)
       }
     } catch {
-      if let refused { await refusals.giveBack(refused) }
+      await refusals.giveBack(refused)
       throw error
     }
     var isLast = false

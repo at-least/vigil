@@ -423,7 +423,7 @@ func theProcessesOfAServiceAreLookedAtByPages(replaced: Int, silent: Int) async 
     for minute in 1...20 {
       try await service.store.write { tx in
         _ = try tx.beginMinute(
-          at: noon.adding(Int64(minute) * aMinute), isTheFirst: false, refused: nil)
+          at: noon.adding(Int64(minute) * aMinute), isTheFirst: false, refused: [])
       }
     }
     let look = try await service.lookHourly(at: now)

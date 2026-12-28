@@ -1007,8 +1007,8 @@ the like) have no such bound and wait for none. Should more than `LogRateLimitBu
 - `problem: the apps' day is full` (`problem`?, `project`, `service`, `rule`): the project's apps opened `maxNewAppProblemsPerDay` problems on this day
   (UTC), so this one was not opened, and it says no `problem`: somebody makes them up with an app's key, or a release is bad in very many ways. One line a day and
   project. The counts have what was left out, and a later day's hourly look opens it if it is still met.
-- `look: servers not heard` (`from_ms`, `to_ms`): vigil was down, or its door refused a server's call, in this time. A process that was not heard in it is not
-  said to be silent or killed for it. One a start is usual; many without a start are the refusals (`ingest: refused`) of a server that sends too much.
+- `look: servers not heard` (`project`?, `from_ms`, `to_ms`): vigil's door refused a call of a server of `project` in this time, or, with no `project`, vigil was down or
+  failed before it knew whose the call was. A process that was not heard in it is not said to be silent or killed for it: one of `project`, or of any. One a start is usual; many without a start are the refusals (`ingest: refused`) of a server that sends too much.
 
 **info**: what was stored and decided.
 

@@ -92,7 +92,7 @@ private let boundedTables: [String: String] = [
   "problem_fix_releases":
     "a problem that is marked has a row for each release that holds its commit",
   "absences":
-    "vigil's own stops, and at the most one a minute in which its door refused a server, for the days that are counted",
+    "vigil's own stops, and of each project at the most one a minute in which the door refused its servers, for the days that are counted",
   "silences":
     "a service has one at the most for each of its processes that was killed or fell silent, for the days that runs are kept",
   "looks": "one row",

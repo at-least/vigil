@@ -203,7 +203,7 @@ extension Store {
       let ok = try tx.runEnd(of: pay, part: "", outcome: .ok, word: "")
       let refused = try tx.runEnd(of: pay, part: "", outcome: .refused, word: "full")
       let failed = try tx.runEnd(of: pay, part: "", outcome: .failed, word: "timeout")
-      _ = try tx.beginMinute(at: noon, isTheFirst: true, refused: nil)
+      _ = try tx.beginMinute(at: noon, isTheFirst: true, refused: [])
       try tx.setRule(
         FlowRule(
           faults: [], repeatedAfter: 3, longestSilenceSeconds: 60,
@@ -256,8 +256,11 @@ extension Store {
         for minutes in stride(from: -20, through: 0, by: 4) {
           let then = now.adding(Int64(minutes) * minute)
           _ = try tx.beginMinute(
-            at: then, isTheFirst: false, refused: minutes == 0 ? Absence(from: then, to: then) : nil
-          )
+            at: then, isTheFirst: false,
+            refused: minutes == 0
+              ? ["shop", nil].map {
+                ServersNotHeard(project: $0, time: Absence(from: then, to: then))
+              } : [])
           news += try tx.lookAtRuns(at: then).problems
         }
         for service in try tx.read.servers() {

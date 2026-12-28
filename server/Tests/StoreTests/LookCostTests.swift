@@ -27,7 +27,7 @@ private func steps(ofAPageBeside refusals: Int) async throws -> Int {
         FlowRule(
           faults: ["expired"], repeatedAfter: 5, longestSilenceSeconds: nil, followedBy: []),
         of: coupon, saidByAProcessFrom: noon, at: noon)
-      _ = try tx.beginMinute(at: noon, isTheFirst: true, refused: nil)
+      _ = try tx.beginMinute(at: noon, isTheFirst: true, refused: [])
       return (
         api, release,
         try ["", "b"].map {
@@ -92,7 +92,7 @@ private func steps(ofAPageOfFailedFlowsBeside others: Int) async throws -> Int {
       // the app's service is the first, as rows of the first are read first
       let app = try server(shop, "android")
       let (api, other) = (try server(shop, "api"), try server(bank, "api"))
-      _ = try tx.beginMinute(at: noon, isTheFirst: true, refused: nil)
+      _ = try tx.beginMinute(at: noon, isTheFirst: true, refused: [])
       // each in the one trace of `run(of:at:)`
       for number in 0..<runsAPage + 1 {
         _ = try tx.insertRun(

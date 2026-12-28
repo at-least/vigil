@@ -1474,7 +1474,8 @@ Service (Problems.swift) and the journal do.
   problem for each of its flows. `awaited` holds each `ok` run that another is to follow until that is known: one whose follower may have come and was not stored,
   as its day was full or its name one too many, opens nothing.
 - **vigil's own absence is nobody's silence.** The minute's look writes when it was made last, so a start knows since when vigil heard nothing, and the
-  door says when it refused a server for a reason of vigil's own. These are `absences`, and every silence is measured by the time that is left (`Heard`), with
+  door says when it refused a server for a reason of vigil's own: that is an absence for the servers of its project alone, and everybody's where the
+  call failed before its key was read, as vigil's own is. These are `absences`, and every silence is measured by the time that is left (`Heard`), with
   what an SDK may still wait before it tries again. A process may have said to nobody that it stopped, and is not told
   as killed, where any of the time was not heard in which it could have: from its last sign, or the start of the one in its place where that came first, until a live one would have
   sent again (`killedAfter`).

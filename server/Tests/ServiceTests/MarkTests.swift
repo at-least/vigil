@@ -321,10 +321,10 @@ extension Service {
     try await store.write { tx in
       var next = try tx.read.looks()?.minuteAt.adding(awayAfter) ?? now
       while next < now {
-        _ = try tx.beginMinute(at: next, isTheFirst: false, refused: nil)
+        _ = try tx.beginMinute(at: next, isTheFirst: false, refused: [])
         next = next.adding(awayAfter)
       }
-      _ = try tx.beginMinute(at: now, isTheFirst: false, refused: nil)
+      _ = try tx.beginMinute(at: now, isTheFirst: false, refused: [])
     }
   }
 

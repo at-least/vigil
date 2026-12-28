@@ -83,7 +83,8 @@ extension WriteTx {
       of: service.id, since: now.adding(-killedAfter), after: passed, limit: limit)
     for process in page {
       let heard = Heard(
-        but: try read.absences(since: process.lastAt.adding(-startsBefore - longestBackoff)))
+        but: try read.absences(
+          since: process.lastAt.adding(-startsBefore - longestBackoff), of: service.project))
       guard heard.length(from: process.lastAt, to: now) >= killedAfter,
         let start = try next(process, of: service, heard)
       else { continue }
@@ -114,7 +115,8 @@ extension WriteTx {
     let page = try read.unheard(
       of: service.id, since: now.adding(-silentAfter), after: passed, limit: limit)
     for process in page {
-      let heard = Heard(but: try read.absences(since: process.lastAt.adding(-longestBackoff)))
+      let heard = Heard(
+        but: try read.absences(since: process.lastAt.adding(-longestBackoff), of: service.project))
       // one that another came after is the minute's look's
       guard heard.length(from: process.lastAt, to: now) >= silentAfter,
         try next(process, of: service, heard) == nil
@@ -195,7 +197,8 @@ extension WriteTx {
         continue
       }
       let lived = try read.lives(of: service.id, since: since)
-      let heard = Heard(but: try read.absences(since: since.adding(-longestBackoff)))
+      let heard = Heard(
+        but: try read.absences(since: since.adding(-longestBackoff), of: service.project))
       guard Timestamp(rawValue: 0).adding(seconds: longest).rawValue <= heard.length(of: lived)
       else {
         continue
@@ -250,7 +253,8 @@ extension WriteTx {
         try isThroughWith()
         continue
       }
-      let heard = Heard(but: try read.absences(since: at.adding(-longestBackoff)))
+      let heard = Heard(
+        but: try read.absences(since: at.adding(-longestBackoff), of: service.project))
       let lived = heard.length(of: try read.lives(of: service.id, since: at))
       let missing = Timestamp(rawValue: 0).adding(seconds: within).rawValue - lived
       guard missing <= 0 else {

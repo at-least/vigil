@@ -40,7 +40,8 @@ extension ReadTx {
   private func hoursHeard(of service: ServiceID, from: Timestamp, to: Timestamp) throws -> Int {
     let lived = try lives(of: service, since: from).filter { $0.from < to }
       .map { Absence(from: $0.from, to: min($0.to, to)) }
-    let heard = Heard(but: try absences(since: from.adding(-longestBackoff)))
+    let heard = Heard(
+      but: try absences(since: from.adding(-longestBackoff), of: self.service(service).project))
     return Int(heard.length(of: lived) / 3_600_000_000)
   }
 

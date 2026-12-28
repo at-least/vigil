@@ -37,11 +37,13 @@ extension ReadTx {
     }
   }
 
-  /// The absences that ended after `time`.
-  public func absences(since time: Timestamp) throws -> [Absence] {
+  /// The absences that ended after `time` in which vigil could not hear the servers of the project: its own, and those of every one.
+  public func absences(since time: Timestamp, of project: ProjectID) throws -> [Absence] {
     try db.rows(
       """
-      SELECT from_at, to_at FROM absences WHERE to_at > \(time.rawValue) ORDER BY to_at
+      SELECT from_at, to_at FROM absences WHERE project_id IS NULL AND to_at > \(time.rawValue)
+      UNION ALL
+      SELECT from_at, to_at FROM absences WHERE project_id = \(project.rawValue) AND to_at > \(time.rawValue)
       """
     ).map { Absence(from: try $0.raw("from_at"), to: try $0.raw("to_at")) }
   }
@@ -53,9 +55,9 @@ extension ReadTx {
 
 extension WriteTx {
   /// Begins a minute's look at `now`: writes down when vigil could not hear a server since the last one, which is all the time since then
-  /// at a start or where that is too long ago, and `refused`, when its door refused one. Answers the absences that are new.
-  public func beginMinute(at now: Timestamp, isTheFirst: Bool, refused: Absence?) throws
-    -> [Absence]
+  /// at a start or where that is too long ago, and `refused`, when its door refused one. Answers those that are new.
+  public func beginMinute(at now: Timestamp, isTheFirst: Bool, refused: [ServersNotHeard]) throws
+    -> [ServersNotHeard]
   {
     guard let looks = try read.looks() else {
       try db.execute(
@@ -65,18 +67,34 @@ extension WriteTx {
         """)
       return []
     }
-    var absences = [refused].compactMap(\.self)
-    if looks.minuteAt < now, isTheFirst || looks.minuteAt.adding(awayAfter) < now {
-      absences.append(Absence(from: looks.minuteAt, to: now))
+    var absences: [ServersNotHeard] = []
+    for one in refused {
+      guard let slug = one.project else {
+        try insert(one.time, of: nil)
+        absences.append(one)
+        continue
+      }
+      // of a project that was deleted since, no server is asked of
+      guard let project = try read.project(slug: slug) else { continue }
+      try insert(one.time, of: project.id)
+      absences.append(one)
     }
-    for absence in absences {
-      try db.execute(
-        """
-        INSERT INTO absences (from_at, to_at) VALUES (\(absence.from.rawValue), \(absence.to.rawValue))
-        """)
+    if looks.minuteAt < now, isTheFirst || looks.minuteAt.adding(awayAfter) < now {
+      let away = Absence(from: looks.minuteAt, to: now)
+      try insert(away, of: nil)
+      absences.append(ServersNotHeard(project: nil, time: away))
     }
     try db.execute("UPDATE looks SET minute_at = \(now.rawValue) WHERE id = 1")
     return absences
+  }
+
+  /// `project` is nil for every one.
+  private func insert(_ absence: Absence, of project: ProjectID?) throws {
+    try db.execute(
+      """
+      INSERT INTO absences (project_id, from_at, to_at)
+      VALUES (\(project?.rawValue), \(absence.from.rawValue), \(absence.to.rawValue))
+      """)
   }
 
   /// Says that the hour's look of `now` was made to its end.

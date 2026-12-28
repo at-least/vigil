@@ -60,7 +60,7 @@ private func aLookThatIsStoppedTellsOfWhatItWrote(_ stops: Stops) async throws {
     let path = service.blobs.root.appending(path: "vigil.db").path
     let serve = Service(
       store: try await Store(path: path, failingWhileFileAt: lever.path), blobs: service.blobs)
-    await serve.refusedAServer(at: noon)
+    await serve.refusedAServer(of: "shop", at: noon)
     try Data("writes".utf8).write(to: lever)
     await #expect(throws: StoppedLook.self) {
       try await serve.lookEachMinute(now: noon, isTheFirst: false, wentOn: {})
@@ -68,7 +68,8 @@ private func aLookThatIsStoppedTellsOfWhatItWrote(_ stops: Stops) async throws {
     try FileManager.default.removeItem(at: lever)
     let next = try await serve.lookEachMinute(
       now: noon.adding(aMinute), isTheFirst: false, wentOn: {})
-    #expect(next.absences == [Absence(from: noon, to: noon)])
+    #expect(
+      next.absences == [ServersNotHeard(project: "shop", time: Absence(from: noon, to: noon))])
     try await serve.store.close()
   }
 }

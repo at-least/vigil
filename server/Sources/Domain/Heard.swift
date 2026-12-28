@@ -9,6 +9,19 @@ public struct Absence: Equatable, Sendable {
   }
 }
 
+/// A time in which vigil could not hear the servers of one project, whose call its door refused, or those of every project (`project` is
+/// nil): it was down, or its door failed before it knew whose call it was.
+public struct ServersNotHeard: Equatable, Sendable {
+  /// The project's slug.
+  public var project: String?
+  public var time: Absence
+
+  public init(project: String?, time: Absence) {
+    self.project = project
+    self.time = time
+  }
+}
+
 /// How long after vigil is back a server's SDK may still wait before it sends again, in microseconds: the most of its backoff.
 public let longestBackoff: Int64 = 60_000_000
 

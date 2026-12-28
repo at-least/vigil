@@ -99,11 +99,12 @@ struct Routes: Sendable {
       }
     } catch {
       let refusal = APIError(of: error)
-      // for a reason of vigil's own: what the server had to say, that it lives or that it stops, was not heard
+      // for a reason of vigil's own: what the server had to say, that it lives or that it stops, was not heard,
+      // and where the call failed before its key was read it may be anybody's
       if path == sendServerBatchPath,
         refusal.status == .tooManyRequests || refusal.status.code >= 500
       {
-        await service.refusedAServer(at: clock())
+        await service.refusedAServer(of: refusal.project, at: clock())
       }
       await refused(request, refusal)
       return refusal.response

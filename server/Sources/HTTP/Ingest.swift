@@ -90,7 +90,7 @@ extension Routes {
             detail: bound.wordsInTheJournal))
       }
     }
-    throw busy(past: bound)
+    throw busy(project.slug, past: bound)
   }
 
   /// The address that a call with an app's key counts for, nil where `callerAddressHeader` is not set. The journal is told of a
@@ -133,11 +133,11 @@ extension Routes {
     }
   }
 
-  func busy(past bound: CallsBound) -> APIError {
+  func busy(_ project: String, past bound: CallsBound) -> APIError {
     APIError(
       status: .tooManyRequests, code: .busy,
       detail: "\(bound.wordsToTheCaller); send again after meta.retry_after_seconds",
-      retryAfterSeconds: 1)
+      retryAfterSeconds: 1, project: project)
   }
 
   /// Answers a batch by its body's JSON, inflated when gzipped, at most `batchLimitBytes` either way.

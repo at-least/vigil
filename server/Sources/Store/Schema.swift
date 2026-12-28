@@ -518,16 +518,17 @@ let schema: [SQL] = [
     "hour_at" INTEGER
   )
   """,
-  // when vigil could not hear a server
+  // when vigil could not hear the servers of a project, NULL for those of every one
   """
   CREATE TABLE "absences" (
     "id" INTEGER PRIMARY KEY AUTOINCREMENT,
+    "project_id" INTEGER REFERENCES "projects"("id") ON DELETE CASCADE,
     "from_at" INTEGER NOT NULL,
     "to_at" INTEGER NOT NULL
   )
   """,
   """
-  CREATE INDEX "absences_by_end" ON "absences"("to_at")
+  CREATE INDEX "absences_by_end" ON "absences"("project_id", "to_at")
   """,
   // when no process of a server's service sent, as a look tells of one that was killed or fell silent: from the last sign of any on, until
   // the next one started or sent again, NULL while none did
