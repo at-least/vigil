@@ -68,7 +68,7 @@ func wholeReads(in sql: String, plan: [String]) -> [String] {
     let isRefused =
       switch step.read {
       case .scan where isOfEachRow: true
-      case .scan, .minOrMax: !step.readsLittle && !isExcused(step, in: sql)
+      case .scan, .walk, .minOrMax: !step.readsLittle && !isExcused(step, in: sql)
       case .seek(let columns):
         (isOfNoOwner(columns, in: sql) || isOfAllThatAnOwnerHas(step.table, by: columns, in: sql))
           && !step.readsLittle && !isExcused(step, in: sql)
@@ -181,6 +181,8 @@ private func isExcused(_ step: Step, in sql: String) -> Bool {
 private struct Step {
   enum Read {
     case scan, minOrMax
+    /// By the row's id with one end open: page after page it goes through the whole table, whatever each page leaves out.
+    case walk
     /// By the columns of the key that it holds to.
     case seek([String])
   }
@@ -223,6 +225,8 @@ private struct Step {
       + line[step.range.upperBound...].replacing(" COVERING ", with: " ")
     if step.output.1 == "SCAN" {
       read = .scan
+    } else if line.contains(/USING INTEGER PRIMARY KEY \(rowid[<>]\?\)/) {
+      read = .walk
     } else if let key = line.firstMatch(of: /\(([^()]+)\)( LEFT-JOIN| EXISTS)?$/) {
       read = .seek(key.output.1.matches(of: /(\w+|<expr>)[=<>]/).map { String($0.output.1) })
     } else {
@@ -303,6 +307,12 @@ private let excuses: [Excuse] = [
     statements: ["SELECT COALESCE(MAX(id), 0) FROM runs"], line: "SEARCH runs",
     why: "the table is in the order of its ids, so the greatest is its last row's"),
   Excuse(
+    statements: ["SELECT id FROM run_ends WHERE id > ? ORDER BY id LIMIT ?"],
+    line: "SEARCH run_ends USING INTEGER PRIMARY KEY (rowid>?)",
+    why:
+      "the sweep looks at each end, as none says that its last run went, and a name has one for each part and word of "
+      + "`maxPartsPerName` and `maxWordsPerName` at the most"),
+  Excuse(
     statements: ["registered_at IS NULL AND build <> '' AND service_id = ? AND seen_day >= ?"],
     line: "SEARCH releases USING INDEX releases_unregistered_by_day (service_id=?)",
     why:
@@ -320,6 +330,8 @@ private let excuses: [Excuse] = [
     "SCAN \u{301}runs", "SEARCH runs USING AUTOMATIC \u{301}INDEX (detail=?)",
     // the time that it asks by reached no index
     "SEARCH runs USING INDEX runs_by_end (end_id=?)",
+    // from a row on, a page of all
+    "SEARCH runs USING INTEGER PRIMARY KEY (rowid>?)",
   ] {
     #expect(wholeReads(in: read, plan: [line]) == [line])
   }
@@ -330,6 +342,7 @@ private let excuses: [Excuse] = [
     ])
   for line in [
     "SEARCH r USING INDEX runs_by_end (end_id=? AND at>?)", "SCAN CONSTANT ROW",
+    "SEARCH r USING INTEGER PRIMARY KEY (rowid>? AND rowid<?)",
     "SCAN (subquery-1)",
     "SCAN json_each VIRTUAL TABLE INDEX 1:", "USE TEMP B-TREE FOR ORDER BY",
     // what the table, the index or the owner bounds

@@ -183,9 +183,9 @@ extension Store {
         let events = shares.reduce(0) { $0 + $1.share.count }
         #expect(events == 0)
         try tx.markFixed(problem, by: commit, who: "claude", at: noon)
-        #expect(try tx.judge(problem.id, asking: 1, at: noon) == nil)
+        #expect(try tx.read.judge(problem.id, asking: 1, at: noon) == nil)
         try tx.dismiss(problem, reason: "of nothing", who: "claude", at: noon)
-        #expect(try tx.judge(problem.id, asking: 1, at: noon.adding(hour)) == nil)
+        #expect(try tx.read.judge(problem.id, asking: 1, at: noon.adding(hour)) == nil)
       }
     }
     #expect(try await store.sweep(at: noon.adding(400 * day), rows: 2).problems == 0)
@@ -270,7 +270,7 @@ extension Store {
           news += try tx.lookForSilentFlows(of: service, at: now)
         }
         news += try tx.lookForWhatDidNotFollow(at: now.adding(hour), limit: 100).problems
-        let groups = try tx.read.askOfGroups(after: GroupID(rawValue: 0), limit: 100, at: now)
+        let groups = try tx.read.askOfGroups(after: nil, limit: 100, at: now)
         var suspects = groups.suspects
         for service in [shop.app, shop.api] {
           let (releases, counted) = try tx.read.countedLately(of: service, at: now)
@@ -299,10 +299,10 @@ extension Store {
           }
           _ = try tx.read.commits(beginningWith: "bbbbbbb", of: service.id)
           for id in try tx.read.markedProblems(of: service.id, after: nil, limit: 100) {
-            _ = try tx.judge(id, asking: 1, at: now)
+            _ = try tx.read.judge(id, asking: 1, at: now).map { try tx.carryOut($0, at: now) }
             let problem = try #require(try tx.read.problem(id))
             try tx.dismiss(problem, reason: "x", who: "claude", at: now)
-            _ = try tx.judge(id, asking: 1, at: now)
+            _ = try tx.read.judge(id, asking: 1, at: now).map { try tx.carryOut($0, at: now) }
             try tx.reopen(problem, who: "claude", at: now)
           }
         }

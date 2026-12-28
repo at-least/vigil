@@ -234,51 +234,83 @@ extension WriteTx {
       """)
   }
 
-  /// Judges a problem that somebody marked: whether its fix holds, whether its share rose again, and whether one that was
-  /// dismissed comes more often. `asking` is of how many a look asks.
-  public func judge(_ id: ProblemID, asking: Int, at now: Timestamp) throws -> ProblemNews? {
-    guard let problem = try read.problem(id), let mark = problem.mark else { return nil }
-    let rule = problem.facts.rule
+  /// Writes what a problem was judged to have come to, where it still stands as it was read: one that was opened again, or marked anew,
+  /// since then is the next look's to judge.
+  public func carryOut(_ judgement: Judgement, at now: Timestamp) throws -> ProblemNews? {
+    let asRead = judgement.problem
+    guard let problem = try read.problem(asRead.id), problem.state == asRead.state,
+      problem.mark == asRead.mark, problem.facts == asRead.facts
+    else { return nil }
     func news(_ what: ProblemNews.What) -> ProblemNews {
-      ProblemNews(what, problem: id, project: problem.project, service: problem.service, rule: rule)
+      ProblemNews(
+        what, problem: problem.id, project: problem.project, service: problem.service,
+        rule: problem.facts.rule)
     }
     func set(_ state: ProblemState, _ change: ProblemChange, _ what: ProblemNews.What) throws
       -> ProblemNews
     {
-      try self.set(state, of: id, at: now)
-      try log(change, of: id, who: nil, at: now)
+      try self.set(state, of: problem.id, at: now)
+      try log(change, of: problem.id, who: nil, at: now)
       return news(what)
     }
+    switch judgement.cameTo {
+    case .moreOften(let since):
+      try reopen(
+        problem, .moreOften(since), facts: problem.facts, in: problem.release, found: problem.found,
+        who: nil, at: now)
+      return news(.moreOften)
+    case .back(let facts, let release):
+      try reopen(problem, .back(facts), facts: facts, in: release, found: 0, who: nil, at: now)
+      return news(.back)
+    case .gone(let measure): return try set(.gone, .gone(measure), .gone)
+    case .quiet(let measure): return try set(.quiet, .quiet(measure), .quiet)
+    }
+  }
+}
+
+/// What a look judged a marked problem to have come to, and the problem as it was then.
+public struct Judgement: Equatable, Sendable {
+  public enum CameTo: Equatable, Sendable {
+    case moreOften(Share)
+    case back(ProblemFacts, in: ReleaseID)
+    case gone(FixMeasure)
+    case quiet(FixMeasure)
+  }
+
+  public var problem: StoredProblem
+  public var cameTo: CameTo
+}
+
+extension ReadTx {
+  /// Judges a problem that somebody marked: whether its fix holds, whether its share rose again, and whether one that was
+  /// dismissed comes more often. `asking` is of how many a look asks. Nil where it stays as it is.
+  public func judge(_ id: ProblemID, asking: Int, at now: Timestamp) throws -> Judgement? {
+    guard let problem = try problem(id), let mark = problem.mark else { return nil }
+    let rule = problem.facts.rule
     if case .dismissed(let dismissal) = mark {
       let since: Share
       if rule.countsWhatItFinds {
-        since = try read.rate(of: problem, at: now)
+        since = try rate(of: problem, at: now)
       } else {
         // the hour in which it was dismissed is of both
-        since = try read.sharesOfAProblem(
+        since = try sharesOfAProblem(
           problem, days: daysOfARise, from: dismissal.at.hour + 1, at: now
         ).reduce(Share(0, of: 0)) { $0 + $1.share }
       }
       guard since.hasRisen(over: dismissal.rate, least: returnsAt, asking: asking) else {
         return nil
       }
-      try reopen(
-        problem, .moreOften(since), facts: problem.facts, in: problem.release, found: problem.found,
-        who: nil, at: now)
-      return news(.moreOften)
+      return Judgement(problem: problem, cameTo: .moreOften(since))
     }
     if rule.isOfARise, let back = try roseAgain(problem, asking: asking, at: now) {
-      try reopen(
-        problem, .back(back.facts), facts: back.facts, in: back.release, found: 0, who: nil, at: now
-      )
-      return news(.back)
+      return Judgement(problem: problem, cameTo: .back(back.facts, in: back.release))
     }
-    guard problem.state == .fixed, let (measure, liveAt) = try read.fixMeasure(of: problem, at: now)
+    guard problem.state == .fixed, let (measure, liveAt) = try fixMeasure(of: problem, at: now)
     else { return nil }
-    if measure.told == .holds { return try set(.gone, .gone(measure), .gone) }
+    if measure.told == .holds { return Judgement(problem: problem, cameTo: .gone(measure)) }
     // of one that is met still the runs will tell, and it stays marked until they do
     guard measure.since.count == 0, liveAt.adding(quietAfter) <= now else { return nil }
-    return try set(.quiet, .quiet(measure), .quiet)
+    return Judgement(problem: problem, cameTo: .quiet(measure))
   }
 
   /// Whether the share of a fixed problem is again over the one before it, in the releases that hold the fix: asked as what opened it
@@ -286,8 +318,8 @@ extension WriteTx {
   private func roseAgain(_ problem: StoredProblem, asking: Int, at now: Timestamp) throws -> (
     facts: ProblemFacts, release: ReleaseID
   )? {
-    let holding = try read.sharesOfAProblem(problem, days: daysOfARise, at: now).filter {
-      try read.holdsTheFix($0.release, of: problem.id)
+    let holding = try sharesOfAProblem(problem, days: daysOfARise, at: now).filter {
+      try holdsTheFix($0.release, of: problem.id)
     }
     let all = holding.reduce(Share(0, of: 0)) { $0 + $1.share }
     let before = problem.facts.before
@@ -295,20 +327,20 @@ extension WriteTx {
     guard let release = holding.last(where: { $0.share.count > 0 })?.release,
       all.hasRisen(over: before, asking: asking)
     else { return nil }
-    var counted = try read.countedLately(of: read.service(problem.service), at: now).in
+    var counted = try countedLately(of: service(problem.service), at: now).in
     counted.releases = holding.map(\.release)
     switch problem.facts {
     case .slower(var slowdown):
       let p95Before = slowdown.p95Before
-      let since = try read.shareByCaller(
-        all, of: problem.cause, longerThan: p95Before, in: counted)
+      let since = try shareByCaller(
+        holding, of: problem.cause, longerThan: p95Before, in: counted)
       guard since.hasRisen(over: before, asking: asking),
-        let p95 = try read.p95(of: problem, in: counted), isSlower(p95, than: p95Before)
+        let p95 = try p95(of: problem, in: counted), isSlower(p95, than: p95Before)
       else { return nil }
       (slowdown.longer, slowdown.p95) = (since, p95)
       return (.slower(slowdown), release)
     default:
-      let since = try read.shareByCaller(all, of: problem.cause, longerThan: nil, in: counted)
+      let since = try shareByCaller(holding, of: problem.cause, longerThan: nil, in: counted)
       guard since.hasRisen(over: before, asking: asking) else { return nil }
       return (.more(.init(since: since, before: before)), release)
     }

@@ -194,3 +194,157 @@ private func steps(ofARiseBeside others: Int) async throws -> Int {
   let few = try await steps(ofARiseBeside: 300)
   #expect(try await steps(ofARiseBeside: 3_000) <= few)
 }
+
+/// The steps that asking of a name takes whose refusals rose in the last of so many live releases, beside so many hours whose counts are not
+/// whole. Of each release each break of the hours holds as many refusals as are read of one side of the rise.
+private func steps(ofARiseIn releases: Int, brokenBy hoursNotWhole: Int) async throws -> Int {
+  try await withFolder { folder in
+    let path = folder.appending(path: "vigil.db").path
+    try await Store.make(at: path)
+    let store = try await Store(path: path)
+    let first = noon.hour - Int64(2 * hoursNotWhole)
+    let hours = try storedJSON(Array(0...hoursNotWhole))
+    let rows = try storedJSON(Array(1...maxRowsOfASuspect / 2))
+    let (api, name, live) = try await store.write { tx in
+      let project = try #require(try tx.insertProject(slug: "shop"))
+      let api = try tx.ensureService(project: project, name: "api")
+      let order = try tx.runName("order", kind: .flow, of: api.id)
+      let sound = try tx.runEnd(of: order, part: "", outcome: .ok, word: "")
+      let refused = try tx.runEnd(of: order, part: "", outcome: .refused, word: "soldOut")
+      let live = try (1...releases).map {
+        try tx.ensureRelease(service: api.id, version: "c\($0)", build: "", at: noon)
+      }
+      for release in live {
+        try tx.db.execute(
+          """
+          INSERT INTO runs (service_id, release_id, end_id, instance, at, duration_us, database_us, outside_us, calls, trace_id, span_id,
+          before, caller, counts) SELECT \(api.id.rawValue), \(release.rawValue), \(refused.rawValue), 'i',
+          (\(first) + 2 * hours.value) * 3600000000 + rows.value, 5, 1, 1, '[]', zeroblob(16), zeroblob(8), '[]', 'device:' || rows.value, 1
+          FROM json_each(\(hours)) AS hours, json_each(\(rows)) AS rows
+          """)
+        for (end, runs) in [(sound, 700), (refused, release == live.last ? 300 : 20)] {
+          var durations = RunDurations()
+          for _ in 0..<runs {
+            durations.add(microseconds: 5, databaseMicroseconds: 1, outsideMicroseconds: 1)
+          }
+          try tx.addRuns(durations, of: end, release: release, hour: noon.hour)
+        }
+      }
+      return (api, order, live)
+    }
+    let looked = try await statementsThatRan(on: store.database) {
+      let asked = try await store.read { tx in
+        try tx.askOf(
+          AskedName(id: name, name: "order"), of: api,
+          releases: live.map { LiveRelease(id: $0, liveAt: noon) },
+          in: CountedIn(
+            releases: live, from: first,
+            leftOut: (0..<hoursNotWhole).map { first + Int64(2 * $0 + 1) }))
+      }
+      try #require(asked.suspects.map(\.facts.rule) == [.more])
+    }
+    try await store.close()
+    return looked.reduce(0) { $0 + $1.steps }
+  }
+}
+
+/// Of each side of a rise so many rows are read in all, in however many releases and breaks of the hours they lie: ten times as many of
+/// these cost no tenth more, which is the looks for the rows.
+@Test func aRiseReadsNoMoreRowsOfMoreReleasesAndBreaksOfTheHours() async throws {
+  async let few = steps(ofARiseIn: 2, brokenBy: 0)
+  async let many = steps(ofARiseIn: 5, brokenBy: 3)
+  #expect(try await many <= few + few / 10)
+}
+
+/// A release whose rows are older than all of another's is read all the same: the refusals of its one caller count once a day, however many
+/// newer ones the other has.
+@Test func noReleaseOfARiseIsPushedOutByTheRowsOfAnother() async throws {
+  try await withStore { store, _ in
+    let asked = try await store.write { tx in
+      let project = try #require(try tx.insertProject(slug: "shop"))
+      let api = try tx.ensureService(project: project, name: "api")
+      let order = try tx.runName("order", kind: .flow, of: api.id)
+      let sound = try tx.runEnd(of: order, part: "", outcome: .ok, word: "")
+      let refused = try tx.runEnd(of: order, part: "", outcome: .refused, word: "soldOut")
+      let most = maxRowsOfASuspect / 2
+      var live: [LiveRelease] = []
+      for (made, (count, callers)) in [(most / 2, 1), (most, most), (4 * most, 4 * most)]
+        .enumerated()
+      {
+        let time = noon.adding(Int64(made) * aMinute)
+        let release = try tx.ensureRelease(
+          service: api.id, version: "c\(made)", build: "", at: time)
+        live.append(LiveRelease(id: release, liveAt: time))
+        for number in 0..<count {
+          var one = run(of: refused, at: time.adding(Int64(number)))
+          one.caller = "device:\(number % callers)"
+          _ = try tx.insertRun(one, of: api.id, release: release, instance: "i")
+        }
+        // a hundredth of the rows, so that the rise stands out in one release alone
+        for (end, runs) in [(sound, 250), (refused, [12, 25, 100][made])] {
+          var durations = RunDurations()
+          for _ in 0..<runs {
+            durations.add(microseconds: 5, databaseMicroseconds: 1, outsideMicroseconds: 1)
+          }
+          try tx.addRuns(durations, of: end, release: release, hour: noon.hour)
+        }
+      }
+      return try tx.read.askOf(
+        AskedName(id: order, name: "order"), of: api, releases: live,
+        in: CountedIn(releases: live.map(\.id), from: noon.hour, leftOut: []))
+    }
+    // half of the rows that are read of before the rise are of the one caller
+    let half = maxRowsOfASuspect / 4
+    let part = Double(1 + half) / Double(2 * half)
+    let suspect = try #require(asked.suspects.first)
+    #expect(suspect.release.rawValue == 3)
+    #expect(suspect.facts.before.count == Int(holding: (Double(12 + 25) * part).rounded()))
+  }
+}
+
+/// The steps that asking of a service's groups takes, as many a day as an app's new ones at the most, beside those of so many days before the
+/// ones that a rise is asked of.
+private func steps(ofGroupsBesideThoseOf olderDays: Int) async throws -> Int {
+  try await withFolder { folder in
+    let path = folder.appending(path: "vigil.db").path
+    try await Store.make(at: path)
+    let store = try await Store(path: path)
+    let lately = 250
+    try await store.write { tx in
+      let project = try #require(try tx.insertProject(slug: "shop"))
+      let api = try tx.ensureService(project: project, name: "api").id
+      let release = try tx.ensureRelease(service: api, version: "c1", build: "", at: noon)
+      for back in (0...olderDays).reversed() {
+        let time = noon.adding(-Int64(back == 0 ? 0 : daysOfARise + back) * 24 * 60 * aMinute)
+        let day = ArrivalDay(service: api, sender: .server, at: time)
+        for number in 0..<lately {
+          let group = try #require(
+            try tx.group(
+              fingerprint: "\(back) \(number)", title: "w", outcome: .loggedError, isAWarning: true,
+              release: release, on: day))
+          _ = try tx.countEvents(1, in: group, release: release, at: time, on: day)
+        }
+      }
+    }
+    let looked = try await statementsThatRan(on: store.database) {
+      var asked = 0
+      var passed: GroupPlace?
+      repeat {
+        let page = try await store.read { [passed] tx in
+          try tx.askOfGroups(after: passed, limit: 100, at: noon)
+        }
+        asked += page.shares.values.reduce(0, +)
+        passed = page.last
+      } while passed != nil
+      try #require(asked == lately)
+    }
+    try await store.close()
+    return looked.reduce(0) { $0 + $1.steps }
+  }
+}
+
+/// An hour's look goes through the groups that were met lately, a page at a time, each once: those of the days before cost it no step more.
+@Test func theGroupsMetLatelyCostNoMoreBesideMoreOfTheDaysBefore() async throws {
+  let few = try await steps(ofGroupsBesideThoseOf: 1)
+  #expect(try await steps(ofGroupsBesideThoseOf: 10) <= few)
+}

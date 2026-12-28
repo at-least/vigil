@@ -556,3 +556,32 @@ func theProcessesOfAServiceAreLookedAtByPages(replaced: Int, silent: Int) async 
   #expect(try await after(minutesBack: 25, sendsAgain: true) == [])
   #expect(try await after(minutesBack: 40, sendsAgain: true) == [Told(.silent, of: "pay")])
 }
+
+/// More of a service's shares rose than a look holds: those are told that chance explains least, and the look says how many it left out.
+@Test func ofTheManySharesThatRoseThoseAreToldThatChanceExplainsLeast() async throws {
+  let leftOut = 5
+  let rose = try await problems {
+    try await $0.take(
+      ShopProcess().sent(orders(700, from: 0, at: noon), stoppedAt: noon), at: noon)
+  } since: { service in
+    let now = noon.adding(anHour)
+    try await service.take(
+      second.sent(orders(600, from: 1_000, at: now), stoppedAt: now), at: now)
+    try await service.store.write { tx in
+      let server = try tx.ensureService(project: theShop, name: "shop-api").id
+      let release = try tx.ensureRelease(service: server, version: "c2", build: "", at: now)
+      let day = ArrivalDay(service: server, sender: .server, at: now)
+      for number in 0..<maxSuspectsOfAService + leftOut {
+        let group = try #require(
+          try tx.group(
+            fingerprint: "\(number)", title: "\(number)", outcome: .loggedError, isAWarning: true,
+            release: release, on: day))
+        _ = try tx.countEvents(30 + number, in: group, release: release, at: now, on: day)
+      }
+    }
+    #expect(try await service.lookHourly(at: now).suspectsLeftOut == leftOut)
+  }
+  // lookup: whether a title is one of them
+  let told = Set(rose.map(\.title.rawValue))
+  #expect(told == Set((leftOut..<maxSuspectsOfAService + leftOut).map { "\($0)" }))
+}

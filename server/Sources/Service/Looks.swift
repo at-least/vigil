@@ -37,6 +37,8 @@ public struct Look: Equatable, Sendable {
   public var problems: [ProblemNews] = []
   /// The times in which vigil could not hear a server that this look was the first to know of.
   public var absences: [ServersNotHeard] = []
+  /// The suspects that the hour's found and did not judge, as it held `maxSuspectsOfAService` that chance explains less.
+  public var suspectsLeftOut = 0
   public var duration = Duration.zero
   /// The longest that one of its writes held the writer, its wait for it among it.
   public var longestTransaction = Duration.zero
@@ -193,12 +195,13 @@ extension Service {
 
     let (ofGroups, sharesOfGroups) = try await lookAtGroups(now: now, in: &look)
     for project in try await store.read({ tx in try tx.projects() }) {
-      var suspects = ofGroups.filter { $0.service.project == project.id }
+      var suspects: [Suspect] = []
       // lookup: how many shares were asked of a service, found by the service
       var asking: [ServiceID: Int] = [:]
       let services = try await store.read { tx in try tx.services(project: project.id) }
       for service in services {
         var shares = sharesOfGroups[service.id] ?? 0
+        var held = ofGroups[service.id] ?? HeldSuspects()
         let names = try await store.read { tx in try tx.namesAsked(of: service.id) }
         for name in names {
           try Task.checkCancellation()
@@ -209,9 +212,11 @@ extension Service {
             return try tx.askOf(name, of: service, releases: releases, in: counted)
           }
           shares += asked.shares
-          suspects += asked.suspects
+          held.add(asked.suspects)
           look.wentOn()
         }
+        suspects += held.suspects
+        look.came.suspectsLeftOut += held.leftOut
         asking[service.id] = shares
         look.came.asked += shares
       }
@@ -246,8 +251,13 @@ extension Service {
           for problem in page {
             try Task.checkCancellation()
             let asking = asking[service.id] ?? 1
+            let judgement = try await store.read { tx in
+              try tx.judge(problem, asking: asking, at: now)
+            }
+            look.wentOn()
+            guard let judgement else { continue }
             look.came.problems += try await look.write { tx in
-              try [tx.judge(problem, asking: asking, at: now)].compactMap(\.self)
+              try [tx.carryOut(judgement, at: now)].compactMap(\.self)
             }
           }
           look.came.asked += page.count
@@ -259,17 +269,17 @@ extension Service {
   }
 
   /// Opens the problems of the groups that have none yet or whose fix did not hold before its release was live, and answers the groups of a `warn` whose share rose.
-  // lookup: how many shares of groups were asked of a service, found by the service
+  // lookup: those suspects, and how many shares of groups were asked, of a service, found by the service
   private func lookAtGroups(
     now: Timestamp, in look: inout LookUnderWay
   ) async throws -> (
-    suspects: [Suspect],
-    shares: [ServiceID: Int]
+    suspects: [ServiceID: HeldSuspects], shares: [ServiceID: Int]
   ) {
-    var suspects: [Suspect] = []
+    // lookup: as of the answer
+    var suspects: [ServiceID: HeldSuspects] = [:]
     // lookup: as of the answer
     var shares: [ServiceID: Int] = [:]
-    var passed = GroupID(rawValue: 0)
+    var passed: GroupPlace?
     while true {
       try Task.checkCancellation()
       let page = try await store.read { [passed] tx in
@@ -278,7 +288,7 @@ extension Service {
       look.wentOn()
       guard let last = page.last else { return (suspects, shares) }
       passed = last
-      suspects += page.suspects
+      for suspect in page.suspects { suspects[suspect.service.id, default: .init()].add([suspect]) }
       shares.merge(page.shares, uniquingKeysWith: +)
       if !page.toOpen.isEmpty {
         let toOpen = page.toOpen

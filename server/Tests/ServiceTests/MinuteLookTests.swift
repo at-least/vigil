@@ -234,7 +234,8 @@ func aWarnTellsOfNoFailure(state: ProblemState) async throws {
         errors: [logged("stock()", .warn, at: noon, trace: 1)]), at: noon)
     try await service.store.write { tx in
       // the one group there is
-      let group = try tx.read.askOfGroups(after: GroupID(rawValue: 0), limit: 1, at: noon).last
+      let group = try tx.read.askOfGroups(after: nil, limit: 1, at: noon).last?
+        .group
       try tx.rose(.group(try #require(group)), titled: "stock()", in: state)
     }
     try await service.lookFor(after: noon)

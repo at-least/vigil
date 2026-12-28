@@ -1099,10 +1099,11 @@ the like) have no such bound and wait for none. Should more than `LogRateLimitBu
   (deploy/vigil.service). One that a stop or a failure ended after its first page says what it came to, one that ended before that writes no line,
   and the next sweep deletes the rest. Where a day's folder cannot be deleted the sweep runs again each hour, and
   each writes a `sweep`, its `days` those it deleted before that one, and then `sweep: stopped`.
-- `look: minute` (`asked`, `changes`, `transactions`, `longest_transaction_ms`, `duration_ms`): the look of a minute in which a flow ran: `asked` is how many runs of
+- `look: minute` (`asked`, `suspects_left_out`?, `changes`, `transactions`, `longest_transaction_ms`, `duration_ms`): the look of a minute in which a flow ran: `asked` is how many runs of
   flows it looked at, `changes` how many problems it changed, each of which has a `problem:` line, and `longest_transaction_ms` how long
-  others waited for the writer at the most.
-- `look: hour` (`asked`, `changes`, `transactions`, `longest_transaction_ms`, `duration_ms`): the same of the hour's, where `asked` is how many shares, awaited runs and marked problems it asked of.
+  others waited for the writer at the most. `suspects_left_out` is the hour's alone.
+- `look: hour` (`asked`, `suspects_left_out`?, `changes`, `transactions`, `longest_transaction_ms`, `duration_ms`): the same of the hour's, where `asked` is how many shares, awaited runs and marked problems it asked of,
+  and `suspects_left_out` how many of a service's shares looked risen past the `maxSuspectsOfAService` that it judges, the ones that chance explains best: where the line has it, much of the service changed at once, and the next hour's look asks of them again.
 - `problem: opened` (`problem`?, `project`, `service`, `rule`): something new is wrong, found by `rule`. This and the lines below name a problem by its id, as its title is a client's text.
 - `problem: joined by another rule` (`problem`?, `project`, `service`, `rule`): an open one that `rule` found too.
 - `problem: back` (`problem`?, `project`, `service`, `rule`): one that was marked fixed was met in a release that holds the fix.

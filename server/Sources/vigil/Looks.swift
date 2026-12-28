@@ -90,6 +90,8 @@ struct LookLine: JournalEvent {
   var msg: Message
   /// The runs of flows that the minute's looked at; the shares, awaited runs and marked problems that the hour's asked of.
   var asked: Int
+  /// The suspects that the hour's found past those it holds of a service, and did not judge, where there were any.
+  var suspectsLeftOut: Int?
   /// The changes of problems, each of which has a line of its own.
   var changes: Int
   /// Its write transactions, and the longest with its wait for the writer.
@@ -99,6 +101,7 @@ struct LookLine: JournalEvent {
 
   enum CodingKeys: String, CodingKey {
     case msg, asked, changes, transactions
+    case suspectsLeftOut = "suspects_left_out"
     case longestTransactionMs = "longest_transaction_ms"
     case durationMs = "duration_ms"
   }
@@ -106,6 +109,7 @@ struct LookLine: JournalEvent {
   init(_ msg: Message, _ look: Look) {
     self.msg = msg
     asked = look.asked
+    if look.suspectsLeftOut > 0 { suspectsLeftOut = look.suspectsLeftOut }
     changes = look.problems.count
     transactions = look.transactions
     longestTransactionMs = milliseconds(look.longestTransaction)

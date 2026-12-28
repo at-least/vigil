@@ -663,3 +663,39 @@ func whatWasRepeatedAndThenRoseIsJudgedByItsShare(
     #expect(told.map(\.rule) == found)
   }
 }
+
+/// The hour's look at the marks reads beside the writer: a mark that stands takes no write of it.
+@Test func aMarkThatStandsHoldsNoWriter() async throws {
+  try await withAMendedRise { service, problem, now in
+    try await service.take(flows(20, 3, in: "c3", from: 5_000, at: now), at: now)
+    let look = try await service.lookHourly(at: now.adding(anHour))
+    #expect(look.problems == [])
+    #expect(try await service.told() == [Told(.more, state: .fixed, of: "order")])
+    try await service.reopen(problem, who: "claude", now: now.adding(anHour))
+    let ofNoMark = try await service.lookHourly(at: now.adding(anHour))
+    #expect(look.transactions == ofNoMark.transactions)
+  }
+}
+
+/// What a look judged beside the writer is written only of the problem as it was read: one that was marked anew since then is the next look's.
+@Test(arguments: [false, true])
+func aJudgementIsOfTheMarkThatItRead(isMarkedAnew: Bool) async throws {
+  try await withAMendedRise { service, problem, now in
+    try await service.take(flows(700, 7, in: "c3", from: 5_000, at: now), at: now)
+    let judged = try await service.store.read { tx in
+      try tx.judge(problem, asking: 1, at: now.adding(anHour))
+    }
+    let judgement = try #require(judged)
+    if isMarkedAnew {
+      try await service.markFixed(problem, by: sha("3"), who: "claude", now: now.adding(aMinute))
+    }
+    let news = try await service.store.write { tx in
+      try tx.carryOut(judgement, at: now.adding(anHour))
+    }
+    #expect(news?.what == (isMarkedAnew ? nil : .gone))
+    #expect(
+      try await service.told() == [
+        Told(.more, state: isMarkedAnew ? .fixed : .gone, of: "order")
+      ])
+  }
+}
