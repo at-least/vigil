@@ -2,7 +2,7 @@ public import Domain
 import OneSQLite
 
 /// A process that lives as far as is known, or that fell silent.
-private struct Living {
+private struct Living: Equatable, Sendable {
   var instance: String
   var host: String
   var release: ReleaseID
@@ -38,11 +38,6 @@ extension ReadTx {
       AND instance > \(passed ?? "") ORDER BY instance LIMIT \(limit)
       """
     ).map(Living.init(row:))
-  }
-
-  /// Whether a process of the service sent nothing for so long that another one may have come in its place.
-  public func hasUnheard(of service: ServiceID, at now: Timestamp) throws -> Bool {
-    try !unheard(of: service, since: now.adding(-killedAfter), after: nil, limit: 1).isEmpty
   }
 
   /// The first start of another process on the host at `time` or later.
@@ -84,113 +79,160 @@ extension ReadTx {
   }
 }
 
-extension WriteTx {
-  /// The minute's look at a page of the processes of a service: one that was killed is told by the one that started in its place.
+/// A process that a look judged, beside the writer, to live no more, as it was read: that is written only where it still stands.
+public struct LostProcess: Equatable, Sendable {
+  fileprivate var process: Living
+  /// The first start on its host that may be of the one in its place.
+  fileprivate var nextStart: Timestamp?
+  /// What is told of it: nothing where it may have said that it stopped while vigil did not hear.
+  fileprivate var facts: ProblemFacts?
+  /// Until when the service had no process that sent, nil where that goes on.
+  fileprivate var noneSentUntil: Timestamp?
+}
+
+extension ReadTx {
+  /// The minute's look at a page of the processes of a service: the killed ones, each told by the one that started in its place.
   /// `last` is after which the next page goes on, nil once there is none.
-  public func lookForRestarts(
+  public func killedProcesses(
     of service: StoredService, after passed: String?, limit: Int, at now: Timestamp
-  ) throws -> (last: String?, problems: [ProblemNews]) {
-    var news: [ProblemNews] = []
-    let page = try read.unheard(
-      of: service.id, since: now.adding(-killedAfter), after: passed, limit: limit)
-    for process in page {
-      let heard = Heard(
-        but: try read.absences(
-          since: process.lastAt.adding(-startsBefore - longestBackoff), of: service.project))
-      guard heard.length(from: process.lastAt, to: now) >= killedAfter,
-        let start = try next(process, of: service, heard)
-      else { continue }
-      try judge(process, of: service)
+  ) throws -> (last: String?, lost: [LostProcess]) {
+    try lostProcesses(of: service, unheardFor: killedAfter, after: passed, limit: limit, at: now) {
+      process, start, heard in
+      guard let start else { return nil }
       // one that stopped while vigil did not hear could not say so, and it did by when it would have sent again
-      guard
-        heard.isWhole(
-          from: min(start, process.lastAt), to: process.lastAt.adding(killedAfter))
-      else { continue }
-      try sawNoneSend(of: service.id, from: process.lastAt)
-      news += try [
-        found(
-          .restarted(service.id, host: SentText(process.host)), by: .restarted,
-          title: SentText(process.host), of: service, in: process.release, at: now
-        ) {
-          .restarted(ProblemFacts.Restart(lastSign: process.lastAt, startedAt: start))
-        }
-      ].compactMap(\.self)
+      let couldSayThatItStopped = heard.isWhole(
+        from: min(start, process.lastAt), to: process.lastAt.adding(killedAfter))
+      return .some(
+        couldSayThatItStopped
+          ? .restarted(ProblemFacts.Restart(lastSign: process.lastAt, startedAt: start)) : nil)
     }
-    return (page.count == limit ? page.last?.instance : nil, news)
   }
 
-  /// The hour's look at a page of them: one that sent nothing for `silentAfter`, and that none came after in that time.
-  public func lookForSilentProcesses(
+  /// The hour's look at a page of them: those that sent nothing for `silentAfter`, and that none came after in that time.
+  public func silentProcesses(
     of service: StoredService, after passed: String?, limit: Int, at now: Timestamp
-  ) throws -> (last: String?, problems: [ProblemNews]) {
-    var news: [ProblemNews] = []
-    let page = try read.unheard(
-      of: service.id, since: now.adding(-silentAfter), after: passed, limit: limit)
-    for process in page {
-      let heard = Heard(
-        but: try read.absences(since: process.lastAt.adding(-longestBackoff), of: service.project))
+  ) throws -> (last: String?, lost: [LostProcess]) {
+    try lostProcesses(of: service, unheardFor: silentAfter, after: passed, limit: limit, at: now) {
+      process, start, _ in
       // one that another came after is the minute's look's
-      guard heard.length(from: process.lastAt, to: now) >= silentAfter,
-        try next(process, of: service, heard) == nil
-      else { continue }
-      try judge(process, of: service)
-      try sawNoneSend(of: service.id, from: process.lastAt)
-      news += try [
-        found(
-          .silent(service.id, host: SentText(process.host)), by: .silent,
-          title: SentText(process.host), of: service, in: process.release, at: now
-        ) {
-          .silentProcess(ProblemFacts.SilentProcess(lastSign: process.lastAt))
-        }
-      ].compactMap(\.self)
+      guard start == nil else { return nil }
+      return .silentProcess(ProblemFacts.SilentProcess(lastSign: process.lastAt))
     }
-    return (page.count == limit ? page.last?.instance : nil, news)
   }
 
-  /// When the process started that came in the place of one that fell silent, nil where none did in `silentAfter`.
-  private func next(_ process: Living, of service: StoredService, _ heard: Heard) throws
-    -> Timestamp?
-  {
-    guard
-      let start = try read.start(
-        of: service.id, on: process.host, but: process.instance,
-        from: process.lastAt.adding(-startsBefore)),
-      heard.length(from: process.lastAt, to: start) <= silentAfter
-    else { return nil }
-    return start
+  /// Those of the page of which `judge` says what is told, or that nothing is. It is given when the process started that came in
+  /// the place of the one that fell silent, nil where none did in `silentAfter`. The absences are read once for the page.
+  private func lostProcesses(
+    of service: StoredService, unheardFor silence: Int64, after passed: String?, limit: Int,
+    at now: Timestamp, judge: (Living, Timestamp?, Heard) -> ProblemFacts??
+  ) throws -> (last: String?, lost: [LostProcess]) {
+    let page = try unheard(
+      of: service.id, since: now.adding(-silence), after: passed, limit: limit)
+    guard let earliest = page.map(\.lastAt).min() else { return (nil, []) }
+    let heard = Heard(
+      but: try absences(since: earliest.adding(-startsBefore - longestBackoff), of: service.project)
+    )
+    var lost: [LostProcess] = []
+    for process in page where heard.length(from: process.lastAt, to: now) >= silence {
+      let next = try nextStart(after: process, of: service.id)
+      let start = next.flatMap {
+        heard.length(from: process.lastAt, to: $0) <= silentAfter ? $0 : nil
+      }
+      guard let facts = judge(process, start, heard) else { continue }
+      lost.append(
+        LostProcess(
+          process: process, nextStart: next, facts: facts,
+          noneSentUntil: facts == nil
+            ? nil : try firstLife(of: service.id, after: process.lastAt)))
+    }
+    return (page.count == limit ? page.last?.instance : nil, lost)
   }
 
-  /// Writes down the silence of a service whose process gave its last sign at `time`, which goes on until the first other one started
-  /// after it, or a batch comes (`sawInstance`). Where one that lived already gave a sign after it there is none: that one served on.
-  private func sawNoneSend(of service: ServiceID, from time: Timestamp) throws {
-    let end: Timestamp? = try db.row(
+  /// The first start on the host of the process that may be of the one in its place.
+  fileprivate func nextStart(after process: Living, of service: ServiceID) throws -> Timestamp? {
+    try start(
+      of: service, on: process.host, but: process.instance,
+      from: process.lastAt.adding(-startsBefore))
+  }
+
+  /// From when on a process of the service lived after `time`: `time` itself where one that lived already gave a sign after it.
+  private func firstLife(of service: ServiceID, after time: Timestamp) throws -> Timestamp? {
+    try db.row(
       """
-      SELECT MIN(MAX(started_at, \(time.rawValue))) AS to_at FROM instances INDEXED BY instances_by_life
+      SELECT MIN(MAX(started_at, \(time.rawValue))) AS from_at FROM instances INDEXED BY instances_by_life
       WHERE service_id = \(service.rawValue) AND \(sql: livedUntil) > \(time.rawValue) AND counts
-      """)?.rawIfAny("to_at")
-    guard end != time else { return }
-    try db.execute(
-      """
-      INSERT INTO silences (service_id, from_at, to_at) VALUES (\(service.rawValue), \(time.rawValue), \(end?.rawValue))
-      """)
+      """)?.rawIfAny("from_at")
   }
 
-  private func judge(_ process: Living, of service: StoredService) throws {
+  /// Whether what was judged of the process is so still: it gave no sign since, none started that would be the one in its place,
+  /// and where none sent after it none did since.
+  fileprivate func stillStands(_ lost: LostProcess, of service: ServiceID) throws -> Bool {
+    let process = lost.process
+    let isUnheard =
+      try db.row(
+        """
+        SELECT 1 FROM instances WHERE service_id = \(service.rawValue) AND instance = \(process.instance)
+        AND \(sql: isLiving) AND last_at = \(process.lastAt.rawValue)
+        """) != nil
+    guard isUnheard, try nextStart(after: process, of: service) == lost.nextStart else {
+      return false
+    }
+    guard lost.facts != nil, lost.noneSentUntil == nil else { return true }
+    return try db.row(
+      """
+      SELECT 1 FROM instances INDEXED BY instances_by_life WHERE service_id = \(service.rawValue)
+      AND \(sql: livedUntil) > \(process.lastAt.rawValue) AND counts LIMIT 1
+      """) == nil
+  }
+}
+
+extension WriteTx {
+  /// Writes that a process lives no more, and tells of it, where that still stands: else the next look judges it again. The silence of the
+  /// service from its last sign on is written down beside it, which goes on until the first other one started after it, or a batch
+  /// comes (`sawInstance`). Where one that lived already gave a sign after it there is none: that one served on.
+  public func carryOut(_ lost: LostProcess, of service: StoredService, at now: Timestamp) throws
+    -> ProblemNews?
+  {
+    guard try read.stillStands(lost, of: service.id) else { return nil }
+    let process = lost.process
     try db.execute(
       """
       UPDATE instances SET is_judged = 1 WHERE service_id = \(service.id.rawValue) AND instance = \(process.instance)
       """)
+    guard let facts = lost.facts else { return nil }
+    if lost.noneSentUntil != process.lastAt {
+      try db.execute(
+        """
+        INSERT INTO silences (service_id, from_at, to_at)
+        VALUES (\(service.id.rawValue), \(process.lastAt.rawValue), \(lost.noneSentUntil?.rawValue))
+        """)
+    }
+    let host = SentText(process.host)
+    return try found(
+      facts.rule == .restarted
+        ? .restarted(service.id, host: host) : .silent(service.id, host: host),
+      by: facts.rule, title: host, of: service, in: process.release, at: now
+    ) { facts }
   }
 }
 
-/// A flow whose rule says how long it may be without an `ok`, as it was read: that it is silent is told only where it is still so.
+/// A flow that was read to be silent for longer than its rule says: that it is so is told only where it is still as it was.
 public struct SilentFlow: Equatable, Sendable {
+  fileprivate var flow: BoundFlow
+  /// The newest that was live, which it is told of.
+  fileprivate var release: ReleaseID
+}
+
+/// A flow whose rule says how long it may be without an `ok`.
+private struct BoundFlow: Equatable, Sendable {
   var name: RunNameID
   var title: String
   var longestSeconds: Int64
   var lastOK: Timestamp?
-  /// From when on its silence counts: its last `ok`, the rule, or the fix of its problem.
-  var since: Timestamp
+  /// From when on its rule bounds a silence.
+  var boundFrom: Timestamp
+  /// The problem that its silence has.
+  var problem: StoredProblem?
 }
 
 extension ReadTx {
@@ -208,15 +250,28 @@ extension ReadTx {
   public func silence(of flow: RunNameID, of service: StoredService, at now: Timestamp) throws
     -> SilentFlow?
   {
-    guard let flow = try flowToTell(flow, of: service),
-      try timeHeard(of: service, from: flow.since, to: now)
+    guard let flow = try boundFlow(flow, of: service),
+      let newest = try liveReleases(of: service.id, namedSince: 0).last
+    else { return nil }
+    let fixLiveAt = try flow.problem.flatMap { try firstRelease(holdingTheFixOf: $0.id)?.liveAt }
+    let since = [flow.lastOK, flow.boundFrom, fixLiveAt].compactMap(\.self).max() ?? flow.boundFrom
+    // each silence is found once, but one that goes on though its fix is live is so again, whenever it was found
+    if let held = flow.problem, held.state == .open || held.state == .dismissed,
+      held.foundAt >= since
+    {
+      return nil
+    }
+    guard
+      try timeHeard(of: service, from: since, to: now)
         >= Timestamp(rawValue: 0).adding(seconds: flow.longestSeconds).rawValue
     else { return nil }
-    return flow
+    return SilentFlow(flow: flow, release: newest.id)
   }
 
-  /// The flow, where its rule says how long it may be silent and the silence that it may be in now was not told of.
-  fileprivate func flowToTell(_ name: RunNameID, of service: StoredService) throws -> SilentFlow? {
+  /// The flow as it is now, nil where no rule says how long it may be silent.
+  fileprivate func boundFlow(_ name: RunNameID, of service: StoredService) throws
+    -> BoundFlow?
+  {
     guard
       let row = try db.row(
         """
@@ -226,34 +281,26 @@ extension ReadTx {
     else { return nil }
     let rule: FlowRule? = try row.jsonIfAny("rule")
     guard let longest = rule?.longestSilenceSeconds else { return nil }
-    let lastOK: Timestamp? = try row.rawIfAny("last_ok_at")
-    let from: Timestamp = try row.raw("silent_from")
-    let held = try problem(of: .silentFlow(name), in: service.project)
-    let fixLiveAt = try held.flatMap { try firstRelease(holdingTheFixOf: $0.id)?.liveAt }
-    let since = [lastOK, from, fixLiveAt].compactMap(\.self).max() ?? from
-    // each silence is found once, but one that goes on though its fix is live is so again, whenever it was found
-    if let held, held.state == .open || held.state == .dismissed, held.foundAt >= since {
-      return nil
-    }
-    return SilentFlow(
-      name: name, title: try row["name"], longestSeconds: longest, lastOK: lastOK, since: since)
+    return BoundFlow(
+      name: name, title: try row["name"], longestSeconds: longest,
+      lastOK: try row.rawIfAny("last_ok_at"), boundFrom: try row.raw("silent_from"),
+      problem: try problem(of: .silentFlow(name), in: service.project))
   }
 }
 
 extension WriteTx {
-  /// Tells of a flow that was read to be silent, where it is so still: not where an `ok` came since, or somebody marked its problem.
+  /// Tells of a flow that was read to be silent, where it is still as it was: not where an `ok` came since, or somebody marked its problem.
   public func tell(of silent: SilentFlow, of service: StoredService, at now: Timestamp) throws
     -> ProblemNews?
   {
-    guard try read.flowToTell(silent.name, of: service) == silent,
-      let newest = try read.liveReleases(of: service.id, namedSince: 0).last
-    else { return nil }
+    let flow = silent.flow
+    guard try read.boundFlow(flow.name, of: service) == flow else { return nil }
     return try found(
-      .silentFlow(silent.name), by: .silent, title: SentText(silent.title), of: service,
-      in: newest.id, at: now
+      .silentFlow(flow.name), by: .silent, title: SentText(flow.title), of: service,
+      in: silent.release, at: now
     ) {
       .silentFlow(
-        ProblemFacts.SilentFlow(lastOK: silent.lastOK, longestSeconds: silent.longestSeconds))
+        ProblemFacts.SilentFlow(lastOK: flow.lastOK, longestSeconds: flow.longestSeconds))
     }
   }
 }

@@ -54,10 +54,12 @@ public let awayAfter: Int64 = 300_000_000
 
 /// What of the time vigil heard: all but its absences, each with the time in which an SDK may still wait after it.
 public struct Heard: Equatable, Sendable {
+  /// In order, those that touch as one: they are put so once, however many spans are asked of.
   fileprivate var absences: [Absence]
 
   public init(but absences: [Absence]) {
-    self.absences = absences.map { Absence(from: $0.from, to: $0.to.adding(longestBackoff)) }
+    self.absences = joined(
+      absences.map { Absence(from: $0.from, to: $0.to.adding(longestBackoff)) })
   }
 
   public func length(from: Timestamp, to: Timestamp) -> Int64 {
@@ -82,7 +84,7 @@ public struct TimeHeard: Sendable {
   private var ofTheSpansBefore: Int64 = 0
 
   public init(_ heard: Heard) {
-    absences = joined(heard.absences)
+    absences = heard.absences
   }
 
   /// Takes the next span, which ends no later than the one before it; one that ends before it starts is none.

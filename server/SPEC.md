@@ -1524,9 +1524,9 @@ Service (Problems.swift) and the journal do.
 - A mark that is taken back, and one that a new opening ends, is forgotten by the row. The log has both.
 
 **What is bounded.** Each statement takes a page or what one release, trace or name has, and each change is a transaction of its own, so a batch waits no longer for a look than for
-another batch. A look reads beside the writer and holds it for what it found: a marked problem too is judged beside it (`ReadTx.judge`), and what
-was judged is written only where the problem still stands as it was read (`WriteTx.carryOut`). So are a flow and a run that awaits another: the writer asks once more
-whether the `ok` came that was missing. How long a server's processes lived is read as a stream, from the one that lived last back, with none of them held (`timeHeard`), as a server that
+another batch. A write of a look or of a mark touches the rows of the one thing that it writes, by their keys, and what it costs does not grow with what is kept: whatever has to be judged is judged beside the
+writer, and the write takes what was judged and asks only whether it still stands (`carryOut`). `aWriteCostsNoMoreBesideMoreThatIsKept` has a case for each such write, and a new write is a new case.
+The facts of a problem that opens as it is met are read as it is written, of the counts of the last `daysOfARise` days, and what they are shares of once a transaction, however many it opens (`WholesReadOnce`). How long a server's processes lived is read as a stream, from the one that lived last back, with none of them held (`timeHeard`), as a server that
 crashes as it starts has tens of thousands a day; a dismissal reads the rate of its problem so before it takes the writer. The hour's look goes through the groups by the day on which each was met
 last, those of the last `daysOfARise` days alone, and holds `maxSuspectsOfAService` suspects of a service, those that chance explains least; its line in the
 journal says how many it left out, which the next one asks of again. What it asks of a trace or a caller for one run is bounded too, as whoever has a key

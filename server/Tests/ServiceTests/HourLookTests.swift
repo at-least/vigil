@@ -586,8 +586,8 @@ func theProcessesOfAServiceAreLookedAtByPages(replaced: Int, silent: Int) async 
   #expect(told == Set((leftOut..<maxSuspectsOfAService + leftOut).map { "\($0)" }))
 }
 
-/// The look asks of silent flows beside the writer, however many have a rule: where it finds nothing it holds the writer for a service's
-/// processes and for its own end alone.
+/// The look asks of silent flows beside the writer, however many have a rule: where it finds nothing, of them as of a service's
+/// processes, it holds the writer for its own end alone.
 @Test func flowsThatAreNotSilentHoldNoWriter() async throws {
   try await withService { service, _, _ in
     try await service.take(
@@ -597,7 +597,7 @@ func theProcessesOfAServiceAreLookedAtByPages(replaced: Int, silent: Int) async 
     try await service.lookFor(minutes: 1, after: noon)
     let look = try await service.lookHourly(at: noon.adding(aMinute))
     #expect(look.problems == [])
-    #expect(look.transactions == 2)
+    #expect(look.transactions == 1)
   }
 }
 

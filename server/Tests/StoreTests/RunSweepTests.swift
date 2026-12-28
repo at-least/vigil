@@ -405,8 +405,10 @@ extension Store {
         try tx.sawInstance(
           instance, host: instance, of: shop.api, release: shop.ofServer, startedAt: started,
           stoppedAt: nil, counts: true, at: started)
-        _ = try tx.lookForSilentProcesses(
-          of: try tx.read.service(shop.api), after: nil, limit: 9, at: started.adding(day))
+        let (api, now) = (try tx.read.service(shop.api), started.adding(day))
+        for lost in try tx.read.silentProcesses(of: api, after: nil, limit: 9, at: now).lost {
+          _ = try tx.carryOut(lost, of: api, at: now)
+        }
       }
     }
     let silences: SQL = """

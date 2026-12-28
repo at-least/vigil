@@ -89,18 +89,23 @@ private struct LookUnderWay {
     return came
   }
 
-  /// Makes the pages of a look at a service's processes, each of which answers after which the next one goes on.
+  /// Makes the pages of a look at the processes of `service`: each is judged beside the writer, and answers after which the next one goes on.
   mutating func processes(
+    of service: StoredService, at now: Timestamp,
     _ page:
-      @Sendable (WriteTx, _ passed: String?) throws -> (
-        last: String?, problems: [ProblemNews]
-      )
+      @Sendable (ReadTx, _ passed: String?) throws -> (last: String?, lost: [LostProcess])
   ) async throws {
     var passed: String?
     repeat {
       try Task.checkCancellation()
-      let (last, problems) = try await write { [passed] tx in try page(tx, passed) }
-      came.problems += problems
+      let (last, lost) = try await store.read { [passed] tx in try page(tx, passed) }
+      if lost.isEmpty {
+        wentOn()
+      } else {
+        came.problems += try await write { tx in
+          try lost.compactMap { try tx.carryOut($0, of: service, at: now) }
+        }
+      }
       passed = last
     } while passed != nil
   }
@@ -148,10 +153,9 @@ extension Service {
       look.came.problems += page.problems
       isLast = page.isLast
     }
-    for service in try await store.read({ tx in try tx.servers() })
-    where try await store.read({ tx in try tx.hasUnheard(of: service.id, at: now) }) {
-      try await look.processes { tx, passed in
-        try tx.lookForRestarts(of: service, after: passed, limit: judgedAPage, at: now)
+    for service in try await store.read({ tx in try tx.servers() }) {
+      try await look.processes(of: service, at: now) { tx, passed in
+        try tx.killedProcesses(of: service, after: passed, limit: judgedAPage, at: now)
       }
     }
   }
@@ -175,8 +179,8 @@ extension Service {
     // a silence comes first, as it tells of what an app failed by
     for service in try await store.read({ tx in try tx.servers() }) {
       try Task.checkCancellation()
-      try await look.processes { tx, passed in
-        try tx.lookForSilentProcesses(of: service, after: passed, limit: judgedAPage, at: now)
+      try await look.processes(of: service, at: now) { tx, passed in
+        try tx.silentProcesses(of: service, after: passed, limit: judgedAPage, at: now)
       }
       for flow in try await store.read({ tx in try tx.flowsWithALongestSilence(of: service.id) }) {
         try Task.checkCancellation()
@@ -319,7 +323,10 @@ extension Service {
       if !page.toOpen.isEmpty {
         let toOpen = page.toOpen
         look.came.problems += try await look.write { tx in
-          try toOpen.flatMap { try tx.met($0.group, in: $0.release, trace: nil, at: now) }
+          var wholes = WholesReadOnce(at: now)
+          return try toOpen.flatMap {
+            try tx.met($0.group, in: $0.release, trace: nil, reading: &wholes)
+          }
         }
       }
     }

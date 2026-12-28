@@ -202,11 +202,12 @@ extension Service {
   ) throws -> Bool {
     var group: GroupID?
     if report.counts {
+      var wholes = WholesReadOnce(at: report.receivedAt)
       let counted = try tx.countReport(
         resolved, release: report.releaseID, appBinaries: report.launch.appBinaries,
         symbolless: symbolless, trace: report.traceID, at: report.at,
         on: ArrivalDay(service: report.serviceID, sender: .app, at: report.receivedAt),
-        telling: &problems)
+        telling: &problems, reading: &wholes)
       if case .group(let id) = counted { group = id }
     }
     guard resolved.outcome.isError else {

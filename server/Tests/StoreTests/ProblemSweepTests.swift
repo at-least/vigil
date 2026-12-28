@@ -39,7 +39,8 @@ private struct Shop {
         fingerprint: title, title: title, outcome: .crash, isAWarning: false, release: release,
         on: day))
     _ = try tx.countEvents(1, in: group, release: release, at: time, on: day)
-    _ = try tx.met(group, in: release, trace: nil, at: time)
+    var wholes = WholesReadOnce(at: time)
+    _ = try tx.met(group, in: release, trace: nil, reading: &wholes)
     return group
   }
 
@@ -266,9 +267,12 @@ extension Store {
           news += try tx.lookAtRuns(at: then).problems
         }
         for service in try tx.read.servers() {
-          _ = try tx.read.hasUnheard(of: service.id, at: now)
-          news += try tx.lookForRestarts(of: service, after: nil, limit: 9, at: now).problems
-          news += try tx.lookForSilentProcesses(of: service, after: nil, limit: 9, at: now).problems
+          for lost in try tx.read.killedProcesses(of: service, after: nil, limit: 9, at: now).lost {
+            news += try [tx.carryOut(lost, of: service, at: now)].compactMap(\.self)
+          }
+          for lost in try tx.read.silentProcesses(of: service, after: nil, limit: 9, at: now).lost {
+            news += try [tx.carryOut(lost, of: service, at: now)].compactMap(\.self)
+          }
           for flow in try tx.read.flowsWithALongestSilence(of: service.id) {
             guard let silent = try tx.read.silence(of: flow, of: service, at: now) else { continue }
             news += try [tx.tell(of: silent, of: service, at: now)].compactMap(\.self)

@@ -114,17 +114,17 @@ let schema: [SQL] = [
     PRIMARY KEY ("service_id", "instance")
   )
   """,
-  // the looks ask for the processes that live, or that fell silent since: every other one was stopped or was told of
+  // the looks ask, a page after the other, for the processes that live, or that fell silent since: every other one was stopped or was told of
   """
-  CREATE INDEX "instances_living" ON "instances"("service_id", "host") WHERE \(sql: isLiving)
+  CREATE INDEX "instances_living" ON "instances"("service_id", "instance") WHERE \(sql: isLiving)
   """,
   // what started on a host after a process that fell silent
   """
-  CREATE INDEX "instances_by_start" ON "instances"("service_id", "host", "started_at")
+  CREATE INDEX "instances_by_start" ON "instances"("service_id", "host", "started_at") WHERE "counts"
   """,
   // how long of a time a process of the service lived, read from the one that lived last
   """
-  CREATE INDEX "instances_by_life" ON "instances"("service_id", \(sql: livedUntil))
+  CREATE INDEX "instances_by_life" ON "instances"("service_id", \(sql: livedUntil)) WHERE "counts"
   """,
   """
   CREATE INDEX "instances_by_release" ON "instances"("release_id")

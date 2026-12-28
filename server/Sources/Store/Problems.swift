@@ -97,6 +97,39 @@ extension ReadTx {
   }
 }
 
+/// The requests, runs or launches of the last days that the facts of a transaction's new problems are shares of, each service's read
+/// once: they are read of all its names, and a batch may open a problem with each of its reports. Whoever holds it counts none of them between
+/// two questions.
+public struct WholesReadOnce {
+  let now: Timestamp
+  // lookup: a release's whole, found by the release
+  fileprivate typealias OfAService = (
+    releases: [LiveRelease], in: CountedIn, wholes: [ReleaseID: Int]
+  )
+  private struct Asked: Hashable {
+    var service: ServiceID
+    /// A report may be the first in days to name its release, which is asked of only from then on.
+    var release: ReleaseID
+  }
+  // lookup: what was read, found by whose it is
+  private var held: [Asked: OfAService] = [:]
+
+  public init(at now: Timestamp) {
+    self.now = now
+  }
+
+  fileprivate mutating func of(_ service: StoredService, asOf release: ReleaseID, by read: ReadTx)
+    throws -> OfAService
+  {
+    let asked = Asked(service: service.id, release: release)
+    if let known = held[asked] { return known }
+    let (releases, counted) = try read.countedLately(of: service, at: now)
+    let answer = (releases, counted, try read.wholes(of: service, in: counted))
+    held[asked] = answer
+    return answer
+  }
+}
+
 extension ReadTx {
   public func whatIsNotTold(of project: ProjectID, at now: Timestamp) throws -> NotTold {
     let from = now.day - Int64(daysOfARise)
@@ -263,10 +296,12 @@ extension WriteTx {
   }
 
   /// Takes that an error of the group was counted in the release, in `trace` where it was in one: opens the group's problem, but of
-  /// a `warn`, and has it take over the problem of an end that this trace opened.
-  public func met(_ group: GroupID, in release: ReleaseID, trace: String?, at now: Timestamp) throws
-    -> [ProblemNews]
-  {
+  /// a `warn`, and has it take over the problem of an end that this trace opened. `wholes` is what the facts of the transaction's problems
+  /// are shares of.
+  public func met(
+    _ group: GroupID, in release: ReleaseID, trace: String?, reading wholes: inout WholesReadOnce
+  ) throws -> [ProblemNews] {
+    let now = wholes.now
     guard
       let row = try db.row(
         "SELECT service_id, title, outcome, is_warning FROM groups WHERE id = \(group.rawValue)"),
@@ -278,10 +313,8 @@ extension WriteTx {
     let cause = Cause.group(group)
     let rule: Rule = outcome.crashesItsLaunch ? .crash : .error
     func facts() throws -> ProblemFacts {
-      let (releases, counted) = try read.countedLately(of: service, at: now)
-      let (events, wholes) = (
-        try read.events(of: group, in: counted), try read.wholes(of: service, in: counted)
-      )
+      let (releases, counted, wholes) = try wholes.of(service, asOf: release, by: read)
+      let events = try read.events(of: group, in: counted)
       let met = ProblemFacts.FirstMet(
         share: share(events, of: wholes, among: [release]),
         before: share(

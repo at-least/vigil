@@ -121,14 +121,12 @@ extension WriteTx {
     var answer = RunsLookedAt()
     // lookup: the services of the page, a few, found by their ids
     var services: [ServiceID: StoredService] = [:]
-    // lookup: what is read of a trace once a page, as one may be of all its runs, found by the trace and by who
-    // asks
-    var traces: [SendersTrace: LookedAtTrace] = [:]
+    var page = ReadOnceAPage()
     for run in try read.flowRuns(after: looks.runsThrough, through: through) {
       answer.flows += 1
       let service = try services[run.service] ?? read.service(run.service)
       services[run.service] = service
-      answer.problems += try look(at: run, of: service, traces: &traces, now: now)
+      answer.problems += try look(at: run, of: service, page: &page, now: now)
     }
     answer.isLast = through >= looks.runsNext
     let next = answer.isLast ? try read.newestRun() : looks.runsNext
@@ -140,10 +138,8 @@ extension WriteTx {
     return answer
   }
 
-  // lookup: as of the page
   private func look(
-    at run: FlowRun, of service: StoredService, traces: inout [SendersTrace: LookedAtTrace],
-    now: Timestamp
+    at run: FlowRun, of service: StoredService, page: inout ReadOnceAPage, now: Timestamp
   ) throws -> [ProblemNews] {
     switch run.outcome {
     case .ok:
@@ -151,37 +147,39 @@ extension WriteTx {
       return []
     case .refused, .failed:
       let news = try [
-        failed(run, of: service, traces: &traces, now: now), repeated(run, of: service, now: now),
+        failed(run, of: service, page: &page, now: now), repeated(run, of: service, now: now),
       ]
       return news.compactMap(\.self)
     }
   }
 
   /// A flow that failed, but where what failed it has a problem: an error of its trace, or a flow that ran inside it.
-  // lookup: as of the page
   private func failed(
-    _ run: FlowRun, of service: StoredService, traces: inout [SendersTrace: LookedAtTrace],
-    now: Timestamp
+    _ run: FlowRun, of service: StoredService, page: inout ReadOnceAPage, now: Timestamp
   ) throws -> ProblemNews? {
     let isAFault = run.rule?.faults.contains(run.word) ?? false
     guard run.outcome == .failed ? run.word != cancelledWord : isAFault else { return nil }
     let trace = lowercaseHex(run.trace)
     let asked = SendersTrace(trace: run.trace, sender: service.kind)
     let looked =
-      try traces[asked]
+      try page.traces[asked]
       ?? LookedAtTrace(
         hasAnErrorWithAProblem: read.hasAnErrorWithAProblem(
           trace: trace, in: service.project, of: service.kind.toldBy),
         runs: read.runs(ofTrace: trace, in: service.project, of: service.kind.toldBy))
-    traces[asked] = looked
+    page.traces[asked] = looked
     guard !looked.hasAnErrorWithAProblem,
       !ranInside(run.span, among: looked.runs).contains(where: \.hasFailed)
     else { return nil }
     return try found(
       run.cause, by: .failed, title: SentText(run.name), of: service, in: run.release, at: now
     ) {
-      let (releases, counted) = try read.countedLately(of: service, at: now)
-      let shares = try read.shares(of: run.cause, in: counted)
+      let (releases, counted) =
+        try page.countedLately[service.id] ?? read.countedLately(of: service, at: now)
+      page.countedLately[service.id] = (releases, counted)
+      let runs = try page.runs[run.nameID] ?? read.runs(of: run.nameID, in: counted)
+      page.runs[run.nameID] = runs
+      let shares = sharesOfAnEnd(run.outcome, word: run.word, among: runs, in: counted)
       func among(_ isAmong: (ReleaseID) -> Bool) -> Share {
         shares.filter { isAmong($0.release) }.reduce(Share(0, of: 0)) { $0 + $1.share }
       }
@@ -245,6 +243,16 @@ extension WriteTx {
 private struct SendersTrace: Hashable {
   var trace: Data
   var sender: ServiceKind
+}
+
+/// What is read once for all the runs of a page, each of which may open a problem.
+private struct ReadOnceAPage {
+  // lookup: as one trace may be of all its runs, found by the trace and by who asks
+  var traces: [SendersTrace: LookedAtTrace] = [:]
+  // lookup: a service's releases and hours, found by the service
+  var countedLately: [ServiceID: (releases: [LiveRelease], in: CountedIn)] = [:]
+  // lookup: how a name's runs ended in these, found by the name: no more rows than the days of a rise make of counts
+  var runs: [RunNameID: [RunsOfAnEnd]] = [:]
 }
 
 /// What the rule of a failed flow asks of its trace.
@@ -327,15 +335,8 @@ extension ReadTx {
       )
       return counted.releases.map { ($0, Share(events[$0] ?? 0, of: wholes[$0] ?? 0)) }
     case .end(let name, let outcome, let word):
-      let runs = try runs(of: name, in: counted)
-      return counted.releases.map { release in
-        let ofIt = runs.filter { $0.release == release }
-        let ended = ofIt.filter { $0.outcome == outcome && $0.word == word.rawValue }
-        return (
-          release,
-          Share(ended.reduce(0) { $0 + $1.runs }, of: ofIt.reduce(0) { $0 + $1.runs })
-        )
-      }
+      return sharesOfAnEnd(
+        outcome, word: word.rawValue, among: try runs(of: name, in: counted), in: counted)
     case .slow(let name):
       guard let place else { return [] }
       let durations = try durations(of: name, in: counted)
@@ -345,5 +346,18 @@ extension ReadTx {
     case .restarted, .silent, .silentFlow, .notFollowed:
       return []
     }
+  }
+}
+
+/// How many of a name's runs ended so, by release.
+private func sharesOfAnEnd(
+  _ outcome: RunOutcome, word: String, among runs: [RunsOfAnEnd], in counted: CountedIn
+) -> [(release: ReleaseID, share: Share)] {
+  counted.releases.map { release in
+    let ofIt = runs.filter { $0.release == release }
+    let ended = ofIt.filter { $0.outcome == outcome && $0.word == word }
+    return (
+      release, Share(ended.reduce(0) { $0 + $1.runs }, of: ofIt.reduce(0) { $0 + $1.runs })
+    )
   }
 }
