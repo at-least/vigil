@@ -222,7 +222,7 @@ func aRootWhosePathHoldsDotsAfterAMissingFolderIsMade(path: String, flushedFolde
     try blobs.write(Data(), to: BlobKey(rawValue: "reports/1/notes/x"))
     try blobs.write(Data(), to: BlobKey(rawValue: "symbols/1/elf/abc"))
     var deleted = 0
-    try blobs.deleteDays(before: monday.day) { deleted += 1 }
+    try blobs.deleteDays(before: monday.day, askingBeforeEach: {}) { deleted += 1 }
     #expect(deleted == 1)
     #expect(
       !blobs.exists(
@@ -233,6 +233,40 @@ func aRootWhosePathHoldsDotsAfterAMissingFolderIsMade(path: String, flushedFolde
       blobs.exists(.dated(.reports, project: ProjectID(rawValue: 1), at: monday, name: "kept")))
     #expect(blobs.exists(BlobKey(rawValue: "reports/1/notes/x")))
     #expect(blobs.exists(BlobKey(rawValue: "symbols/1/elf/abc")))
+  }
+}
+
+/// What asks is asked before each file, the first one too, so what it throws leaves that file and all that would come after it, and
+/// before each folder, so that one emptied by then stays as well.
+@Test(arguments: [0, 1, 3, 4])
+func noBodyGoesOnceWhatIsAskedBeforeEachThrows(_ asked: Int) async throws {
+  struct NoMore: Error {}
+  try await withFolder { root in
+    let blobs = Blobs(root: root)
+    let day: Int64 = 86_400_000_000
+    // three in one hour of the first day, and one of the day after
+    let keys = [(0, "a"), (0, "b"), (0, "c"), (1, "d")].map { days, name in
+      BlobKey.dated(
+        .reports, project: ProjectID(rawValue: 1),
+        at: Timestamp(rawValue: (20_000 + days) * day), name: name)
+    }
+    for key in keys { try blobs.write(Data(), to: key) }
+    var answers = 0
+    var deleted = 0
+    #expect(throws: NoMore.self) {
+      try blobs.deleteDays(
+        before: 20_059,
+        askingBeforeEach: {
+          guard answers < asked else { throw NoMore() }
+          answers += 1
+        }, deleted: { deleted += 1 })
+    }
+    let left = keys.filter(blobs.exists).map { String($0.rawValue.suffix(1)) }
+    // the fourth is asked of the hour's folder
+    #expect(left == Array(["a", "b", "c", "d"].dropFirst(min(asked, 3))))
+    #expect(deleted == 0)
+    let hour = root.appending(path: "reports/1/2024/10/04/00").path
+    #expect(FileManager.default.fileExists(atPath: hour) == (asked < 4))
   }
 }
 
@@ -331,7 +365,7 @@ private func deleteSymbolFiles(_ blobs: Blobs, unless isNamed: (BlobKey) throws 
       group.addTask { _ = try blobs.deleteDatedBodies(of: project) }
       try await group.waitForAll()
       try writeBodies()
-      group.addTask { try blobs.deleteDays(before: 1) {} }
+      group.addTask { try blobs.deleteDays(before: 1, askingBeforeEach: {}, deleted: {}) }
       group.addTask { _ = try blobs.deleteDatedBodies(of: project) }
       try await group.waitForAll()
     }
@@ -395,7 +429,9 @@ private func deleteSymbolFiles(_ blobs: Blobs, unless isNamed: (BlobKey) throws 
     #expect(left == [FolderNotDeleted(path: "\(held)/01", errno: EACCES)])
     #expect(left.map(\.why) == ["Permission denied (errno 13)"])
     // the daily sweep's deletion ends at one, by an error that says what to do
-    let ending = #expect(throws: FolderNotDeleted.self) { try blobs.deleteDays(before: 365) {} }
+    let ending = #expect(throws: FolderNotDeleted.self) {
+      try blobs.deleteDays(before: 365, askingBeforeEach: {}, deleted: {})
+    }
     #expect(
       ending?.description
         == "the folder \(held)/01 is empty and could not be deleted (rmdir): Permission denied (errno 13). Give the user "
@@ -441,7 +477,7 @@ private func deleteSymbolFiles(_ blobs: Blobs, unless isNamed: (BlobKey) throws 
         ))
     }
     var deleted = 0
-    try blobs.deleteDays(before: 20_059) { deleted += 1 }
+    try blobs.deleteDays(before: 20_059, askingBeforeEach: {}) { deleted += 1 }
     #expect(deleted == 3)
     let folder = blobs.root.appending(path: "reports/1")
     #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["2024"])
@@ -463,7 +499,7 @@ private func deleteSymbolFiles(_ blobs: Blobs, unless isNamed: (BlobKey) throws 
         at: folder.appending(path: left), withIntermediateDirectories: true)
     }
     // 2024-12-02
-    try blobs.deleteDays(before: 20_059) {}
+    try blobs.deleteDays(before: 20_059, askingBeforeEach: {}, deleted: {})
     #expect(
       try FileManager.default.subpathsOfDirectory(atPath: folder.path).sorted() == [
         "2024", "2024/12", "2025",
@@ -481,7 +517,7 @@ private func deleteSymbolFiles(_ blobs: Blobs, unless isNamed: (BlobKey) throws 
     try blobs.write(
       Data(), to: .dated(.reports, project: ProjectID(rawValue: 1), at: body, name: "only"))
     var deleted = 0
-    try blobs.deleteDays(before: 20_059) { deleted += 1 }
+    try blobs.deleteDays(before: 20_059, askingBeforeEach: {}) { deleted += 1 }
     #expect(deleted == 1)
     let folder = blobs.root.appending(path: "reports/1")
     #expect(

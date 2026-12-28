@@ -107,7 +107,7 @@ func heldBeside(_ service: Service) async throws -> (Service, lever: URL) {
         String(data: try restarted.blobs.read(BlobKey(rawValue: key)), encoding: .utf8))
       #expect(crash.contains("app.shop.Cart.place"))
     }
-    try restarted.blobs.deleteDays(before: now.day + 1) {}
+    try restarted.blobs.deleteDays(before: now.day + 1, askingBeforeEach: {}, deleted: {})
     #expect(try bodies(under: folder).isEmpty)
   }
 }

@@ -65,12 +65,17 @@ extension Service {
       guard let page else { break }
       took(page)
     }
-    try blobs.deleteDays(before: before.day) {
+    try deleteDaysOfBodies(before: before.day) {
       sweep.days += 1
       stepped()
-      // the last backup goes back then, whose rows may name the bodies of the next day
-      if let lost = store.lost { throw lost }
     }
+  }
+
+  /// Deletes the days' directories of bodies before `day`, and calls `deleted` after each. It ends with the loss of the database at
+  /// the first file after it was found, by whichever call: the last backup goes back then, whose rows may name the bodies.
+  func deleteDaysOfBodies(before day: Int64, deleted: () -> Void) throws {
+    try blobs.deleteDays(
+      before: day, askingBeforeEach: { if let lost = store.lost { throw lost } }, deleted: deleted)
   }
 }
 

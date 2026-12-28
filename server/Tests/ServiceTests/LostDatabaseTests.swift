@@ -53,16 +53,36 @@ private func lose(_ serve: Service, held lever: URL) throws {
   }
 }
 
+/// Writes a body of each age in days, which is past its keeping.
+private func writeBodies(ofDaysAgo ages: [Int], in service: Service) async throws {
+  for age in ages {
+    let key = BlobKey.dated(
+      .reports, project: shop, at: now.adding(-Int64(age) * 86_400_000_000), name: "body")
+    try await service.blobs.write(unnamed: [(key: key, bytes: Data())], by: .app)
+  }
+}
+
+/// A loss may be found after the sweep's last page of rows and before its first body: that one stays too.
+@Test func aSweepDeletesNoBodyOnceTheDatabaseWasFoundLost() async throws {
+  try await withService(losesItsFiles: true) { service, _, _ in
+    try await writeBodies(ofDaysAgo: [50, 51, 52], in: service)
+    let path = service.store.path
+    try FileManager.default.moveItem(atPath: path, toPath: path + ".away")
+    await #expect(throws: lost) { try await service.lookForTheDatabasesFiles() }
+    var days = 0
+    #expect(throws: lost) {
+      try service.deleteDaysOfBodies(before: startOfKeptDays(now: now).day) { days += 1 }
+    }
+    #expect(days == 0)
+    #expect(try service.bodies() == 3)
+  }
+}
+
 /// The rows of the last backup name the bodies that a sweep deletes after the rows at the path: once a loss is found, between two
 /// days here, no other day goes.
 @Test func aSweepDeletesNoDayOnceTheDatabaseWasFoundLost() async throws {
   try await withService(losesItsFiles: true) { service, _, _ in
-    let day: Int64 = 86_400_000_000
-    for age in [50, 51, 52] {
-      let key = BlobKey.dated(
-        .reports, project: shop, at: now.adding(-Int64(age) * day), name: "body")
-      try await service.blobs.write(unnamed: [(key: key, bytes: Data())], by: .app)
-    }
+    try await writeBodies(ofDaysAgo: [50, 51, 52], in: service)
     let path = service.store.path
     var swept: Sweep?
     await #expect(throws: lost) {
@@ -81,9 +101,7 @@ private func lose(_ serve: Service, held lever: URL) throws {
         })
     }
     #expect(swept?.days == 1)
-    let left = try FileManager.default.subpathsOfDirectory(atPath: service.blobs.root.path)
-      .count { $0.hasPrefix("reports/") && $0.hasSuffix("/body") }
-    #expect(left == 2)
+    #expect(try service.bodies() == 2)
   }
 }
 

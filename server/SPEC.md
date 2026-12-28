@@ -144,7 +144,9 @@ ends, whatever comes back to the path. From then on:
 - Nothing is written to the database or its paths, and nothing is deleted there or in `BLOB_DIR`: the Store begins no read and no write,
   so none waits for a lock that another connection holds, and one that waited as the loss was found is refused; a call under way that
   fails by whatever cause throws the loss in the place of its own error; `Store.close` is refused, as a close would write the log into a file that was emptied and delete the
-  log at the path, which may be another's; and no body and no symbol file goes, as the last backup's rows may name it. A batch or an
+  log at the path, which may be another's; and no body and no symbol file goes, as the last backup's rows may name it: the
+  sweep asks for a loss right before each file that it deletes, also in the midst of a day (`Service.deleteDaysOfBodies`), so that
+  one alone can go whose deletion begins in the microseconds in which the loss is found. A batch or an
   upload whose look came before the loss may still write its file, which no row names: it goes as what a kill leaves does.
 - An admin command that meets a loss, by a call or as it closes, ends with an error of the same words and the same status.
 

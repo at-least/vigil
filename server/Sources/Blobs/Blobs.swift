@@ -387,12 +387,17 @@ public struct Blobs: Sendable {
   /// Deletes a folder with what is in it, a file at a time, as others delete there and write there meanwhile (an upload
   /// discards its file, the worker deletes a body): `removeItem` of the folder throws where a file that it saw is gone. Here
   /// that counts as deleted, and a folder that something came to meanwhile stays with it. What is no folder is deleted as
-  /// a file, a link to a folder too: what it leads to stays.
-  private func deleteFolder(_ folder: URL) throws {
-    guard try isFolder(folder) else { return try deleteFile(folder) }
-    for name in try names(in: folder) {
-      try deleteFolder(folder.appending(path: name))
+  /// a file, a link to a folder too: what it leads to stays. `mayGoOn` is called right before each file and each folder goes, and
+  /// what it throws ends the deletion there.
+  private func deleteFolder(_ folder: URL, askingBeforeEach mayGoOn: () throws -> Void) throws {
+    guard try isFolder(folder) else {
+      try mayGoOn()
+      return try deleteFile(folder)
     }
+    for name in try names(in: folder) {
+      try deleteFolder(folder.appending(path: name), askingBeforeEach: mayGoOn)
+    }
+    try mayGoOn()
     try deleteIfEmpty(folder)
   }
 
@@ -518,8 +523,11 @@ public struct Blobs: Sendable {
 
   /// Deletes the dated bodies' directories (`<kind>/<project>/YYYY/MM/DD`) of the days before `day`, days since the
   /// epoch in UTC, and calls `deleted` after each, so where one cannot be deleted, or its task is cancelled, those before it
-  /// are known; a name that is no date is left alone.
-  public func deleteDays(before day: Int64, deleted: () throws -> Void) throws {
+  /// are known; a name that is no date is left alone. `mayGoOn` throws where no more is to be deleted: it is called right before
+  /// each file goes, and each folder, a month's and a year's too.
+  public func deleteDays(
+    before day: Int64, askingBeforeEach mayGoOn: () throws -> Void, deleted: () -> Void
+  ) throws {
     for kind in DatedBody.allCases {
       for project in try names(in: root.appending(path: kind.rawValue)) {
         let projectFolder = root.appending(path: "\(kind.rawValue)/\(project)")
@@ -532,16 +540,20 @@ public struct Blobs: Sendable {
                 daysSinceEpoch(year: y, month: m, day: d) < day
               else { continue }
               try Task.checkCancellation()
-              try deleteFolder(projectFolder.appending(path: "\(year)/\(month)/\(date)"))
-              try deleted()
+              try deleteFolder(
+                projectFolder.appending(path: "\(year)/\(month)/\(date)"), askingBeforeEach: mayGoOn
+              )
+              deleted()
             }
             // a month or a year is tried once all of it is before `day`, whichever pass emptied it: a body may be on its way
             // into one that is not over, and would find no folder to be written in
             if daysSinceEpoch(year: m == 12 ? y + 1 : y, month: m % 12 + 1, day: 1) <= day {
+              try mayGoOn()
               try deleteIfEmpty(projectFolder.appending(path: "\(year)/\(month)"))
             }
           }
           if daysSinceEpoch(year: y + 1, month: 1, day: 1) <= day {
+            try mayGoOn()
             try deleteIfEmpty(projectFolder.appending(path: year))
           }
         }
