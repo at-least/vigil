@@ -115,6 +115,7 @@ let tablesOfAProject: [TableOfAProject] = [
     name: "run_names", among: .services,
     referring: [.init(name: "awaited", column: "name_id")]),
   .init(name: "instances", among: .services),
+  .init(name: "silences", among: .services),
   .init(
     name: "releases", among: .services,
     referring: [

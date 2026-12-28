@@ -529,6 +529,23 @@ let schema: [SQL] = [
   """
   CREATE INDEX "absences_by_end" ON "absences"("to_at")
   """,
+  // when no process of a server's service sent, as a look tells of one that was killed or fell silent: from the last sign of any on, until
+  // the next one started or sent again, NULL while none did
+  """
+  CREATE TABLE "silences" (
+    "id" INTEGER PRIMARY KEY AUTOINCREMENT,
+    "service_id" INTEGER NOT NULL REFERENCES "services"("id") ON DELETE CASCADE,
+    "from_at" INTEGER NOT NULL,
+    "to_at" INTEGER
+  )
+  """,
+  """
+  CREATE INDEX "silences_by_start" ON "silences"("service_id", "from_at")
+  """,
+  // each batch of a server's ends those that go on
+  """
+  CREATE INDEX "silences_going_on" ON "silences"("service_id") WHERE "to_at" IS NULL
+  """,
   // an `ok` run whose flow's rule wants an `ok` of another flow after it, until it is known whether that came
   """
   CREATE TABLE "awaited" (

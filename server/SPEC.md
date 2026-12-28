@@ -257,7 +257,7 @@ tables of runs, of counts by the hour and of a sender's day.
 - **`instances`**: a server's processes alone, written once an instance and never
   swept (a process may outlive `keptDays`, and its row is one a start). `is_judged` is set once a look has told what became of one that
   fell silent, and taken back as it sends again.
-- **`problems`**, **`problem_log`**, **`problem_fix_releases`**, **`looks`**, **`absences`**, **`awaited`** and **`first_installs`**: 6.8 and 6.1.
+- **`problems`**, **`problem_log`**, **`problem_fix_releases`**, **`looks`**, **`absences`**, **`silences`**, **`awaited`** and **`first_installs`**: 6.8 and 6.1.
 - **`symbol_files`**: the ids one file answers for name that one file.
 - **`tool_days`**: how often each agent tool is called, and the bytes of what it answered.
 - **`symbolless_binaries`**: the declared symbol-less binaries, with why a person declared each.
@@ -1461,8 +1461,10 @@ Service (Problems.swift) and the journal do.
     `whatIsNotTold` says which days and how many groups that leaves.
   - Of an end or a slow name that holds another one in most of its runs, the inner one is told (`ofTheirOwn`), as there the fault is: where it rose too, or has a
     problem that is not over (`ProblemState.isOver`), as one that is gone or quiet says nothing of what is met now. And an app's end that failed
-    while a server was silent, or whose error has a problem, is told by that. A server was silent from the last sign of the process until the next start of
-    one of its service on whichever host, as one that is taken away for good leaves the others to serve.
+    while a server was silent, or whose error has a problem, is told by that. A server was silent only while none
+    of its processes sent, on whichever host: from the last sign of one that was killed or fell silent until the next one started or one that lived already sent
+    again. Where another process served on, or the next one had started before that last sign, as in a deploy, it was not silent, though the process is told of. Each
+    silence is a row of `silences`, whatever became of the host's problem, so a host that falls silent again tells of that time too.
   - `slower` asks two things: that more runs are longer than the p95 of before, which says that it is no chance, and that the p95 is
     longer too, which says that it is worth a look.
 - **`silent` is found once a silence**, of a process, of a flow and of a run that was not followed. A process that another one came after is `restarted`'s.

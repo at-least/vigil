@@ -32,9 +32,6 @@ public struct Asked: Equatable, Sendable {
 let maxRowsOfASuspect = 5_000
 let runsLookedInto = 40
 
-/// The most hosts whose silence may tell of a failure of an app, those that fell silent last. A guess, measured on no app.
-private let maxSilencesLookedAt = 100
-
 /// A name of an operation, as the hour's look goes through them.
 public struct AskedName: Equatable, Sendable {
   public var id: RunNameID
@@ -124,7 +121,6 @@ extension ReadTx {
     let looked = rows.lazy.filter { $0.release.rawValue >= release.rawValue }.prefix(runsLookedInto)
     guard !looked.isEmpty else { return suspect }
     let isSlow = facts.rule == .slower
-    let silences = service.kind == .app && !isSlow ? try silences(in: service.project) : []
     let toldBy = service.kind.toldBy
     var told = 0
     // lookup: how many of the runs had something of the cause inside them, found by the cause
@@ -134,8 +130,8 @@ extension ReadTx {
       let ran = ranInside(
         row.span, among: try runs(ofTrace: trace, in: service.project, of: toldBy))
       let isOfASilence =
-        !ran.contains { $0.service != service.id }
-        && silences.contains { $0.from <= row.at && row.at <= $0.to }
+        try service.kind == .app && !isSlow && !ran.contains { $0.service != service.id }
+        && wasSilent(aServerOf: service.project, at: row.at)
       if try !isSlow
         && (isOfASilence || hasAnErrorWithAProblem(trace: trace, in: service.project, of: toldBy))
       {
@@ -152,33 +148,15 @@ extension ReadTx {
     return suspect
   }
 
-  /// When a server of the project was silent, as far as the newest problems of its hosts tell of it: from the last sign of a process until
-  /// the next start of one of its service, on whichever host, as one that is taken away for good leaves the others to serve.
-  private func silences(in project: ProjectID) throws -> [Absence] {
-    try db.rows(
+  /// Whether a server of the project was silent at `time`, as far as a look has told of it (`silences`). The newest silence of a service that
+  /// began by then says it: an older one ended by the sign that the newer begins with.
+  private func wasSilent(aServerOf project: ProjectID, at time: Timestamp) throws -> Bool {
+    try db.row(
       """
-      SELECT cause, facts FROM problems WHERE project_id = \(project.rawValue) AND (cause BETWEEN '{"restarted"' AND '{"restarted#'
-      OR cause BETWEEN '{"silent"' AND '{"silent#') ORDER BY found_at DESC LIMIT \(maxSilencesLookedAt)
-      """
-    ).compactMap { row in
-      let service: ServiceID
-      switch try row.json("cause") as Cause {
-      case .silent(let of, _), .restarted(let of, _): service = of
-      case .group, .end, .slow, .silentFlow, .notFollowed: return nil
-      }
-      let lastSign: Timestamp
-      switch try row.json("facts") as ProblemFacts {
-      case .silentProcess(let silent): lastSign = silent.lastSign
-      case .restarted(let restart): lastSign = restart.lastSign
-      default: return nil
-      }
-      let next: Timestamp? = try db.row(
-        """
-        SELECT MIN(started_at) AS started_at FROM instances INDEXED BY instances_by_life
-        WHERE service_id = \(service.rawValue) AND last_at > \(lastSign.rawValue) AND started_at > \(lastSign.rawValue) AND counts
-        """)?.rawIfAny("started_at")
-      return Absence(from: lastSign, to: next ?? Timestamp(rawValue: .max))
-    }
+      SELECT 1 FROM services CROSS JOIN silences ON silences.id = (SELECT id FROM silences WHERE service_id = services.id
+      AND from_at <= \(time.rawValue) ORDER BY from_at DESC LIMIT 1)
+      WHERE services.project_id = \(project.rawValue) AND (to_at IS NULL OR to_at >= \(time.rawValue)) LIMIT 1
+      """) != nil
   }
 
   /// The share of a problem's cause in the releases of `counted`, with each caller counted once a day, as the share was that the

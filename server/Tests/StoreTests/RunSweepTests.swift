@@ -395,6 +395,30 @@ extension Store {
   }
 }
 
+/// A server's silence tells of the runs of its time, so it is kept for as long as they are; one that goes on is of any run to come.
+@Test func aSilenceGoesWithTheRunsOfItsTime() async throws {
+  try await withStore { store, _ in
+    try await store.write { tx in
+      let shop = try Shop(tx)
+      for (instance, start) in [("a", -60 * day), ("b", -50 * day), ("c", -2 * day)] {
+        let started = noon.adding(start)
+        try tx.sawInstance(
+          instance, host: instance, of: shop.api, release: shop.ofServer, startedAt: started,
+          stoppedAt: nil, counts: true, at: started)
+        _ = try tx.lookForSilentProcesses(
+          of: try tx.read.service(shop.api), after: nil, limit: 9, at: started.adding(day))
+      }
+    }
+    let silences: SQL = """
+      SELECT ((from_at - \(noon.rawValue)) / \(day)) || ':' || COALESCE((to_at - \(noon.rawValue)) / \(day), '') AS what
+      FROM silences ORDER BY from_at
+      """
+    #expect(try await store.texts(silences) == ["-60:-50", "-50:-2", "-2:"])
+    _ = try await store.sweepAll(at: noon, rows: 100)
+    #expect(try await store.texts(silences) == ["-50:-2", "-2:"])
+  }
+}
+
 /// A row of counts stays at the most it holds, so none of a sum over them passes what SQLite adds up.
 @Test func aRowOfHoursHoldsAMost() async throws {
   try await withStore { store, _ in

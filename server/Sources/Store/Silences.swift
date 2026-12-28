@@ -89,6 +89,7 @@ extension WriteTx {
       try judge(process, of: service)
       // one that stopped or was replaced while vigil did not hear could not say so
       guard heard.isWhole(from: process.lastAt, to: start) else { continue }
+      try sawNoneSend(of: service.id, from: process.lastAt)
       news += try [
         found(
           .restarted(service.id, host: SentText(process.host)), by: .restarted,
@@ -115,6 +116,7 @@ extension WriteTx {
         try next(process, of: service, heard) == nil
       else { continue }
       try judge(process, of: service)
+      try sawNoneSend(of: service.id, from: process.lastAt)
       news += try [
         found(
           .silent(service.id, host: SentText(process.host)), by: .silent,
@@ -138,6 +140,21 @@ extension WriteTx {
       heard.length(from: process.lastAt, to: start) <= silentAfter
     else { return nil }
     return start
+  }
+
+  /// Writes down the silence of a service whose process gave its last sign at `time`, which goes on until the first other one started
+  /// after it, or a batch comes (`sawInstance`). Where one that lived already gave a sign after it there is none: that one served on.
+  private func sawNoneSend(of service: ServiceID, from time: Timestamp) throws {
+    let end: Timestamp? = try db.row(
+      """
+      SELECT MIN(MAX(started_at, \(time.rawValue))) AS to_at FROM instances INDEXED BY instances_by_life
+      WHERE service_id = \(service.rawValue) AND last_at > \(time.rawValue) AND counts
+      """)?.rawIfAny("to_at")
+    guard end != time else { return }
+    try db.execute(
+      """
+      INSERT INTO silences (service_id, from_at, to_at) VALUES (\(service.rawValue), \(time.rawValue), \(end?.rawValue))
+      """)
   }
 
   private func judge(_ process: Living, of service: StoredService) throws {

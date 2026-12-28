@@ -266,9 +266,10 @@ func endsSwept(among ends: ClosedRange<Int64>) -> SQL {
 }
 
 /// The deletions of a sweep's last transaction, which no page bounds: of the names without an end, but for a flow whose rule was
-/// said in the days that are counted or that a problem is of; of the days' bounds; and of the times in which vigil could not hear a server,
-/// which no silence of a year and more reckons with. All are few: a service has `maxRunNames` names of production's,
-/// as many that debug builds alone ran, and `otherRuns`, a project two bounds for each kept day, and vigil a minute's look one absence at the most.
+/// said in the days that are counted or that a problem is of; of the days' bounds; of the times in which vigil could not hear a server,
+/// which no silence of a year and more reckons with; and of the servers' silences that ended before the runs that are kept. All are few: a service
+/// has `maxRunNames` names of production's, as many that debug builds alone ran, and `otherRuns`, a project two bounds for each kept day, vigil a
+/// minute's look one absence at the most, and a service one silence at the most for each of its processes that was killed.
 func lastOfRunsSwept(_ keeping: Keeping) -> [SQL] {
   [
     """
@@ -278,5 +279,9 @@ func lastOfRunsSwept(_ keeping: Keeping) -> [SQL] {
     """,
     "DELETE FROM sender_days WHERE day < \(keeping.runsBefore.day)",
     "DELETE FROM absences WHERE to_at < \(Timestamp(clampingHours: keeping.countsBefore).rawValue)",
+    """
+    DELETE FROM silences WHERE service_id IN (SELECT id FROM services) AND from_at < \(keeping.runsBefore.rawValue)
+    AND to_at < \(keeping.runsBefore.rawValue)
+    """,
   ]
 }
