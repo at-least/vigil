@@ -506,3 +506,47 @@ func aProblemDismissedAfterAQuietWeekReturnsAsItComesMoreOften(
     #expect(try await service.lookHourly(at: next).problems.map(\.what) == [.moreOften])
   }
 }
+
+/// A refusal that one caller had again and again, and whose share rose after, has a fix that is judged by the share: it is back as
+/// that rose again or as one caller tries on again, and gone as the share is what it was, however few the hours. One that a caller brought
+/// back has its share again by the hour's look, as the days that it asks of hold the rise still.
+@Test(arguments: [
+  (refused: 10, caller: String?.none, news: [ProblemNews.What.gone], by: [Rule.more]),
+  (refused: 80, caller: nil, news: [.back], by: [.more]),
+  (refused: 5, caller: "user:2", news: [.back, .joined], by: [.repeated, .more]),
+])
+func whatWasRepeatedAndThenRoseIsJudgedByItsShare(
+  refused: Int, caller: String?, news: [ProblemNews.What], by found: [Rule]
+) async throws {
+  try await withService { service, _, _ in
+    let bearsFive = [rule("order")]
+    try await service.lookFor(minutes: 1, after: noon.adding(-2 * aMinute))
+    try await service.take(
+      flows(1_000, 100, in: "c1", from: 0, at: noon, rules: bearsFive), at: noon)
+    let now = noon.adding(anHour)
+    try await service.take(
+      flows(20, 5, in: "c2", from: 2_000, at: now, caller: "user:1"), at: now)
+    try await service.lookFor(minutes: 8, after: now)
+    #expect(try await service.told() == [Told(.repeated, of: "order")])
+    try await service.take(flows(400, 120, in: "c2", from: 3_000, at: now), at: now)
+    let risen = try await service.lookHourly(at: now.adding(10 * aMinute))
+    #expect(risen.problems.map(\.what) == [.joined])
+    let problem = try #require(try await service.allProblems().first)
+    #expect(problem.rules == [.repeated, .more])
+    #expect(problem.facts.rule == .more)
+    let mended = now.adding(anHour)
+    try await service.release("c3", commits: [sha("3")], at: mended)
+    try await service.markFixed(problem.id, by: sha("3"), who: "claude", now: mended)
+    try await service.take(
+      flows(200, refused, in: "c3", from: 5_000, at: mended, caller: caller), at: mended)
+    var told: [ProblemNews] = []
+    for minute in 1...8 {
+      told += try await service.lookEachMinute(
+        now: mended.adding(Int64(minute) * aMinute), isTheFirst: false, wentOn: {}
+      ).problems
+    }
+    told += try await service.lookHourly(at: mended.adding(10 * aMinute)).problems
+    #expect(told.map(\.what) == news)
+    #expect(told.map(\.rule) == found)
+  }
+}

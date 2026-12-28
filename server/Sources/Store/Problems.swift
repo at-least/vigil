@@ -168,7 +168,16 @@ extension WriteTx {
         found = MIN(found + \(times), \(maxStoredCount)), found_at = \(now.rawValue) WHERE id = \(held.id.rawValue)
         """)
       guard isNew else { return nil }
-      try log(.joined(try facts()), of: held.id, who: nil, at: now)
+      let facts = try facts()
+      // from then on it has a share, which its fix is judged by, in the releases from this one on
+      if held.facts.rule.countsWhatItFinds, !rule.countsWhatItFinds {
+        try db.execute(
+          """
+          UPDATE problems SET facts = \(try storedJSON(facts)), release_id = \(release.rawValue)
+          WHERE id = \(held.id.rawValue)
+          """)
+      }
+      try log(.joined(facts), of: held.id, who: nil, at: now)
       return news(.joined, held.id)
     case .dismissed:
       guard times > 0 else { return nil }

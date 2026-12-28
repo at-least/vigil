@@ -320,11 +320,12 @@ public struct StoredProblem: Equatable, Sendable {
   public var project: ProjectID
   public var cause: Cause
   public var service: ServiceID
-  /// In which it was opened last; nil once that is gone.
+  /// That of `facts`, in which it was opened last or, found then without a share, had one first; nil once that is gone.
   public var release: ReleaseID?
   public var title: SentText
   /// The rules that found it since then, the first of them the one that opened it.
   public var rules: [Rule]
+  /// What opened it, or the first that had a share where that had none: what its mark is judged by.
   public var facts: ProblemFacts
   public var openedAt: Timestamp
   public var state: ProblemState

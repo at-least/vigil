@@ -11,7 +11,7 @@ extension ReadTx {
     guard case .fixed(let fix) = problem.mark,
       let first = try firstRelease(holdingTheFixOf: problem.id)
     else { return nil }
-    guard !(problem.rules.first ?? problem.facts.rule).countsWhatItFinds else {
+    guard !problem.facts.rule.countsWhatItFinds else {
       let measure = FixMeasure(
         since: Share(0, of: hours(from: first.liveAt, to: now)),
         during: Share(
@@ -64,7 +64,7 @@ extension ReadTx {
   /// ones in which anything of its cause's whole ran, and where nothing did the one that it was opened with; or how often it was found
   /// in how many hours.
   func rate(of problem: StoredProblem, at now: Timestamp) throws -> Share {
-    if (problem.rules.first ?? problem.facts.rule).countsWhatItFinds {
+    if problem.facts.rule.countsWhatItFinds {
       return Share(problem.found, of: hours(from: problem.foundFrom, to: now))
     }
     var rate = Share(0, of: 0)
@@ -228,7 +228,7 @@ extension WriteTx {
   /// dismissed comes more often. `asking` is of how many a look asks.
   public func judge(_ id: ProblemID, asking: Int, at now: Timestamp) throws -> ProblemNews? {
     guard let problem = try read.problem(id), let mark = problem.mark else { return nil }
-    let rule = problem.rules.first ?? problem.facts.rule
+    let rule = problem.facts.rule
     func news(_ what: ProblemNews.What) -> ProblemNews {
       ProblemNews(what, problem: id, project: problem.project, service: problem.service, rule: rule)
     }

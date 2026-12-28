@@ -1474,7 +1474,9 @@ Service (Problems.swift) and the journal do.
   which the fix may have brought under what the share was before the problem. A problem that had no share, as `repeated` found it, has none to be back over, and a
   rise in a release that holds its fix opens it as it would a new one.
 - **What `repeated`, `restarted` and `silent` find has no share**, as it is a caller, a process or a silence. The problem's own row counts how often, and its rate is by
-  the hour, from `daysOfARise` before it was opened, as one finding in the hour of its opening would say that it comes every hour.
+  the hour, from `daysOfARise` before it was opened, as one finding in the hour of its opening would say that it comes every hour. Where a rule that has a share finds such a problem while it is open, as `more` does the
+  refusals that one caller was the first to have again and again, the problem has the facts and the release of that rule from then on, and its fix and its dismissal are
+  judged by the share. One more finding in a release that holds the fix brings it back all the same.
 - **`quiet`**: nothing was met in the month since the fix went live, and it is said that too few runs tell, and not that it is mended. One that
   was met since stays `fixed` until the runs tell.
 - **A dismissed one** opens again as it comes `returnsAt` times as often as when it was dismissed, and by the test of chance, so that a second event of a rare thing does not.
