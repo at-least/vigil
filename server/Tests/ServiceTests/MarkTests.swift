@@ -391,3 +391,43 @@ func aMendedSlownessIsBackByWhatWouldOpenIt(
     #expect(try await service.lookHourly(at: now).problems.map(\.what) == [.back])
   }
 }
+
+/// A crash of a release that is not live opens nothing; one that holds the fix opens the problem again once it is live, and leaves
+/// one that was dismissed.
+@Test(arguments: [ProblemState.fixed, .gone, .quiet, .dismissed])
+func whatAReleaseMetBeforeItWasLiveBringsAFixedProblemBack(state: ProblemState) async throws {
+  try await withService { service, _, _ in
+    try await service.goLive("1", at: noon)
+    try await service.take(phone(crashes: [crashed(in: "save", at: noon)]), at: noon)
+    try await service.readAll(now: noon)
+    let problem = try #require(try await service.allProblems().first)
+    if state == .dismissed {
+      try await service.dismiss(problem.id, reason: "a test's", who: "claude", now: noon)
+    } else {
+      try await service.markFixed(problem.id, by: sha("3"), who: "claude", now: noon)
+      try await service.store.write { tx in try tx.set(state, of: problem.id, at: noon) }
+    }
+    let now = noon.adding(anHour)
+    for version in ["2", "3"] {
+      try await service.release(version, app: true, commits: [sha(Character(version))], at: now)
+      try await service.take(
+        phone(crashes: [crashed(in: "save", at: now)], version: version, launched: now), at: now)
+    }
+    try await service.readAll(now: now)
+    #expect(try await service.lookHourly(at: now).problems == [])
+    func launch(_ version: String, at time: Timestamp) async throws {
+      for install in ["p2", "p3"] {
+        try await service.take(phone(install: install, version: version, launched: time), at: time)
+      }
+    }
+    // one that does not hold the fix says nothing of it
+    try await launch("2", at: now)
+    #expect(try await service.lookHourly(at: now.adding(anHour)).problems == [])
+    #expect(try await service.allProblems().first?.state == state)
+    try await launch("3", at: now.adding(anHour))
+    let look = try await service.lookHourly(at: now.adding(2 * anHour))
+    #expect(look.problems.map(\.what) == (state == .dismissed ? [] : [.back]))
+    #expect(try await service.allProblems().first?.state == (state == .dismissed ? state : .open))
+    #expect(try await service.lookHourly(at: now.adding(3 * anHour)).problems == [])
+  }
+}

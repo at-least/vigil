@@ -1465,7 +1465,8 @@ Service (Problems.swift) and the journal do.
 - **`gone`**: the share since fell by the test of chance, and little is left of what it had risen by (`leftOfAFixedRise`) over the share before the problem. Until then
   `isFixed` says how many runs would tell.
 - **`back`**, in a release that holds the fix. For `crash`, `error` and `failed` a single one is enough: the cause is an event that the fix was to end, and one
-  that is met says that it did not. For `repeated`, `restarted` and `silent` it is one more finding, by the same reason. For `more` and
+  that is met says that it did not. What such a release met before it was live opens nothing then, and the hour's look opens the problem again once it is, by
+  the counts of the last `daysOfARise` days; one that was dismissed stays so. For `repeated`, `restarted` and `silent` it is one more finding, by the same reason. For `more` and
   `slower` it is that the share rose again over the one before the problem, as such an end is met in every release and one of it says nothing.
   It is asked as what opened it was, so with each caller counted once a day, and of a `slower` that the p95 is `leastRise` times the one before too.
   Of a marked one the hour's look at the marks (`judge`) alone says that: what it finds of every name holds the newest releases against those just before them,

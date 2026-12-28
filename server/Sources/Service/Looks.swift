@@ -251,7 +251,7 @@ extension Service {
     try await look.write { tx in try tx.endHour(at: now) }
   }
 
-  /// Opens the problems of the groups that have none yet, and answers the groups of a `warn` whose share rose.
+  /// Opens the problems of the groups that have none yet or whose fix did not hold before its release was live, and answers the groups of a `warn` whose share rose.
   // lookup: how many shares of groups were asked of a service, found by the service
   private func lookAtGroups(
     now: Timestamp, in look: inout LookUnderWay
@@ -273,10 +273,10 @@ extension Service {
       passed = last
       suspects += page.suspects
       shares.merge(page.shares, uniquingKeysWith: +)
-      if !page.unopened.isEmpty {
-        let unopened = page.unopened
+      if !page.toOpen.isEmpty {
+        let toOpen = page.toOpen
         look.came.problems += try await look.write { tx in
-          try unopened.flatMap { try tx.met($0.group, in: $0.release, trace: nil, at: now) }
+          try toOpen.flatMap { try tx.met($0.group, in: $0.release, trace: nil, at: now) }
         }
       }
     }

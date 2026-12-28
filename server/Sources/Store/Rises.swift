@@ -239,23 +239,24 @@ extension ReadTx {
   }
 
   /// Asks of the next groups past `passed` that were met lately. A group that no problem is of, as its release was not live or the
-  /// apps' day was full, is one to open; and one of a `warn` opens by a share that rose alone.
+  /// apps' day was full, is one to open; so is one whose problem is marked with a fix that a live release holds and met it in, as that
+  /// one was not live when it did; and one of a `warn` opens by a share that rose alone.
   // lookup: how many shares were asked of a service, found by the service
   public func askOfGroups(after passed: GroupID, limit: Int, at now: Timestamp) throws -> (
     last: GroupID?,
-    shares: [ServiceID: Int], suspects: [Suspect], unopened: [(group: GroupID, release: ReleaseID)]
+    shares: [ServiceID: Int], suspects: [Suspect], toOpen: [(group: GroupID, release: ReleaseID)]
   ) {
     let day = now.day - Int64(daysOfARise)
     let rows = try db.rows(
       """
       SELECT groups.id, groups.service_id, groups.title, groups.is_warning, groups.seen_day, groups.has_hours,
-      problems.id AS problem FROM groups LEFT JOIN problems ON problems.group_id = groups.id
+      problems.id AS problem, problems.state FROM groups LEFT JOIN problems ON problems.group_id = groups.id
       WHERE groups.id > \(passed.rawValue) ORDER BY groups.id LIMIT \(limit)
       """)
     // lookup: as of the answer
     var shares: [ServiceID: Int] = [:]
     var suspects: [Suspect] = []
-    var unopened: [(group: GroupID, release: ReleaseID)] = []
+    var toOpen: [(group: GroupID, release: ReleaseID)] = []
     // lookup: a service's counts, read once a page, found by the service
     var services: [ServiceID: (of: StoredService, in: CountedIn, wholes: [ReleaseID: Int])] = [:]
     for row in rows {
@@ -271,10 +272,18 @@ extension ReadTx {
       guard let (service, counted, wholes) = services[id] else { continue }
       let events = try events(of: group, in: counted)
       if try !row["is_warning"] {
-        let isUnopened: Bool = try (row["problem"] as Int64?) == nil
-        if isUnopened, let first = counted.releases.first(where: { events[$0] ?? 0 > 0 }) {
-          unopened.append((group, first))
+        let problem: ProblemID? = try row.rawIfAny("problem")
+        let state: ProblemState? = try row.rawIfAny("state")
+        let first = try counted.releases.first { release in
+          guard events[release] ?? 0 > 0 else { return false }
+          guard let problem, let state else { return true }
+          switch state {
+          case .open, .dismissed: return false
+          // of one that nobody marked no release holds a fix
+          case .fixed, .gone, .quiet: return try holdsTheFix(release, of: problem)
+          }
         }
+        if let first { toOpen.append((group, first)) }
         continue
       }
       shares[id, default: 0] += 1
@@ -288,7 +297,7 @@ extension ReadTx {
           facts: .more(.init(since: risen.since, before: risen.before)), release: risen.release,
           chance: risen.chance))
     }
-    return (try rows.last?.raw("id"), shares, suspects, unopened)
+    return (try rows.last?.raw("id"), shares, suspects, toOpen)
   }
 }
 
