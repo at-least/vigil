@@ -1492,6 +1492,10 @@ Service (Problems.swift) and the journal do.
   the problem was marked. A mark and a registration look for those that reach it among the newest `maxReleasesRead` releases, and the release that is registered
   is written down itself however many are newer. A server that nobody registers is named by its commit, which it holds, and no other holds a fix by it that did not before.
   Counted for the fix are the runs of those releases alone, as old versions of an app go on for months.
+- **Which releases a problem is asked of** has one answer (`releasesAsked`): those that hold its fix, where it is marked with one, whatever it came to; those from its own on, where it is open and has
+  no share; and all, where neither is so or the cause has none. By it `gone` and `back` are judged, a flow is read to be silent, a rise joins, and a group is opened by the hour's look.
+  So a flow whose problem is marked fixed is silent only once a live release holds the fix, by the time in which a process of such a release lived, and is back in the newest of these, though a newer one without the
+  fix is live: neither the hours of an old release after a rollback, nor those before the fix came, are counted for it.
 - **`gone`**: the share since fell by the test of chance, and little is left of what it had risen by (`leftOfAFixedRise`) over the share before the problem. Until then
   `isFixed` says how many runs would tell.
 - **`back`**, in a release that holds the fix. For `crash`, `error` and `failed` a single one is enough: the cause is an event that the fix was to end, and one
@@ -1513,8 +1517,8 @@ Service (Problems.swift) and the journal do.
   process; those since its fix went live are of the processes of the releases that hold it alone, so that after a rollback the release before the fix makes nothing `gone`. Where a rule that
   has a share finds such a problem while it is open, as `more` does the refusals that one caller was the first to have again and again, the problem has the facts
   and the release of that rule from then on, and its fix and its dismissal are
-  judged by the share. A rise joins it by the releases from the problem's own on (`asItJoins`): where it is since an older one, as one from before the fix is while the
-  look's days hold it, those since the problem's own are asked against the share before the rise, and where they did not rise it does not join. One more finding in a release that holds the fix brings it back all the same.
+  judged by the share. A rise joins it by the releases that the problem is asked of (`asItJoins`): where it is since another one, as one from before the fix is while the
+  look's days hold it, or one that brought the rise itself where the problem was marked before the look saw it, those are asked against the share before the rise, and where they did not rise it is not told. One more finding in a release that holds the fix brings it back all the same.
 - **`quiet`**: nothing was met in the month since the fix went live, and it is said that too few runs tell, and not that it is mended. One that
   was met since stays `fixed` until the runs tell.
 - **A dismissed one** opens again as it comes `returnsAt` times as often as when it was dismissed, and by the test of chance, so that a second event of a rare thing does not.

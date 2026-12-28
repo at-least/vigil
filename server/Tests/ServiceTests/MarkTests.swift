@@ -583,6 +583,118 @@ func hoursThatVigilDidNotHearSayOfNoFixThatItHolds(vigilHears: Bool, aProcessLiv
   }
 }
 
+/// A shop whose flow `sweep` had no `ok` for three hours, which its rule bears for two, with its open problem.
+private func withASilentFlow(
+  _ body: (Service, _ problem: ProblemID, _ now: Timestamp) async throws -> Void
+) async throws {
+  try await withService { service, _, _ in
+    try await service.lookFor(minutes: 1, after: noon.adding(-2 * aMinute))
+    let now = try await service.runs("c1", from: noon, minutes: 180)
+    let problem = try #require(try await service.allProblems().first)
+    try #require(Told(problem) == Told(.silent, of: "sweep"))
+    try await body(service, problem.id, now)
+  }
+}
+
+extension Service {
+  /// Has a process of the release live for so many minutes, which vigil hears, with an hour's look each ten minutes, and no `ok` of `sweep`; answers
+  /// when it stopped.
+  fileprivate func runs(_ release: String, from start: Timestamp, minutes: Int64) async throws
+    -> Timestamp
+  {
+    let process = ShopProcess(
+      release: release, instance: "\(release) \(start.rawValue)", startedAt: start)
+    for minute in stride(from: 0, through: minutes, by: 5) {
+      let now = start.adding(minute * aMinute)
+      try await take(
+        process.sent(
+          rules: [rule("sweep", longestSilence: 7_200)], stoppedAt: minute == minutes ? now : nil),
+        at: now)
+      try await hear(until: now)
+      if minute % 10 == 0 { try await lookHourly(at: now) }
+    }
+    return start.adding(minutes * aMinute)
+  }
+
+  /// Whether the flow `sweep` is read to be silent.
+  fileprivate func isReadToBeSilent(at now: Timestamp) async throws -> Bool {
+    try await store.read { tx in
+      let api = try #require(try tx.servers().first)
+      let flow = try #require(try tx.flowsWithALongestSilence(of: api.id).first)
+      return try tx.silence(of: flow, of: api, at: now) != nil
+    }
+  }
+}
+
+/// After a rollback the hours of the old release say nothing of the fix of a silent flow. Those of the release that holds it do, before the
+/// rollback and after it, and the flow is back in that one, though a newer one without the fix is live.
+@Test func aFlowThatIsSilentAfterARollbackIsNotBack() async throws {
+  try await withASilentFlow { service, problem, start in
+    try await service.release("c2", commits: [sha("2")], at: start)
+    try await service.markFixed(problem, by: sha("2"), who: "claude", now: start)
+    var now = try await service.runs("c2", from: start, minutes: 10)
+    now = try await service.runs("c1", from: now, minutes: 170)
+    #expect(try await service.told() == [Told(.silent, state: .fixed, of: "sweep")])
+    now = try await service.runs("c3", from: now, minutes: 130)
+    now = try await service.runs("c2", from: now, minutes: 100)
+    #expect(try await service.told() == [Told(.silent, state: .fixed, of: "sweep")])
+    _ = try await service.runs("c2", from: now, minutes: 10)
+    let back = try #require(try await service.allProblems().first)
+    #expect(Told(back) == Told(.silent, of: "sweep"))
+    #expect(try await service.version(of: back) == "c2")
+  }
+}
+
+/// While no live release holds the fix nothing is read to be silent, so a release that comes with it has the whole time of the rule.
+@Test func aFlowWhoseFixIsNotLiveIsNotReadToBeSilent() async throws {
+  try await withASilentFlow { service, problem, start in
+    try await service.markFixed(problem, by: sha("2"), who: "claude", now: start)
+    let now = try await service.runs("c1", from: start, minutes: 180)
+    #expect(try await !service.isReadToBeSilent(at: now))
+    try await service.release("c2", commits: [sha("2")], at: now)
+    let late = try await service.runs("c2", from: now, minutes: 110)
+    #expect(try await !service.isReadToBeSilent(at: late))
+    #expect(try await service.told() == [Told(.silent, state: .fixed, of: "sweep")])
+    _ = try await service.runs("c2", from: late, minutes: 10)
+    #expect(try await service.told() == [Told(.silent, of: "sweep")])
+  }
+}
+
+/// A try-on that was marked before an hour's look saw that the refusals of its release rose has no share to be judged by. The releases that
+/// hold its fix are asked over the share before that rise: one that is as bad brings it back, and one that is as good as before does not.
+@Test(arguments: [
+  (refused: 120, comes: [ProblemNews.What.back]), (refused: 40, comes: []),
+])
+func whatWasRepeatedAndMarkedBeforeItsRiseWasSeenIsAskedOfTheFixsReleases(
+  refused: Int, comes: [ProblemNews.What]
+) async throws {
+  try await withService { service, _, _ in
+    try await service.lookFor(minutes: 1, after: noon.adding(-2 * aMinute))
+    try await service.take(
+      flows(1_000, 100, in: "c1", from: 0, at: noon, rules: [rule("order")]), at: noon)
+    let now = noon.adding(anHour)
+    try await service.take(flows(20, 5, in: "c2", from: 2_000, at: now, caller: "user:1"), at: now)
+    try await service.take(flows(380, 115, in: "c2", from: 3_000, at: now), at: now)
+    try await service.lookFor(minutes: 8, after: now)
+    let problem = try #require(try await service.allProblems().first)
+    #expect(Told(problem) == Told(.repeated, of: "order"))
+    let mended = now.adding(10 * aMinute)
+    try await service.release("c3", commits: [sha("3")], at: mended)
+    try await service.markFixed(problem.id, by: sha("3"), who: "claude", now: mended)
+    try await service.take(flows(400, refused, in: "c3", from: 5_000, at: mended), at: mended)
+    let look = try await service.lookHourly(at: mended.adding(10 * aMinute))
+    #expect(look.problems.map(\.what) == comes)
+    let after = try #require(try await service.allProblems().first)
+    guard !comes.isEmpty else {
+      #expect(Told(after) == Told(.repeated, state: .fixed, of: "order"))
+      return
+    }
+    #expect(Told(after) == Told(.more, of: "order"))
+    #expect(after.facts == .more(.init(since: Share(120, of: 400), before: Share(100, of: 1_000))))
+    #expect(try await service.version(of: after) == "c3")
+  }
+}
+
 /// Every mark is a line of the problem's log with who made it, and one that is taken back opens the problem.
 @Test func aMarkSaysWhoMadeIt() async throws {
   try await withAnError { service, problem, now in

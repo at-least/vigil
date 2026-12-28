@@ -229,7 +229,7 @@ extension ReadTx {
 public struct SilentFlow: Equatable, Sendable {
   fileprivate var service: StoredService
   fileprivate var flow: BoundFlow
-  /// The newest that was live, which it is told of.
+  /// The newest live one that its problem is asked of, which it is told of.
   fileprivate var release: ReleaseID
 }
 
@@ -292,14 +292,19 @@ extension ReadTx {
   }
 
   /// The hour's look at one of them: nil where it is not silent for as long as its rule says, or was told of. The time counts alone in
-  /// which a process of the service lived and vigil heard it: a server that is down, or vigil that was, is told once, and not by each flow.
+  /// which a process of the service lived and vigil heard it: a server that is down, or vigil that was, is told once, and not by each flow. Of one
+  /// whose problem is marked fixed it is the time of the releases that hold the fix, and nothing is silent before one of them is live.
   public func silence(of flow: RunNameID, of service: StoredService, at now: Timestamp) throws
     -> SilentFlow?
   {
     guard let flow = try SilentFlow.basis(of: (flow, service), readBy: self),
-      let newest = try liveReleases(of: service.id, namedSince: 0).last
+      let newest = try releasesAsked(
+        of: flow.problem, among: liveReleases(of: service.id, namedSince: 0).map(\.id)
+      ).last
     else { return nil }
-    let fixLiveAt = try flow.problem.flatMap { try firstRelease(holdingTheFixOf: $0.id)?.liveAt }
+    var marked: ProblemID?
+    if case .fixed = flow.problem?.mark { marked = flow.problem?.id }
+    let fixLiveAt = try marked.flatMap { try firstRelease(holdingTheFixOf: $0)?.liveAt }
     let since = [flow.lastOK, flow.boundFrom, fixLiveAt].compactMap(\.self).max() ?? flow.boundFrom
     // each silence is found once, but one that goes on though its fix is live is so again, whenever it was found
     if let held = flow.problem, held.state == .open || held.state == .dismissed,
@@ -308,10 +313,10 @@ extension ReadTx {
       return nil
     }
     guard
-      try timeHeard(of: service, from: since, to: now)
+      try timeHeard(of: service, from: since, to: now, holdingTheFixOf: marked)
         >= Timestamp(rawValue: 0).adding(seconds: flow.longestSeconds).rawValue
     else { return nil }
-    return SilentFlow(service: service, flow: flow, release: newest.id)
+    return SilentFlow(service: service, flow: flow, release: newest)
   }
 }
 

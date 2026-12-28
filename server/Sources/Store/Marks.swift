@@ -25,7 +25,7 @@ extension ReadTx {
     }
     let shares = try sharesOfAProblem(problem, days: keptDays, at: now)
     // lookup: whether a release is one of them
-    let holding = Set(try releasesHoldingTheFix(of: problem.id))
+    let holding = Set(try releasesAsked(of: problem, among: shares.map(\.release)))
     func sum(_ isAmong: (ReleaseID) -> Bool) -> Share {
       shares.filter { isAmong($0.release) }.reduce(Share(0, of: 0)) { $0 + $1.share }
     }
@@ -47,12 +47,6 @@ extension ReadTx {
     let heard = try timeHeard(
       of: self.service(service), from: from, to: to, holdingTheFixOf: problem)
     return Int(heard / 3_600_000_000)
-  }
-
-  private func releasesHoldingTheFix(of problem: ProblemID) throws -> [ReleaseID] {
-    let ids: [Int64] = try db.values(
-      "SELECT release_id FROM problem_fix_releases WHERE problem_id = \(problem.rawValue)")
-    return ids.map { ReleaseID(rawValue: $0) }
   }
 
   /// The share of the problem's cause in each live release of so many days up to `now`.
@@ -425,27 +419,27 @@ extension ReadTx {
   private func roseAgain(_ problem: StoredProblem, asking: Int, at now: Timestamp) throws -> (
     facts: ProblemFacts, release: ReleaseID
   )? {
-    guard
-      let rise = try rise(
-        of: problem.cause, over: problem.facts, of: service(problem.service),
-        among: { try holdsTheFix($0, of: problem.id) }, at: now),
+    var counted = try countedLately(of: service(problem.service), at: now).in
+    counted.releases = try releasesAsked(of: problem, among: counted.releases)
+    guard let rise = try rise(of: problem.cause, over: problem.facts, in: counted),
       isARise(rise.chance, asking: asking)
     else { return nil }
     return (rise.facts, rise.release)
   }
 
-  /// The suspect as it joins the problem of its cause: one that is open and has no share, as `repeated` found it, takes a rise from its own release on.
-  /// So of a rise since an older one, from before a fix as it may be, it is asked whether the releases since the problem's own rose over the
-  /// same share, and the suspect is of these. Nil where they did not.
+  /// The suspect as it joins the problem of its cause, which takes a rise of the releases that it is asked of alone (`releasesAsked`). So of a
+  /// rise since a release that is none of them, or that one after it is none of, it is asked whether these rose over the same share, and the
+  /// suspect is of these. Nil where they did not.
   public func asItJoins(_ suspect: Suspect, asking: Int, at now: Timestamp) throws -> Rise? {
     let held = try Rise.basis(of: (suspect.cause, suspect.service.project), readBy: self)
-    guard let held, held.isOfNewerThan(suspect.release, by: suspect.facts.rule),
-      let own = held.release
-    else { return Rise(suspect: suspect, problem: held) }
-    guard
-      let rise = try rise(
-        of: suspect.cause, over: suspect.facts, of: suspect.service,
-        among: { $0.rawValue >= own.rawValue }, at: now),
+    let asIs = Rise(suspect: suspect, problem: held)
+    // of a rise that is marked fixed `judge` alone says that it is back, and `found` tells nothing
+    if let held, case .fixed = held.mark, held.facts.rule.isOfARise { return asIs }
+    var counted = try countedLately(of: suspect.service, at: now).in
+    let since = counted.releases.filter { $0.rawValue >= suspect.release.rawValue }
+    guard try releasesAsked(of: held, among: since) != since else { return asIs }
+    counted.releases = try releasesAsked(of: held, among: counted.releases)
+    guard let rise = try rise(of: suspect.cause, over: suspect.facts, in: counted),
       isARise(rise.chance, asking: asking)
     else { return nil }
     var suspect = suspect
@@ -453,16 +447,13 @@ extension ReadTx {
     return Rise(suspect: suspect, problem: held)
   }
 
-  /// The least likely rise of the cause's share over the one before the rise that `facts` are of, among the live releases of the last
-  /// `daysOfARise` days that `isAsked`: of each of these it is asked whether it and all after it that are asked rose, as `risen` and `slowed` ask of
+  /// The least likely rise of the cause's share over the one before the rise that `facts` are of, among the live releases
+  /// that are asked: of each of these it is asked whether it and all after it that are asked rose, as `risen` and `slowed` ask of
   /// what is new, and over that share with those of them before it. So it is with each caller counted once a day, and of a slow name by the p95
   /// too. The facts are those of the releases from the one that it answers on.
   func rise(
-    of cause: Cause, over facts: ProblemFacts, of service: StoredService,
-    among isAsked: (ReleaseID) throws -> Bool, at now: Timestamp
+    of cause: Cause, over facts: ProblemFacts, in counted: CountedIn
   ) throws -> (facts: ProblemFacts, release: ReleaseID, chance: Double)? {
-    var counted = try countedLately(of: service, at: now).in
-    counted.releases = try counted.releases.filter(isAsked)
     var slowdown: ProblemFacts.Slowdown?
     if case .slower(let facts) = facts { slowdown = facts }
     let shares = try shares(of: cause, longerThan: slowdown?.p95Before, in: counted)

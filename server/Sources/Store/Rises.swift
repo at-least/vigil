@@ -331,16 +331,15 @@ extension ReadTx {
       let events = try events(of: group, in: counted)
       if try !row["is_warning"] {
         let problem = try GroupToOpen.basis(of: (group, service.project), readBy: self)
-        let first = try live.first { release in
-          guard events[release.id] ?? 0 > 0 else { return false }
+        // what stands is no thing to open, and is asked nothing
+        if let problem, problem.state == .open || problem.state == .dismissed { continue }
+        let metIt = live.filter { events[$0.id] ?? 0 > 0 }
+        // lookup: whether a release is one of them
+        let asked = Set(try releasesAsked(of: problem, among: metIt.map(\.id)))
+        let first = try metIt.first { release in
+          guard asked.contains(release.id) else { return false }
           guard let problem else { return true }
-          switch problem.state {
-          case .open, .dismissed: return false
-          // of one that nobody marked no release holds a fix
-          case .fixed, .gone, .quiet:
-            return try holdsTheFix(release.id, of: problem.id)
-              && met(group, in: release, afterTheMarkOf: problem, counted)
-          }
+          return try met(group, in: release, afterTheMarkOf: problem, counted)
         }
         if let first {
           toOpen.append(

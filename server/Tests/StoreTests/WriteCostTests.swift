@@ -270,8 +270,10 @@ private let writes: [CountedWrite] = [
       try tx.db.execute(
         "INSERT INTO problem_fix_releases (problem_id, release_id) SELECT \(told.rawValue), id FROM releases ORDER BY id DESC LIMIT 50"
       )
-      // which went live before the last process was heard no more
+      // which went live before the last process was heard no more, one of a release that holds it
       try tx.db.execute("UPDATE releases SET live_at = \(noon.adding(-anHour).rawValue)")
+      try tx.db.execute(
+        "UPDATE instances SET release_id = (SELECT MAX(id) FROM releases) WHERE instance = 'last'")
       return flow
     }
     let read = try await shop.store.read { tx in

@@ -14,15 +14,6 @@ extension StoredProblem {
   }
 }
 
-extension StoredProblem {
-  /// Whether the problem is open without a share and of a newer release than the one that `rule` found a rise since: that one says nothing of it.
-  func isOfNewerThan(_ release: ReleaseID, by rule: Rule) -> Bool {
-    guard state == .open, facts.rule.countsWhatItFinds, rule.isOfARise, let own = self.release
-    else { return false }
-    return own.rawValue > release.rawValue
-  }
-}
-
 let problemColumns: SQL = """
   id, project_id, cause, service_id, release_id, title, rules, facts, opened_at, state, state_since, mark, found,
   found_from, found_at
@@ -78,6 +69,26 @@ extension ReadTx {
       """
       SELECT 1 FROM problem_fix_releases WHERE problem_id = \(problem.rawValue) AND release_id = \(release.rawValue)
       """) != nil
+  }
+
+  /// The one answer to which of the releases a problem is asked of, in their order: those that hold its fix, where it is marked with one,
+  /// whatever it came to; those from its own on, where it is open and has no share; and all where neither is so, or there is no problem.
+  func releasesAsked(of problem: StoredProblem?, among releases: [ReleaseID]) throws -> [ReleaseID]
+  {
+    guard let problem else { return releases }
+    if case .fixed = problem.mark {
+      let holding: [Int64] = try db.values(
+        """
+        SELECT release_id FROM problem_fix_releases WHERE problem_id = \(problem.id.rawValue)
+        AND release_id IN (\(sql: idsListed(try storedJSON(releases.map(\.rawValue)))))
+        """)
+      // lookup: whether a release holds the fix
+      let isHolding = Set(holding)
+      return releases.filter { isHolding.contains($0.rawValue) }
+    }
+    guard problem.state == .open, problem.facts.rule.countsWhatItFinds, let own = problem.release
+    else { return releases }
+    return releases.filter { $0.rawValue >= own.rawValue }
   }
 
   /// What a cause's share is asked of: the live releases of the service in the last `daysOfARise`, without the hours that are not
