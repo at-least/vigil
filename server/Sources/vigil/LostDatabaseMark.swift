@@ -9,23 +9,13 @@ import Synchronization
 /// and the next open may find nothing amiss. While it is there no command opens or makes a database there. A person alone takes it
 /// away, by RUNBOOK.md's "A log without its database".
 struct LostDatabaseMark: Sendable {
-  /// The database's own file, which a link at DATABASE_PATH leads to, there or not. It is reckoned before the open, as the link may be
-  /// gone at the loss.
+  /// The real path of the database's own file, there or not, each link on the way followed. It is reckoned before the open, as a link
+  /// may be gone at the loss, or lead to another folder, whose database is not the one that was lost.
   let database: String
   var path: String { database + "-lost" }
 
   init(ofTheDatabaseAt path: String) {
-    var file = path
-    // as many links as Linux follows: a circle of them leads to no database, which is refused for that, as is a path on which a link
-    // cannot be read
-    for _ in 0..<40 {
-      guard let target = try? FileManager.default.destinationOfSymbolicLink(atPath: file) else {
-        break
-      }
-      let folder = file.prefix(through: file.lastIndex(of: "/") ?? file.startIndex)
-      file = target.hasPrefix("/") || !file.contains("/") ? target : folder + target
-    }
-    database = file
+    database = "/" + (placesOnTheWay(to: path).last ?? []).joined(separator: "/")
   }
 
   /// What is said of the mark where one is there, of whatever kind; nil where none is, or where the folder cannot be looked at, for

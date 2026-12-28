@@ -230,7 +230,7 @@ func nothingStartsOnWhatALossLeft(_ loss: Loss) async throws {
       #expect(try await sendAppBatch(server, key: key, crash(4)).status == 503)
       #expect(try await server.end() == .exited(66))
       let left = try files(in: folder)
-      let mark = folder.appending(path: markOfALoss).path
+      let mark = try realPath(of: folder) + "/" + markOfALoss
       let isThere = FileManager.default.fileExists(atPath: folder.appending(path: "vigil.db").path)
       for command in runAfterALoss {
         let refused = try await started(command, in: folder)
@@ -312,6 +312,42 @@ func nothingStartsOnWhatALossLeft(_ loss: Loss) async throws {
     let refused = try await started(["serve"], in: folder)
     #expect(refused.end == noDatabaseIsThere, "\(refused.text)")
     #expect(refused.text.contains("disk/kept.db-lost is there"), "\(refused.text)")
+  }
+}
+
+/// What becomes of a link on the way to the database while serve has it open.
+enum LinkOnTheWay: CaseIterable {
+  case isPointedElsewhere, isRemoved
+}
+
+/// The mark is in the folder that the database was opened in: a link on the way to it that is changed since takes the mark neither to
+/// a sound database nor away from the lost one.
+@Test(arguments: LinkOnTheWay.allCases)
+func theMarkIsInTheFolderThatTheDatabaseWasOpenedIn(_ link: LinkOnTheWay) async throws {
+  try await withFolder { folder in
+    try await withServer(in: folder) { _ in }
+    try run(
+      """
+      mkdir -p disk1 disk2/blobs
+      cp vigil.db disk1; cp vigil.db disk2; ln -s disk1 link
+      """, in: folder)
+    let throughTheLink = "DATABASE_PATH=\(folder.path)/link/vigil.db"
+    try await withServer(in: folder, environment: [throughTheLink]) { server in
+      try run("rm disk1/vigil.db-wal", in: folder)
+      switch link {
+      case .isPointedElsewhere: try run("ln -sfn disk2 link", in: folder)
+      case .isRemoved: try run("rm link", in: folder)
+      }
+      try server.clock.advance(seconds: 60)
+      #expect(try await server.end() == .exited(66))
+      let unremembered = try server.journal().filter { $0.contains("not remembered") }
+      #expect(unremembered == [])
+    }
+    let ofTheLost = try await started(["token", "list"], in: folder.appending(path: "disk1"))
+    #expect(ofTheLost.end == noDatabaseIsThere, "\(ofTheLost.text)")
+    #expect(ofTheLost.text.contains("/disk1/vigil.db-lost is there"), "\(ofTheLost.text)")
+    let ofTheSound = try await started(["token", "list"], in: folder.appending(path: "disk2"))
+    #expect(ofTheSound.end == .exited(0), "\(ofTheSound.text)")
   }
 }
 
@@ -566,7 +602,8 @@ enum DuringTheOpen: CaseIterable {
 @Test(arguments: DuringTheOpen.allCases)
 func aStartWhoseFileGoesWhileItOpensItIsFollowedByNone(_ then: DuringTheOpen) async throws {
   try await withFolder { folder in
-    let database = folder.appending(path: "vigil.db").path
+    // as the system names a file that is open
+    let database = try realPath(of: folder) + "/vigil.db"
     try await withServer(in: folder) { _ in }
     try run("sqlite3 -init /dev/null vigil.db 'PRAGMA journal_mode = DELETE'", in: folder)
     let done = folder.appending(path: "done")

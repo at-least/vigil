@@ -8,6 +8,15 @@ import VigilHarness
 
 private let lost = DatabaseLost(files: [.init(name: "vigil.db", loss: .missing)], error: nil)
 
+/// Runs a line of the shell in `folder`, as somebody does beside vigil.
+private func shell(_ line: String, in folder: URL) throws {
+  let ran = try run(
+    "/bin/bash", ["-euc", line], environment: ["PATH=/usr/bin:/bin"], in: folder)
+  guard ran.end == .exited(0) else {
+    throw HarnessError(description: "\(line): \(ran.end)\n\(ran.text)")
+  }
+}
+
 /// What of the end of serve does not come back: a journal whose reader takes no more, or a disk that hangs.
 enum Hanging: String, Codable, CaseIterable {
   case theJournal, theMark
@@ -119,16 +128,66 @@ func whatHangsAtALossHoldsUpNeitherTheOtherNorTheEnd(_ hanging: Hanging) async t
   }
 }
 
-/// The mark is beside the database's own file, as its log is: a link is followed whether or not it leads to a file.
+/// The mark is beside the database's own file, as its log is: a link is followed whether or not it leads to a file, at the end of the
+/// path as on the way there, and `..` is out of the folder that a link led to. What does not exist stays as it is written, and a path
+/// that is no absolute one is in the working directory.
 @Test func theMarkIsBesideWhatALinkLeadsTo() async throws {
   try await withFolder { folder in
-    let path = folder.appending(path: "vigil.db").path
-    #expect(LostDatabaseMark(ofTheDatabaseAt: path).path == path + "-lost")
-    let files = FileManager.default
-    try files.createSymbolicLink(atPath: path, withDestinationPath: "second.db")
-    try files.createSymbolicLink(
-      atPath: folder.appending(path: "second.db").path, withDestinationPath: "/nowhere/kept.db")
-    #expect(LostDatabaseMark(ofTheDatabaseAt: path).path == "/nowhere/kept.db-lost")
-    #expect(LostDatabaseMark(ofTheDatabaseAt: "vigil.db").path == "vigil.db-lost")
+    let real = try realPath(of: folder)
+    func mark(of path: String) -> String {
+      LostDatabaseMark(ofTheDatabaseAt: folder.path + "/" + path).path
+    }
+    #expect(mark(of: "vigil.db") == real + "/vigil.db-lost")
+    try shell(
+      """
+      mkdir -p deep/disk; ln -s deep/disk link
+      ln -s second.db vigil.db; ln -s /nowhere/kept.db second.db
+      ln -s ../kept.db deep/disk/out.db
+      ln -s /nowhere/disk gone
+      """, in: folder)
+    for (path, wanted) in [
+      ("vigil.db", "/nowhere/kept.db-lost"),
+      ("link/vigil.db", real + "/deep/disk/vigil.db-lost"),
+      ("link/out.db", real + "/deep/kept.db-lost"),
+      ("link/../vigil.db", real + "/deep/vigil.db-lost"),
+      ("gone/vigil.db", "/nowhere/disk/vigil.db-lost"),
+      ("not/made/vigil.db", real + "/not/made/vigil.db-lost"),
+    ] {
+      #expect(mark(of: path) == wanted, "\(path)")
+    }
+    let working = try realPath(of: URL(filePath: FileManager.default.currentDirectoryPath))
+    #expect(LostDatabaseMark(ofTheDatabaseAt: "vigil.db").path == working + "/vigil.db-lost")
   }
 }
+
+/// A circle of links has an end, and so have links that each name two more: as many are followed as the system follows.
+@Test(.timeLimit(.minutes(1))) func linksWithoutAnEndAreNotFollowedWithoutAnEnd() async throws {
+  try await withFolder { folder in
+    let real = try realPath(of: folder)
+    try shell(
+      """
+      ln -s two one; ln -s one two
+      ln -s . l0; for i in $(seq 60); do ln -s l$((i - 1))/l$((i - 1)) l$i; done
+      """, in: folder)
+    for path in ["one", "one/vigil.db", "l60/vigil.db"] {
+      let mark = LostDatabaseMark(ofTheDatabaseAt: folder.path + "/" + path).path
+      #expect(mark.hasPrefix(real + "/"), "\(path): \(mark)")
+    }
+  }
+}
+
+#if os(Linux)
+  /// A link that is there and cannot be read is none that leads nowhere: the path is refused by words that say so, and nothing is made.
+  @Test func aPathWhoseLinkCannotBeReadIsRefusedForThat() async throws {
+    try await withEndedProgram { pid in
+      let path = "/proc/\(pid)/exe"
+      #expect(LostDatabaseMark(ofTheDatabaseAt: path).path == path + "-lost")
+      let refused = await #expect(throws: Mistake.self) {
+        try await Settings(environment: ["DATABASE_PATH": path]).install()
+      }
+      #expect(
+        refused?.words.contains("at \(path) stands a link that cannot be read") == true,
+        "\(refused?.words ?? "")")
+    }
+  }
+#endif

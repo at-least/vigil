@@ -451,7 +451,9 @@ let noDatabaseIsThere = ChildEnd.exited(66)
     let settings = ["DATABASE_PATH=\(path)", "BLOB_DIR="]
     let refused = try await server.run(["init"], environment: settings)
     #expect(refused.end == noDatabaseIsThere, "\(refused.stderr)")
-    #expect(refused.stderr.contains("\(path)-lost is there"), "\(refused.stderr)")
+    #expect(
+      refused.stderr.contains("\(try realPath(of: folder))/vigil.db-lost is there"),
+      "\(refused.stderr)")
     let whole = (left + ["-lost"]).map { "vigil.db\($0)" }.sorted()
     #expect(try namesOfWhatIsMoved(by: refused.stderr, in: folder) == whole)
     let made = try await server.run(["init"], environment: settings)
