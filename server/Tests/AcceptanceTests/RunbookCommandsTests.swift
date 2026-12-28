@@ -1147,8 +1147,11 @@ private struct RunbookCommandsTests {
   func aCopyOfTheFileMadeAtOnceIsWholeWhereTheLogWasEmptied(_ runsOn: Bool) async throws {
     try await withBox { box, key in
       try await box.store(2, key: key)
-      // the end of vigil writes the log into the file
       try box.run("systemctl restart vigil")
+      // what stands in the log goes into the file, the pages of the start's looks too, which a batch reads
+      let checkpoint = "PRAGMA busy_timeout = 30000; PRAGMA wal_checkpoint(TRUNCATE)"
+      let written = try box.run("sqlite3 -init /dev/null var/lib/vigil/vigil.db '\(checkpoint)'")
+      #expect(written.text.hasSuffix("0|0|0\n"), "\(written.text)")
       // the lost log has a token's pages alone, which no batch writes again, or reads, as it does a project's and its day's:
       // so the file breaks, and nothing has told vigil
       let made = try box.run("env $(cat settings) opt/vigil/bin/vigil token create claude")
