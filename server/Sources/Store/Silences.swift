@@ -363,7 +363,8 @@ public struct AsItWasAwaited: Equatable, Sendable {
   /// Nil once a look is through with it.
   fileprivate var row: AwaitedRun?
   fileprivate var isFollowed: Bool
-  fileprivate var saysWhatDidNotFollow: Bool
+  /// Nil where it is followed, as no answer rests on it then: most are, and what the day and the names say is not read for them.
+  fileprivate var saysWhatDidNotFollow: Bool?
 }
 
 /// What a look judged of an awaited run.
@@ -403,7 +404,8 @@ extension ReadTx {
       JudgedRun(run: run, until: now, basis: basis, cameTo: cameTo)
     }
     // past the kept days no run says any more what followed, as of a service that never came back
-    guard !basis.isFollowed, run.at >= Keeping(at: now).runsBefore, basis.saysWhatDidNotFollow
+    guard !basis.isFollowed, run.at >= Keeping(at: now).runsBefore,
+      basis.saysWhatDidNotFollow == true
     else { return judged(.throughWith) }
     let missing =
       Timestamp(rawValue: 0).adding(seconds: run.withinSeconds).rawValue
@@ -438,12 +440,15 @@ extension JudgedRun: Judged {
   {
     let run = asked.run
     let follower = try tx.follower(of: run)
+    let isFollowed = try tx.isFollowed(run, by: follower)
     return AsItWasAwaited(
       row: try tx.db.row("\(sql: everyAwaitedRun) WHERE awaited.id = \(run.id)")
         .map(AwaitedRun.init(row:)),
-      isFollowed: try tx.isFollowed(run, by: follower),
-      saysWhatDidNotFollow: try tx.saysWhatDidNotFollow(
-        of: tx.service(run.service), from: run.at, to: asked.until, hasFollower: follower != nil))
+      isFollowed: isFollowed,
+      saysWhatDidNotFollow: isFollowed
+        ? nil
+        : try tx.saysWhatDidNotFollow(
+          of: tx.service(run.service), from: run.at, to: asked.until, hasFollower: follower != nil))
   }
 
   public func write(by writer: inout WriterOfWhatStands) throws -> [ProblemNews] {
@@ -480,10 +485,11 @@ extension ReadTx {
         AND sender = \(service.kind.rawValue) AND (problems_alone_since IS NOT NULL OR counts_full_since IS NOT NULL) LIMIT 1
         """) != nil
     guard !isADayFull else { return false }
+    guard !hasFollower else { return true }
     let names: Int =
       try db.value(
         "SELECT COUNT(*) FROM run_names WHERE service_id = \(service.id.rawValue) AND counts") ?? 0
-    return hasFollower || names < maxRunNames
+    return names < maxRunNames
   }
 
   /// The first of the live releases that hold the commit of the problem's fix.

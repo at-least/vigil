@@ -386,6 +386,40 @@ private func aWriteCostsNoMoreBesideMoreThatIsKept(write: CountedWrite, releases
   #expect(steps.many <= steps.few)
 }
 
+/// An awaited run that was followed is written by its own row and the run that followed it, beside however many names the service has: most
+/// are followed, and a page of a look writes many.
+@Test func aRunThatWasFollowedIsWrittenBesideAnyNumberOfNames() async throws {
+  func steps(besideNames count: Int) async throws -> Int {
+    try await withShop(keeping: 10) { shop in
+      let store = shop.store
+      let run = try await store.write { tx in
+        for number in 0..<count {
+          _ = try tx.runName("name \(number)", kind: .flow, of: shop.api.id)
+        }
+        // the shop's `order` ran at the times that were kept, all with the subject that is asked
+        try tx.db.execute("UPDATE runs SET subject = 'order:1'")
+        let paid = try tx.runName("paid", kind: .flow, of: shop.api.id)
+        try tx.db.execute(
+          """
+          INSERT INTO awaited (name_id, release_id, flow, subject, at, within_seconds, due_at)
+          VALUES (\(paid.rawValue), \(shop.release.rawValue), 'order', 'order:1', \(noon.adding(-anHour).rawValue), 60, \(noon.rawValue))
+          """)
+        return try #require(try tx.read.awaitedRuns(dueAt: noon, after: nil, limit: 1).first)
+      }
+      let judged = try await store.read { tx in try tx.judge(run, at: noon) }
+      try #require(judged.cameTo == .throughWith)
+      let ran = try await statementsThatRan(on: store.database) {
+        try await store.write { tx in try #require(try tx.carryOut([judged], at: noon).moved == 0) }
+      }
+      return ran.reduce(0) { $0 + $1.steps }
+    }
+  }
+  let few = try await steps(besideNames: 1)
+  let many = try await steps(besideNames: maxRunNames - 10)
+  print("a run that was followed: \(few) steps beside few names, \(many) beside many")
+  #expect(many <= few)
+}
+
 /// In which releases the groups of a transaction are opened.
 enum OpenedIn: String, CaseIterable {
   case oneRelease
