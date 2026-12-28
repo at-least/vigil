@@ -717,6 +717,10 @@ private enum Came: CustomTestStringConvertible {
   [.release("c4", "43"), .release("c5", "54"), .release("last", "65"), .mark],
   [.mark, .release("last", "65"), .release("c5", "54"), .release("c4", "43")],
   [.release("last", "54"), .mark, .release("c4", "43")],
+  [.release("last", "543"), .server("4"), .server("3"), .mark],
+  [.mark, .release("last", "53"), .server("3")],
+  [.mark, .release("last", "54"), .release("c4", "43"), .server("4")],
+  [.mark, .server("4"), .release("last", "54"), .release("c4", "43")],
 ])
 private func aReleaseHoldsTheFixByAnyThatDoes(came: [Came]) async throws {
   try await withAnError { service, problem, now in
@@ -736,6 +740,25 @@ private func aReleaseHoldsTheFixByAnyThatDoes(came: [Came]) async throws {
     let back = try await service.take(
       orders(9, failed: 1, in: "last", from: 4_000, at: now), at: now)
     #expect(back.problems.map(\.what) == [.back])
+  }
+}
+
+/// A release that is registered with the fix holds it, however many others were named that day after it: an error in it brings the problem back.
+@Test func aReleaseRegisteredWithTheFixHoldsItBesideAnyNumberOfOthers() async throws {
+  try await withAnError { service, problem, now in
+    try await service.take(orders(9, failed: 0, in: "c3", from: 3_000, at: now), at: now)
+    try await service.store.write { tx in
+      let api = try #require(
+        try tx.read.servers().first)
+      for number in 0..<maxReleasesRead {
+        _ = try tx.ensureRelease(service: api.id, version: "other \(number)", build: "", at: now)
+      }
+    }
+    try await service.markFixed(problem, by: sha("3"), who: "claude", now: now)
+    try await service.release("c3", commits: [sha("3")], at: now)
+    let stored = try await service.take(
+      orders(9, failed: 1, in: "c3", from: 4_000, at: now), at: now)
+    #expect(stored.problems.map(\.what) == [.back])
   }
 }
 

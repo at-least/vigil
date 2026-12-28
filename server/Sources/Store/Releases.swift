@@ -16,7 +16,7 @@ extension WriteTx {
       WHERE id = \(release.rawValue)
       """)
     try goLive(release, at: now)
-    try holdFixes(release, of: service, commits: commits)
+    try holdFixes(release, of: service, registeredWith: commits)
     return release
   }
 

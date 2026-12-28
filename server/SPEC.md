@@ -597,7 +597,9 @@ with none of its text.
   proxy.
 - `POST /api/v1/releases?project=&service=&version=&build=` (a server's without `build`) with the commits, newest first,
   as the body, one whole SHA (40 or 64 hex digits) a line as `gitLogOfARelease` (server/Sources/Domain/Ingest.swift) prints them (LF or
-  CRLF), a line of anything else refused: a registration, answered with `commits`, how many it has. A release
+  CRLF), a line of anything else refused: a registration, answered with `commits`, how many it has, one that stands twice counted once. It
+  takes `commitsOfARelease` of them and refuses a longer list with that command, as what is before the end of a list a release holds by
+  the one that it lists the newest commit of (6.8). A release
   registered again has the later commits. An app's release step sends it last,
   so a release whose symbol files were refused is not registered; a server's deploy step sends it before the new release
   starts.
@@ -1487,7 +1489,8 @@ Service (Problems.swift) and the journal do.
 - **A fix is a commit**, whole, or short where one commit of the service's releases begins so. The releases that hold it are rows
   (`problem_fix_releases`), written with the mark and with each registration, so a commit that no release holds yet waits for one. A release whose list no longer
   reaches back to the fix holds it where it lists the newest commit of any that does, and so on from one to the next, in whichever order they were registered and
-  the problem was marked: of the newest `maxReleasesRead` releases. A server that nobody registers is named by its commit, which it holds.
+  the problem was marked. A mark and a registration look for those that reach it among the newest `maxReleasesRead` releases, and the release that is registered
+  is written down itself however many are newer. A server that nobody registers is named by its commit, which it holds, and no other holds a fix by it that did not before.
   Counted for the fix are the runs of those releases alone, as old versions of an app go on for months.
 - **`gone`**: the share since fell by the test of chance, and little is left of what it had risen by (`leftOfAFixedRise`) over the share before the problem. Until then
   `isFixed` says how many runs would tell.

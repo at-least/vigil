@@ -119,8 +119,11 @@ extension ReadTx {
 }
 
 /// The newest commit that a row of `releases` lists, or a server's that nobody registered is named by.
-private let newestCommit: SQL =
+let newestCommit: SQL =
   "COALESCE(json_extract(commits, '$[0]'), CASE WHEN build = '' THEN version END)"
+
+/// The commit that a row of `problems` is marked fixed by.
+let commitOfTheFix: SQL = "json_extract(mark, '$.fixed._0.commit')"
 
 extension ReadTx {
   /// Those of the newest `maxReleasesRead` releases of the service, registered or a server's, that hold the commit: that list it or are named by
@@ -218,25 +221,43 @@ extension WriteTx {
   }
 
   /// Says of each problem of the service that is marked with a commit whether the release holds it, which `commits` lists, the newest first:
-  /// itself, or the newest commit of any of the newest `maxReleasesRead` that hold it, as a list ends and a fix may be older than that. With
-  /// it hold the fix the releases that were there and reach this one.
-  func holdFixes(_ release: ReleaseID, of service: ServiceID, commits: [CommitSHA]) throws {
+  /// itself, or the newest commit of any that holds it, as a list ends and a fix may be older than that. With it hold the fix the releases
+  /// `reaching` it, which list its newest commit.
+  private func holdFixes(
+    _ release: ReleaseID, of service: ServiceID, commits: [CommitSHA], reaching: [ReleaseID]
+  ) throws {
+    let held = try storedJSON(commits.map(\.rawValue))
+    let holding = try storedJSON(([release] + reaching).map(\.rawValue))
+    try db.execute(
+      """
+      INSERT INTO problem_fix_releases (problem_id, release_id) SELECT fixed.problem_id, holding.value
+      FROM (SELECT problems.id AS problem_id FROM json_each(\(held)) AS held
+      CROSS JOIN problems INDEXED BY problems_by_fix ON problems.service_id = \(service.rawValue)
+      AND problems.mark IS NOT NULL AND \(sql: commitOfTheFix) = held.value
+      UNION SELECT problem_fix_releases.problem_id FROM json_each(\(held)) AS held
+      CROSS JOIN releases INDEXED BY releases_by_newest_commit ON releases.service_id = \(service.rawValue)
+      AND \(sql: isRegisteredOrAServers) AND \(sql: newestCommit) = held.value
+      CROSS JOIN problem_fix_releases ON problem_fix_releases.release_id = releases.id) AS fixed
+      CROSS JOIN json_each(\(holding)) AS holding WHERE true ON CONFLICT DO NOTHING
+      """)
+  }
+
+  /// Says which fixes a release holds that was registered with the commits, and those of the newest `maxReleasesRead` that reach it.
+  func holdFixes(_ release: ReleaseID, of service: ServiceID, registeredWith commits: [CommitSHA])
+    throws
+  {
     guard let newest = commits.first,
       try !read.markedProblems(of: service, after: nil, limit: 1).isEmpty
     else { return }
-    let held = try storedJSON(commits.map(\.rawValue))
-    let holding = try storedJSON(
-      read.releases(of: service, reaching: newest).map(\.rawValue))
-    try db.execute(
-      """
-      INSERT INTO problem_fix_releases (problem_id, release_id) SELECT problems.id, holding.value
-      FROM problems INDEXED BY problems_marked CROSS JOIN json_each(\(holding)) AS holding
-      WHERE problems.service_id = \(service.rawValue) AND problems.mark IS NOT NULL
-      AND (json_extract(problems.mark, '$.fixed._0.commit') IN (\(sql: idsListed(held)))
-      OR EXISTS (SELECT 1 FROM (SELECT release_id FROM problem_fix_releases WHERE problem_id = problems.id
-      ORDER BY release_id DESC LIMIT \(maxReleasesRead)) AS holds CROSS JOIN releases ON releases.id = holds.release_id
-      WHERE \(sql: newestCommit) IN (\(sql: idsListed(held))))) ON CONFLICT DO NOTHING
-      """)
+    try holdFixes(
+      release, of: service, commits: commits,
+      reaching: read.releases(of: service, reaching: newest))
+  }
+
+  /// Says which fixes a server's new release holds that nobody registered, by the commit that it is named by. It brings no other
+  /// to a fix: one that lists the commit held the fix already, as it is the fix, or the newest commit of a release that holds it.
+  func holdFixes(_ release: ReleaseID, of service: ServiceID, namedBy commit: CommitSHA) throws {
+    try holdFixes(release, of: service, commits: [commit], reaching: [])
   }
 
   /// Writes what a problem was judged to have come to, where it still stands as it was read: one that was opened again, or marked anew,

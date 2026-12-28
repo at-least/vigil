@@ -82,6 +82,10 @@ let schema: [SQL] = [
   """
   CREATE INDEX "releases_registered" ON "releases"("service_id", "seen_day") WHERE \(sql: isRegisteredOrAServers)
   """,
+  // a release asks for those whose newest commit it lists, as it holds the fixes that they hold
+  """
+  CREATE INDEX "releases_by_newest_commit" ON "releases"("service_id", \(sql: newestCommit)) WHERE \(sql: isRegisteredOrAServers)
+  """,
   // the debug ids of the app's own a release named: a row each, as every report of a release may name one more, and
   // `releases.debug_ids` says how many there are, so that adding one reads no other
   """
@@ -477,9 +481,13 @@ let schema: [SQL] = [
   """
   CREATE INDEX "problems_by_name" ON "problems"("name_id")
   """,
-  // the hourly look and each registration ask for those that somebody marked, beside every one there ever was
+  // the hourly look asks for those that somebody marked, and each registration whether there is one, beside every one there ever was
   """
   CREATE INDEX "problems_marked" ON "problems"("service_id", "id") WHERE "mark" IS NOT NULL
+  """,
+  // a new release asks for those that a commit of its own fixes
+  """
+  CREATE INDEX "problems_by_fix" ON "problems"("service_id", \(sql: commitOfTheFix)) WHERE "mark" IS NOT NULL
   """,
   // each change of a problem, written with it. `who` is NULL of vigil's own
   """
