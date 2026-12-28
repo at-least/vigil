@@ -83,7 +83,7 @@ private let noon = morning.adding(12 * anHour)
     guard case .takenOver(from: .end(_, .failed, word: SentText("db")))? = changes.first?.change
     else {
       Issue.record(
-        "\(changes)")
+        "wanted the newest change to say that it was taken over from the end `db`: \(changes)")
       return
     }
 
@@ -369,7 +369,7 @@ func aDebugBuildsRefusalsCountForNoCaller(debug: Int, production: Int) async thr
     let problems = try await service.allProblems()
     #expect(problems.map(Told.init) == [Told(.repeated, of: "coupon")])
     guard case .end(_, .refused, word: SentText("expired"))? = problems.first?.cause else {
-      Issue.record("\(problems)")
+      Issue.record("wanted the first problem to be of the refusals by `expired`: \(problems)")
       return
     }
     #expect(

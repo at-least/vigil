@@ -16,7 +16,7 @@ struct LookTimes {
     let now = now()
     guard now >= nextMinute else { return }
     nextMinute = now.adding(60_000_000)
-    let isDone = await said(.minute, wentOn: wentOn) {
+    let isDone = await said(.minute) {
       try await service.lookEachMinute(now: now, isTheFirst: isTheFirst, wentOn: wentOn)
     }
     guard isDone else { return }
@@ -27,7 +27,7 @@ struct LookTimes {
       journalTheStop(of: .hour, by: error)
       return
     }
-    _ = await said(.hour, wentOn: wentOn) {
+    _ = await said(.hour) {
       try await service.lookEachHour(now: now, wentOn: wentOn)
     }
   }
@@ -35,7 +35,7 @@ struct LookTimes {
 
 /// Journals what a look came to, and answers whether it ended; it says that it began where it runs long.
 private func said(
-  _ which: LookLine.Message, wentOn: @escaping () -> Void, _ look: () async throws -> Look
+  _ which: LookLine.Message, _ look: () async throws -> Look
 ) async -> Bool {
   let startedAt = now()
   do {

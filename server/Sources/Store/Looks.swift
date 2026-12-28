@@ -129,7 +129,7 @@ extension WriteTx {
   ) throws -> [ProblemNews] {
     switch run.outcome {
     case .ok:
-      try expect(whatFollows: run, at: now)
+      try expect(whatFollows: run)
       return []
     case .refused, .failed:
       let news = try [
@@ -210,7 +210,7 @@ extension WriteTx {
 
   /// Keeps an `ok` that another flow is to follow, by the rule of its flow, until that is due. One with no subject is nobody's: no run
   /// says that it follows it.
-  private func expect(whatFollows run: FlowRun, at now: Timestamp) throws {
+  private func expect(whatFollows run: FlowRun) throws {
     guard let subject = run.subject else { return }
     for rule in run.rule?.followedBy ?? [] where (rule.word ?? run.word) == run.word {
       try db.execute(

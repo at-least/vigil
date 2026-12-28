@@ -143,7 +143,7 @@ private let second = ShopProcess(release: "c2", instance: "i2")
   let slower = try await after(200, slow: 100)
   #expect(slower.map(Told.init) == [Told(.slower, of: "order")])
   guard case .slower(let facts)? = slower.first?.facts else {
-    Issue.record("\(slower)")
+    Issue.record("wanted the first problem to be of a name that became slower: \(slower)")
     return
   }
   #expect(facts.longer == Share(100, of: 200))

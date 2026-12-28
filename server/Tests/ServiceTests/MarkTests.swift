@@ -185,7 +185,7 @@ func aRiseIsMendedOnceItsShareIsWhatItWas(refused: Int, ends: ProblemState) asyn
     try await service.lookHourly(at: now)
     let problem = try #require(try await service.allProblems().first)
     guard case .slower(let first) = problem.facts else {
-      Issue.record("\(problem)")
+      Issue.record("wanted a problem of a name that became slower: \(problem)")
       return
     }
     #expect(durationBuckets[first.p95] == 89_130)
@@ -194,8 +194,9 @@ func aRiseIsMendedOnceItsShareIsWhatItWas(refused: Int, ends: ProblemState) asyn
     try await service.take(sent(200, ms: 800, in: "c3", from: 2_000, at: now), at: now)
     let look = try await service.lookHourly(at: now)
     #expect(look.problems.map(\.what) == [.back])
-    guard case .slower(let again)? = try await service.allProblems().first?.facts else {
-      Issue.record("not slower any more")
+    let problems = try await service.allProblems()
+    guard case .slower(let again)? = problems.first?.facts else {
+      Issue.record("wanted the first problem to be of a name that became slower again: \(problems)")
       return
     }
     #expect(durationBuckets[again.p95] == 891_300)
