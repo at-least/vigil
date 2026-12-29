@@ -238,6 +238,33 @@ func theNameOfTheOthersKeepsItsKind(first: API.OperationKind) async throws {
   }
 }
 
+/// What the process says that started last stands, however much longer a later batch of one that started before it was on its way: by the start
+/// that this batch gives, the process would have started last.
+@Test func aSlowerBatchOfAnEarlierProcessReplacesNoRule() async throws {
+  func rule(repeatedAfter count: Int) -> PlannedRule {
+    PlannedRule(
+      flow: "order",
+      rule: FlowRule(
+        faults: [], repeatedAfter: count, longestSilenceSeconds: nil, followedBy: []))
+  }
+  func held(by service: Service) async throws -> [[String]] {
+    try await service.texts("run_names", ["rule"], by: "name")
+  }
+  try await withService { service, _, _ in
+    var earlier = ShopProcess(instance: "earlier", startedAt: morning.adding(-10_000))
+    let later = ShopProcess(release: "c2", instance: "later", startedAt: morning)
+    let now = morning.adding(aMinute)
+    try await service.take(earlier.sent(rules: [rule(repeatedAfter: 5)]), at: now)
+    let saidFirst = try await held(by: service)
+    try await service.take(later.sent(rules: [rule(repeatedAfter: 7)]), at: now)
+    let saidLast = try await held(by: service)
+    try #require(saidLast != saidFirst)
+    earlier.startedAt = earlier.startedAt.adding(18_000)
+    try await service.take(earlier.sent(rules: [rule(repeatedAfter: 5)]), at: now.adding(aMinute))
+    #expect(try await held(by: service) == saidLast)
+  }
+}
+
 /// Two texts whose characters are the same to a reader and whose bytes are not are two names and two words, as the database
 /// has them, whether they come in one batch or in two.
 @Test func aNameAndAWordAreToldApartByTheirBytes() async throws {

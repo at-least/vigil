@@ -274,6 +274,8 @@ private struct BatchWrite {
   private(set) var bytes = 0
   /// The files that a row names.
   private(set) var named: [BlobKey] = []
+  /// When the server's process started, as the store holds it: nil until `sender`, and for an app's batch.
+  private var processStart: Timestamp?
   /// The batch's launch, stored with its first report.
   private var launch: BatchLaunchID?
 
@@ -337,7 +339,7 @@ private struct BatchWrite {
         stored.isLaunchCounted = true
       }
     case .server(let process):
-      try tx.sawInstance(
+      processStart = try tx.sawInstance(
         batch.instance, host: process.host, of: service, release: release,
         startedAt: process.startedAt, stoppedAt: process.stoppedAt, counts: batch.counts, at: now)
     }
@@ -406,10 +408,10 @@ private struct BatchWrite {
 
   /// Keeps what the code says of a flow. A debug process's says nothing of what runs in production.
   mutating func keep(_ planned: PlannedRule) throws {
-    guard batch.counts, case .server(let process) = batch.sender,
+    guard batch.counts, let processStart,
       let name = try ends.flow(planned.flow, in: tx)
     else { return }
-    try tx.setRule(planned.rule, of: name, saidByAProcessFrom: process.startedAt, at: now)
+    try tx.setRule(planned.rule, of: name, saidByAProcessFrom: processStart, at: now)
   }
 
   mutating func store(_ ready: ReadyReport) throws {

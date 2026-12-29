@@ -137,6 +137,27 @@ private func whatAnAppFailedByWhileTheServerWasSilentOpensNone(served: Served) a
   }
 }
 
+/// A process that started just before its last sign and sends again after hours ended its silence then, however much longer that batch was on
+/// its way than the first: by the start that the batch gives, the process would have started after that sign, and the silence ended as it began.
+@Test func aSilenceEndsAsTheProcessSendsAgainHoweverLateThatBatchPutsItsStart() async throws {
+  try await withService { service, _, _ in
+    try await service.goLive("1", at: noon)
+    try await service.goLive("2", at: noon.adding(aMinute))
+    try await service.lookFor(minutes: 1, after: noon.adding(-aMinute))
+    try await service.take(sends("1", 700, failed: 35, from: 0, at: noon), at: noon)
+    var process = ShopProcess(startedAt: noon.adding(-10_000))
+    try await service.take(process.sent(), at: noon)
+    var now = try await service.lookFor(minutes: 60, after: noon)
+    try await service.lookHourly(at: now)
+    try await service.take(sends("2", 200, failed: 60, from: 1_000, at: now), at: now)
+    now = try await service.lookFor(minutes: 60, after: now)
+    process.startedAt = process.startedAt.adding(18_000)
+    try await service.take(process.sent(), at: now)
+    try await service.lookHourly(at: now)
+    #expect(try await service.told() == [Told(.silent, of: "web-1")])
+  }
+}
+
 /// A host that falls silent again while its problem is open, or is dismissed, tells of what the app failed by meanwhile too, and of
 /// the first time still.
 @Test(arguments: [false, true])

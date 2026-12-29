@@ -194,26 +194,33 @@ extension WriteTx {
   /// A sign of life of a server's process at `now`, with what its batch said of it. That it stopped stands, whatever comes
   /// after it, and so does when it started, as its first batch said: each batch gives that time by how long it was on its way, so that it would
   /// differ a little with each one, and with it what a look judged by it. One of production's ends the silence of its service: as it started, or now where it had lived before.
+  /// Answers when it started, as the row holds it: what else the batch says is judged by that time, not by the one that it gives.
+  @discardableResult
   public func sawInstance(
     _ instance: String, host: String, of service: ServiceID, release: ReleaseID,
     startedAt: Timestamp, stoppedAt: Timestamp?, counts: Bool, at now: Timestamp
-  ) throws {
-    try db.execute(
+  ) throws -> Timestamp {
+    let held = try db.row(
       """
       INSERT INTO instances (service_id, instance, host, release_id, started_at, last_at, stopped_at, counts)
       VALUES (\(service.rawValue), \(instance), \(host), \(release.rawValue),
       \(startedAt.rawValue), \(now.rawValue), \(stoppedAt?.rawValue), \(counts))
       ON CONFLICT DO UPDATE SET release_id = excluded.release_id,
       last_at = MAX(last_at, excluded.last_at), stopped_at = COALESCE(excluded.stopped_at, stopped_at), is_judged = 0,
-      counts = excluded.counts
+      counts = excluded.counts RETURNING started_at
       """)
-    guard counts else { return }
+    guard let held else {
+      fatalError("an upsert that takes every row returned none of `instances`")
+    }
+    let start: Timestamp = try held.raw("started_at")
+    guard counts else { return start }
     try db.execute(
       """
       UPDATE silences INDEXED BY silences_going_on
-      SET to_at = CASE WHEN \(startedAt.rawValue) > from_at THEN MIN(\(startedAt.rawValue), \(now.rawValue)) ELSE \(now.rawValue) END
+      SET to_at = CASE WHEN \(start.rawValue) > from_at THEN MIN(\(start.rawValue), \(now.rawValue)) ELSE \(now.rawValue) END
       WHERE service_id = \(service.rawValue) AND to_at IS NULL
       """)
+    return start
   }
 }
 
