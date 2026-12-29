@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 env:
-  TESTED: f7c1545fe61f975b423361b4e818aca43ab6bd8c
+  TESTED: 8a63388405b28dccd2bc1d86d4d95a3f36df2fc6
   ONE_GATE: v0.57.0
   # the machine's default is another Xcode
   DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
