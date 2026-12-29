@@ -1,0 +1,53 @@
+https://github.com/at-least/vigil/actions/runs/52474322277
+-- Linux
+server: tests-on-linux failed after 386s: all it printed: /home/runner/.cache/one-gate/failures/gate-3286_21875b2aef7753-a34735f2/vigil-2026-12-29-075657-1506.txt
+one-gate test --all --note ended with exit status 1
+the whole output of each program that failed, whose path a line of this note names under /home/runner/.cache/one-gate/failures, is in this run's artifact failures-Linux
+-- its last lines
+s asked to end by /tmp/og-WdyAum/vigil-93F2914C-68BA-40FF-93B6-EE9284997B9E/sdk/platform-tools/adb -H 127.0.0.1 -P 28207 kill-server: exited(1) and "error: failed to read response from server
+✘ Test linksWithoutAnEndAreNotFollowedWithoutAnEnd() recorded an issue at LostDatabaseMarkTests.swift:187:2: Time limit was exceeded: 60.000 seconds
+2026-12-29T07:54:52+0000 error hummingbird: [HummingbirdCore] Server shutdown error: Already closed
+2026-12-29T07:54:56+0000 error hummingbird: [HummingbirdCore] Server shutdown error: Already closed
+2026-12-29T07:54:56+0000 error hummingbird: [HummingbirdCore] Server shutdown error: Already closed
+2026-12-29T07:54:58+0000 error hummingbird: [HummingbirdCore] Server shutdown error: Already closed
+2026-12-29T07:55:04+0000 error hummingbird: [HummingbirdCore] Server shutdown error: Already closed
+2026-12-29T07:55:10+0000 error hummingbird: [HummingbirdCore] Server shutdown error: Already closed
+✘ Test linksWithoutAnEndAreNotFollowedWithoutAnEnd() failed after 308.605 seconds with 1 issue.
+↳ /// A circle of links has an end, and so have links that each name two more: as many are followed as the system follows.
+◇ Test everyCommandThatOpensTheDatabaseKeepsALostOnesLog() started.
+✔ Test everyCommandThatOpensTheDatabaseKeepsALostOnesLog() passed after 0.698 seconds.
+◇ Test rootOpensNothingInAFolderOfVigilsUser() started.
+✔ Test rootOpensNothingInAFolderOfVigilsUser() passed after 0.023 seconds.
+◇ Test everyCommandOfThePageIsGivenByATest() started.
+✔ Test everyCommandOfThePageIsGivenByATest() passed after 0.007 seconds.
+✔ Suite RunbookCommandsTests passed after 383.139 seconds.
+✘ Test run with 1132 tests in 1 suite failed after 383.141 seconds with 1 issue.
+Note: Some test targets reported failures:
+  - vigil-serverPackageTests (Swift Testing)
+swift test ended with exit status 1: mend what failed, as each test target's tests were to run and pass, AcceptanceTests 278, AgentAnswersTests 32, BlobsTests 26, CxxDemangleTests 33, DebugInfoTests 78, DomainTests 22, GroupingTests 19, HTTPTests 91, HarnessTests 41, IngestTests 44, JournalTests 10, MarkRunsTests 9, OutboundTests 8, ReportsTests 34, RetraceTests 38, ServiceTests 154, StoreTests 10
+one-gate.json says why tests-on-linux is there: every target but those that a step of their own runs, each named, as OneGate refuses a target of the package that no step names; its tests also build the Kotlin SDK with e2e/trace, start e2e/android/emulator.sh, run RUNBOOK.md's queries and commands and compare the server with deploy/vigil.service
+server: android-end-to-end: its output holds no warning of its tests
+server: android-end-to-end: 2 tests ran, as swift test list lists them
+server: android-end-to-end passed (158s)
+server: tests-on-macos not run here, as it is left to macOS
+server: fuzz-tests: its output holds no warning of its tests
+server: fuzz-tests: 2 tests ran, as swift test list lists them
+server: fuzz-tests passed (0s)
+server: fuzz: ReaderFuzz: seed 1798531180, its address space held to 2048 MiB; the input being read is /tmp/og-WdyAum/vigil-fuzz-1798531180-A4BE1DED-5C5B-45B7-BEAB-68A33F391C2C/input
+server: fuzz: ReaderFuzz: 404 inputs, seed 1798531180: none aborted, hung or grew past its bounds
+server: fuzz passed (39s)
+kotlin-sdk: detekt passed (22s)
+kotlin-sdk: compile passed (35s)
+kotlin-sdk: unit: 189 tests ran, as sdk/android/src/test declare
+kotlin-sdk: unit passed (15s)
+kotlin-sdk: passed detekt compile unit
+server-sdk: build passed (114s)
+server-sdk: root-build passed (113s)
+server-sdk: test-list-sdk-swift-server passed (1s)
+server-sdk: unit: its output holds no warning of its tests
+server-sdk: unit: 166 tests ran, as swift test list lists them
+server-sdk: unit passed (13s)
+server-sdk: passed build root-build test-list-sdk-swift-server unit
+swift-sdk: not run here, as it is left to macOS
+gate: failed at server/tests-on-linux
+gate: its times are noted on f7c1545fe61f, refs/notes/gate-times/linux: one-gate times compares them
