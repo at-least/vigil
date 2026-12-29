@@ -266,6 +266,7 @@ private func shared(_ what: String, _ files: [String: String]) throws -> [Findin
     "the most is `keptDays` (server/Sources/Domain/Keeping.swift), 30 days, for",
     "`keptDays`\n(server/Sources/Domain/Keeping.swift) is 30 days", "`waits` (Keeping.swift) (1)",
     "`keptDays` (server/Sources/Domain/Keeping.swift, 30 days)",
+    "2.2 GB in a day of 200 calls a second, which is\n    what `maxRows` lets through",
   ] {
     #expect(said(written) == ["server/SPEC.md:1"], "\(written)")
   }

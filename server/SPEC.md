@@ -551,8 +551,9 @@ break, a permission) is a failed send, said once a streak, and a batch refused w
 refused in turn, at every tick), and a URL that is none or not http's or https's fails no
 `start`: every send waits; whatever else is thrown on the SDK's thread that writes or on the one that sends (Android's
 exceptions across IPC, an Error as the heap has no room left), stops recording for the launch with one line, as a disk failure does. A batch that was picked and is not on its way yet as the recorder stops is not sent, and stays for the next launch. A sealed batch file the SDK cannot decode is deleted unsent and counted. OneRPC decodes a file as it does a body, so one that lacks a field not written `T?` (an older SDK's), or has a time outside the years that OneRPC takes, is
-such a file. The Android SDK reads each of its files by `oneRPCRead` and the Swift SDK by `OneRPCWire.read`, which refuse one nested past 64 levels before it
-is decoded and throw one kind of error for whatever does not read, and each says where and why it does not (Android on `System.err`, iOS by `os.Logger`),
+such a file. The Android SDK reads each of its files by `oneRPCRead` and the Swift SDK by `OneRPCWire.read`: each
+refuses one nested deeper than `OneRPCWire.read` takes before it is decoded and throws one kind of error for whatever
+does not read, and each says where and why it does not (Android on `System.err`, iOS by `os.Logger`),
 with none of its text.
 
 
@@ -987,7 +988,8 @@ of one second keep their order), `level` and `msg`; a line the journal does not 
 dropped, and serve ignores SIGPIPE, so no write of a line ends the server; one line is written at a time, so none is cut
 by another task's. An event that `OneRPCWire.json` refuses is lost but for its `msg`, which an `error` line of the journal's own
 form says (`journal: line not encoded`): with the field at fault, of a number that is none, which is a fault of vigil's
-code; with none, of a library's metadata that has a key of more than 30 combining marks in a row or more than 64 levels. The server's own lines are typed events
+code; with none, of a library's metadata that has a key of more combining marks in a row, or nests deeper, than
+`OneRPCWire.read` takes. The server's own lines are typed events
 written by `journal(_:)`, each a `JournalEvent` whose type says its level, so none is written without one: `error` for a
 failure of the server's or of what it depends on (a 500, a pass the database stopped, a read that failed), `warning` for
 what a person should look at (`serve: test levers set` at a start with a test's lever set, a pass running long),
@@ -1287,8 +1289,8 @@ Section 6.7 says how much a day stores and how long each thing is kept. What is 
     more is stored as any other, in no group, and one that comes again the next day makes its group then. `status` says
     so (`tooManyNewGroups`). The cost: who has an app's key can use the groups of the apps' day up, and until it is over a new
     crash of the app is in none.
-  - The ids of batches have no such number: a row of `batches` takes 126 bytes, 2.2 GB in a day of 200 calls a second, which is
-    what `callsPerProjectPerSecond` lets one kind of key send.
+  - The ids of batches have no such number: each new batch that is answered stores a row of `batches`, and the comment of
+    `callsPerProjectPerSecond` (server/Sources/Domain/Ingest.swift) reckons what a day of them takes.
   - The cost of the day itself: whoever has an app's key can send what fills the share
     for everything within a minute, and the quarter set aside for problems too. Until midnight UTC nothing more of the project's apps is stored; its servers' is.
   - A report counted on a full day that comes again in another batch, that day or later,
@@ -1793,8 +1795,8 @@ Each was met in the Go server this one replaces or in the Swift ports, but 17, w
     a Double, a Decimal or an Int32 there is read or refused. And it takes stack for each level that a JSON nests and a type
     follows. A report is stored before it is read, so one such would end each start that reads it again, until it is given
     up (6.2). So whatever a stranger wrote is decoded in one of two ways:
-    - A request's body by `OneRPCWire.read`, which refuses such a number and more than 64 levels before Foundation's
-      decoder has the bytes: OneRPC reads a method's own by it, and vigil a tool's call and an MCP request. The
+    - A request's body by `OneRPCWire.read`, which refuses such a number, and a JSON nested deeper than it takes, before
+      Foundation's decoder has the bytes: OneRPC reads a method's own by it, and vigil a tool's call and an MCP request. The
       answer is a 400 with why, which an SDK drops its batch on, and MCP's is JSON-RPC's parse error (-32700). So is MCP's
       to a body with a text that is no JSON's, as the whole is then none: a line end or another control character not
       written as its escape, an escape that JSON has not, bytes that are no UTF-8. The decoder finds these only in a text
@@ -1810,7 +1812,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 17, w
       line that is no whole number of 0 to UInt64.max names nothing, and a line past Int.max up to there is left out alone.
     What vigil wrote itself, by `OneRPCWire.json` and from values it had read (an exit record and a logged error as stored, a
     column of the database), is decoded as it is: no number in it is spelled as a caller spelled it. That call refuses what
-    `read` would refuse, a value of more than 64 levels and a key of more than 30 combining marks in a row, and a refusal
+    `read` would refuse, a value nested deeper, or a key of more combining marks in a row, than `read` takes, and a refusal
     would end the process where a report's body or an answer is written, and the pass or the request where a column is. No
     caller brings one about: the types written are vigil's own, their keys the names of fields, and each text of a caller's,
     an attribute's key and an operation's name too, is a value, which may hold any. One JSON alone is written of names that are

@@ -9,7 +9,8 @@ public let rowsPerSenderDay = 500_000
 /// The most bytes that a project's apps store in a day, and as many its servers. The bytes of a row are those of the texts that
 /// its sender wrote, as they are stored: a run's names, words and lines, a batch's launch, what was read of a report, and the
 /// report's body as long as it is kept. Its ids, its numbers and the indexes' entries are not among them, so the database
-/// grows by more.
+/// grows by more. A project's apps and its servers have a day each, and a day is kept `keptDays`, so that many days, each
+/// full for both, are 30 GiB (32 GB) of these bytes, and more of the database.
 public let bytesPerSenderDay = 1 << 29
 
 /// The share of either bound that is for everything: once it is used only problems are stored, with the lines that come with

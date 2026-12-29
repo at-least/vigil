@@ -101,7 +101,7 @@ private let howToDecode =
   + "\(howToReadABody) of a caller's body in HTTP, and elsewhere try OneRPCWire.read(T.self, from: json, nameOfTheWhole: "
   + "\"the file\"), and name no JSONDecoder: that needs no entry. No decoder and no read counts the combining marks of a "
   + "value, so cut a stranger's JSON by withoutLongMarkRuns(inJSON:) of MarkRuns before either. Of a stranger's that nests "
-  + "deeper than 64, or that is read within a budget, give each whole number the type WholeNumber of Domain, and let no "
+  + "deeper than OneRPCWire.read takes, or that is read within a budget, give each whole number the type WholeNumber of Domain, and let no "
   + "type hold itself; JSON that vigil itself wrote, or of which texts alone are read, is decoded as it is"
 
 /// HTTP's one call that reads a caller's JSON.
