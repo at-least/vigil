@@ -218,7 +218,7 @@ let package = Package(
     .testTarget(
       name: "VigilTests",
       dependencies: [
-        "vigil", "Domain", "Ingest", "Journal", "Service", "Store", "Symbolicate", "Tools",
+        "vigil", "Blobs", "Domain", "Ingest", "Journal", "Service", "Store", "Symbolicate", "Tools",
         "VigilHarness", .product(name: "VigilWire", package: "swift"),
       ],
       swiftSettings: strict),
