@@ -43,6 +43,7 @@ extension KeptShop {
     _ = try await groups(3)
     try await bindFlows()
     try await rise()
+    try await slowDown()
     try await crashAnApp()
     try await markEachKind()
     try await haveLookedAtNext(since: theMinuteBefore) { tx in
@@ -80,6 +81,35 @@ extension KeptShop {
           before, caller, counts) VALUES (\(api.id.rawValue), \(newest.rawValue), \(refused.rawValue), 'kept 1', \(noon.rawValue), 5, 1, 1,
           '[]', \(sql: nextTrace("1")), zeroblob(8), '[]', \("caller \(number)"), 1)
           """)
+      }
+    }
+  }
+
+  /// Has many more runs of a name take a hundred times as long in the release that went live last than in the one before it: of each there are
+  /// fast runs and slow ones. The name is one of those that are kept, as the service has no place for another.
+  private func slowDown() async throws {
+    try await store.write { tx in
+      let name = try tx.runName("kept 1 2", kind: .flow, of: api.id)
+      let ok = try tx.runEnd(of: name, part: "", outcome: .ok, word: "")
+      let live = try tx.db.values("SELECT id FROM releases ORDER BY id DESC LIMIT 2") as [Int64]
+      try #require(live.count == 2)
+      for (release, runs, slow) in [
+        (ReleaseID(rawValue: live[1]), 400, 4), (ReleaseID(rawValue: live[0]), 100, 40),
+      ] {
+        var durations = RunDurations()
+        for number in 0..<runs {
+          let microseconds: Int64 = number < slow ? 500_000 : 5_000
+          durations.add(
+            microseconds: microseconds, databaseMicroseconds: 1, outsideMicroseconds: 1)
+          try tx.db.execute(
+            """
+            INSERT INTO runs (service_id, release_id, end_id, instance, at, duration_us, ok_duration_bucket, database_us, outside_us, calls,
+            trace_id, span_id, before, caller, counts) VALUES (\(api.id.rawValue), \(release.rawValue), \(ok.rawValue), 'kept 1',
+            \(noon.rawValue), \(microseconds), \(durationBucket(of: microseconds)), 1, 1, '[]', \(sql: nextTrace("1")), zeroblob(8), '[]',
+            \("caller \(number)"), 1)
+            """)
+        }
+        try tx.addRuns(durations, of: ok, release: release, hour: noon.hour)
       }
     }
   }
@@ -189,8 +219,12 @@ extension ReleasesNamed {
       "opened end failed by failed": 5, "opened end refused by repeated": 1,
       "opened group by crash": 1,
     ]
-    // the rise is of the release that went live last, and the errors are of the shop's, which is not among those read where all were named on one day
-    if self != .allOnOneDayAndNoneIsLive { told["joined end refused by more"] = 1 }
+    // the rise and the slowness are of the release that went live last, and the errors are of the shop's, which is not among those read where all
+    // were named on one day
+    if self != .allOnOneDayAndNoneIsLive {
+      told["joined end refused by more"] = 1
+      told["opened slow by slower"] = 1
+    }
     if self != .allOnOneDay { told["opened group by error"] = 3 }
     return told
   }

@@ -94,7 +94,7 @@ extension Store {
           // the first and the last moment of a day, each side of a bound
           for days in [soundRunDays, keptDays] {
             for time in [(noon.day - Int64(days)) * day, (noon.day - Int64(days)) * day - 1] {
-              var one = run(of: end, at: Timestamp(rawValue: time))
+              var one = run(of: end, outcome, at: Timestamp(rawValue: time))
               one.detail =
                 "\(kind) \(outcome) \(time < (noon.day - Int64(days)) * day ? "past" : "of") \(days)"
               _ = try tx.insertRun(one, of: service, release: release, instance: "i")
@@ -490,7 +490,7 @@ extension Store {
       for (end, runs, at) in [(ends[2], 3, old), (ends[5], 1, old), (ends[6], 1, noon)] {
         for _ in 0..<runs {
           _ = try tx.insertRun(
-            run(of: end, at: at), of: shop.app, release: shop.releases[0], instance: "i")
+            run(of: end, .ok, at: at), of: shop.app, release: shop.releases[0], instance: "i")
         }
       }
       return ends

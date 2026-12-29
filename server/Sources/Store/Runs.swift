@@ -5,6 +5,8 @@ import OneSQLite
 /// A run of a named operation as its row holds it.
 public struct RunInput: Equatable, Sendable {
   public var end: RunEndID
+  /// How it ended, as `end` has it.
+  public var outcome: RunOutcome
   public var at: Timestamp
   public var durationMicroseconds: Int64
   public var databaseMicroseconds: Int64
@@ -22,12 +24,14 @@ public struct RunInput: Equatable, Sendable {
   public var counts: Bool
 
   public init(
-    end: RunEndID, at: Timestamp, durationMicroseconds: Int64, databaseMicroseconds: Int64,
+    end: RunEndID, outcome: RunOutcome, at: Timestamp, durationMicroseconds: Int64,
+    databaseMicroseconds: Int64,
     outsideMicroseconds: Int64, calls: Listed<CallsMade>, detail: String?, caller: String?,
     subject: String?, requestID: String?, traceID: Data, spanID: Data, parentSpanID: Data?,
     before: [LineBefore], counts: Bool
   ) {
     self.end = end
+    self.outcome = outcome
     self.at = at
     self.durationMicroseconds = durationMicroseconds
     self.databaseMicroseconds = databaseMicroseconds
@@ -52,12 +56,13 @@ extension WriteTx {
   ) throws -> Int {
     let calls = run.calls.count > 0 ? try storedJSON(run.calls) : nil
     let before = run.before.isEmpty ? nil : try storedJSON(run.before)
+    let bucket = run.outcome == .ok ? durationBucket(of: run.durationMicroseconds) : nil
     try db.execute(
       """
-      INSERT INTO runs (end_id, service_id, release_id, instance, at, duration_us, database_us, outside_us, calls, detail,
+      INSERT INTO runs (end_id, service_id, release_id, instance, at, duration_us, ok_duration_bucket, database_us, outside_us, calls, detail,
       caller, subject, request_id, trace_id, span_id, parent_span_id, before, counts)
       VALUES (\(run.end.rawValue), \(service.rawValue), \(release.rawValue), \(instance), \(run.at.rawValue),
-      \(run.durationMicroseconds), \(run.databaseMicroseconds), \(run.outsideMicroseconds), \(calls),
+      \(run.durationMicroseconds), \(bucket), \(run.databaseMicroseconds), \(run.outsideMicroseconds), \(calls),
       \(run.detail), \(run.caller), \(run.subject), \(run.requestID), \(run.traceID), \(run.spanID),
       \(run.parentSpanID), \(before), \(run.counts))
       """)

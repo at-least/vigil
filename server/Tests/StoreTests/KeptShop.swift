@@ -192,9 +192,9 @@ struct KeptShop: Sendable {
       let ok = try tx.runEnd(of: flow, part: "", outcome: .ok, word: "")
       try tx.db.execute(
         """
-        INSERT INTO runs (service_id, release_id, end_id, instance, at, duration_us, database_us, outside_us, calls, trace_id, span_id,
+        INSERT INTO runs (service_id, release_id, end_id, instance, at, duration_us, ok_duration_bucket, database_us, outside_us, calls, trace_id, span_id,
         before, caller, counts) SELECT \(api.id.rawValue), \(release.rawValue), \(ok.rawValue), 'kept 1',
-        \(noon.rawValue) - value * 60000000, 5, 1, 1, '[]', zeroblob(16), zeroblob(8), '[]', 'device:1', 1 FROM json_each(\(numbers))
+        \(noon.rawValue) - value * 60000000, 5, \(durationBucket(of: 5)), 1, 1, '[]', zeroblob(16), zeroblob(8), '[]', 'device:1', 1 FROM json_each(\(numbers))
         """)
       try tx.db.execute(
         """
@@ -301,9 +301,9 @@ extension KeptShop {
     let end = try tx.runEnd(of: name, part: "", outcome: outcome, word: word)
     try tx.db.execute(
       """
-      INSERT INTO runs (service_id, release_id, end_id, instance, at, duration_us, database_us, outside_us, calls, trace_id, span_id,
+      INSERT INTO runs (service_id, release_id, end_id, instance, at, duration_us, ok_duration_bucket, database_us, outside_us, calls, trace_id, span_id,
       before, subject, caller, counts) SELECT \(api.id.rawValue), \(release.rawValue), \(end.rawValue), 'kept 1', \(time.rawValue), 5,
-      1, 1, '[]', \(sql: nextTrace("value")), zeroblob(8), '[]', 'order:1', 'often', 1 FROM json_each(\(try storedJSON(Array(1...times))))
+      \(outcome == .ok ? durationBucket(of: 5) : nil), 1, 1, '[]', \(sql: nextTrace("value")), zeroblob(8), '[]', 'order:1', 'often', 1 FROM json_each(\(try storedJSON(Array(1...times))))
       """)
   }
 

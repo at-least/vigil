@@ -262,6 +262,64 @@ func aSecondSilenceOfAHostTellsOfWhatAnAppFailedBy(isDismissed: Bool) async thro
   #expect(facts.longerBefore == Share(1, of: 700))
 }
 
+/// More fast runs than a look reads rows of a side of a rise.
+private let moreThanASideReads = maxRowsOfASuspect / 2 + 100
+
+/// So many runs of `order` that took four times as long as the fast ones beside them, a microsecond apart, the slow ones first or last.
+private func timed(
+  slow: Int, by caller: (Int) -> String, fast: Int, isTheSlowLast: Bool, from trace: Int,
+  at time: Timestamp
+) -> [PlannedRun] {
+  (0..<slow + fast).map { number in
+    let isSlow = isTheSlowLast ? number >= fast : number < slow
+    let place = isTheSlowLast ? number - fast : number
+    return ran(
+      "order", at: time.adding(Int64(number)), trace: trace + number, ms: isSlow ? 80 : 20,
+      caller: isSlow ? caller(place) : "browser:\(trace + number)")
+  }
+}
+
+/// The slow runs of a name say whose they are, however many fast ones came before them or after: the 100 of one caller before are one
+/// person's, beside which 25 by 15 callers since are more.
+@Test(arguments: [false, true])
+func theSlowRunsBeforeASlownessAreOfTheirCallersInEitherOrder(isTheSlowLast: Bool) async throws {
+  let slower = try await problems {
+    try await $0.take(
+      ShopProcess().sent(
+        timed(
+          slow: 100, by: { _ in "browser:a" }, fast: moreThanASideReads,
+          isTheSlowLast: isTheSlowLast, from: 0, at: noon), stoppedAt: noon), at: noon)
+  } since: {
+    let now = noon.adding(anHour)
+    try await $0.take(
+      second.sent(
+        timed(
+          slow: 25, by: { "browser:\($0 % 15)" }, fast: 175, isTheSlowLast: isTheSlowLast,
+          from: 10_000, at: now), stoppedAt: now), at: now)
+  }
+  #expect(slower.map(Told.init) == [Told(.slower, of: "order")])
+  guard case .slower(let facts)? = slower.first?.facts else { return }
+  #expect(facts.longer == Share(15, of: 200))
+  #expect(facts.longerBefore == Share(1, of: 100 + moreThanASideReads))
+}
+
+/// So are those since a release: 300 of one caller are no slowness of the name.
+@Test(arguments: [false, true])
+func theSlowRunsSinceAReleaseAreOfTheirCallersInEitherOrder(isTheSlowLast: Bool) async throws {
+  let told = try await problems {
+    try await $0.take(
+      ShopProcess().sent(orders(700, from: 0, at: noon), stoppedAt: noon), at: noon)
+  } since: {
+    let now = noon.adding(anHour)
+    try await $0.take(
+      second.sent(
+        timed(
+          slow: 300, by: { _ in "browser:a" }, fast: moreThanASideReads,
+          isTheSlowLast: isTheSlowLast, from: 10_000, at: now), stoppedAt: now), at: now)
+  }.map(Told.init)
+  #expect(told == [])
+}
+
 /// A problem of what ran inside tells of what held it while it is open, marked fixed or dismissed; one that is over tells of nothing,
 /// as what became slower now is another thing.
 @Test(arguments: ProblemState.allCases)

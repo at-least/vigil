@@ -37,12 +37,12 @@ private func steps(ofAPageBeside refusals: Int) async throws -> Int {
     }
     try await store.write { tx in
       for number in 0..<refusals {
-        var one = run(of: ends[number % 2], at: noon.adding(Int64(number)))
+        var one = run(of: ends[number % 2], .refused, at: noon.adding(Int64(number)))
         one.spanID = Data((0..<8).map { UInt8(truncatingIfNeeded: number >> ($0 * 8)) })
         _ = try tx.insertRun(one, of: api, release: release, instance: "i")
       }
       for number in 0..<refusals {
-        var one = run(of: ends[number % 2], at: noon)
+        var one = run(of: ends[number % 2], .refused, at: noon)
         one.counts = false
         _ = try tx.insertRun(one, of: api, release: release, instance: "i")
       }
@@ -93,11 +93,11 @@ private func steps(ofAPageOfFailedFlowsBeside others: Int) async throws -> Int {
       let app = try server(shop, "android")
       let (api, other) = (try server(shop, "api"), try server(bank, "api"))
       _ = try tx.beginMinute(at: noon, isTheFirst: true, refused: [])
-      // each in the one trace of `run(of:at:)`
+      // each in the one trace of `run(of:_:at:)`
       for number in 0..<runsAPage + 1 {
         _ = try tx.insertRun(
-          run(of: api.end, at: noon.adding(Int64(number))), of: api.service, release: api.release,
-          instance: "i")
+          run(of: api.end, .failed, at: noon.adding(Int64(number))), of: api.service,
+          release: api.release, instance: "i")
       }
       let trace = String(repeating: "07", count: 16)
       for sender in [app, other, api] {
@@ -107,7 +107,7 @@ private func steps(ofAPageOfFailedFlowsBeside others: Int) async throws -> Int {
             release: sender.release,
             on: ArrivalDay(service: sender.service, sender: .server, at: noon)))
         for number in 0..<others {
-          var one = run(of: sender.end, at: noon)
+          var one = run(of: sender.end, .failed, at: noon)
           one.counts = sender.service != api.service
           _ = try tx.insertRun(one, of: sender.service, release: sender.release, instance: "i")
           try tx.db.execute(
@@ -155,7 +155,7 @@ private func steps(ofARiseBeside others: Int) async throws -> Int {
       }
       func refuse(_ count: Int, in release: ReleaseID, from time: Timestamp) throws {
         for number in 0..<count {
-          var one = run(of: refused, at: time.adding(Int64(number)))
+          var one = run(of: refused, .refused, at: time.adding(Int64(number)))
           one.caller = "device:\(number)"
           _ = try tx.insertRun(one, of: api.id, release: release, instance: "i")
         }
@@ -193,6 +193,62 @@ private func steps(ofARiseBeside others: Int) async throws -> Int {
 @Test func aRiseCostsNoMoreBesideMoreRowsThatItIsNotCountedIn() async throws {
   let few = try await steps(ofARiseBeside: 300)
   #expect(try await steps(ofARiseBeside: 3_000) <= few)
+}
+
+/// The steps that asking of a name takes that became slower in the second of two live releases, of each of which there are a hundred slow runs
+/// and so many fast ones, the half of them newer than the slow ones and the others older.
+private func steps(ofASlownessBeside fast: Int) async throws -> Int {
+  try await withFolder { folder in
+    let path = folder.appending(path: "vigil.db").path
+    try await Store.make(at: path)
+    let store = try await Store(path: path)
+    let slow = 100
+    let (api, name, live) = try await store.write { tx in
+      let project = try #require(try tx.insertProject(slug: "shop"))
+      let api = try tx.ensureService(project: project, name: "api")
+      let order = try tx.runName("order", kind: .flow, of: api.id)
+      let end = try tx.runEnd(of: order, part: "", outcome: .ok, word: "")
+      let live = try ["c1", "c2"].map {
+        try tx.ensureRelease(service: api.id, version: $0, build: "", at: noon)
+      }
+      for (release, longer) in zip(live, [20, 100]) {
+        for number in 0..<fast + slow {
+          var one = run(of: end, .ok, at: noon.adding(Int64(number)))
+          one.caller = "device:\(number)"
+          let isSlow = (fast / 2..<fast / 2 + slow).contains(number)
+          // in four buckets of the slow ones
+          one.durationMicroseconds = isSlow ? 80_000 + 20_000 * Int64(number % 4) : 20_000
+          _ = try tx.insertRun(one, of: api.id, release: release, instance: "i")
+        }
+        var durations = RunDurations()
+        for number in 0..<700 {
+          durations.add(
+            microseconds: number < longer ? 80_000 + 20_000 * Int64(number % 4) : 20_000,
+            databaseMicroseconds: 1, outsideMicroseconds: 1)
+        }
+        try tx.addRuns(durations, of: end, release: release, hour: noon.hour)
+      }
+      return (api, order, live)
+    }
+    let looked = try await statementsThatRan(on: store.database) {
+      let asked = try await store.read { tx in
+        try tx.askOf(
+          AskedName(id: name, name: "order"), of: api,
+          releases: live.map { LiveRelease(id: $0, liveAt: noon) },
+          in: CountedIn(releases: live, from: noon.hour, leftOut: []))
+      }
+      try #require(asked.suspects.map(\.facts.rule) == [.slower])
+    }
+    try await store.close()
+    return looked.reduce(0) { $0 + $1.steps }
+  }
+}
+
+/// A slowness reads the slow runs alone: the fast ones, newer or older than these, cost it no step more.
+@Test func aSlownessCostsNoMoreBesideMoreFastRuns() async throws {
+  async let few = steps(ofASlownessBeside: 300)
+  async let many = steps(ofASlownessBeside: 3_000)
+  #expect(try await many <= few)
 }
 
 /// The steps that asking of a name takes whose refusals rose in the last of so many live releases, beside so many hours whose counts are not
@@ -289,7 +345,7 @@ private func steps(ofARiseIn releases: Int, brokenBy hoursNotWhole: Int, inParts
           service: api.id, version: "c\(made)", build: "", at: time)
         live.append(LiveRelease(id: release, liveAt: time))
         for number in 0..<count {
-          var one = run(of: refused, at: time.adding(Int64(number)))
+          var one = run(of: refused, .refused, at: time.adding(Int64(number)))
           one.caller = "device:\(number % callers)"
           _ = try tx.insertRun(one, of: api.id, release: release, instance: "i")
         }
@@ -312,6 +368,53 @@ private func steps(ofARiseIn releases: Int, brokenBy hoursNotWhole: Int, inParts
     let suspect = try #require(asked.suspects.first)
     #expect(suspect.release.rawValue == 3)
     #expect(suspect.facts.before.count == Int(holding: (Double(12 + 25) * part).rounded()))
+  }
+}
+
+/// One caller's many slow runs, which fill a bucket and are the newest, neither push another bucket's rows out nor count for less than they
+/// are: each row stands for as many of its bucket's runs as were not read, so the callers of the slowness are those that there were.
+@Test func aBucketOfOneCallersRunsSaysNothingOfAnothersCallers() async throws {
+  try await withStore { store, _ in
+    let ofOneCaller = 2 * maxRowsOfASuspect
+    let ofOthers = 800
+    let asked = try await store.write { tx in
+      let project = try #require(try tx.insertProject(slug: "shop"))
+      let api = try tx.ensureService(project: project, name: "api")
+      let order = try tx.runName("order", kind: .flow, of: api.id)
+      let end = try tx.runEnd(of: order, part: "", outcome: .ok, word: "")
+      let live = try ["c1", "c2"].map {
+        LiveRelease(
+          id: try tx.ensureRelease(service: api.id, version: $0, build: "", at: noon), liveAt: noon)
+      }
+      for (release, (slow, slower)) in zip(live, [(200, 0), (ofOthers, ofOneCaller)]) {
+        var durations = RunDurations()
+        for number in 0..<20_000 {
+          var one = run(of: end, .ok, at: noon.adding(Int64(number)))
+          one.durationMicroseconds =
+            number < slow ? 80_000 : number < slow + slower ? 160_000 : 20_000
+          one.caller = number < slow ? "device:\(number)" : "device:a"
+          durations.add(
+            microseconds: one.durationMicroseconds, databaseMicroseconds: 1, outsideMicroseconds: 1)
+          // no fast run is read
+          guard number < slow + slower else { continue }
+          _ = try tx.insertRun(one, of: api.id, release: release.id, instance: "i")
+        }
+        try tx.addRuns(durations, of: end, release: release.id, hour: noon.hour)
+      }
+      return try tx.read.askOf(
+        AskedName(id: order, name: "order"), of: api, releases: live,
+        in: CountedIn(releases: live.map(\.id), from: noon.hour, leftOut: []))
+    }
+    let suspect = try #require(asked.suspects.first)
+    guard case .slower(let facts) = suspect.facts else {
+      Issue.record("wanted a slowness: \(suspect.facts)")
+      return
+    }
+    // a caller of whom some rows were not read is as many as there are runs for each row that was
+    let read = maxRowsOfASuspect / 2 - ofOthers
+    let ofTheOne = Double(ofOneCaller) / Double(read)
+    #expect(facts.longer == Share(ofOthers + Int(holding: ofTheOne.rounded()), of: 20_000))
+    #expect(facts.longerBefore == Share(200, of: 20_000))
   }
 }
 
@@ -448,9 +551,10 @@ private func peakMemory() -> Int {
           for (release, microseconds) in zip(live, [20_000, 10_000_000] as [Int64]) {
             try tx.db.execute(
               """
-              INSERT INTO runs (service_id, release_id, end_id, instance, at, duration_us, database_us, outside_us, calls, trace_id,
-              span_id, before, caller, counts) SELECT \(api.id.rawValue), \(release.rawValue), \(end.rawValue), 'i',
-              \(noon.rawValue) + value, \(microseconds), 1, 1, '[]', zeroblob(16), zeroblob(8), '[]', 'device:' || value, 1
+              INSERT INTO runs (service_id, release_id, end_id, instance, at, duration_us, ok_duration_bucket, database_us, outside_us, calls,
+              trace_id, span_id, before, caller, counts) SELECT \(api.id.rawValue), \(release.rawValue), \(end.rawValue), 'i',
+              \(noon.rawValue) + value, \(microseconds), \(durationBucket(of: microseconds)), 1, 1, '[]', zeroblob(16), zeroblob(8), '[]',
+              'device:' || value, 1
               FROM json_each(\(rows))
               """)
             var durations = RunDurations()

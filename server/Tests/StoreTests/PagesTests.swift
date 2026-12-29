@@ -8,10 +8,11 @@ import Testing
 private let start = Timestamp(rawValue: 1_765_400_000_000_000)
 private let minute: Int64 = 60_000_000
 
-/// A run of the end that says no more than it must.
-func run(of end: RunEndID, at time: Timestamp) -> RunInput {
+/// A run of the end, which is one of `outcome`, that says no more than it must.
+func run(of end: RunEndID, _ outcome: RunOutcome, at time: Timestamp) -> RunInput {
   RunInput(
-    end: end, at: time, durationMicroseconds: 5, databaseMicroseconds: 1, outsideMicroseconds: 1,
+    end: end, outcome: outcome, at: time, durationMicroseconds: 5, databaseMicroseconds: 1,
+    outsideMicroseconds: 1,
     calls: [], detail: nil, caller: "device:a", subject: nil, requestID: "r",
     traceID: Data(repeating: 7, count: 16), spanID: Data(repeating: 7, count: 8), parentSpanID: nil,
     before: [], counts: true)
@@ -73,7 +74,7 @@ extension WriteTx {
     try db.execute("INSERT INTO symbolless_binaries VALUES (\(project.rawValue), 'x', 'y', 1)")
     for batch in 0..<batches {
       let at = start.adding(Int64(batch) * minute)
-      _ = try insertRun(run(of: end, at: at), of: api, release: ofServer, instance: "i")
+      _ = try insertRun(run(of: end, .failed, at: at), of: api, release: ofServer, instance: "i")
       try note("\(batch)", on: problem.id, who: "claude", at: at)
       try db.execute(
         """

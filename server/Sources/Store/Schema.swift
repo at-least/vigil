@@ -345,7 +345,8 @@ let schema: [SQL] = [
   // `service_id` is its name's, held here too as a rule asks a trace for a service's runs alone, beside any number of others'.
   // `release_id` refers to a release without a foreign key, and `service_id` to a service, as each would want an index of its own on
   // the largest table: a run is swept before its release, which stays until no call has named it for the days that a run is kept, and a project's deletion
-  // takes the runs first
+  // takes the runs first.
+  // `ok_duration_bucket` is the place in `durationBuckets` of a run that ended `ok`, and null of any other, whose duration no rise asks for
   """
   CREATE TABLE "runs" (
     "id" INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -355,6 +356,7 @@ let schema: [SQL] = [
     "instance" TEXT NOT NULL,
     "at" INTEGER NOT NULL,
     "duration_us" INTEGER NOT NULL,
+    "ok_duration_bucket" INTEGER,
     "database_us" INTEGER NOT NULL,
     "outside_us" INTEGER NOT NULL,
     "calls" JSONTEXT,
@@ -378,9 +380,10 @@ let schema: [SQL] = [
   """
   CREATE INDEX "runs_by_trace" ON "runs"("trace_id", "service_id", "counts")
   """,
-  // a rise asks for the newest runs of an end in each release that it is counted in
+  // a rise asks for the newest runs of an end in each release that it is counted in, and a slowness for those of an `ok` in each bucket past a
+  // p95, so that no question reads the fast ones, which are the most
   """
-  CREATE INDEX "runs_by_end_and_release" ON "runs"("end_id", "release_id", "at") WHERE counts
+  CREATE INDEX "runs_by_end_release_and_bucket" ON "runs"("end_id", "release_id", "ok_duration_bucket", "at") WHERE counts
   """,
   // a refusal asks how often its caller had it lately in production
   """

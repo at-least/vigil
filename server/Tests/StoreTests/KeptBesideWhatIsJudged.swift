@@ -58,8 +58,9 @@ extension KeptShop {
       try tx.db.execute(
         """
         WITH kinds (end_id, begins_at, subject, caller, counts) AS (VALUES \(sql: kinds.dropFirst().reduce(kinds[0]) { "\(sql: $0), \(sql: $1)" }))
-        INSERT INTO runs (service_id, release_id, end_id, instance, at, duration_us, database_us, outside_us, calls, trace_id, span_id, before,
-        subject, caller, counts) SELECT \(service), \(release.rawValue), end_id, 'kept 1', begins_at + value, 5, 1, 1, '[]', zeroblob(16),
+        INSERT INTO runs (service_id, release_id, end_id, instance, at, duration_us, ok_duration_bucket, database_us, outside_us, calls, trace_id, span_id, before,
+        subject, caller, counts) SELECT \(service), \(release.rawValue), end_id, 'kept 1', begins_at + value, 5,
+        CASE WHEN end_id IN (\(orderOK.rawValue), \(followed.rawValue)) THEN \(durationBucket(of: 5)) END, 1, 1, '[]', zeroblob(16),
         zeroblob(8), '[]', subject, caller, counts FROM json_each(\(numbers)) CROSS JOIN kinds
         """)
       try tx.db.execute(

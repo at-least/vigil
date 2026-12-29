@@ -258,6 +258,10 @@ tables of runs, of counts by the hour and of a sender's day.
   swept (a process may outlive `keptDays`, and its row is one a start). `is_judged` is set once a look has told what became of one that
   fell silent, and taken back as it sends again. `started_at` is as its first batch said it, and no later one moves it.
   `life_node` is written again where a sign or a stop moved the end of its life so far that it stands under another node (6.8).
+- **`runs`**: a run's row has all that its sender said of it, and the bucket of its duration where it ended `ok`, by the buckets in which
+  `run_hours` counts it (`ok_duration_bucket`), so that the slow runs are found by an index whichever bound they are asked past. One index,
+  `runs_by_end_release_and_bucket`, serves both what became slower and what is refused or failed more often: a run that did not end `ok` has no
+  bucket, and is found by its end, its release and its time as if the index had none.
 - **`problems`**, **`problem_log`**, **`fixes`**, **`fix_releases`**, **`looks`**, **`absences`**, **`silences`**, **`awaited`** and **`first_installs`**: 6.8 and 6.1.
 - **`symbol_files`**: the ids one file answers for name that one file.
 - **`tool_days`**: how often each agent tool is called, and the bytes of what it answered.
@@ -1462,6 +1466,9 @@ Service (Problems.swift) and the journal do.
     before it (`rowsOfAnEnd`), so that a version that somebody made up, or the many rows of one side, leave none of the other's callers out. Of a side each
     end of the name in each release has an even part of these, and what one does not fill is the others', so that neither the number of the ends, nor that of the
     releases, nor that of the breaks in the hours makes a rise dearer or is held in memory, and one with many rows leaves none of another's out.
+    Of a slowness they are of the runs that took longer than the p95 of before, and each bucket past it has a part of its own: the fast runs, which are the most, are not
+    read, so that they neither cost anything nor leave a slow one's caller out, in whichever order they came. A row stands for as many runs as its bucket has by
+    the counts for each that was read of it, so that one caller's many in one bucket are one caller's still.
     In a small shop a word that comes twice as often is told later by it, often by most of a day, and now and then not within days: of its few callers more are then
     refused again on the same day, so the share that is counted rises by less than the word does.
   - The hours of a day whose counts were not whole are left out, and `(other)` and `cancelled` are asked of nothing: what stands under them is of any number of causes.

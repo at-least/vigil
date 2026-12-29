@@ -811,13 +811,16 @@ func whatWasRepeatedAndMarkedBeforeItsRiseWasSeenIsAskedOfTheFixsReleases(
 }
 
 /// A few runs that are a little longer than usual, or many long ones of one caller in a day, are no slowness that is back: what
-/// opened it asked for a longer p95 too, and counted a caller once a day.
+/// opened it asked for a longer p95 too, and counted a caller once a day, however many faster ones came after them.
 @Test(arguments: [
-  (slow: 9, ms: Int64(25), caller: String?.none, news: [ProblemNews.What.gone]),
-  (slow: 50, ms: 800, caller: "user:1", news: []), (slow: 50, ms: 800, caller: nil, news: [.back]),
+  (slow: 9, ms: Int64(25), of: 200, caller: String?.none, news: [ProblemNews.What.gone]),
+  (slow: 50, ms: 800, of: 200, caller: "user:1", news: []),
+  (slow: 50, ms: 800, of: 200, caller: nil, news: [.back]),
+  (slow: 300, ms: 800, of: 300 + maxRowsOfASuspect, caller: "user:1", news: [.gone]),
+  (slow: 300, ms: 800, of: 300 + maxRowsOfASuspect, caller: nil, news: [.back]),
 ])
 func aMendedSlownessIsBackByWhatWouldOpenIt(
-  slow: Int, ms: Int64, caller: String?, news: [ProblemNews.What]
+  slow: Int, ms: Int64, of count: Int, caller: String?, news: [ProblemNews.What]
 ) async throws {
   func sent(
     _ count: Int, slow: Int, ms: Int64, in release: String, from trace: Int, at time: Timestamp,
@@ -825,7 +828,9 @@ func aMendedSlownessIsBackByWhatWouldOpenIt(
   ) -> PlannedBatch {
     ShopProcess(release: release, instance: release).sent(
       (0..<count).map {
-        ran("order", at: time, trace: trace + $0, ms: $0 < slow ? ms : 20, caller: caller)
+        ran(
+          "order", at: time.adding(Int64($0)), trace: trace + $0, ms: $0 < slow ? ms : 20,
+          caller: caller)
       }, stoppedAt: time)
   }
   try await withService { service, _, _ in
@@ -838,7 +843,7 @@ func aMendedSlownessIsBackByWhatWouldOpenIt(
     try await service.release("c3", commits: [sha("3")], at: now)
     try await service.markFixed(problem.id, by: sha("3"), who: "claude", now: now)
     try await service.take(
-      sent(200, slow: slow, ms: ms, in: "c3", from: 2_000, at: now, caller: caller), at: now)
+      sent(count, slow: slow, ms: ms, in: "c3", from: 2_000, at: now, caller: caller), at: now)
     #expect(try await service.lookHourly(at: now).problems.map(\.what) == news)
   }
 }

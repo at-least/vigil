@@ -358,7 +358,8 @@ private struct BatchWrite {
       addRow(
         try tx.insertRun(
           RunInput(
-            end: end, at: run.at, durationMicroseconds: run.durationMicroseconds,
+            end: end, outcome: run.outcome, at: run.at,
+            durationMicroseconds: run.durationMicroseconds,
             databaseMicroseconds: run.databaseMicroseconds,
             outsideMicroseconds: run.outsideMicroseconds, calls: run.calls, detail: run.detail,
             caller: run.caller, subject: run.subject, requestID: run.requestID,

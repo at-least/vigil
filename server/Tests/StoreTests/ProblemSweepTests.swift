@@ -213,7 +213,8 @@ extension Store {
           followedBy: [FollowRule(word: nil, flow: "ship", withinSeconds: 60)]),
         of: pay, saidByAProcessFrom: noon, at: noon.adding(-day))
       func add(
-        _ count: Int, _ end: RunEndID, in release: ReleaseID, microseconds: Int64 = 5_000,
+        _ count: Int, _ outcome: RunOutcome, _ end: RunEndID, in release: ReleaseID,
+        microseconds: Int64 = 5_000,
         subject: String? = nil
       ) throws {
         var durations = RunDurations()
@@ -222,16 +223,16 @@ extension Store {
         }
         try tx.addRuns(durations, of: end, release: release, hour: noon.hour)
         for _ in 0..<min(count, 5) {
-          var one = run(of: end, at: noon)
+          var one = run(of: end, outcome, at: noon)
           one.subject = subject
           one.durationMicroseconds = microseconds
           _ = try tx.insertRun(one, of: shop.api.id, release: release, instance: "i")
         }
       }
-      try add(300, ok, in: shop.ofServer, subject: "order")
-      try add(300, ok, in: later, microseconds: 900_000)
-      try add(200, refused, in: later)
-      try add(1, failed, in: later)
+      try add(300, .ok, ok, in: shop.ofServer, subject: "order")
+      try add(300, .ok, ok, in: later, microseconds: 900_000)
+      try add(200, .refused, refused, in: later)
+      try add(1, .failed, failed, in: later)
       let day = ArrivalDay(service: shop.api.id, sender: .server, at: noon)
       let group = try #require(
         try tx.group(
