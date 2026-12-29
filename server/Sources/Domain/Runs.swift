@@ -85,7 +85,7 @@ public let countedDays = 365
 /// The most new rows of counts by the hour that a project's apps make in a day (UTC), and as many its servers, of runs, errors
 /// and launches together. An app with 30 ends in ten releases makes 7,200 a day. The key of a row is an end, a release and an
 /// hour, and its sender chooses all three: by the bounds of the names and the releases alone, any copy of an app could make
-/// some 70 GB of them a day, on a day that stores nothing else too. No count is refused for it: what is counted in a row
+/// far more of them a day than a disk has room for, on a day that stores nothing else too. No count is refused for it: what is counted in a row
 /// that is there is counted there whatever the day made, and what would want a new one is as `maxNewRunCountsPerDay` and
 /// `WriteTx.countEvents` say. A guess, measured on no app.
 public let maxNewCountsPerDay = 50_000

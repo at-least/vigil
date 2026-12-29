@@ -1385,7 +1385,7 @@ with when it happened beside when it arrived, and with what its row holds as its
   is counted in no group, as a wrong one would be worse, and its launch has crashed all the same.
 - **A sender's day makes so many new rows of counts** (`maxNewCountsPerDay`), of `run_hours`, `group_hours` and `launch_hours` together, on a
   full day as on any other. The key of such a row is an end or a group, a release and an hour, and the sender chooses each: by the
-  bounds of the names and the releases alone, any copy of an app could make some 70 GB of them a day. No count is lost
+  bounds of the names and the releases alone, any copy of an app could make far more of them a day than a disk has room for. No count is lost
   to it, and what is counted in a row that is there is counted there whatever the day made. Of what would want a new one:
   - a run, once the runs' part of them is made (`maxNewRunCountsPerDay`), is counted under `otherRuns` by its outcome, in its release and hour.
     That row is made whatever the day made;
