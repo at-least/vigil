@@ -85,18 +85,17 @@ public struct LostProcess: Equatable, Sendable {
   public fileprivate(set) var basis: AsItWasLost
   /// What is told of it: nothing where it may have said that it stopped while vigil did not hear.
   fileprivate var facts: ProblemFacts?
-  /// Until when the service had no process that sent, nil where that goes on.
-  fileprivate var noneSentUntil: Timestamp?
 }
 
-/// What says that a process is lost, and that nothing was heard of its service after it.
+/// What says that a process is lost, and until when nothing was heard of its service after it.
 public struct AsItWasLost: Equatable, Sendable {
   /// Its last sign, nil where it stopped, or was judged already.
   fileprivate var lastAt: Timestamp?
   /// The first start on its host that may be of the one in its place.
   fileprivate var nextStart: Timestamp?
-  /// Whether a process of the service gave a sign after its last one. When that was is not asked again, as it is read of all that lived since.
-  fileprivate var didAnySendSince: Bool
+  /// From when on a process of the service lived after its last sign (`firstLife`): that sign itself where one that lived already gave another
+  /// after it, nil where none lived since. It moves where that answer does alone, so that a service that sends all the time holds no write up.
+  fileprivate var nextLife: Timestamp?
 }
 
 extension LostProcess: Judged {
@@ -112,15 +111,10 @@ extension LostProcess: Judged {
       """
       SELECT last_at FROM instances WHERE service_id = \(service) AND instance = \(process.instance) AND \(sql: isLiving)
       """)
-    let sentSince = try tx.db.row(
-      """
-      SELECT 1 FROM instances INDEXED BY instances_by_life WHERE service_id = \(service)
-      AND \(sql: livedUntil) > \(process.lastAt.rawValue) AND counts LIMIT 1
-      """)
     return AsItWasLost(
       lastAt: try living?.raw("last_at"),
       nextStart: try tx.nextStart(after: process, of: asked.service),
-      didAnySendSince: sentSince != nil)
+      nextLife: try tx.firstLife(of: asked.service, after: process.lastAt))
   }
 
   /// Writes that a process lives no more, and tells of it. The silence of the service from its last sign on is written down beside it,
@@ -133,11 +127,11 @@ extension LostProcess: Judged {
       UPDATE instances SET is_judged = 1 WHERE service_id = \(service.id.rawValue) AND instance = \(process.instance)
       """)
     guard let facts else { return [] }
-    if noneSentUntil != process.lastAt {
+    if basis.nextLife != process.lastAt {
       try tx.db.execute(
         """
         INSERT INTO silences (service_id, from_at, to_at)
-        VALUES (\(service.id.rawValue), \(process.lastAt.rawValue), \(noneSentUntil?.rawValue))
+        VALUES (\(service.id.rawValue), \(process.lastAt.rawValue), \(basis.nextLife?.rawValue))
         """)
     }
     let host = SentText(process.host)
@@ -199,11 +193,7 @@ extension ReadTx {
         heard.length(from: process.lastAt, to: $0) <= silentAfter ? $0 : nil
       }
       guard let facts = judge(process, start, heard) else { continue }
-      lost.append(
-        LostProcess(
-          service: service, process: process, basis: basis, facts: facts,
-          noneSentUntil: facts != nil && basis.didAnySendSince
-            ? try firstLife(of: service.id, after: process.lastAt) : nil))
+      lost.append(LostProcess(service: service, process: process, basis: basis, facts: facts))
     }
     return (page.count == limit ? page.last?.instance : nil, lost)
   }

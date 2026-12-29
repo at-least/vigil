@@ -1126,6 +1126,8 @@ private enum JudgedKind: CaseIterable {
   case anAwaitedRunOfNoFollower
   case aSilentFlow
   case aSilentProcess
+  /// One after which the service was silent until another started, beside one that had lived all along and was not heard since.
+  case aSilentProcessBeforeTheNext
 
   var isTold: [ProblemNews.What] {
     switch self {
@@ -1133,7 +1135,9 @@ private enum JudgedKind: CaseIterable {
     case .aDismissal: []
     case .aGroupToOpen: [.back]
     case .aRise: [.joined]
-    case .anAwaitedRun, .anAwaitedRunOfNoFollower, .aSilentFlow, .aSilentProcess: [.opened]
+    case .anAwaitedRun, .anAwaitedRunOfNoFollower, .aSilentFlow, .aSilentProcess,
+      .aSilentProcessBeforeTheNext:
+      [.opened]
     }
   }
 
@@ -1149,16 +1153,28 @@ private enum JudgedKind: CaseIterable {
     case .anAwaitedRunOfNoFollower: [.nothing, .anOK, .aFullDay, .allTheNames, .theSame]
     case .aSilentFlow: [.nothing, .anOK, .theSame]
     case .aSilentProcess: [.nothing, .aSign, .oneInItsPlace, .aSignOfAnother, .theSame]
+    case .aSilentProcessBeforeTheNext: [.nothing, .aSignOfAnother, .aSignOfTheNext, .theSame]
     }
   }
 }
 
 private enum Comes {
   case nothing, aMarkAnew, aMarkTakenBack, aDismissal, aRise, anError, anOK, aFullDay, allTheNames
-  case aSign, oneInItsPlace, aSignOfAnother
+  case aSign, oneInItsPlace
+  /// Of one that lived all along, so that the service was never silent.
+  case aSignOfAnother
+  /// Of the one that started after the silence, which ended it already.
+  case aSignOfTheNext
   /// The write of another that judged the same.
   case theSame
+
+  /// Whether what was judged rests on nothing that it moved.
+  var movesNothing: Bool { self == .nothing || self == .aSignOfTheNext }
 }
+
+private let livedAllAlong = ShopProcess(
+  instance: "i2", host: "web-2", startedAt: noon.adding(-anHour))
+private let theNext = ShopProcess(instance: "i3", host: "web-3", startedAt: noon.adding(anHour))
 
 /// Writes what was judged, and answers what is told, nil where its basis moved.
 private typealias WriteOfWhatWasJudged = @Sendable (WriteTx) throws -> [ProblemNews]?
@@ -1263,7 +1279,11 @@ extension Service {
         return try tx.silence(of: flow, of: api, at: judgedAt)
       }
       return write(of: try #require(read))
-    case .aSilentProcess:
+    case .aSilentProcess, .aSilentProcessBeforeTheNext:
+      if kind == .aSilentProcessBeforeTheNext {
+        try await take(livedAllAlong.sent(), at: noon.adding(-aMinute))
+        try await take(theNext.sent(), at: judgedAt.adding(-aMinute))
+      }
       try await take(process.sent(), at: noon)
       let read = try await store.read { tx in
         let api = try #require(try tx.servers().first)
@@ -1315,9 +1335,8 @@ extension Service {
     case .oneInItsPlace:
       try await take(
         ShopProcess(instance: "i2", startedAt: noon.adding(aMinute)).sent(), at: judgedAt)
-    case .aSignOfAnother:
-      try await take(
-        ShopProcess(instance: "i2", host: "web-2", startedAt: noon).sent(), at: judgedAt)
+    case .aSignOfAnother: try await take(livedAllAlong.sent(), at: judgedAt)
+    case .aSignOfTheNext: try await take(theNext.sent(), at: judgedAt)
     case .theSame: _ = try await store.write(write)
     }
   }
@@ -1334,9 +1353,9 @@ private func whatWasJudgedIsWrittenOnlyWhereNothingItRestsOnMoved(kind: JudgedKi
     try await service.come(comes, between: kind, and: write)
     let before = try await service.allProblems()
     let told = try await service.store.write(write)
-    #expect(told?.map(\.what) == (comes == .nothing ? kind.isTold : nil))
+    #expect(told?.map(\.what) == (comes.movesNothing ? kind.isTold : nil))
     let after = try await service.allProblems()
-    #expect((after == before) == (comes != .nothing))
+    #expect((after == before) == !comes.movesNothing)
     let left = try await service.store.read { tx in
       let api = try #require(try tx.servers().first)
       let awaited = try tx.awaitedRuns(dueAt: judgedAt, after: nil, limit: 9)
@@ -1349,11 +1368,20 @@ private func whatWasJudgedIsWrittenOnlyWhereNothingItRestsOnMoved(kind: JudgedKi
     }
     #expect(left.next == [])
     switch kind {
-    case .aSilentProcess:
+    case .aSilentProcess, .aSilentProcessBeforeTheNext:
       let silences = try await service.store.countedRows(of: "silences")
-      #expect(silences == ([.nothing, .theSame].contains(comes) ? 1 : 0))
-      // one that another served on beside is silent still, and the next look says so
-      #expect(left.silent == (comes == .aSignOfAnother ? 1 : 0))
+      #expect(silences == (comes.movesNothing || comes == .theSame ? 1 : 0))
+      if comes == .aSignOfAnother {
+        // it is silent still, and the next look says so, but the service was not
+        #expect(left.silent == 1)
+        let next = try await service.lookHourly(at: judgedAt)
+        #expect(next.problems.map(\.what) == [.opened])
+        let silencesThen = try await service.store.countedRows(of: "silences")
+        #expect(silencesThen == 0)
+      } else {
+        // the one that lived all along is silent too where it gave no sign
+        #expect(left.silent == (kind == .aSilentProcessBeforeTheNext ? 1 : 0))
+      }
     case .anAwaitedRun, .anAwaitedRunOfNoFollower:
       #expect(left.awaited.isEmpty == [.nothing, .theSame].contains(comes))
       // the next look is through with what was followed, or says nothing any more
