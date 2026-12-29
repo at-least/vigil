@@ -1098,6 +1098,38 @@ func whatWasRepeatedAndThenRoseIsJudgedByItsShare(
   }
 }
 
+/// A problem that one caller brought back in the release with the fix is asked of the releases from that one on, so a rise in one before the fix, which no
+/// hour's look had found by then, is none of it: it keeps what `repeated` found, and the release that it is back in.
+@Test func aRiseBeforeTheFixDoesNotJoinWhatIsBackInALaterRelease() async throws {
+  try await withService { service, _, _ in
+    try await service.lookFor(minutes: 1, after: noon.adding(-2 * aMinute))
+    try await service.take(
+      flows(1_000, 100, in: "c1", from: 0, at: noon, rules: [rule("order")]), at: noon)
+    let now = noon.adding(anHour)
+    try await service.take(
+      flows(20, 5, in: "c2", from: 2_000, at: now, caller: "user:1"), at: now)
+    try await service.lookFor(minutes: 8, after: now)
+    try await service.take(flows(400, 120, in: "c2", from: 3_000, at: now), at: now)
+    let problem = try #require(try await service.allProblems().first)
+    #expect(problem.rules == [.repeated])
+    let mended = now.adding(anHour)
+    try await service.release("c3", commits: [sha("3")], at: mended)
+    try await service.markFixed(problem.id, by: sha("3"), who: "claude", now: mended)
+    try await service.take(flows(200, 0, in: "c3", from: 5_000, at: mended), at: mended)
+    try await service.take(
+      flows(5, 5, in: "c3", from: 6_000, at: mended, caller: "user:2"), at: mended)
+    try await service.lookFor(minutes: 8, after: mended)
+    let back = try #require(try await service.allProblems().first)
+    #expect(back.state == .open)
+    #expect(back.rules == [.repeated])
+    #expect(try await service.version(of: back) == "c3")
+    // the rise of c2 is there to be found, and is that of no other problem
+    let hourly = try await service.lookHourly(at: mended.adding(10 * aMinute))
+    #expect(hourly.problems == [])
+    #expect(try await service.allProblems() == [back])
+  }
+}
+
 /// The hour's look at the marks reads beside the writer: a mark that stands takes no write of it.
 @Test func aMarkThatStandsHoldsNoWriter() async throws {
   try await withAMendedRise { service, problem, now in
