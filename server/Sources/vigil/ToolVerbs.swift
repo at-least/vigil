@@ -79,21 +79,22 @@ func parse(_ arguments: [String]) -> Result<Arguments, Mistake> {
   var parsed: [Arguments.Argument] = []
   var rest = arguments[...]
   while let word = rest.popFirst() {
-    guard word.hasPrefix("--"), word.count > 2 else {
+    // by scalars, as a name or a value may begin with a combining mark, which makes one Character with what is before it
+    let scalars = word.unicodeScalars
+    guard scalars.starts(with: "--".unicodeScalars), scalars.count > 2 else {
       return .failure(
         Mistake(
           words: "\(shownBack(word)) is not --<parameter>: the tool takes no positional argument"))
     }
-    let name = String(word.dropFirst(2))
-    // by scalars, as a value may begin with a combining mark
-    let scalars = name.unicodeScalars
-    if let equals = scalars.firstIndex(of: "=") {
+    let named = scalars.dropFirst(2)
+    if let equals = named.firstIndex(of: "=") {
       parsed.append(
         .init(
-          name: String(scalars[..<equals]), value: String(scalars[scalars.index(after: equals)...]))
+          name: String(String.UnicodeScalarView(named[..<equals])),
+          value: String(String.UnicodeScalarView(named[named.index(after: equals)...])))
       )
     } else if let value = rest.popFirst() {
-      parsed.append(.init(name: name, value: value))
+      parsed.append(.init(name: String(String.UnicodeScalarView(named)), value: value))
     } else {
       return .failure(Mistake(words: "\(shownBack(word)) takes a value"))
     }
