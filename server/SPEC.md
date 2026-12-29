@@ -285,7 +285,7 @@ as its database does not name the file (`serve: symbol file not deleted`), and s
 folder not read`). It holds a lock of `BLOB_DIR` until it ends, and a second `serve` there is refused,
 as it would delete the first's uploads in flight. What vigil creates is its user's and group's to read and no one else's: every command sets its umask to 027
 at the entry (the admin commands run outside the unit and its `UMask=`) and sets the database, its `-wal` and `-shm`
-to 0640 when it opens them, so a file made readable by all is private from the next command on. The database holds
+to 0640 when it opens them, at the real path where `DATABASE_PATH` is a link, so a file made readable by all is private from the next command on. The database holds
 the ingest keys, the tokens' hashes and users' lines. A dated body's key is `<dir>/<project>/YYYY/MM/DD/HH/…`, so the
 sweep deletes a day as one directory, which also takes a body nothing names.
 
