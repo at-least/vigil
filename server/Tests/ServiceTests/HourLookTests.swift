@@ -84,14 +84,16 @@ private enum Served: CaseIterable {
   case itself
 }
 
-/// So many sends of the app's, some of which failed.
+/// So many sends of the app's, some of which failed, by each of the words as often as by the others.
 private func sends(
-  _ version: String, _ count: Int, failed: Int, from trace: Int, at time: Timestamp
+  _ version: String, _ count: Int, failed: Int, by words: [String] = ["offline"], from trace: Int,
+  at time: Timestamp
 ) -> PlannedBatch {
   phone(
     (0..<count).map {
       ran(
-        "send", $0 < failed ? .failed : .ok, $0 < failed ? "offline" : "", kind: .work,
+        "send", $0 < failed ? .failed : .ok, $0 < failed ? words[$0 % words.count] : "",
+        kind: .work,
         at: time, trace: trace + $0, caller: "device:\(trace + $0)")
     }, version: version)
 }
@@ -185,6 +187,78 @@ func aSecondSilenceOfAHostTellsOfWhatAnAppFailedBy(isDismissed: Bool) async thro
       }
       now = now.adding(aMinute)
     }
+  }
+}
+
+/// Has the server on web-1 fall silent from noon on, with two versions of the app live, and the looks tell of it.
+private func theServerFallsSilent(in service: Service) async throws {
+  try await service.goLive("1", at: noon)
+  try await service.goLive("2", at: noon.adding(aMinute))
+  try await service.lookFor(minutes: 1, after: noon.adding(-aMinute))
+  try await service.take(sends("1", 700, failed: 35, from: 0, at: noon), at: noon)
+  try await service.take(ShopProcess().sent(), at: noon)
+  try await service.lookHourly(at: try await service.lookFor(minutes: 20, after: noon))
+  let told = try await service.told()
+  try #require(told == [Told(.silent, of: "web-1")])
+}
+
+/// A silence tells of what an app failed by in its first day, however late the look is that asks: of a run a second before the day is over, and
+/// not of one a second after it.
+@Test(arguments: [-aSecond, aSecond], [aMinute, 5 * aDay])
+func aSilenceTellsOfItsFirstDayAlone(pastTheDay: Int64, untilTheLook: Int64) async throws {
+  try await withService { service, _, _ in
+    try await theServerFallsSilent(in: service)
+    let failed = noon.adding(aDay + pastTheDay)
+    try await service.take(sends("2", 200, failed: 60, from: 1_000, at: failed), at: failed)
+    try await service.lookHourly(
+      at: try await service.lookFor(after: failed.adding(untilTheLook)))
+    #expect(
+      try await service.told() == [Told(.silent, of: "web-1")]
+        + (pastTheDay < 0 ? [] : [Told(.more, of: "send")]))
+  }
+}
+
+/// A server that never comes back hides no fault of the app's that began days later, whether its problem is open or dismissed.
+@Test(arguments: [false, true])
+func aServerThatNeverCameBackHidesNoLaterFaultOfTheApp(isDismissed: Bool) async throws {
+  try await withService { service, _, _ in
+    try await theServerFallsSilent(in: service)
+    if isDismissed {
+      let problems = try await service.allProblems()
+      try await service.dismiss(
+        problems[0].id, reason: "it was retired", who: "claude", now: noon.adding(anHour))
+    }
+    let now = noon.adding(3 * aDay)
+    try await service.goLive("3", at: now)
+    try await service.take(sends("3", 200, failed: 60, from: 1_000, at: now), at: now)
+    try await service.lookHourly(at: try await service.lookFor(after: now))
+    #expect(
+      try await service.told() == [
+        Told(.silent, state: isDismissed ? .dismissed : .open, of: "web-1"),
+        Told(.more, of: "send"),
+      ])
+  }
+}
+
+/// A silence of two days that ended tells of its first day alone: what the app went on failing by on the second opens a problem for each of its
+/// ends.
+@Test(arguments: [["offline"], ["offline", "timeout", "noAnswer"]])
+func aSilenceOfTwoDaysTellsOfTheFirst(words: [String]) async throws {
+  try await withService { service, _, _ in
+    try await theServerFallsSilent(in: service)
+    let first = noon.adding(12 * anHour)
+    try await service.take(
+      sends("2", 100, failed: 30, by: words, from: 1_000, at: first), at: first)
+    try await service.lookHourly(at: try await service.lookFor(after: first))
+    #expect(try await service.told() == [Told(.silent, of: "web-1")])
+    let second = noon.adding(36 * anHour)
+    try await service.take(
+      sends("2", 200, failed: 90, by: words, from: 2_000, at: second), at: second)
+    let end = noon.adding(2 * aDay)
+    try await service.take(ShopProcess().sent(), at: end)
+    try await service.lookHourly(at: try await service.lookFor(after: end))
+    let ofTheApp = words.map { _ in Told(.more, of: "send") }
+    #expect(try await service.told() == [Told(.silent, of: "web-1")] + ofTheApp)
   }
 }
 

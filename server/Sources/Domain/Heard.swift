@@ -29,6 +29,10 @@ public let longestBackoff: Int64 = 60_000_000
 /// that one or two that are lost say nothing. One that started within it on the same host came in its place.
 public let silentAfter: Int64 = 900_000_000
 
+/// For how long from its first moment a server's silence tells of what the apps failed by, in microseconds, where it does not end before. A guess,
+/// measured on no app: that whoever is told of a silence sees to it within a day, so that what an app fails by later is a thing of its own.
+public let silenceTellsFor: Int64 = 86_400_000_000
+
 /// How long a process has sent nothing until one that started in its place says that it was killed, in microseconds: the time of a
 /// sign of life, as a live one sends in it, and the minute that a batch may take.
 public let killedAfter: Int64 = 360_000_000

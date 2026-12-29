@@ -395,7 +395,7 @@ extension Store {
   }
 }
 
-/// A server's silence tells of the runs of its time, so it is kept for as long as they are; one that goes on is of any run to come.
+/// A server's silence goes once it ended before the runs that are kept; one that goes on stays, however long ago it began.
 @Test func aSilenceGoesWithTheRunsOfItsTime() async throws {
   try await withStore { store, _ in
     try await store.write { tx in
@@ -417,6 +417,8 @@ extension Store {
     #expect(try await store.texts(silences) == ["-60:-50", "-50:-2", "-2:"])
     _ = try await store.sweepAll(at: noon, rows: 100)
     #expect(try await store.texts(silences) == ["-50:-2", "-2:"])
+    _ = try await store.sweepAll(at: noon.adding(40 * day), rows: 100)
+    #expect(try await store.texts(silences) == ["-2:"])
   }
 }
 

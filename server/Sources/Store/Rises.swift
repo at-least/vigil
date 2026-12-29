@@ -182,7 +182,7 @@ extension ReadTx {
         row.span, among: try runs(ofTrace: trace, in: service.project, of: toldBy))
       let isOfASilence =
         try service.kind == .app && !isSlow && !ran.contains { $0.service != service.id }
-        && wasSilent(aServerOf: service.project, at: row.at)
+        && isToldOfByASilence(ofAServerOf: service.project, at: row.at)
       if try !isSlow
         && (isOfASilence || hasAnErrorWithAProblem(trace: trace, in: service.project, of: toldBy))
       {
@@ -199,13 +199,15 @@ extension ReadTx {
     return suspect
   }
 
-  /// Whether a server of the project was silent at `time`, as far as a look has told of it (`silences`). The newest silence of a service that
-  /// began by then says it: an older one ended by the sign that the newer begins with.
-  private func wasSilent(aServerOf project: ProjectID, at time: Timestamp) throws -> Bool {
+  /// Whether a silence of a server of the project tells of a run at `time`: one that a look has written (`silences`), that had not ended by then and
+  /// had begun less than `silenceTellsFor` before. The newest silence of a service that began by then says it: an older one ended by the sign
+  /// that the newer begins with.
+  private func isToldOfByASilence(ofAServerOf project: ProjectID, at time: Timestamp) throws -> Bool
+  {
     try db.row(
       """
       SELECT 1 FROM services CROSS JOIN silences ON silences.id = (SELECT id FROM silences WHERE service_id = services.id
-      AND from_at <= \(time.rawValue) ORDER BY from_at DESC LIMIT 1)
+      AND from_at > \(time.adding(-silenceTellsFor).rawValue) AND from_at <= \(time.rawValue) ORDER BY from_at DESC LIMIT 1)
       WHERE services.project_id = \(project.rawValue) AND (to_at IS NULL OR to_at >= \(time.rawValue)) LIMIT 1
       """) != nil
   }

@@ -267,7 +267,8 @@ func endsSwept(among ends: ClosedRange<Int64>) -> SQL {
 
 /// The deletions of a sweep's last transaction, which no page bounds: of the names without an end, but for a flow whose rule was
 /// said in the days that are counted or that a problem is of; of the days' bounds; of the times in which vigil could not hear a server,
-/// which no silence of a year and more reckons with; and of the servers' silences that ended before the runs that are kept. All are few: a service
+/// which no silence of a year and more reckons with; and of the servers' silences that ended before the runs that are kept; one that goes on has
+/// no end and stays. All are few: a service
 /// has `maxRunNames` names of production's, as many that debug builds alone ran, and `otherRuns`, a project two bounds for each kept day and one
 /// absence a minute at the most, vigil as many of its own, and a service one silence at the most for each of its processes that was killed.
 func lastOfRunsSwept(_ keeping: Keeping) -> [SQL] {

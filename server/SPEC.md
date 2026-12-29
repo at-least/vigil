@@ -1479,6 +1479,10 @@ Service (Problems.swift) and the journal do.
     of its processes sent, on whichever host: from the last sign of one that was killed or fell silent until the next one started or one that lived already sent
     again. Where another process served on, or the next one had started before that last sign, as in a deploy, it was not silent, though the process is told of. Each
     silence is a row of `silences`, whatever became of the host's problem, so a host that falls silent again tells of that time too.
+    A silence tells of the runs from its first moment until its end, and for one day after its first moment at the most (`silenceTellsFor`), whenever the look
+    is made: the silence is the one thing told of that day, and not each app's failure beside it. Where the apps go on failing after it, that is told too, once for
+    each end. It does not tell for as long as the host's problem is open: a silence is a service's and a problem a host's, and whoever leaves the problem of a
+    retired server open would hear of no fault of the apps.
   - `slower` asks two things: that more runs are longer than the p95 of before, which says that it is no chance, and that the p95 is
     longer too, which says that it is worth a look.
 - **`silent` is found once a silence**, of a process, of a flow and of a run that was not followed. A process that another one came after is `restarted`'s.
