@@ -438,7 +438,8 @@ extension ReadTx {
     return try db.row(
       """
       SELECT 1 FROM runs INDEXED BY runs_by_subject WHERE subject = \(run.subject) AND end_id IN
-      (SELECT id FROM run_ends WHERE name_id = \(follower.rawValue) AND outcome = \(RunOutcome.ok.rawValue))
+      (SELECT id FROM run_ends INDEXED BY run_ends_that_count WHERE name_id = \(follower.rawValue)
+      AND outcome = \(RunOutcome.ok.rawValue) AND counts)
       AND at >= \(run.at.rawValue) AND counts LIMIT 1
       """) != nil
   }

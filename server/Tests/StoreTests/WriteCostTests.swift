@@ -686,3 +686,69 @@ func aReleaseReadAloneIsAShareOfWhatTheOthersAre(othersRan: RunKind) async throw
     }
   }
 }
+
+extension KeptShop {
+  /// `count` runs of `order` at noon, of one subject, that a flow was to follow within a minute.
+  func awaited(_ count: Int, followedBy follower: String, subject: String) async throws
+    -> [AwaitedRun]
+  {
+    try await store.write { tx in
+      let order = try tx.runName("order", kind: .flow, of: api.id)
+      try tx.db.execute(
+        """
+        INSERT INTO awaited (name_id, release_id, flow, subject, at, within_seconds, due_at)
+        SELECT \(order.rawValue), \(release.rawValue), \(follower), \(subject), \(noon.rawValue), 60, \(noon.rawValue)
+        FROM json_each(\(try storedJSON(Array(1...count))))
+        """)
+      return try tx.read.awaitedRuns(dueAt: noon, after: nil, limit: count)
+    }
+  }
+
+  /// A page of runs as a look a day later judges them, all of which come to `wanted`.
+  func judgedPage(
+    followedBy follower: String, subject: String, at now: Timestamp = aDayLater,
+    comeTo wanted: @Sendable (AwaitedRunIs) -> Bool
+  ) async throws -> [JudgedRun] {
+    let runs = try await awaited(100, followedBy: follower, subject: subject)
+    let judged = try await store.read { tx in try runs.map { try tx.judge($0, at: now) } }
+    try #require(judged.count == 100)
+    try #require(judged.allSatisfy { wanted($0.cameTo) })
+    return judged
+  }
+}
+
+/// Whether a run was followed is asked of the ends that the follower came to in production: those that debug builds alone made, as many as a name can
+/// have, cost the write of a page nothing.
+@Test func aRunThatNothingFollowedIsWrittenBesideAnyNumberOfADebugBuildsEnds() async throws {
+  func ran(besideEnds count: Int) async throws -> (all: Int, asked: StatementThatRan) {
+    try await withShop(keeping: 10) { shop in
+      try await shop.store.write { tx in
+        let receipt = try tx.runName("receipt", kind: .flow, of: shop.api.id)
+        _ = try tx.runEnd(of: receipt, part: "", outcome: .ok, word: "")
+        try tx.db.execute(
+          """
+          INSERT INTO run_ends (name_id, part, outcome, word, counts) SELECT \(receipt.rawValue), 'part ' || (value % \(maxPartsPerName)),
+          \(RunOutcome.ok.rawValue), 'word ' || (value / \(maxPartsPerName)), 0 FROM json_each(\(try storedJSON(Array(0..<count))))
+          """)
+      }
+      try await shop.lose("lost", next: "next")
+      let judged = try await shop.judgedPage(followedBy: "receipt", subject: "order:1") {
+        $0 == .notFollowed
+      }
+      let ran = try await statementsThatRan(on: shop.store.database) {
+        try await shop.store.write { tx in
+          try #require(try tx.carryOut(judged, at: aDayLater).moved == 0)
+        }
+      }
+      let asked = try #require(ran.first { $0.sql.contains("INDEXED BY runs_by_subject") })
+      return (ran.reduce(0) { $0 + $1.steps }, asked)
+    }
+  }
+  async let without = ran(besideEnds: 0)
+  async let with = ran(besideEnds: maxPartsPerName * maxWordsPerName)
+  let (few, many) = try await (without, with)
+  print(
+    "a page of runs that nothing followed: \(few.all) steps beside no end of a debug build, \(many.all) beside many; whether one was followed: \(few.asked.steps) and \(many.asked.steps), by \(try many.asked.plan)"
+  )
+  #expect(many.all <= few.all)
+}

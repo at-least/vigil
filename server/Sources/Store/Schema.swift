@@ -337,6 +337,10 @@ let schema: [SQL] = [
     UNIQUE ("name_id", "part", "outcome", "word")
   )
   """,
+  // whether an awaited run was followed asks for the ends that its follower came to in production, beside as many that debug builds alone made
+  """
+  CREATE INDEX "run_ends_that_count" ON "run_ends"("name_id", "outcome") WHERE "counts"
+  """,
   // an id is never given again, as the minute's look goes on after the last that it looked at (`looks`).
   // `service_id` is its name's, held here too as a rule asks a trace for a service's runs alone, beside any number of others'.
   // `release_id` refers to a release without a foreign key, and `service_id` to a service, as each would want an index of its own on
