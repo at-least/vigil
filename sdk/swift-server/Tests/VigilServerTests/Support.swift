@@ -26,7 +26,14 @@ final class Clock: Sendable {
   var now: ContinuousClock.Instant {
     let read = time.withLock { $0.now }
     if let work = besideTheNextReading.withLock({ $0.take() }) {
-      DispatchQueue.global().async(group: beside, execute: work)
+      // a thread of its own: the reader, and whoever waits for `work`, block a thread of Swift's cooperative pool, and on
+      // a machine of few cores the global queue may have no thread while they do. A wait for a thread that needs nothing
+      // of the pool ends
+      beside.enter()
+      Thread.detachNewThread { [beside] in
+        work()
+        beside.leave()
+      }
       // work that waits for a lock that the reader holds goes on once the reader is done with it: that it waits cannot be
       // seen, so it is given the time that any other takes many times over
       _ = beside.wait(timeout: .now() + .milliseconds(500))

@@ -1,4 +1,5 @@
 import AsyncHTTPClient
+import Dispatch
 import Foundation
 import Logging
 import Synchronization
@@ -221,6 +222,44 @@ func aCallWithNoHostNeverSendsAURL(_ name: String, _ wanted: String) throws {
   // of no operation: nothing to count it in
   await calls.vigil.database("orders.byAccount") {}
   #expect(calls.recorder.sent().isEmpty)
+}
+
+/// Tests here block their own thread until the work beside a reading has ended. That thread is one of Swift's cooperative
+/// pool, which has as many as the machine has cores: on a machine of few, such tests take them all, and work that needs
+/// a thread of the pool or of the global queue then never begins, nor do the tests end.
+@Test func theClocksWorkBesideAReadingRunsWhileTheGlobalQueueHasNoThreadFree() async {
+  // a process of its own, as the held queue would hold up the other tests
+  await #expect(processExitsWith: .success) {
+    let seen = readTheClockWhileTheGlobalQueueHasNoThreadFree()
+    #expect(seen.workRan)
+    // the queue was full all the while
+    #expect(!seen.probeRan)
+  }
+}
+
+/// Whether the work beside a reading ran within ten seconds, and whether by then a block given to the held queue had.
+/// Not async, as a semaphore's `wait` may not be called from an async context.
+private func readTheClockWhileTheGlobalQueueHasNoThreadFree() -> (workRan: Bool, probeRan: Bool) {
+  let gate = DispatchSemaphore(value: 0)
+  // more than the queue can have threads
+  for _ in 0..<1_000 {
+    DispatchQueue.global().async {
+      gate.wait()
+      gate.signal()
+    }
+  }
+  // it runs only where the queue was not full
+  let probe = DispatchSemaphore(value: 0)
+  DispatchQueue.global().async { probe.signal() }
+  let ran = DispatchSemaphore(value: 0)
+  let clock = Clock()
+  clock.besideTheNextReading { ran.signal() }
+  _ = clock.now
+  let workRan = ran.wait(timeout: .now() + .seconds(10)) == .success
+  let probeRan = probe.wait(timeout: .now()) == .success
+  gate.signal()
+  clock.waitForWhatRanBeside()
+  return (workRan, probeRan)
 }
 
 /// Two threads read the clock side by side, and the one that read it first is the last to say so: its time is taken in the
