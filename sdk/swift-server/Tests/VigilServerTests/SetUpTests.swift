@@ -84,7 +84,7 @@ private func configuration(
   let now = Date()
   let batch = API.SendServerBatch.Input(
     batchID: UUID().uuidString.lowercased(), sentAt: now, process: process,
-    records: ThrownAway(batches: .max, records: .max).records(at: now) + [
+    records: DroppedCounts(batches: .max, records: .max).records(at: now) + [
       .stopped(API.Stopped(at: now))
     ])
   let bytes = try JSONEncoder().encode(batch).count

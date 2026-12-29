@@ -581,7 +581,7 @@ func aStopSaysEachRefusalAndThatItWasNotTold(isAskedFor: Bool) async {
 }
 
 /// What the queue had no room for is told by the next batch that vigil stores: where a stop comes first, by its line.
-@Test func aStopSaysWhatWasThrownAwayAndNeverTold() async throws {
+@Test func aStopSaysWhatWasDroppedAndNeverTold() async throws {
   let clock = Clock()
   let one = {
     let recorder = makeRecorder()

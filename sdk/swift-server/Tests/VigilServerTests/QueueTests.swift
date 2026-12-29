@@ -38,7 +38,7 @@ private func operation(_ name: String) -> API.ServerSent {
     #expect(queue.dropOldest() != nil)
     #expect(queue.waiting.count { $0 != nil } == left)
   }
-  #expect(queue.dropped == ThrownAway(batches: 0, records: 4))
+  #expect(queue.dropped == DroppedCounts(batches: 0, records: 4))
 }
 
 /// A count of errors stands for as many as it holds: dropped, it is as many that vigil never hears of.
@@ -52,7 +52,7 @@ private func operation(_ name: String) -> API.ServerSent {
           at: now, site: API.ServerSite(fileID: "Shop/Cart.swift", function: "pay()", line: 1),
           severity: .error, message: "no stock", count: 7))))
   while queue.dropOldest() != nil {}
-  #expect(queue.dropped == ThrownAway(batches: 0, records: 8))
+  #expect(queue.dropped == DroppedCounts(batches: 0, records: 8))
 }
 
 /// Its texts are read before the recorder's lock is taken, and its lines before it are put in behind that: the sum is what the
@@ -92,7 +92,7 @@ private func operation(_ name: String) -> API.ServerSent {
     .dropped(API.Dropped(at: now, what: .records, count: 7)),
     .dropped(API.Dropped(at: now, what: .batches, count: 2)), operation("0"),
   ])
-  #expect(queue.dropped == ThrownAway(batches: 3, records: 7))
+  #expect(queue.dropped == DroppedCounts(batches: 3, records: 7))
   #expect(
     queue.takeDropped(at: now) == [
       .dropped(API.Dropped(at: now, what: .batches, count: 3)),

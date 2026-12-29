@@ -183,7 +183,7 @@ struct Recording: Sendable {
     case .stop(let isAskedFor):
       if isAskedFor, tookAll {
         end = [.stopped(API.Stopped(at: now))]
-      } else if waited.isEmpty, queue.dropped == ThrownAway() {
+      } else if waited.isEmpty, queue.dropped == DroppedCounts() {
         return nil
       }
     }
@@ -199,8 +199,8 @@ struct Recording: Sendable {
     forgetRules(in: records)
   }
 
-  /// Lets go of all it holds, and answers what of it would have been sent, and what was thrown away that no batch says.
-  mutating func close() -> (unsent: [API.ServerSent], dropped: ThrownAway) {
+  /// Lets go of all it holds, and answers what of it would have been sent, and what was dropped that no batch says.
+  mutating func close() -> (unsent: [API.ServerSent], dropped: DroppedCounts) {
     sendCounts()
     let left = (queue.unsent, queue.dropped)
     queue = Queue(limit: queue.limit)
