@@ -168,7 +168,8 @@ extension WriteTx {
     let isAFault = run.rule?.faults.contains(run.word) ?? false
     guard run.outcome == .failed ? run.word != cancelledWord : isAFault else { return nil }
     let trace = lowercaseHex(run.trace)
-    let asked = SendersTrace(trace: run.trace, sender: service.kind)
+    let asked = SendersTrace(
+      project: service.project, trace: run.trace, sender: service.kind)
     let looked =
       try page.traces[asked]
       ?? LookedAtTrace(
@@ -247,8 +248,9 @@ extension WriteTx {
   }
 }
 
-/// A trace as a flow of an app, or of a server, asks of it.
+/// A trace as a flow of a project's app, or of its server, asks of it: one trace may run through several projects.
 private struct SendersTrace: Hashable {
+  var project: ProjectID
   var trace: Data
   var sender: ServiceKind
 }
