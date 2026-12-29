@@ -568,9 +568,16 @@ private func peakMemory() -> Int {
   }
 }
 
+/// How many seconds each of the other processes lives, and how many after each other they start.
+private struct Lives {
+  var last: Int64
+  var startedEvery: Int64
+}
+
 /// The steps that the hour's look takes to judge a page of processes that fell silent a second after each other, beside so many that lived
-/// before them and so many that did after, each for half a minute, a second after each other too.
-private func steps(ofAPageOfLost lost: Int, beside others: Int) async throws -> Int {
+/// before them and so many that did after, of such lives.
+private func steps(ofAPageOfLost lost: Int, beside others: Int, of lives: Lives) async throws -> Int
+{
   try await withFolder { folder in
     let path = folder.appending(path: "vigil.db").path
     try await Store.make(at: path)
@@ -588,14 +595,15 @@ private func steps(ofAPageOfLost lost: Int, beside others: Int) async throws -> 
       }
       let numbers = try storedJSON(Array(1...others))
       for (name, from) in [
-        ("before", noon.adding(-Int64(others + 60) * second)),
+        ("before", noon.adding(-Int64(others + 60) * lives.startedEvery * second)),
         ("after", noon.adding(Int64(lost) * second)),
       ] {
         try tx.db.execute(
           """
           INSERT INTO instances (service_id, instance, host, release_id, started_at, last_at, stopped_at, counts)
-          SELECT \(api.id.rawValue), \(name) || value, 'web-1', \(release.rawValue), \(from.rawValue) + value * \(second),
-          \(from.rawValue) + value * \(second) + \(30 * second), \(from.rawValue) + value * \(second) + \(30 * second), 1
+          SELECT \(api.id.rawValue), \(name) || value, 'web-1', \(release.rawValue), \(from.rawValue) + value * \(lives.startedEvery * second),
+          \(from.rawValue) + value * \(lives.startedEvery * second) + \(lives.last * second),
+          \(from.rawValue) + value * \(lives.startedEvery * second) + \(lives.last * second), 1
           FROM json_each(\(numbers))
           """)
       }
@@ -604,7 +612,7 @@ private func steps(ofAPageOfLost lost: Int, beside others: Int) async throws -> 
     let looked = try await statementsThatRan(on: store.database) {
       let page = try await store.read { tx in
         try tx.silentProcesses(
-          of: api, after: nil, limit: 100, at: noon.adding(24 * 60 * aMinute))
+          of: api, after: nil, limit: 100, at: noon.adding(48 * 60 * aMinute))
       }
       try #require(page.lost.count == lost)
     }
@@ -613,11 +621,16 @@ private func steps(ofAPageOfLost lost: Int, beside others: Int) async throws -> 
   }
 }
 
-/// When the service was next alive is read of each lost process, and comes to none of those that lived long before or long after.
-@Test(arguments: [10, 100])
-func aPageOfLostProcessesCostsNoMoreBesideMoreOthers(lost: Int) async throws {
-  let few = try await steps(ofAPageOfLost: lost, beside: 1_000)
-  let many = try await steps(ofAPageOfLost: lost, beside: 10_000)
+/// When the service was next alive is read of each lost process, and comes to none of those that lived long before or long after, nor to those
+/// that were gone by then beside some that lived on, as where each lives for hours and one starts every ten seconds.
+@Test(
+  arguments: [10, 100],
+  [Lives(last: 30, startedEvery: 1), Lives(last: 3 * 3_600, startedEvery: 10)])
+private func aPageOfLostProcessesCostsNoMoreBesideMoreOthers(lost: Int, lives: Lives)
+  async throws
+{
+  let few = try await steps(ofAPageOfLost: lost, beside: 1_000, of: lives)
+  let many = try await steps(ofAPageOfLost: lost, beside: 10_000, of: lives)
   #expect(many <= few)
 }
 

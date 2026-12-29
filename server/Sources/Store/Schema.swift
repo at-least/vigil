@@ -588,7 +588,7 @@ let schema: [SQL] = [
 ]
 
 /// A process that lives as far as is known, or that fell silent and no look has told of yet. The partial index
-/// `instances_living` says it in the same words, and so do the two after it theirs.
+/// `instances_living` says it in the same words.
 let isLiving: SQL = "stopped_at IS NULL AND counts AND NOT is_judged"
 
 /// Until when a process lived as far as is known: its last sign, or its stop where a batch of it came later. The index
@@ -599,5 +599,7 @@ let livedUntil: SQL = "MIN(last_at, COALESCE(stopped_at, last_at))"
 /// `instances_by_length` says it in the same words.
 let digitsOfALife: SQL = "LENGTH(\(sql: livedUntil) - started_at)"
 
+/// A run of production of which its caller is known. The partial index `runs_refused_by_caller` says it in the same words.
 let countsForACaller: SQL = "caller IS NOT NULL AND counts"
+/// A run of production that has a subject. The partial index `runs_by_subject` says it in the same words.
 let countsForASubject: SQL = "subject IS NOT NULL AND counts"

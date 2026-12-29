@@ -207,10 +207,18 @@ extension ReadTx {
 
   /// From when on a process of the service lived after `time`: `time` itself where one that lived already gave a sign after it.
   ///
-  /// It is the first start of all that lived after it, which is read of those of each length apart: one that lived for less than so long and
+  /// The one of them that was gone first says it alone where it lived already, as one mostly did beside others that lived on, and where there is none.
+  /// Else it is the first start of all that lived after it, which is read of those of each length apart: one that lived for less than so long and
   /// after `time` started no earlier than so long before it, so what comes before that is not read, nor what comes after the first. Those alone are
   /// passed over that started in that time and were gone by `time`.
   func firstLife(of service: ServiceID, after time: Timestamp) throws -> Timestamp? {
+    let goneFirst: Timestamp? = try db.row(
+      """
+      SELECT started_at FROM instances INDEXED BY instances_by_life WHERE service_id = \(service.rawValue)
+      AND \(sql: livedUntil) > \(time.rawValue) AND counts ORDER BY \(sql: livedUntil) LIMIT 1
+      """)?.raw("started_at")
+    guard let goneFirst else { return nil }
+    if goneFirst <= time { return time }
     var longest: Int64 = 1
     let startedAfter = (1...mostDigitsOfALife).map { _ in
       let (tenTimes, isPastAll) = longest.multipliedReportingOverflow(by: 10)
