@@ -94,9 +94,11 @@ let tablesOfAProject: [TableOfAProject] = [
   .init(
     name: "problems", among: .project,
     referring: [
-      .init(name: "problem_log", column: "problem_id"),
-      .init(name: "problem_fix_releases", column: "problem_id", key: "problem_id, release_id"),
+      .init(name: "problem_log", column: "problem_id")
     ]),
+  .init(
+    name: "fixes", among: .services,
+    referring: [.init(name: "fix_releases", column: "fix_id", key: "fix_id, release_id")]),
   .init(name: "reports", among: .services),
   .init(name: "batch_launches", among: .services),
   .init(name: "batches", among: .project),

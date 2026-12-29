@@ -213,7 +213,7 @@ extension WriteTx {
       fatalError("an upsert that takes every row returned none of `instances`")
     }
     let start: Timestamp = try held.raw("started_at")
-    // a longer life seldom stands under another node
+    // a life whose end moved seldom stands under another node
     let node = lifeNode(from: start, to: try held.raw("ended_at"))
     if try node != held["life_node"] {
       try db.execute(

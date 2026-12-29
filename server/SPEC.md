@@ -257,8 +257,8 @@ tables of runs, of counts by the hour and of a sender's day.
 - **`instances`**: a server's processes alone, written once an instance and never
   swept (a process may outlive `keptDays`, and its row is one a start). `is_judged` is set once a look has told what became of one that
   fell silent, and taken back as it sends again. `started_at` is as its first batch said it, and no later one moves it.
-  `life_node` is written again where a sign made its life so much longer that it stands under another node (6.8).
-- **`problems`**, **`problem_log`**, **`problem_fix_releases`**, **`looks`**, **`absences`**, **`silences`**, **`awaited`** and **`first_installs`**: 6.8 and 6.1.
+  `life_node` is written again where a sign or a stop moved the end of its life so far that it stands under another node (6.8).
+- **`problems`**, **`problem_log`**, **`fixes`**, **`fix_releases`**, **`looks`**, **`absences`**, **`silences`**, **`awaited`** and **`first_installs`**: 6.8 and 6.1.
 - **`symbol_files`**: the ids one file answers for name that one file.
 - **`tool_days`**: how often each agent tool is called, and the bytes of what it answered.
 - **`symbolless_binaries`**: the declared symbol-less binaries, with why a person declared each.
@@ -1490,10 +1490,12 @@ Service (Problems.swift) and the journal do.
 **What becomes of one.**
 
 - **A fix is a commit**, whole, or short where one commit of the service's releases begins so. The releases that hold it are rows
-  (`problem_fix_releases`), written with the mark and with each registration, so a commit that no release holds yet waits for one. A release whose list no longer
+  (`fix_releases`), written with the mark and with each registration, so a commit that no release holds yet waits for one. A release whose list no longer
   reaches back to the fix holds it where it lists the newest commit of any that does, and so on from one to the next, in whichever order they were registered and
   the problem was marked. A mark and a registration look for those that reach it among the newest `maxReleasesRead` releases, and the release that is registered
   is written down itself however many are newer. A server that nobody registers is named by its commit, which it holds, and no other holds a fix by it that did not before.
+  A release that is registered again with a list that has not the commit which was its newest is of another line, and holds what the new list says alone (`aReleaseRegisteredAgainHoldsTheFixesOfItsCommits`).
+  They are rows of the commit (`fixes`) and not of the mark, and stay as the mark goes: a problem that is back, reopened, dismissed or marked with another commit has none to delete, of which there are any number.
   Counted for the fix are the runs of those releases alone, as old versions of an app go on for months.
 - **Which releases a problem is asked of** has one answer (`releasesAsked`): those that hold its fix, where it is marked with one, whatever it came to; those from its own on, where it is open and has
   no share; and all, where neither is so or the cause has none. By it `gone` and `back` are judged, a flow is read to be silent, a rise joins, and a group is opened by the hour's look.
@@ -1534,7 +1536,7 @@ Service (Problems.swift) and the journal do.
 
 **What is bounded.** Each statement takes a page or what one release, trace or name has, and each change is a transaction of its own, so a batch waits no longer for a look than for
 another batch. A write of a look or of a mark touches the rows of the one thing that it writes, by their keys, and what it costs does not grow with what is kept: whatever has to be judged is judged beside the
-writer, and written through one door. What was judged is a value of a type that conforms to `Judged`: it holds its basis, which is all that the judging rested on and that another may change, the one function that reads
+writer, and written through one door. A registration goes through each fix that a release which it lists the newest commit of holds, and writes a row for each of those that a problem is marked with now; each costs the same (`aRegistrationCostsNoMoreForAFixBesideMoreThatItHolds`). What was judged is a value of a type that conforms to `Judged`: it holds its basis, which is all that the judging rested on and that another may change, the one function that reads
 this basis, and what is written. `WriteTx.carryOut` reads the basis anew and writes only where the whole of it is equal, and no type has a question of its own beside that. The basis of a marked problem's judgement, of a dismissal, of a rise and of a
 group to open is the problem's whole row, or that there is none; of a silent flow its rule, its last `ok` and that row; of an awaited run its row, whether it was followed and, where it was not, whether the day and the names say what did not follow; of a process its last sign,
 the first start in its place and when the service was next alive after it, which no batch moves but one that says that it was so earlier. Where it moved nothing is written: a look says nothing and the next one judges anew, and who dismisses is told to look at the problem and dismiss it again (`MarkRefusal.changedMeanwhile`). A batch,

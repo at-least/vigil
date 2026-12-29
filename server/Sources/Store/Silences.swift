@@ -63,7 +63,7 @@ extension ReadTx {
     var time = TimeHeard(try heard(of: service.project, from: from, to: to))
     let isAsked: SQL =
       problem.map {
-        "release_id IN (SELECT release_id FROM problem_fix_releases WHERE problem_id = \($0.rawValue))"
+        "release_id IN (SELECT release_id FROM fix_releases WHERE fix_id = \(sql: idOfTheFix(of: $0)))"
       } ?? "TRUE"
     try db.forEachRow(
       """
@@ -508,8 +508,8 @@ extension ReadTx {
   func firstRelease(holdingTheFixOf problem: ProblemID) throws -> LiveRelease? {
     try db.row(
       """
-      SELECT releases.id, releases.live_at FROM problem_fix_releases CROSS JOIN releases
-      ON releases.id = problem_fix_releases.release_id WHERE problem_fix_releases.problem_id = \(problem.rawValue)
+      SELECT releases.id, releases.live_at FROM fix_releases CROSS JOIN releases
+      ON releases.id = fix_releases.release_id WHERE fix_releases.fix_id = \(sql: idOfTheFix(of: problem))
       AND releases.live_at IS NOT NULL ORDER BY releases.live_at LIMIT 1
       """
     ).map { LiveRelease(id: try $0.raw("id"), liveAt: try $0.raw("live_at")) }

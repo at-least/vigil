@@ -168,7 +168,7 @@ private let namingNoSweptRelease = [
   "instances.release_id": "it is of servers' processes, and a server's release is not swept",
   "problems.release_id":
     "a problem opens in a live release alone, which is registered or a server's",
-  "problem_fix_releases.release_id": "only a registered release or a server's holds a fix",
+  "fix_releases.release_id": "only a registered release or a server's holds a fix",
 ]
 
 /// Every table that names a release, as the schema has it, is in the sweep's lists or says why it need not be: a table that is made later

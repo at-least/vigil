@@ -67,7 +67,7 @@ extension ReadTx {
   func holdsTheFix(_ release: ReleaseID, of problem: ProblemID) throws -> Bool {
     try db.row(
       """
-      SELECT 1 FROM problem_fix_releases WHERE problem_id = \(problem.rawValue) AND release_id = \(release.rawValue)
+      SELECT 1 FROM fix_releases WHERE fix_id = \(sql: idOfTheFix(of: problem)) AND release_id = \(release.rawValue)
       """) != nil
   }
 
@@ -79,7 +79,7 @@ extension ReadTx {
     if case .fixed = problem.mark {
       let holding: [Int64] = try db.values(
         """
-        SELECT release_id FROM problem_fix_releases WHERE problem_id = \(problem.id.rawValue)
+        SELECT release_id FROM fix_releases WHERE fix_id = \(sql: idOfTheFix(of: problem.id))
         AND release_id IN (\(sql: idsListed(try storedJSON(releases.map(\.rawValue)))))
         """)
       // lookup: whether a release holds the fix
@@ -278,7 +278,6 @@ extension WriteTx {
       state_since = \(now.rawValue), mark = NULL, found = \(found), found_from = \(foundBeforeItOpened(now).rawValue),
       found_at = \(now.rawValue) WHERE id = \(held.id.rawValue)
       """)
-    try db.execute("DELETE FROM problem_fix_releases WHERE problem_id = \(held.id.rawValue)")
     try log(change, of: held.id, who: who, at: now)
   }
 

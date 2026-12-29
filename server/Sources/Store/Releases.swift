@@ -10,6 +10,12 @@ extension WriteTx {
   ) throws -> ReleaseID {
     let release = try ensureRelease(
       service: service, version: version, build: build, at: now)
+    // where the list has the commit that was the newest, the release holds all that it held, though the list may end before it now
+    try db.execute(
+      """
+      DELETE FROM fix_releases WHERE release_id = \(release.rawValue) AND NOT EXISTS (SELECT 1 FROM releases
+      JOIN json_each(\(try storedJSON(commits))) AS listed ON listed.value = \(sql: newestCommit) WHERE releases.id = \(release.rawValue))
+      """)
     try db.execute(
       """
       UPDATE releases SET registered_at = \(now.rawValue), commits = \(try storedJSON(commits))

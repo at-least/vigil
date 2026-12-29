@@ -132,6 +132,14 @@ let newestCommit: SQL =
 /// The commit that a row of `problems` is marked fixed by.
 let commitOfTheFix: SQL = "json_extract(mark, '$.fixed._0.commit')"
 
+/// The id of the row of `fixes` that the problem is marked with, `NULL` where it is marked with none.
+func idOfTheFix(of problem: ProblemID) -> SQL {
+  """
+  (SELECT fixes.id FROM problems CROSS JOIN fixes ON fixes.service_id = problems.service_id
+  AND fixes.commit_sha = \(sql: commitOfTheFix) WHERE problems.id = \(problem.rawValue))
+  """
+}
+
 extension ReadTx {
   /// Those of the newest `maxReleasesRead` releases of the service, registered or a server's, that hold the commit: that list it or are named by
   /// it, and then each that lists the newest commit of one of these, and so on.
@@ -186,7 +194,6 @@ extension WriteTx {
       UPDATE problems SET mark = \(try storedJSON(mark)), state = \(state.rawValue), state_since = \(now.rawValue)
       WHERE id = \(problem.rawValue)
       """)
-    try db.execute("DELETE FROM problem_fix_releases WHERE problem_id = \(problem.rawValue)")
   }
 
   /// Marks the problem fixed by the commit, which a release may hold already or come to hold.
@@ -195,12 +202,16 @@ extension WriteTx {
   ) throws {
     try set(.fixed(.init(commit: commit, at: now)), .fixed, on: problem.id, at: now)
     try log(.fixed(commit: commit), of: problem.id, who: who, at: now)
+    try db.execute(
+      """
+      INSERT INTO fixes (service_id, commit_sha) VALUES (\(problem.service.rawValue), \(commit.rawValue)) ON CONFLICT DO NOTHING
+      """)
     let holding = try storedJSON(
       read.releases(of: problem.service, reaching: commit).map(\.rawValue))
     try db.execute(
       """
-      INSERT INTO problem_fix_releases (problem_id, release_id)
-      SELECT \(problem.id.rawValue), holding.value FROM json_each(\(holding)) AS holding
+      INSERT INTO fix_releases (fix_id, release_id)
+      SELECT \(sql: idOfTheFix(of: problem.id)), holding.value FROM json_each(\(holding)) AS holding WHERE true ON CONFLICT DO NOTHING
       """)
   }
 
@@ -226,7 +237,7 @@ extension WriteTx {
     try log(.noted(text), of: problem, who: who, at: now)
   }
 
-  /// Says of each problem of the service that is marked with a commit whether the release holds it, which `commits` lists, the newest first:
+  /// Says of each commit that a problem of the service is marked with whether the release holds it, which `commits` lists, the newest first:
   /// itself, or the newest commit of any that holds it, as a list ends and a fix may be older than that. With it hold the fix the releases
   /// `reaching` it, which list its newest commit.
   private func holdFixes(
@@ -236,15 +247,16 @@ extension WriteTx {
     let holding = try storedJSON(([release] + reaching).map(\.rawValue))
     try db.execute(
       """
-      INSERT INTO problem_fix_releases (problem_id, release_id) SELECT fixed.problem_id, holding.value
-      FROM (SELECT problems.id AS problem_id FROM json_each(\(held)) AS held
-      CROSS JOIN problems INDEXED BY problems_by_fix ON problems.service_id = \(service.rawValue)
-      AND problems.mark IS NOT NULL AND \(sql: commitOfTheFix) = held.value
-      UNION SELECT problem_fix_releases.problem_id FROM json_each(\(held)) AS held
+      INSERT INTO fix_releases (fix_id, release_id) SELECT fixes.id, holding.value
+      FROM (SELECT fixes.id AS fix_id FROM json_each(\(held)) AS held
+      CROSS JOIN fixes ON fixes.service_id = \(service.rawValue) AND fixes.commit_sha = held.value
+      UNION SELECT fix_releases.fix_id FROM json_each(\(held)) AS held
       CROSS JOIN releases INDEXED BY releases_by_newest_commit ON releases.service_id = \(service.rawValue)
       AND \(sql: isRegisteredOrAServers) AND \(sql: newestCommit) = held.value
-      CROSS JOIN problem_fix_releases ON problem_fix_releases.release_id = releases.id) AS fixed
-      CROSS JOIN json_each(\(holding)) AS holding WHERE true ON CONFLICT DO NOTHING
+      CROSS JOIN fix_releases ON fix_releases.release_id = releases.id) AS held_fixes
+      CROSS JOIN fixes ON fixes.id = held_fixes.fix_id CROSS JOIN json_each(\(holding)) AS holding
+      WHERE EXISTS (SELECT 1 FROM problems INDEXED BY problems_by_fix WHERE problems.service_id = \(service.rawValue)
+      AND problems.mark IS NOT NULL AND \(sql: commitOfTheFix) = +fixes.commit_sha) ON CONFLICT DO NOTHING
       """)
   }
 

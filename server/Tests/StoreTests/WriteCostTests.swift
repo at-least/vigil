@@ -259,7 +259,7 @@ private let writes: [CountedWrite] = [
         service: shop.api.id, version: shop.fix.rawValue, build: "", at: noon)
       let fix =
         try tx.read.db.values(
-          "SELECT release_id FROM problem_fix_releases WHERE release_id = \(made.rawValue)")
+          "SELECT release_id FROM fix_releases WHERE release_id = \(made.rawValue)")
         as [Int64]
       try #require(fix.count == 1)
     }
@@ -320,7 +320,7 @@ private let writes: [CountedWrite] = [
       try tx.markFixed(
         try #require(try tx.read.problem(told)), by: shop.fix, who: "claude", at: noon)
       try tx.db.execute(
-        "INSERT INTO problem_fix_releases (problem_id, release_id) SELECT \(told.rawValue), id FROM releases ORDER BY id DESC LIMIT 50"
+        "INSERT INTO fix_releases (fix_id, release_id) SELECT \(sql: idOfTheFix(of: told)), id FROM releases ORDER BY id DESC LIMIT 50"
       )
       // which went live before the last process was heard no more, one of a release that holds it
       try tx.db.execute("UPDATE releases SET live_at = \(noon.adding(-anHour).rawValue)")
@@ -584,5 +584,105 @@ func aReleaseReadAloneIsAShareOfWhatTheOthersAre(othersRan: RunKind) async throw
     #expect(second.share == Share(1, of: othersRan == .request ? 0 : 4))
     // of the release before it that met the group too, whose runs are none of requests
     #expect(second.before == Share(1, of: othersRan == .request ? 3 : 0))
+  }
+}
+
+/// A registration goes through each fix that a release which it lists the newest commit of holds, and writes a row for each of those that a problem is
+/// marked with now: that is what it costs, and each costs the same, however many there are.
+@Test func aRegistrationCostsNoMoreForAFixBesideMoreThatItHolds() async throws {
+  func steps(holding fixes: Int) async throws -> Int {
+    try await withShop(keeping: fixes) { shop in
+      try await shop.store.write { tx in
+        let holder = try tx.register(
+          service: shop.api.id, version: "before", build: "", commits: [sha(3)], at: noon)
+        try tx.db.execute(
+          """
+          INSERT INTO fixes (service_id, commit_sha) SELECT service_id, \(sql: commitOfTheFix) FROM problems WHERE mark IS NOT NULL
+          ON CONFLICT DO NOTHING
+          """)
+        try tx.db.execute(
+          """
+          INSERT INTO fixes (service_id, commit_sha) SELECT \(shop.api.id.rawValue), printf('%040x', 4000000 + value)
+          FROM json_each(\(try storedJSON(Array(1...fixes))))
+          """)
+        try tx.db.execute(
+          """
+          INSERT INTO fix_releases (fix_id, release_id) SELECT id, \(holder.rawValue) FROM fixes WHERE true ON CONFLICT DO NOTHING
+          """)
+      }
+      let ran = try await statementsThatRan(on: shop.store.database) {
+        try await shop.store.write { tx in
+          let new = try tx.register(
+            service: shop.api.id, version: "after", build: "", commits: [sha(4), sha(3)], at: noon)
+          let held: Int? = try tx.db.value(
+            "SELECT COUNT(*) FROM fix_releases WHERE release_id = \(new.rawValue)")
+          try #require(held == fixes + 1)
+        }
+      }
+      return ran.filter { $0.sql.contains("INTO fix_releases") }.reduce(0) { $0 + $1.steps }
+    }
+  }
+  let (few, many) = (try await steps(holding: 300), try await steps(holding: 3_000))
+  print(
+    "a registration: \(few) steps to hold 300 fixes beside 300 that nobody is marked with, \(many) for 3,000 of each"
+  )
+  #expect(many <= 10 * few)
+}
+
+/// Which releases hold a commit stays known as the mark with it goes, and is no answer for a problem that is marked with none or with another.
+@Test func aProblemIsAskedOfTheFixAloneThatItIsMarkedWith() async throws {
+  try await withShop(keeping: 10) { shop in
+    try await shop.store.write { tx in
+      let problem = try #require(try tx.read.problem(shop.open))
+      let holder = try tx.register(
+        service: shop.api.id, version: "with it", build: "", commits: [sha(3)], at: noon)
+      func mark(_ commit: CommitSHA) throws {
+        try tx.markFixed(problem, by: commit, who: "claude", at: noon)
+      }
+      func isHeld() throws -> Bool { try tx.read.holdsTheFix(holder, of: shop.open) }
+      try mark(sha(3))
+      #expect(try isHeld())
+      try tx.reopen(problem, who: "claude", at: noon)
+      #expect(try !isHeld())
+      try mark(sha(4))
+      #expect(try !isHeld())
+      try mark(sha(3))
+      #expect(try isHeld())
+      // nobody is marked with it as the next release is registered, which the mark after that finds
+      try tx.reopen(problem, who: "claude", at: noon)
+      let later = try tx.register(
+        service: shop.api.id, version: "later", build: "", commits: [sha(5), sha(3)], at: noon)
+      func rows() throws -> Int? {
+        try tx.db.value("SELECT COUNT(*) FROM fix_releases WHERE release_id = \(later.rawValue)")
+      }
+      #expect(try rows() == 0)
+      try mark(sha(3))
+      #expect(try rows() == 1)
+      #expect(try tx.read.holdsTheFix(later, of: shop.open))
+    }
+  }
+}
+
+/// A release that is registered again holds what its commits say: all that it held where they go on from those it had, though they no longer reach
+/// back to the fix, and nothing of it where they are of another line.
+@Test func aReleaseRegisteredAgainHoldsTheFixesOfItsCommits() async throws {
+  try await withShop(keeping: 10) { shop in
+    try await shop.store.write { tx in
+      func register(_ commits: [CommitSHA]) throws -> ReleaseID {
+        try tx.register(
+          service: shop.api.id, version: "again", build: "", commits: commits, at: noon)
+      }
+      let problem = try #require(try tx.read.problem(shop.open))
+      let release = try register([sha(3), sha(9)])
+      try tx.markFixed(problem, by: sha(3), who: "claude", at: noon)
+      #expect(try tx.read.holdsTheFix(release, of: shop.open))
+      _ = try register([sha(5), sha(3)])
+      _ = try register([sha(6), sha(5)])
+      #expect(try tx.read.holdsTheFix(release, of: shop.open))
+      _ = try register([sha(7), sha(9)])
+      #expect(try !tx.read.holdsTheFix(release, of: shop.open))
+      try tx.markFixed(problem, by: sha(3), who: "claude", at: noon)
+      #expect(try !tx.read.holdsTheFix(release, of: shop.open))
+    }
   }
 }

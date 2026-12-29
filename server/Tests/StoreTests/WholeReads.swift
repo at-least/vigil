@@ -89,8 +89,8 @@ private let boundedTables: [String: String] = [
   "sender_days": "a project has two rows for each kept day",
   "problems":
     "a project has one for each cause, of which its apps open `maxNewAppProblemsPerDay` a day at the most, swept once nothing of them is met, and its servers a few",
-  "problem_fix_releases":
-    "a problem that is marked has a row for each release that holds its commit",
+  "fixes": "a service has one for each commit that somebody marked a problem fixed by",
+  "fix_releases": "a fix has a row for each release that holds it",
   "absences":
     "vigil's own stops, and of each project at the most one a minute in which the door refused its servers, for the days that are counted",
   "silences":

@@ -519,17 +519,26 @@ let schema: [SQL] = [
   """
   CREATE INDEX "problem_log_by_problem" ON "problem_log"("problem_id", "id")
   """,
-  // the releases that hold the commit of a problem's fix: written as it is marked and as a release is registered, so that no look
-  // reads the commits of any
+  // each commit that a problem of the service was ever marked fixed by. It stays as the mark goes, whose log has it for good too: which releases hold
+  // a commit is no fact of the mark, so none that goes has their rows to delete, of which there are any number
   """
-  CREATE TABLE "problem_fix_releases" (
-    "problem_id" INTEGER NOT NULL REFERENCES "problems"("id") ON DELETE CASCADE,
+  CREATE TABLE "fixes" (
+    "id" INTEGER PRIMARY KEY,
+    "service_id" INTEGER NOT NULL REFERENCES "services"("id") ON DELETE CASCADE,
+    "commit_sha" TEXT NOT NULL,
+    UNIQUE ("service_id", "commit_sha")
+  )
+  """,
+  // the releases that hold a fix: written as a problem is marked with it and as a release is registered, so that no look reads the commits of any
+  """
+  CREATE TABLE "fix_releases" (
+    "fix_id" INTEGER NOT NULL REFERENCES "fixes"("id") ON DELETE CASCADE,
     "release_id" INTEGER NOT NULL REFERENCES "releases"("id") ON DELETE CASCADE,
-    PRIMARY KEY ("problem_id", "release_id")
+    PRIMARY KEY ("fix_id", "release_id")
   ) WITHOUT ROWID
   """,
   """
-  CREATE INDEX "problem_fix_releases_by_release" ON "problem_fix_releases"("release_id")
+  CREATE INDEX "fix_releases_by_release" ON "fix_releases"("release_id")
   """,
   // the one row of what the looks have done: up to which run the minute's has looked, up to which it does next and since when it
   // knows that one, and when each was made last
