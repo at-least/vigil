@@ -100,7 +100,8 @@ let package = Package(
     .testTarget(
       name: "StoreTests",
       dependencies: [
-        "Store", "Domain", "VigilHarness", .product(name: "OneSQLite", package: "one-sqlite"),
+        "Store", "Service", "Blobs", "Domain", "VigilHarness",
+        .product(name: "OneSQLite", package: "one-sqlite"),
         .product(name: "OneSQLiteTesting", package: "one-sqlite"),
       ],
       swiftSettings: strict),

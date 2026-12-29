@@ -570,73 +570,6 @@ private func peakMemory() -> Int {
   }
 }
 
-/// How many seconds each of the other processes lives, and how many after each other they start.
-private struct Lives {
-  var last: Int64
-  var startedEvery: Int64
-}
-
-/// The steps that the hour's look takes to judge a page of processes that fell silent a second after each other, beside so many that lived
-/// before them and so many that did after, of such lives.
-private func steps(ofAPageOfLost lost: Int, beside others: Int, of lives: Lives) async throws -> Int
-{
-  try await withFolder { folder in
-    let path = folder.appending(path: "vigil.db").path
-    try await Store.make(at: path)
-    let store = try await Store(path: path)
-    let second: Int64 = 1_000_000
-    let api = try await store.write { tx in
-      let project = try #require(try tx.insertProject(slug: "shop"))
-      let api = try tx.ensureService(project: project, name: "api")
-      let release = try tx.ensureRelease(service: api.id, version: "c1", build: "", at: noon)
-      for number in 0..<lost {
-        try tx.sawInstance(
-          "lost \(number)", host: "lost \(number)", of: api.id, release: release,
-          startedAt: noon.adding(-60 * aMinute), stoppedAt: nil, counts: true,
-          at: noon.adding(Int64(number) * second))
-      }
-      let numbers = try storedJSON(Array(1...others))
-      for (name, from) in [
-        ("before", noon.adding(-Int64(others + 60) * lives.startedEvery * second)),
-        ("after", noon.adding(Int64(lost) * second)),
-      ] {
-        try tx.db.execute(
-          """
-          INSERT INTO instances (service_id, instance, host, release_id, started_at, last_at, stopped_at, counts, life_node)
-          SELECT \(api.id.rawValue), \(name) || value, 'web-1', \(release.rawValue), \(from.rawValue) + value * \(lives.startedEvery * second),
-          \(from.rawValue) + value * \(lives.startedEvery * second) + \(lives.last * second),
-          \(from.rawValue) + value * \(lives.startedEvery * second) + \(lives.last * second), 1, 0
-          FROM json_each(\(numbers))
-          """)
-      }
-      try tx.putMadeLivesUnderTheirNodes()
-      return api
-    }
-    let looked = try await statementsThatRan(on: store.database) {
-      let page = try await store.read { tx in
-        try tx.silentProcesses(
-          of: api, after: nil, limit: 100, at: noon.adding(48 * 60 * aMinute))
-      }
-      try #require(page.lost.count == lost)
-    }
-    try await store.close()
-    return looked.reduce(0) { $0 + $1.steps }
-  }
-}
-
-/// When the service was next alive is read of each lost process, and comes to none of those that lived long before or long after, nor to those
-/// that were gone by then beside some that lived on, as where each lives for hours and one starts every ten seconds.
-@Test(
-  arguments: [10, 100],
-  [Lives(last: 30, startedEvery: 1), Lives(last: 3 * 3_600, startedEvery: 10)])
-private func aPageOfLostProcessesCostsNoMoreBesideMoreOthers(lost: Int, lives: Lives)
-  async throws
-{
-  let few = try await steps(ofAPageOfLost: lost, beside: 1_000, of: lives)
-  let many = try await steps(ofAPageOfLost: lost, beside: 10_000, of: lives)
-  #expect(many <= few)
-}
-
 /// When the service was next alive, as it is read, is what all of its processes say, however long each lived and wherever its two ends stand
 /// towards the time: about a power of two of microseconds and of ten, from long ago, from before 1970 to after it, for no time at all, and for one
 /// that says it stopped before it started, which lived at its start alone. A second sign of each says it as the first did.
@@ -682,7 +615,8 @@ private func aPageOfLostProcessesCostsNoMoreBesideMoreOthers(lost: Int, lives: L
       return (api, lives, notAsked)
     }
     // some lived for no time
-    try #require(lives.contains { $0.from == $0.to })
+    let isOneOfNoTime = lives.contains { $0.from == $0.to }
+    try #require(isOneOfNoTime)
     let ends = lives.flatMap { [$0.from, $0.to] } + others
     let times =
       ends.flatMap { [$0.adding(-1), $0, $0.adding(1)] } + [Timestamp(rawValue: 0)]

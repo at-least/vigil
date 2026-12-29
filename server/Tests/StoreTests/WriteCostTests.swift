@@ -7,228 +7,32 @@ import VigilHarness
 
 @testable import Store
 
-private let anHour: Int64 = 3_600_000_000
-private let noon = Timestamp(rawValue: 1_765_454_400_000_000)
-/// After all that is kept of processes and absences.
-private let aDayLater = noon.adding(24 * anHour)
+private let noon = noonOfTheShop
 
-private func sha(_ number: Int) -> CommitSHA {
-  let digits = String(number, radix: 16)
-  return CommitSHA(rawValue: String(repeating: "0", count: 40 - digits.count) + digits)
-}
+/// What a page that is written has to come to, so that a case that wrote nothing does not pass.
+private enum Written: Sendable {
+  case news(Int)
+  /// One problem is back.
+  case back
+  /// The basis of none has moved.
+  case all
+  case allWithNews
 
-/// On which days the kept releases were named last, and whether they went live: how many of them a read of the releases goes through.
-enum ReleasesNamed: String, CaseIterable {
-  case twentyFiveADay
-  case allOnOneDay
-  case allOnOneDayAndNoneIsLive
-
-  /// How many days before the newest one the release of a number was named, of so many: a later one is named no earlier.
-  fileprivate func daysAgo(of kept: Int) -> SQL {
-    self == .twentyFiveADay ? "(\(kept) - value) / 25" : "0"
-  }
-  fileprivate var liveAt: Timestamp? { self == .allOnOneDayAndNoneIsLive ? nil : noon }
-}
-
-/// A server with so many of each thing that is kept (the processes all stop at one time, so that their lives stand under the same few nodes however
-/// many they are): releases, marked problems, absences, processes, runs, and hours of counts.
-struct KeptShop {
-  let store: Store
-  let project: ProjectID
-  let api: StoredService
-  /// The last that is live, and holds no fix.
-  let release: ReleaseID
-  /// An open problem, that a mark or a dismissal is of.
-  let open: ProblemID
-  /// The commit of a fix that no release holds yet.
-  let fix = sha(1)
-
-  init(_ store: Store, keeping kept: Int, _ named: ReleasesNamed) async throws {
-    self.store = store
-    let numbers = try storedJSON(Array(1...kept))
-    (project, api, release, open) = try await store.write { tx in
-      let project = try #require(try tx.insertProject(slug: "shop"))
-      let api = try tx.ensureService(project: project, name: "api")
-      let release = try tx.ensureRelease(
-        service: api.id, version: "c1", build: "", at: noon.adding(-anHour))
-      try tx.db.execute(
-        """
-        INSERT INTO releases (service_id, version, build, made_day, seen_day, live_at, registered_at, commits)
-        SELECT \(api.id.rawValue), 'kept ' || value, '', \(noon.day) - \(sql: named.daysAgo(of: kept)),
-        \(noon.day) - \(sql: named.daysAgo(of: kept)),
-        \(named.liveAt?.rawValue), \(noon.rawValue), json_array(printf('%040x', 1000000 + value)) FROM json_each(\(numbers))
-        """)
-      try tx.db.execute(
-        """
-        INSERT INTO absences (project_id, from_at, to_at) SELECT CASE WHEN value % 2 THEN \(project.rawValue) END,
-        \(noon.rawValue) + (value + 20) * 60000000, \(noon.rawValue) + (value + 20) * 60000000 + 1000 FROM json_each(\(numbers))
-        """)
-      try tx.db.execute(
-        """
-        INSERT INTO instances (service_id, instance, host, release_id, started_at, last_at, stopped_at, counts, life_node)
-        SELECT \(api.id.rawValue), 'kept ' || value, 'web-1', \(release.rawValue), \(noon.rawValue) + (value + 20) * 60000000,
-        \(noon.adding(168 * anHour).rawValue), \(noon.adding(168 * anHour).rawValue), 1, 0 FROM json_each(\(numbers))
-        """)
-      try tx.putMadeLivesUnderTheirNodes()
-      let flow = try tx.runName("order", kind: .flow, of: api.id)
-      let ok = try tx.runEnd(of: flow, part: "", outcome: .ok, word: "")
-      try tx.db.execute(
-        """
-        INSERT INTO runs (service_id, release_id, end_id, instance, at, duration_us, database_us, outside_us, calls, trace_id, span_id,
-        before, caller, counts) SELECT \(api.id.rawValue), \(release.rawValue), \(ok.rawValue), 'kept 1',
-        \(noon.rawValue) - value * 60000000, 5, 1, 1, '[]', zeroblob(16), zeroblob(8), '[]', 'device:1', 1 FROM json_each(\(numbers))
-        """)
-      var durations = RunDurations()
-      durations.add(microseconds: 5, databaseMicroseconds: 1, outsideMicroseconds: 1)
-      try tx.db.execute(
-        """
-        INSERT INTO run_hours (end_id, release_id, hour, runs, durations) SELECT \(ok.rawValue), \(release.rawValue), \(noon.hour) - value, 1,
-        \(try storedJSON(durations)) FROM json_each(\(numbers))
-        """)
-      func opened(_ host: String) throws -> ProblemID {
-        let opened = try tx.found(
-          .restarted(api.id, host: SentText(host)), by: .restarted, title: SentText(host), of: api,
-          in: release, at: noon
-        ) { .restarted(ProblemFacts.Restart(lastSign: noon, startedAt: noon)) }
-        return try #require(opened?.problem)
-      }
-      for number in 1...kept {
-        let problem = try opened("kept \(number)")
-        let mark = try storedJSON(
-          ProblemMark.fixed(.init(commit: sha(2_000_000 + number), at: noon)))
-        try tx.db.execute(
-          "UPDATE problems SET mark = \(mark), state = \(ProblemState.fixed.rawValue) WHERE id = \(problem.rawValue)"
-        )
-      }
-      let marked = try opened("marked")
-      try tx.markFixed(
-        try #require(try tx.read.problem(marked)), by: sha(1), who: "claude", at: noon)
-      return (project, api, release, try opened("open"))
+  func isMet(by came: (news: [ProblemNews], moved: Int)) -> Bool {
+    switch self {
+    case .news(let count): came.news.count == count
+    case .back: came.news.map(\.what) == [.back]
+    case .all: came.moved == 0
+    case .allWithNews: came.moved == 0 && !came.news.isEmpty
     }
-  }
-}
-
-extension KeptShop {
-  /// Has a process give its last sign at noon, before all that is kept of processes and absences, and `next` start on its host then.
-  func lose(_ instance: String, next: String?) async throws {
-    try await store.write { tx in
-      for (name, start) in [(instance, noon.adding(-anHour)), (next, noon.adding(1))] {
-        guard let name else { continue }
-        try tx.sawInstance(
-          name, host: "lost", of: api.id, release: release, startedAt: start, stoppedAt: nil,
-          counts: true, at: name == instance ? noon : aDayLater)
-      }
-    }
-  }
-}
-
-extension KeptShop {
-  /// A flow that is refused in the release: the cause of a rise of it.
-  func refusals(_ name: String) async throws -> Cause {
-    try await store.write { tx in
-      let id = try tx.runName(name, kind: .flow, of: api.id)
-      _ = try tx.runEnd(of: id, part: "", outcome: .refused, word: "full")
-      return .end(id, .refused, word: SentText("full"))
-    }
-  }
-
-  /// A problem that is marked fixed.
-  func marked() async throws -> StoredProblem {
-    try await store.write { tx in
-      let problem = try #require(try tx.read.problem(open))
-      try tx.markFixed(problem, by: fix, who: "claude", at: noon)
-      return try #require(try tx.read.problem(open))
-    }
-  }
-
-  /// A run of noon that nothing followed, judged a day later: a process lived for all of the time that the other flow had, which has ended `ok`
-  /// before.
-  func judgedOfNoFollower() async throws -> JudgedRun {
-    try await lose("lost", next: "next")
-    let run = try await store.write { tx in
-      let order = try tx.runName("order", kind: .flow, of: api.id)
-      _ = try tx.runEnd(
-        of: tx.runName("receipt", kind: .flow, of: api.id), part: "", outcome: .ok, word: "")
-      try tx.db.execute(
-        """
-        INSERT INTO awaited (name_id, release_id, flow, subject, at, within_seconds, due_at)
-        VALUES (\(order.rawValue), \(release.rawValue), 'receipt', 'order:1', \(noon.rawValue), 60, \(noon.rawValue))
-        """)
-      return try #require(try tx.read.awaitedRuns(dueAt: noon, after: nil, limit: 1).first)
-    }
-    let judged = try await store.read { tx in try tx.judge(run, at: aDayLater) }
-    try #require(judged.cameTo == .notFollowed)
-    return judged
-  }
-
-  /// Has all the kept runs be of the subject of `judgedOfNoFollower` and come after it, though none followed it: in turn an `ok` of another flow, one of
-  /// the follower that was refused, and an `ok` of the follower in a debug build.
-  func giveRunsTheSubject() async throws {
-    try await store.write { tx in
-      let receipt = try tx.runName("receipt", kind: .flow, of: api.id)
-      let refused = try tx.runEnd(of: receipt, part: "", outcome: .refused, word: "full")
-      let ok = try tx.runEnd(of: receipt, part: "", outcome: .ok, word: "")
-      try tx.db.execute(
-        """
-        UPDATE runs SET subject = 'order:1', at = 2 * \(noon.rawValue) - at, counts = id % 3 <> 2,
-        end_id = CASE id % 3 WHEN 0 THEN end_id WHEN 1 THEN \(refused.rawValue) ELSE \(ok.rawValue) END
-        """)
-    }
-  }
-
-  /// `count` groups of errors that no problem is of, as a batch has counted them.
-  func groups(_ count: Int) async throws -> [GroupID] {
-    try await store.write { tx in
-      let day = ArrivalDay(service: api.id, sender: .server, at: noon)
-      return try (0..<count).map { number in
-        let group = try #require(
-          try tx.group(
-            fingerprint: "\(number)", title: "\(number)", outcome: .loggedError, isAWarning: false,
-            release: release, on: day))
-        _ = try tx.countEvents(1, in: group, release: release, at: noon, on: day)
-        return group
-      }
-    }
-  }
-
-  /// `count` runs that failed since the last look, each with a word of its own, which the next look at runs is to look at.
-  func failures(_ count: Int) async throws {
-    try await store.write { tx in
-      _ = try tx.beginMinute(at: noon, isTheFirst: true, refused: [])
-      try tx.db.execute("UPDATE looks SET runs_through = runs_next")
-      let pay = try tx.runName("pay", kind: .flow, of: api.id)
-      for number in 0..<count {
-        let end = try tx.runEnd(of: pay, part: "", outcome: .failed, word: "error \(number)")
-        try tx.db.execute(
-          """
-          INSERT INTO runs (service_id, release_id, end_id, instance, at, duration_us, database_us, outside_us, calls, trace_id, span_id,
-          before, counts) VALUES (\(api.id.rawValue), \(release.rawValue), \(end.rawValue), 'kept 1', \(noon.rawValue), 5, 1, 1, '[]',
-          randomblob(16), zeroblob(8), '[]', 1)
-          """)
-      }
-      _ = try tx.lookAtRuns(at: noon)
-    }
-  }
-}
-
-/// A shop in a store of its own, whose statements nothing else notes.
-private func withShop<Answer: Sendable>(
-  keeping kept: Int, releases named: ReleasesNamed = .twentyFiveADay,
-  _ body: @Sendable (KeptShop) async throws -> Answer
-) async throws -> Answer {
-  try await withFolder { folder in
-    let path = folder.appending(path: "vigil.db").path
-    try await Store.make(at: path)
-    let store = try await Store(path: path)
-    let answer = try await body(try await KeptShop(store, keeping: kept, named))
-    try await store.close()
-    return answer
   }
 }
 
 /// A write of a look, a mark, a registration or a batch, which has the writer for as long as it takes.
-struct CountedWrite: CustomTestStringConvertible, Sendable {
-  let testDescription: String
+private struct CountedWrite: Sendable {
+  let name: String
+  /// The type that conforms to `Judged`, where that is what it writes.
+  let judged: String?
   /// What is read beside the writer or stands before it, and then the write.
   let prepare: @Sendable (KeptShop) async throws -> @Sendable (WriteTx) throws -> Void
 
@@ -236,19 +40,49 @@ struct CountedWrite: CustomTestStringConvertible, Sendable {
     _ name: String,
     _ prepare: @escaping @Sendable (KeptShop) async throws -> @Sendable (WriteTx) throws -> Void
   ) {
-    testDescription = name
+    self.name = name
+    judged = nil
     self.prepare = prepare
   }
 
-  /// The steps of SQLite's machine that it takes beside so many of each thing that is kept.
-  fileprivate func steps(beside kept: Int, releases named: ReleasesNamed) async throws -> Int {
-    try await withShop(keeping: kept, releases: named) { shop in
+  /// Writes what a look or a person judged beside the writer, one page at the most.
+  init<One: Judged & Sendable>(
+    _ name: String,
+    comesTo wanted: Written,
+    _ judge: @escaping @Sendable (KeptShop) async throws -> [One]
+  ) {
+    self.name = name
+    judged = "\(One.self)"
+    prepare = { shop in
+      let judged = try await judge(shop)
+      return { tx in try #require(wanted.isMet(by: try tx.carryOut(judged, at: aDayLater))) }
+    }
+  }
+
+  /// What ran for it in the shop with so many of each thing that is kept.
+  func ran(beside kept: Int, of shops: KeptShops) async throws -> [StatementThatRan] {
+    try await shops.with(kept) { shop in
       let write = try await prepare(shop)
-      let ran = try await statementsThatRan(on: shop.store.database) {
+      return try await statementsThatRan(on: shop.store.database) {
         try await shop.store.write(write)
       }
-      return ran.reduce(0) { $0 + $1.steps }
     }
+  }
+}
+
+/// Writes the page of the lost processes that a look finds.
+private func lostOnes(_ name: String, _ which: LostOnes) -> CountedWrite {
+  CountedWrite(name, comesTo: .news(LostOnes.aPage)) { shop in
+    try await shop.lose(which)
+    let lost = try await shop.store.read { tx in
+      which.wereKilled
+        ? try tx.killedProcesses(of: shop.api, after: nil, limit: LostOnes.aPage, at: aDayLater)
+          .lost
+        : try tx.silentProcesses(of: shop.api, after: nil, limit: LostOnes.aPage, at: aDayLater)
+          .lost
+    }
+    try #require(lost.count == LostOnes.aPage)
+    return lost
   }
 }
 
@@ -276,22 +110,17 @@ private let writes: [CountedWrite] = [
       try tx.markFixed(problem, by: sha(1_000_001), who: "claude", at: noon)
     }
   },
-  CountedWrite("the minute's look's of a process that was killed") { shop in
-    try await shop.lose("lost", next: "next")
-    let lost = try await shop.store.read { tx in
-      try tx.killedProcesses(of: shop.api, after: nil, limit: 100, at: aDayLater).lost
-    }
-    try #require(lost.count == 1)
-    return { tx in try #require(try tx.carryOut(lost, at: aDayLater).news.count == 1) }
-  },
-  CountedWrite("the hour's look's of a process that is silent") { shop in
-    try await shop.lose("lost", next: nil)
-    let lost = try await shop.store.read { tx in
-      try tx.silentProcesses(of: shop.api, after: nil, limit: 100, at: aDayLater).lost
-    }
-    try #require(lost.count == 1)
-    return { tx in try #require(try tx.carryOut(lost, at: aDayLater).news.count == 1) }
-  },
+  lostOnes(
+    "the minute's look's of a page of processes that were killed with nothing alive beside",
+    .killedAlone),
+  lostOnes(
+    "the minute's look's of a page of processes that were killed beside others", .killedBesideOthers
+  ),
+  lostOnes(
+    "the hour's look's of a page of processes that are silent with nothing alive beside",
+    .silentAlone),
+  lostOnes(
+    "the hour's look's of a page of processes that are silent beside others", .silentBesideOthers),
   CountedWrite("the minute's look's as it begins") { shop in
     try await shop.failures(1)
     let refused = [ServersNotHeard(project: "shop", time: Absence(from: noon, to: noon))]
@@ -304,8 +133,10 @@ private let writes: [CountedWrite] = [
     try await shop.failures(1)
     return { tx in try #require(try tx.lookAtRuns(at: aDayLater).problems.count == 1) }
   },
-  CountedWrite("the hour's look's of a flow that is silent") { shop in
-    try await shop.lose("last", next: nil)
+  CountedWrite(
+    "the hour's look's of a flow that is silent", comesTo: .back
+  ) { shop in
+    try await shop.lose("last")
     let flow = try await shop.store.write { tx in
       let flow = try tx.runName("sweep", kind: .flow, of: shop.api.id)
       try tx.setRule(
@@ -316,12 +147,9 @@ private let writes: [CountedWrite] = [
         at: noon.adding(-2 * anHour)
       ) { .silentFlow(.init(lastOK: nil, longestSeconds: 60)) }
       let told = try #require(opened?.problem)
-      // so many releases hold the fix of the problem that it had: what one that is back forgets is these alone
       try tx.markFixed(
         try #require(try tx.read.problem(told)), by: shop.fix, who: "claude", at: noon)
-      try tx.db.execute(
-        "INSERT INTO fix_releases (fix_id, release_id) SELECT \(sql: idOfTheFix(of: told)), id FROM releases ORDER BY id DESC LIMIT 50"
-      )
+      try shop.haveEveryRelease(holdTheFixOf: told, in: tx)
       // which went live before the last process was heard no more, one of a release that holds it
       try tx.db.execute("UPDATE releases SET live_at = \(noon.adding(-anHour).rawValue)")
       try tx.db.execute(
@@ -332,33 +160,57 @@ private let writes: [CountedWrite] = [
       try tx.silence(of: flow, of: shop.api, at: aDayLater)
     }
     let silent = try #require(read)
-    return { tx in
-      let told = try tx.carryOut([silent], at: aDayLater).news
-      try #require(told.map(\.what) == [.back])
+    return [silent]
+  },
+  CountedWrite(
+    "the hour's look's of a page of runs that nothing followed",
+    comesTo: .allWithNews
+  ) { shop in
+    let judged = try await shop.judgedPage(followedBy: "receipt", subject: "order:1") {
+      $0 == .notFollowed
     }
+    return judged
   },
-  CountedWrite("the hour's look's of a run that nothing followed") { shop in
-    let judged = try await shop.judgedOfNoFollower()
-    return { tx in try #require(try tx.carryOut([judged], at: aDayLater).news.count == 1) }
+  CountedWrite("the hour's look's of a page of runs that were followed", comesTo: .all) { shop in
+    let judged = try await shop.judgedPage(followedBy: "receipt", subject: "order:2") {
+      $0 == .throughWith
+    }
+    return judged
   },
-  CountedWrite("the hour's look's of a run that no other of its subject followed") { shop in
-    try await shop.giveRunsTheSubject()
-    let judged = try await shop.judgedOfNoFollower()
-    return { tx in try #require(try tx.carryOut([judged], at: aDayLater).news.count == 1) }
+  CountedWrite(
+    "the hour's look's of a page of runs whose follower nothing names", comesTo: .all
+  ) { shop in
+    let judged = try await shop.judgedPage(followedBy: "nobody", subject: "order:1") {
+      $0 == .throughWith
+    }
+    return judged
   },
-  CountedWrite("the hour's look's of a rise") { shop in
+  CountedWrite(
+    "the hour's look's of a page of runs that are asked again", comesTo: .all
+  ) { shop in
+    // when no process has been heard for as long as the follower has
+    let judged = try await shop.judgedPage(
+      followedBy: "receipt", subject: "order:1", at: noon.adding(aSecond)
+    ) {
+      if case .toAskAgain = $0 { true } else { false }
+    }
+    return judged
+  },
+  CountedWrite("the hour's look's of a rise", comesTo: .news(1)) { shop in
     let cause = try await shop.refusals("pay")
     let rise = Rise(
       suspect: Suspect(
         cause: cause, title: SentText("pay"), service: shop.api,
         facts: .more(.init(since: Share(9, of: 10), before: Share(1, of: 100))),
         release: shop.release, chance: 0))
-    return { tx in try #require(try tx.carryOut([rise], at: noon).news.count == 1) }
+    return [rise]
   },
-  CountedWrite("the hour's look's of a group whose release went live") { shop in
+  CountedWrite(
+    "the hour's look's of a group whose release went live", comesTo: .news(1)
+  ) { shop in
     let group = try await shop.groups(1)[0]
     let toOpen = GroupToOpen(group: group, release: shop.release, project: shop.project)
-    return { tx in try #require(try tx.carryOut([toOpen], at: noon).news.count == 1) }
+    return [toOpen]
   },
   CountedWrite("a batch's of a new group of errors") { shop in
     let group = try await shop.groups(1)[0]
@@ -368,50 +220,117 @@ private let writes: [CountedWrite] = [
       try #require(told.count == 1)
     }
   },
-  CountedWrite("the hour's look's of a marked problem that is gone") { shop in
+  CountedWrite(
+    "the hour's look's of a marked problem that is gone", comesTo: .news(1)
+  ) { shop in
     let problem = try await shop.marked()
     let measure = FixMeasure(
       since: Share(0, of: 9), during: Share(1, of: 2), before: Share(0, of: 9))
-    return { tx in
-      let told = try tx.carryOut([Judgement(problem: problem, cameTo: .gone(measure))], at: noon)
-      try #require(told.news.count == 1)
-    }
+    return [Judgement(problem: problem, cameTo: .gone(measure))]
   },
-  CountedWrite("the hour's look's of a marked problem that is back") { shop in
+  CountedWrite(
+    "the hour's look's of a marked problem that is back", comesTo: .news(1)
+  ) { shop in
     let problem = try await shop.marked()
     let facts = ProblemFacts.restarted(ProblemFacts.Restart(lastSign: noon, startedAt: noon))
+    return [Judgement(problem: problem, cameTo: .back(facts, in: shop.release))]
+  },
+  CountedWrite("the minute's look's of a run that is refused too often") { shop in
+    try await shop.failures(0)
+    try await shop.run("pay", .refused, word: "full", times: 5)
     return { tx in
-      let told = try tx.carryOut(
-        [Judgement(problem: problem, cameTo: .back(facts, in: shop.release))], at: noon)
-      try #require(told.news.count == 1)
+      try #require(try tx.lookAtRuns(at: aDayLater).problems.map(\.rule).contains(.repeated))
     }
+  },
+  CountedWrite("the minute's look's of a run that another is to follow") { shop in
+    try await shop.failures(0)
+    try await shop.run("order", .ok)
+    return { tx in
+      try #require(try tx.lookAtRuns(at: aDayLater).flows == 1)
+      try #require(try tx.read.awaitedRuns(dueAt: aDayLater, after: nil, limit: 2).count == 1)
+    }
+  },
+  CountedWrite("a batch's sign of a process that is new") { shop in
+    { tx in try shop.sign(of: "new", startedAt: noon, in: tx) }
+  },
+  CountedWrite("a batch's sign of a process that is known") { shop in
+    try await shop.lose("known")
+    return { tx in try shop.sign(of: "known", startedAt: noon.adding(-anHour), in: tx) }
+  },
+  CountedWrite("a batch's sign of a process whose start is given as a thousand years ago") { shop in
+    { tx in try shop.sign(of: "old", startedAt: noon.adding(-1000 * 8766 * anHour), in: tx) }
   },
   CountedWrite("the hour's look's as it ends") { shop in
     try await shop.failures(1)
     return { tx in try tx.endHour(at: noon) }
   },
-  CountedWrite("a dismissal") { shop in
-    let read = try await shop.store.read { tx in
-      try tx.dismissal(of: shop.open, reason: "r", who: "claude", at: noon)
-    }
-    let dismissal = try #require(read)
-    return { tx in try #require(try tx.carryOut([dismissal], at: noon).moved == 0) }
+  CountedWrite("a dismissal", comesTo: .all) { shop in
+    try await shop.dismissal()
+  },
+  CountedWrite("a dismissal of a problem that is marked fixed", comesTo: .all) {
+    shop in
+    _ = try await shop.marked()
+    return try await shop.dismissal()
+  },
+  CountedWrite("a reopening of a problem that is marked fixed") { shop in
+    let problem = try await shop.marked()
+    return { tx in try tx.reopen(problem, who: "claude", at: noon) }
+  },
+  CountedWrite("a mark of a problem that is marked fixed") { shop in
+    let problem = try await shop.marked()
+    return { tx in try tx.markFixed(problem, by: sha(1_000_001), who: "claude", at: noon) }
   },
 ]
 
-/// What holds the writer touches the rows of the one thing that it writes, by their keys: beside four times as much of everything that is
-/// kept it takes no step more. The few are more than `maxReleasesRead`, which is what a registration and a mark read of the releases.
-@Test(arguments: writes, ReleasesNamed.allCases)
-private func aWriteCostsNoMoreBesideMoreThatIsKept(write: CountedWrite, releases: ReleasesNamed)
-  async throws
-{
-  async let few = write.steps(beside: maxReleasesRead + 50, releases: releases)
-  async let many = write.steps(beside: 4 * (maxReleasesRead + 50), releases: releases)
-  let steps = try await (few: few, many: many)
-  print(
-    "\(write.testDescription), releases \(releases): \(steps.few) steps beside few, \(steps.many) beside many"
+extension KeptShop {
+  fileprivate func dismissal() async throws -> [Dismissal] {
+    let read = try await store.read { tx in
+      try tx.dismissal(of: open, reason: "r", who: "claude", at: noon)
+    }
+    return [try #require(read)]
+  }
+}
+
+/// What holds the writer touches the rows of the one thing or the one page that it writes, by their keys: beside ten times as much of everything
+/// that is kept, wherever it stands towards what is judged, no statement of it takes a step more or runs once more. The few are more than
+/// `maxReleasesRead`, which is what a registration and a mark read of the releases. A new write is a new case of `writes`.
+@Test(arguments: ReleasesNamed.allCases)
+func aWriteCostsNoMoreBesideMoreThatIsKept(releases: ReleasesNamed) async throws {
+  try await withFolder { folder in
+    let shops = try await KeptShops(in: folder, releases: releases)
+    for write in writes {
+      async let besideFew = write.ran(beside: KeptShops.few, of: shops)
+      async let besideMany = write.ran(beside: KeptShops.many, of: shops)
+      let (few, many) = try await (besideFew, besideMany)
+      print(
+        "\(write.name), releases \(releases): \(few.reduce(0) { $0 + $1.steps }) steps beside few, \(many.reduce(0) { $0 + $1.steps }) beside many"
+      )
+      for grown in try GrownStatement.among(few: few, many: many) {
+        Issue.record("\(write.name), releases \(releases), grows by \(grown)")
+      }
+      for statement in many {
+        for one in growBesideTheWriter where asExcused(statement.sql).contains(one.words) {
+          Issue.record(
+            "\(write.name) runs what growBesideTheWriter has beside the writer alone: \(one.words)")
+        }
+      }
+    }
+  }
+}
+
+/// Each type that a look or a person judges has a write above.
+@Test func eachTypeThatIsJudgedHasAWriteThatIsCounted() throws {
+  let sources = URL(filePath: #filePath).appending(path: "../../../Sources/Store").standardized
+  let types = try FileManager.default.contentsOfDirectory(
+    at: sources, includingPropertiesForKeys: nil
   )
-  #expect(steps.many <= steps.few)
+  .flatMap { file in
+    try String(contentsOf: file, encoding: .utf8).matches(of: /extension (\w+): Judged\b/).map {
+      String($0.output.1)
+    }
+  }
+  print("judged: \(Set(types).sorted())")
+  #expect(Set(types) == Set(writes.compactMap(\.judged)))
 }
 
 /// An awaited run that was followed is written by its own row and the run that followed it, beside however many names the service has: most
@@ -448,6 +367,42 @@ private func aWriteCostsNoMoreBesideMoreThatIsKept(write: CountedWrite, releases
   #expect(many <= few)
 }
 
+/// Whether a run was followed is asked of the ends that the follower came to in production: those that debug builds alone made, as many as a name can
+/// have, cost the write of a page nothing.
+@Test func aRunThatNothingFollowedIsWrittenBesideAnyNumberOfADebugBuildsEnds() async throws {
+  func ran(besideEnds count: Int) async throws -> (all: Int, asked: StatementThatRan) {
+    try await withShop(keeping: 10) { shop in
+      try await shop.store.write { tx in
+        let receipt = try tx.runName("receipt", kind: .flow, of: shop.api.id)
+        _ = try tx.runEnd(of: receipt, part: "", outcome: .ok, word: "")
+        try tx.db.execute(
+          """
+          INSERT INTO run_ends (name_id, part, outcome, word, counts) SELECT \(receipt.rawValue), 'part ' || (value % \(maxPartsPerName)),
+          \(RunOutcome.ok.rawValue), 'word ' || (value / \(maxPartsPerName)), 0 FROM json_each(\(try storedJSON(Array(0..<count))))
+          """)
+      }
+      let judged = try await shop.judgedPage(followedBy: "receipt", subject: "order:1") {
+        $0 == .notFollowed
+      }
+      let ran = try await statementsThatRan(on: shop.store.database) {
+        try await shop.store.write { tx in
+          try #require(try tx.carryOut(judged, at: aDayLater).moved == 0)
+        }
+      }
+      let first = ran.first { $0.sql.contains("INDEXED BY runs_by_subject") }
+      let asked = try #require(first)
+      return (ran.reduce(0) { $0 + $1.steps }, asked)
+    }
+  }
+  async let without = ran(besideEnds: 0)
+  async let with = ran(besideEnds: maxPartsPerName * maxWordsPerName)
+  let (few, many) = try await (without, with)
+  print(
+    "a page of runs that nothing followed: \(few.all) steps beside no end of a debug build, \(many.all) beside many; whether one was followed: \(few.asked.steps) and \(many.asked.steps), by \(try many.asked.plan)"
+  )
+  #expect(many.all <= few.all)
+}
+
 /// In which releases the groups of a transaction are opened.
 enum OpenedIn: String, CaseIterable {
   case oneRelease
@@ -467,13 +422,11 @@ func whatNewProblemsAreSharesOfIsReadOnceATransaction(opened: Int, in openedIn: 
     let store = shop.store
     let groups = try await shop.groups(opened)
     let met = try await store.write { tx in
-      var durations = RunDurations()
-      durations.add(microseconds: 5, databaseMicroseconds: 1, outsideMicroseconds: 1)
       // the service has nearly all the names that one may have
       for number in 3..<maxRunNames {
         let name = try tx.runName("name \(number)", kind: .flow, of: shop.api.id)
         let end = try tx.runEnd(of: name, part: "", outcome: .ok, word: "")
-        try tx.addRuns(durations, of: end, release: shop.release, hour: noon.hour)
+        try tx.addRuns(oneRun, of: end, release: shop.release, hour: noon.hour)
       }
       guard openedIn != .oneRelease else {
         return groups.map { (group: $0, release: shop.release) }
@@ -485,7 +438,7 @@ func whatNewProblemsAreSharesOfIsReadOnceATransaction(opened: Int, in openedIn: 
       return try groups.enumerated().map { number, group in
         let release = try tx.ensureRelease(
           service: shop.api.id, version: "own \(number)", build: "", at: namedAt)
-        for _ in 0..<4 { try tx.addRuns(durations, of: end, release: release, hour: noon.hour) }
+        for _ in 0..<4 { try tx.addRuns(oneRun, of: end, release: release, hour: noon.hour) }
         try #require(try tx.countEvents(1, in: group, release: release, at: noon, on: day))
         return (group, release)
       }
@@ -553,12 +506,10 @@ func aReleaseReadAloneIsAShareOfWhatTheOthersAre(othersRan: RunKind) async throw
   try await withShop(keeping: 10) { shop in
     let groups = try await shop.groups(2)
     let facts = try await shop.store.write { tx in
-      var durations = RunDurations()
-      durations.add(microseconds: 5, databaseMicroseconds: 1, outsideMicroseconds: 1)
       func ran(_ times: Int, _ kind: RunKind, in release: ReleaseID) throws {
         let name = try tx.runName("a \(kind)", kind: kind, of: shop.api.id)
         let end = try tx.runEnd(of: name, part: "", outcome: .ok, word: "")
-        for _ in 0..<times { try tx.addRuns(durations, of: end, release: release, hour: noon.hour) }
+        for _ in 0..<times { try tx.addRuns(oneRun, of: end, release: release, hour: noon.hour) }
       }
       let alone = try tx.ensureRelease(
         service: shop.api.id, version: "alone", build: "",
@@ -685,70 +636,4 @@ func aReleaseReadAloneIsAShareOfWhatTheOthersAre(othersRan: RunKind) async throw
       #expect(try !tx.read.holdsTheFix(release, of: shop.open))
     }
   }
-}
-
-extension KeptShop {
-  /// `count` runs of `order` at noon, of one subject, that a flow was to follow within a minute.
-  func awaited(_ count: Int, followedBy follower: String, subject: String) async throws
-    -> [AwaitedRun]
-  {
-    try await store.write { tx in
-      let order = try tx.runName("order", kind: .flow, of: api.id)
-      try tx.db.execute(
-        """
-        INSERT INTO awaited (name_id, release_id, flow, subject, at, within_seconds, due_at)
-        SELECT \(order.rawValue), \(release.rawValue), \(follower), \(subject), \(noon.rawValue), 60, \(noon.rawValue)
-        FROM json_each(\(try storedJSON(Array(1...count))))
-        """)
-      return try tx.read.awaitedRuns(dueAt: noon, after: nil, limit: count)
-    }
-  }
-
-  /// A page of runs as a look a day later judges them, all of which come to `wanted`.
-  func judgedPage(
-    followedBy follower: String, subject: String, at now: Timestamp = aDayLater,
-    comeTo wanted: @Sendable (AwaitedRunIs) -> Bool
-  ) async throws -> [JudgedRun] {
-    let runs = try await awaited(100, followedBy: follower, subject: subject)
-    let judged = try await store.read { tx in try runs.map { try tx.judge($0, at: now) } }
-    try #require(judged.count == 100)
-    try #require(judged.allSatisfy { wanted($0.cameTo) })
-    return judged
-  }
-}
-
-/// Whether a run was followed is asked of the ends that the follower came to in production: those that debug builds alone made, as many as a name can
-/// have, cost the write of a page nothing.
-@Test func aRunThatNothingFollowedIsWrittenBesideAnyNumberOfADebugBuildsEnds() async throws {
-  func ran(besideEnds count: Int) async throws -> (all: Int, asked: StatementThatRan) {
-    try await withShop(keeping: 10) { shop in
-      try await shop.store.write { tx in
-        let receipt = try tx.runName("receipt", kind: .flow, of: shop.api.id)
-        _ = try tx.runEnd(of: receipt, part: "", outcome: .ok, word: "")
-        try tx.db.execute(
-          """
-          INSERT INTO run_ends (name_id, part, outcome, word, counts) SELECT \(receipt.rawValue), 'part ' || (value % \(maxPartsPerName)),
-          \(RunOutcome.ok.rawValue), 'word ' || (value / \(maxPartsPerName)), 0 FROM json_each(\(try storedJSON(Array(0..<count))))
-          """)
-      }
-      try await shop.lose("lost", next: "next")
-      let judged = try await shop.judgedPage(followedBy: "receipt", subject: "order:1") {
-        $0 == .notFollowed
-      }
-      let ran = try await statementsThatRan(on: shop.store.database) {
-        try await shop.store.write { tx in
-          try #require(try tx.carryOut(judged, at: aDayLater).moved == 0)
-        }
-      }
-      let asked = try #require(ran.first { $0.sql.contains("INDEXED BY runs_by_subject") })
-      return (ran.reduce(0) { $0 + $1.steps }, asked)
-    }
-  }
-  async let without = ran(besideEnds: 0)
-  async let with = ran(besideEnds: maxPartsPerName * maxWordsPerName)
-  let (few, many) = try await (without, with)
-  print(
-    "a page of runs that nothing followed: \(few.all) steps beside no end of a debug build, \(many.all) beside many; whether one was followed: \(few.asked.steps) and \(many.asked.steps), by \(try many.asked.plan)"
-  )
-  #expect(many.all <= few.all)
 }

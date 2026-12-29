@@ -30,7 +30,7 @@ func refusingWholeReads<T>(
 }
 
 /// The words of a statement as `excuses` has them: one space between two, and `?` for each value.
-private func asExcused(_ sql: String) -> String {
+func asExcused(_ sql: String) -> String {
   sql.split(whereSeparator: \.isWhitespace).joined(separator: " ").replacing(/:value\d+/, with: "?")
 }
 
