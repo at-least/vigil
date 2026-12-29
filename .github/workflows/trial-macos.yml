@@ -1,5 +1,5 @@
-# A trial: the steps of the servers' SDK and of the apps' Swift SDK on GitHub's standard Mac, each part in a job of its own, for the commit TESTED,
-# at the push of the branch that has this file. It notes no pass, is given no secret and pushes nothing. It is never merged.
+# A trial: every step of the gate on macOS on GitHub's standard Mac, for the commit TESTED, at the push of the branch that has this file.
+# It notes no pass, is given no secret and pushes nothing. It is never merged.
 name: trial-macos
 on:
   push:
@@ -7,20 +7,16 @@ on:
 permissions:
   contents: read
 env:
-  TESTED: 073402ab868f72d1b5e6d6f681a7716446b72e34
+  TESTED: f7c1545fe61f975b423361b4e818aca43ab6bd8c
   ONE_GATE: v0.57.0
   # the machine's default is another Xcode
   DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
 jobs:
-  part:
-    strategy:
-      # what the one comes to says nothing of the other
-      fail-fast: false
-      matrix:
-        part: [server-sdk, swift-sdk]
+  gate:
     # GitHub's own name of its free standard Mac; a label that ends in -large or -xlarge costs money
     runs-on: xcode-27
-    timeout-minutes: 80
+    # above the gate's own, so that what failed is still kept
+    timeout-minutes: 255
     steps:
       - name: what the machine is
         run: |
@@ -30,6 +26,7 @@ jobs:
           swift --version
           echo "$(sysctl -n hw.ncpu) cores, $(($(sysctl -n hw.memsize) / 1048576)) MB of memory"
           df -h "$HOME"
+          xcrun simctl list runtimes
       - uses: actions/checkout@v7
         with:
           ref: ${{ env.TESTED }}
@@ -37,6 +34,11 @@ jobs:
           persist-credentials: false
       - name: the commit and the tree that are tested
         run: git rev-parse HEAD 'HEAD^{tree}'
+      - name: xcodegen, which the machine lacks
+        run: |
+          set -euo pipefail
+          brew install --quiet xcodegen
+          xcodegen --version
       - uses: actions/checkout@v7
         with:
           repository: at-least/one-gate
@@ -53,48 +55,26 @@ jobs:
           rm -rf one-gate-source
           echo "$HOME/.local/bin" >>"$GITHUB_PATH"
           "$HOME/.local/bin/one-gate" version
-      # OneGate ends a step at its bound and names the tests that began and did not end, with where their threads stood: of an hour unless given,
-      # and on the machine this was measured on the longer of the two takes 70 seconds
-      - name: the two steps get a bound of ten minutes
-        run: |
-          set -euo pipefail
-          jq '(.parts[] | select(.part == "server-sdk" or .part == "swift-sdk") | .steps[] | select(.step == "unit")) += {"stops-after": 600}' \
-            one-gate.json >bounded.json
-          mv bounded.json one-gate.json
-          [ "$(grep -c '"stops-after": 600' one-gate.json)" -ge 2 ]
-      - name: one-gate test ${{ matrix.part }}
-        timeout-minutes: 40
-        env:
-          PART: ${{ matrix.part }}
+      # The tree's own gate, with nothing of it changed. OneGate ends a test step after an hour, names the tests that began and did not end, with where
+      # their threads stood, and goes on to the next. A pass takes about 45 minutes here, 20 of them for the simulator; were each of the three
+      # test steps to hang, all three would be named after about 220.
+      - name: one-gate test --all
+        timeout-minutes: 235
         run: |
           set -uo pipefail
+          sysctl vm.swapusage
           status=0
           began=$SECONDS
-          one-gate test "$PART" || status=$?
-          echo "one-gate test $PART ended with $status after $((SECONDS - began)) s"
+          one-gate test --all || status=$?
+          echo "one-gate test --all ended with $status after $((SECONDS - began)) s"
           sysctl vm.swapusage
-          exit "$status"
-      # whether they pass one at a time, which says whether it is what runs beside a test that it waits for
-      - name: after a failure, the same tests one at a time
-        if: failure()
-        timeout-minutes: 20
-        env:
-          PART: ${{ matrix.part }}
-        run: |
-          set -uo pipefail
-          case "$PART" in
-            server-sdk) package=sdk/swift-server ;;
-            *) package=sdk/swift ;;
-          esac
-          status=0
-          swift test --no-parallel --package-path "$package" || status=$?
-          echo "one at a time: swift test of $package ended with $status"
+          git status --short
           exit "$status"
       # the whole output of each program that failed
       - if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: failures-macOS-${{ matrix.part }}
+          name: failures-macOS
           path: ~/.cache/one-gate/failures
           include-hidden-files: true
           if-no-files-found: ignore
