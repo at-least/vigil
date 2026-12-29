@@ -19,7 +19,7 @@ public func serve(
   listening: @escaping @Sendable () -> Void, stopping: @escaping @Sendable () -> Void
 ) async throws {
   let api = Routes(
-    service: service, version: version, callerAddressHeader: callerAddressHeader,
+    service: service, callerAddressHeader: callerAddressHeader,
     reportsStored: reportsStored, clock: clock)
   if callerAddressHeader == nil {
     journal(CallsCountedByProjectAlone())

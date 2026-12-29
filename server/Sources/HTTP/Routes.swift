@@ -14,7 +14,6 @@ struct Routes: Sendable {
   let uploads = Uploads()
   let callersLines: CallersLines
   let healthAnswers = HealthAnswers()
-  let version: String
   /// The header that names a call's address, nil where calls are counted by project alone.
   let callerAddressHeader: CallerAddressHeader?
   let reportsStored: @Sendable () -> Void
@@ -22,11 +21,10 @@ struct Routes: Sendable {
   let clock: @Sendable () -> Timestamp
 
   init(
-    service: Service, version: String, callerAddressHeader: CallerAddressHeader?,
+    service: Service, callerAddressHeader: CallerAddressHeader?,
     reportsStored: @escaping @Sendable () -> Void, clock: @escaping @Sendable () -> Timestamp
   ) {
     self.service = service
-    self.version = version
     self.callerAddressHeader = callerAddressHeader
     self.reportsStored = reportsStored
     self.clock = clock
@@ -37,8 +35,7 @@ struct Routes: Sendable {
   /// The routes of one fixed path, the tools' apart, which the table holds: another method on one is answered 405.
   static let routes: [(method: HTTPRequest.Method, path: String)] = [
     (.get, "/health"), (.post, sendBatchPath),
-    (.post, sendServerBatchPath), (.post, "/mcp"),
-    (.post, symbolsPath),
+    (.post, sendServerBatchPath), (.post, symbolsPath),
     (.post, "/api/v1/releases"), (.post, oldFormatPath),
   ]
 
@@ -69,11 +66,6 @@ struct Routes: Sendable {
         return try await ingestServer(request, on: connection)
       case (.post, oldFormatPath):
         return await refuseOldFormat(request, on: connection)
-      case (.post, "/mcp"):
-        let token = try await token(request, scope: .agent)
-        return try await naming(token: token) {
-          try await mcp(request, on: connection, token: token)
-        }
       case (.post, symbolsPath):
         let token = try await token(request, scope: .ci)
         return try await naming(token: token) { try await uploadSymbolFile(request) }
@@ -125,8 +117,8 @@ struct Routes: Sendable {
     return APIError(
       status: .notFound, code: .notFound,
       detail:
-        "nothing at \(method.rawValue) \(shownArgument(path)): `vigil help` lists the commands, as MCP's "
-        + "tools/list does", isAStrangers: true)
+        "nothing at \(method.rawValue) \(shownArgument(path)): `vigil help` lists the commands",
+      isAStrangers: true)
   }
 
   /// The token a request's `Authorization: Bearer` names, if it has `scope`.

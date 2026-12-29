@@ -2,7 +2,6 @@ import Domain
 import Foundation
 import Hummingbird
 import MarkRuns
-import VigilWire
 
 // What of a request a caller writes as text, each read here alone: every run of combining marks cut before anything
 // compares or hashes the text (`maxMarksInARow`).
@@ -26,8 +25,6 @@ enum BodyCoding {
   case batchAsSent
   /// A batch's, inflated once.
   case batchInflated
-  /// Another route's: none but a batch's is inflated.
-  case takesNoGzip
 
   /// What to do about a body that is gzip here.
   fileprivate var wordsOfGzip: String {
@@ -36,8 +33,6 @@ enum BodyCoding {
       "the body is gzip and no Content-Encoding says so: send it with Content-Encoding: gzip, or send the JSON plain"
     case .batchInflated:
       "the body is gzip within its gzip: compress the JSON once, or send it plain"
-    case .takesNoGzip:
-      "the body is gzip, which this route does not take: send the JSON plain"
     }
   }
 }
@@ -60,52 +55,6 @@ func decodableJSON(_ body: Data, _ coding: BodyCoding) throws(APIError) -> Data 
   }
   return withoutLongMarkRuns(inJSON: body)
 }
-
-/// The value of a tool's call or of an MCP request, read here alone, so that no body is read with its runs of combining
-/// marks: `OneRPCWire.read` counts none in a value. `refusal` makes the error of what was wrong, and where: the caller's own
-/// keys (`"params.arguments.project"`), quoted and cut as any text of theirs, and words that quote nothing else sent.
-func readCallersJSON<Value: Decodable>(
-  _: Value.Type, of sent: Data, orRefuse refusal: (String) -> some Error
-) throws -> Value {
-  let json = try decodableJSON(sent, .takesNoGzip)
-  if let fault = faultInAText(ofJSON: json) {
-    throw refusal("the body: not JSON: \(fault)")
-  }
-  do throws(OneRPCMisfit) {
-    return try OneRPCWire.read(Value.self, from: json, nameOfTheWhole: "the body")
-  } catch {
-    throw refusal("\(error.place.map(shownArgument) ?? error.nameOfTheWhole): \(error.problem)")
-  }
-}
-
-/// What no text of a JSON may hold and one of these does. A decoder finds it only in a text that its type asks for, and
-/// says no more than that the whole is no JSON.
-private func faultInAText(ofJSON json: Data) -> String? {
-  guard (try? UTF8Span(validating: json.span)) != nil else { return "bytes that are no UTF-8" }
-  var isInText = false
-  var isEscaped = false
-  for byte in json {
-    if isEscaped {
-      guard #""\/bfnrtu"#.utf8.contains(byte) else {
-        return "an escape in a text that JSON has not"
-      }
-      isEscaped = false
-    } else if byte == UInt8(ascii: "\"") {
-      isInText.toggle()
-    } else if isInText {
-      guard byte >= 0x20 else {
-        return "a line end or another control character in a text, not written as its escape"
-      }
-      isEscaped = byte == UInt8(ascii: "\\")
-    }
-  }
-  return nil
-}
-
-/// How a body is written that `readCallersJSON` takes, which a refusal of one asks for beside the call itself.
-let howJSONIsRead =
-  "nested no deeper than that takes, each number in plain digits, each \\u in a text with its four hex digits, each line "
-  + "end or other control character in a text as its escape (\\n), no NUL byte, and the whole in UTF-8"
 
 /// Whether a header's value is `word`, which is ASCII, in letters of either case. By its length first: a header holds up to
 /// 80 KiB before any key is read.

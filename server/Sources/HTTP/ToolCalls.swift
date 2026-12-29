@@ -6,12 +6,12 @@ import Journal
 import Service
 import Tools
 
-/// A tool's answer: the status and the body the API answers, and MCP hands a model.
+/// A tool's answer: the status and the body the API answers.
 struct ToolAnswer {
   var status: HTTPResponse.Status = .ok
   var body: Data
   var contentType: String
-  /// A refusal's time to ask again after, which the API's answer says in its header and MCP's in the body alone.
+  /// A refusal's time to ask again after, which the body says too: this is for the answer's header.
   var retryAfterSeconds: Int?
 
   static func lines(_ body: Data) -> ToolAnswer {
@@ -31,11 +31,8 @@ extension ToolAnswer {
   }
 }
 
-/// The most bytes of a request of MCP's.
-let agentCallLimitBytes = 1 << 20
-
 extension Routes {
-  /// Runs a tool for a token, from the API's route or MCP's tools/call alike, and counts the call.
+  /// Runs a tool for a token and counts the call.
   func call(_ tool: Tool, _ arguments: Arguments, token: APIToken) async -> ToolAnswer {
     let started = ContinuousClock.now
     let time = clock()

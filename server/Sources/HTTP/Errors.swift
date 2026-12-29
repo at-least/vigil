@@ -24,7 +24,7 @@ enum ErrorCode: String, Encodable {
 }
 
 /// A refusal in the one error shape: `errors[]` of status, code, title, detail, `source.parameter` and
-/// `meta.retry_after_seconds`, in the body, since MCP hands a model the body alone.
+/// `meta.retry_after_seconds`, in the body, as the command `vigil` prints the body alone.
 struct APIError: Error {
   var status: HTTPResponse.Status
   var code: ErrorCode

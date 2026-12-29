@@ -8,7 +8,7 @@ import Tools
 /// The environment, read here once: every command takes its settings from this.
 let entrySettings = Settings(environment: ProcessInfo.processInfo.environment)
 
-/// What `version`, `serve: listening` and MCP's serverInfo say: the commit the build was made from, which the
+/// What `version` and `serve: listening` say: the commit the build was made from, which the
 /// manifest takes from VIGIL_VERSION, which the release build sets, and `dev` in any other build.
 let version = unsafe String(cString: vigil_version())
 

@@ -9,7 +9,7 @@ import VigilWire
 enum BodyShare: String, Encodable {
   /// Apps' calls: an app's key is in every copy of the app, so whoever has one is a stranger.
   case apps
-  /// The calls with a server's key or with a token of an agent's or of CI's.
+  /// The calls with a server's key or with a token of CI's.
   case keyed
   /// The bodies of `/v1/batches`, which asks for no key.
   case oldFormat = "old_format"
@@ -51,7 +51,7 @@ let appBytesHeld = 16 << 20
 /// bring next to nothing.
 let appBytesHeldOfAProject = 2 * batchLimitBytes
 
-/// The most bytes held at once of the calls with a server's key or a token, whose batches have an app's limit: three of them. The symbol files of CI are not
+/// The most bytes held at once of the calls with a server's key or a token of CI's, whose batches have an app's limit: three of them. The symbol files of CI are not
 /// counted: one may be larger than all of this, and goes to the disk as it comes (`Uploads`).
 let keyedBytesHeld = 16 << 20
 
