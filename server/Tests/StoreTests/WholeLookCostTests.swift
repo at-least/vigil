@@ -45,9 +45,12 @@ extension KeptShop {
     try await rise()
     try await crashAnApp()
     try await markEachKind()
-    try await failures(5)
-    try await run("pay", .refused, word: "full", times: 5)
-    try await run("order", .ok)
+    try await haveLookedAtNext(since: theMinuteBefore) { tx in
+      try failures(5, in: tx)
+      try run("pay", .refused, word: "full", times: 5, in: tx)
+      // what is to follow it has time left when the hour's look asks
+      try run("order", .ok, at: theMinuteBefore, in: tx)
+    }
   }
 
   /// Two flows that are silent for longer than their rule says.
@@ -155,6 +158,7 @@ extension KeptShop {
 /// Every statement of the two looks reads no more beside more of what is kept, wherever that stands towards what they judge, with no list of the
 /// statements: one that is added later is measured too. One that has to go through a stream stands in `growBesideTheWriter` with its reason, and
 /// `aWriteCostsNoMoreBesideMoreThatIsKept` holds that none of those runs under the writer.
+/// What the looks judge nothing of runs no statement, so all that they are given to tell of is required of them, each kind of it with its number.
 @Test func aWholeLookCostsNoMoreBesideMoreThatIsKept() async throws {
   let grown = try await withThrowingTaskGroup(of: [GrownStatement].self) { group in
     for releases in ReleasesNamed.allCases {
@@ -172,13 +176,23 @@ extension KeptShop {
 }
 
 extension ReleasesNamed {
-  /// The rules by which the looks over the shop tell of a problem, which differ as the releases that a share is asked of do.
-  fileprivate var rulesTold: Set<Rule> {
-    switch self {
-    case .twentyFiveADay: [.crash, .error, .failed, .more, .silent]
-    case .allOnOneDay: [.crash, .failed, .more, .silent]
-    case .allOnOneDayAndNoneIsLive: [.crash, .error, .failed, .silent]
-    }
+  /// What the looks over the shop tell, as `told` has it, which differs as the releases that a share is asked of do.
+  // lookup: as of `told`
+  fileprivate var toBeTold: [String: Int] {
+    var told = [
+      "opened restarted of killedAlone by restarted": LostOnes.aPage,
+      "opened restarted of killedBesideOthers by restarted": LostOnes.aPage,
+      "opened silent of silentAlone by silent": LostOnes.aPage,
+      "opened silent of silentBesideOthers by silent": LostOnes.aPage,
+      "opened silentFlow by silent": 1, "back silentFlow by silent": 1,
+      "opened notFollowed by silent": 1,
+      "opened end failed by failed": 5, "opened end refused by repeated": 1,
+      "opened group by crash": 1,
+    ]
+    // the rise is of the release that went live last, and the errors are of the shop's, which is not among those read where all were named on one day
+    if self != .allOnOneDayAndNoneIsLive { told["joined end refused by more"] = 1 }
+    if self != .allOnOneDay { told["opened group by error"] = 3 }
+    return told
   }
 }
 
@@ -188,17 +202,25 @@ private func grownInALook(releases: ReleasesNamed) async throws -> [GrownStateme
     // `haveMuchToJudge` marks, a page
     let shops = try await KeptShops(in: folder, marked: 90, releases: releases)
     // what is not judged runs none of the statements that are to be measured
-    let toBeTold = releases.rulesTold
+    let toBeTold = releases.toBeTold
     func ran(beside kept: Int) async throws -> [StatementThatRan] {
       try await shops.with(kept) { shop in
         try await shop.haveMuchToJudge()
         let service = Service(
           store: shop.store, blobs: Blobs(root: folder.appending(path: "blobs-\(kept)")))
+        var news: [ProblemNews] = []
         let ran = try await statementsThatRan(on: shop.store.database) {
-          let minute = try await service.lookEachMinute(now: aDayLater, isTheFirst: false) {}
-          let hour = try await service.lookEachHour(now: aDayLater) {}
-          try #require(Set((minute.problems + hour.problems).map(\.rule)) == toBeTold)
+          news += try await service.lookEachMinute(now: aDayLater, isTheFirst: false) {}.problems
+          news += try await service.lookEachHour(now: aDayLater) {}.problems
         }
+        let told = try await shop.told(by: news)
+        for what in Set(told.keys).union(toBeTold.keys).sorted()
+        where told[what] != toBeTold[what] {
+          Issue.record(
+            "the looks beside \(kept), releases \(releases), told `\(what)` \(told[what] ?? 0) times, wanted \(toBeTold[what] ?? 0)"
+          )
+        }
+        try await shop.requireThatEachAwaitedRunWasAsked()
         return ran
       }
     }
@@ -207,5 +229,51 @@ private func grownInALook(releases: ReleasesNamed) async throws -> [GrownStateme
     let grown = try GrownStatement.among(few: await few, many: await many)
     for statement in grown { print("a look with releases \(releases) grows by \(statement)") }
     return grown
+  }
+}
+
+extension KeptShop {
+  /// How often the looks told each thing: what became of a problem, the kind of its cause, a lost process's with the order that it is of, and the rule.
+  // lookup: the number of the news, found by what they say
+  fileprivate func told(by news: [ProblemNews]) async throws -> [String: Int] {
+    try await store.read { tx in
+      try news.reduce(into: [:]) { told, one in
+        let id = try #require(one.problem)
+        let problem = try #require(try tx.problem(id))
+        told["\(one.what) \(kind(of: problem.cause)) by \(one.rule)", default: 0] += 1
+      }
+    }
+  }
+
+  private func kind(of cause: Cause) -> String {
+    func order(of host: SentText) -> String {
+      LostOnes.allCases.first { host.rawValue.hasPrefix($0.host(0).dropLast()) }.map { "\($0)" }
+        ?? "no order"
+    }
+    return switch cause {
+    case .group: "group"
+    case .end(_, let outcome, _): "end \(outcome)"
+    case .slow: "slow"
+    case .restarted(_, let host): "restarted of \(order(of: host))"
+    case .silent(_, let host): "silent of \(order(of: host))"
+    case .silentFlow: "silentFlow"
+    case .notFollowed: "notFollowed"
+    }
+  }
+
+  /// Requires that the hour's look counted each run of the page that nothing followed, whose one problem is told of once, and that the minute's look has
+  /// the `ok` of `order` awaited, which is due later.
+  fileprivate func requireThatEachAwaitedRunWasAsked() async throws {
+    try await store.read { tx in
+      let order = try #require(
+        try tx.db.row("SELECT id FROM run_names WHERE name = 'order'")?.raw("id") as RunNameID?)
+      let problem = try tx.problem(
+        of: .notFollowed(order, by: SentText("receipt")), in: project)
+      try #require(problem?.found == 100)
+      try #require(try tx.awaitedRuns(dueAt: aDayLater, after: nil, limit: 1).isEmpty)
+      let awaited: Int? = try tx.db.value(
+        "SELECT COUNT(*) FROM awaited WHERE at = \(theMinuteBefore.rawValue)")
+      try #require(awaited == 1)
+    }
   }
 }

@@ -122,7 +122,7 @@ private let writes: [CountedWrite] = [
   lostOnes(
     "the hour's look's of a page of processes that are silent beside others", .silentBesideOthers),
   CountedWrite("the minute's look's as it begins") { shop in
-    try await shop.failures(1)
+    try await shop.haveLookedAtNext { tx in try shop.failures(1, in: tx) }
     let refused = [ServersNotHeard(project: "shop", time: Absence(from: noon, to: noon))]
     return { tx in
       let new = try tx.beginMinute(at: aDayLater, isTheFirst: false, refused: refused)
@@ -130,7 +130,7 @@ private let writes: [CountedWrite] = [
     }
   },
   CountedWrite("the minute's look's of a run that failed") { shop in
-    try await shop.failures(1)
+    try await shop.haveLookedAtNext { tx in try shop.failures(1, in: tx) }
     return { tx in try #require(try tx.lookAtRuns(at: aDayLater).problems.count == 1) }
   },
   CountedWrite(
@@ -236,15 +236,15 @@ private let writes: [CountedWrite] = [
     return [Judgement(problem: problem, cameTo: .back(facts, in: shop.release))]
   },
   CountedWrite("the minute's look's of a run that is refused too often") { shop in
-    try await shop.failures(0)
-    try await shop.run("pay", .refused, word: "full", times: 5)
+    try await shop.haveLookedAtNext { tx in
+      try shop.run("pay", .refused, word: "full", times: 5, in: tx)
+    }
     return { tx in
       try #require(try tx.lookAtRuns(at: aDayLater).problems.map(\.rule).contains(.repeated))
     }
   },
   CountedWrite("the minute's look's of a run that another is to follow") { shop in
-    try await shop.failures(0)
-    try await shop.run("order", .ok)
+    try await shop.haveLookedAtNext { tx in try shop.run("order", .ok, in: tx) }
     return { tx in
       try #require(try tx.lookAtRuns(at: aDayLater).flows == 1)
       try #require(try tx.read.awaitedRuns(dueAt: aDayLater, after: nil, limit: 2).count == 1)
@@ -261,7 +261,7 @@ private let writes: [CountedWrite] = [
     { tx in try shop.sign(of: "old", startedAt: noon.adding(-1000 * 8766 * anHour), in: tx) }
   },
   CountedWrite("the hour's look's as it ends") { shop in
-    try await shop.failures(1)
+    try await shop.haveLookedAtNext { tx in try shop.failures(1, in: tx) }
     return { tx in try tx.endHour(at: noon) }
   },
   CountedWrite("a dismissal", comesTo: .all) { shop in
@@ -443,7 +443,7 @@ func whatNewProblemsAreSharesOfIsReadOnceATransaction(opened: Int, in openedIn: 
         return (group, release)
       }
     }
-    try await shop.failures(opened)
+    try await shop.haveLookedAtNext { tx in try shop.failures(opened, in: tx) }
     let ofABatch = try await statementsThatRan(on: store.database) {
       try await store.write { tx in
         var wholes = WholesReadOnce(at: noon)

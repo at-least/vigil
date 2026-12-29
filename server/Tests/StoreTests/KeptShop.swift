@@ -13,6 +13,9 @@ let aSecond: Int64 = 1_000_000
 let anHour: Int64 = 3600 * aSecond
 /// When a look judges what was lost and awaited: after all that is kept.
 let aDayLater = noonOfTheShop.adding(24 * anHour)
+/// When the minute's look before that one was made: long enough ago for a run that it knew of to be looked at (`waitForAnError`), and not so long that
+/// vigil was away since (`awayAfter`), by which nothing that was lost would have been heard to be.
+let theMinuteBefore = aDayLater.adding(-2 * waitForAnError)
 
 func sha(_ number: Int) -> CommitSHA {
   let digits = String(number, radix: 16)
@@ -42,6 +45,17 @@ enum LostOnes: String, CaseIterable {
 
   static let aPage = 100
 
+  /// The host of one of them, which it has for itself but for those that are kept.
+  func host(_ number: Int) -> String { "of \(self) \(number)" }
+  /// `host` of the process that is kept as the one of `value`, a page of each order after the other.
+  fileprivate static let hostOfAKeptOne: SQL = {
+    let orders = allCases.enumerated().reduce("" as SQL) { orders, one in
+      "\(sql: orders) WHEN \(one.offset) THEN \("of \(one.element) ")"
+    }
+    return
+      "CASE value / \(aPage) % \(allCases.count)\(sql: orders) END || value % \(aPage)"
+  }()
+
   var wereKilled: Bool { self == .killedAlone || self == .killedBesideOthers }
   /// The last sign of the first of them. The next one's is ten seconds later.
   var firstLost: Timestamp {
@@ -57,13 +71,18 @@ enum LostOnes: String, CaseIterable {
 /// A kind of the processes that are kept: how each lived, by its number `value` from 1 on. All of them stopped, or a look has judged them.
 private struct KeptLives {
   let name: String
+  let host: SQL
   let startedAt: SQL
   let lastAt: SQL
   /// `NULL` for one that a look judged.
   let stoppedAt: SQL
 
-  init(_ name: String, from startedAt: SQL, to lastAt: SQL, stoppedAt: SQL? = nil) {
+  init(
+    _ name: String, on host: SQL = "'web ' || value % 100", from startedAt: SQL, to lastAt: SQL,
+    stoppedAt: SQL? = nil
+  ) {
     self.name = name
+    self.host = host
     self.startedAt = startedAt
     self.lastAt = lastAt
     self.stoppedAt = stoppedAt ?? lastAt
@@ -100,6 +119,15 @@ private struct KeptLives {
       KeptLives(
         "that stopped before the start", from: atALoss, to: atALoss,
         stoppedAt: "\(at) - 5 * \(anHour) - value"),
+      KeptLives(
+        "long before on a lost one's host", on: LostOnes.hostOfAKeptOne,
+        from: "\(at) - 2 * \(anHour) - value * \(aSecond)",
+        to: "\(at) - 2 * \(anHour) - value * \(aSecond) + 1000"),
+      // so long after each loss that none of them came in the place of a silent one
+      KeptLives(
+        "long after on a lost one's host", on: LostOnes.hostOfAKeptOne,
+        from: "\(at) + 7 * \(anHour) + value * \(aSecond)",
+        to: "\(at) + 7 * \(anHour) + value * \(aSecond) + 1000"),
     ]
   }()
 
@@ -107,7 +135,7 @@ private struct KeptLives {
   func rows(of service: ServiceID, release: ReleaseID) -> SQL {
     """
     SELECT \(service.rawValue), \(name) || ' ' || value || CASE counts WHEN 0 THEN ' of a debug build' ELSE '' END,
-    'web ' || value % 100, \(release.rawValue), \(sql: startedAt) AS started_at, \(sql: lastAt) AS last_at, \(sql: stoppedAt) AS stopped_at,
+    \(sql: host), \(release.rawValue), \(sql: startedAt) AS started_at, \(sql: lastAt) AS last_at, \(sql: stoppedAt) AS stopped_at,
     counts, \(sql: stoppedAt) IS NULL, 0 FROM numbers CROSS JOIN builds
     """
   }
@@ -234,11 +262,11 @@ extension KeptShop {
     }
   }
 
-  /// Has a page of processes give their last signs, each on a host of its own, where the next one starts if it was killed.
+  /// Has a page of processes give their last signs, each on a host that no other of them is on, where the next one starts if it was killed.
   func lose(_ which: LostOnes) async throws {
     try await store.write { tx in
       for number in 0..<LostOnes.aPage {
-        let (name, host) = ("\(which) \(1000 + number)", "of \(which) \(number)")
+        let (name, host) = ("\(which) \(1000 + number)", which.host(number))
         let last = which.firstLost.adding(Int64(number) * 10 * aSecond)
         try tx.sawInstance(
           name, host: host, of: api.id, release: release, startedAt: last.adding(-5 * aSecond),
@@ -252,20 +280,31 @@ extension KeptShop {
     }
   }
 
-  /// So many runs of a flow more, at noon, which the next look at runs is to look at: five refusals of the one caller are one too many, and
-  /// `receipt` is to follow an `ok` of `order`.
-  func run(_ flow: String, _ outcome: RunOutcome, word: String = "", times: Int = 1) async throws {
+  /// Makes the runs that the next look at runs is to look at, all of them and no other, with `minute` for the last look, which knew of them.
+  func haveLookedAtNext(
+    since minute: Timestamp = noon, _ make: @Sendable (WriteTx) throws -> Void
+  ) async throws {
     try await store.write { tx in
-      let name = try tx.runName(flow, kind: .flow, of: api.id)
-      let end = try tx.runEnd(of: name, part: "", outcome: outcome, word: word)
-      try tx.db.execute(
-        """
-        INSERT INTO runs (service_id, release_id, end_id, instance, at, duration_us, database_us, outside_us, calls, trace_id, span_id,
-        before, subject, caller, counts) SELECT \(api.id.rawValue), \(release.rawValue), \(end.rawValue), 'kept 1', \(noon.rawValue), 5,
-        1, 1, '[]', \(sql: nextTrace("value")), zeroblob(8), '[]', 'order:1', 'often', 1 FROM json_each(\(try storedJSON(Array(1...times))))
-        """)
-      _ = try tx.lookAtRuns(at: noon)
+      _ = try tx.beginMinute(at: minute, isTheFirst: true, refused: [])
+      try tx.db.execute("UPDATE looks SET runs_through = runs_next")
+      try make(tx)
+      _ = try tx.lookAtRuns(at: minute)
     }
+  }
+
+  /// So many runs of a flow more: five refusals of the one caller are one too many, and `receipt` is to follow an `ok` of `order`.
+  func run(
+    _ flow: String, _ outcome: RunOutcome, word: String = "", times: Int = 1,
+    at time: Timestamp = noon, in tx: WriteTx
+  ) throws {
+    let name = try tx.runName(flow, kind: .flow, of: api.id)
+    let end = try tx.runEnd(of: name, part: "", outcome: outcome, word: word)
+    try tx.db.execute(
+      """
+      INSERT INTO runs (service_id, release_id, end_id, instance, at, duration_us, database_us, outside_us, calls, trace_id, span_id,
+      before, subject, caller, counts) SELECT \(api.id.rawValue), \(release.rawValue), \(end.rawValue), 'kept 1', \(time.rawValue), 5,
+      1, 1, '[]', \(sql: nextTrace("value")), zeroblob(8), '[]', 'order:1', 'often', 1 FROM json_each(\(try storedJSON(Array(1...times))))
+      """)
   }
 
   /// A batch's sign of a process at `aDayLater`.
@@ -346,22 +385,17 @@ extension KeptShop {
     }
   }
 
-  /// `count` runs that failed since the last look, each with a word of its own, which the next look at runs is to look at.
-  func failures(_ count: Int) async throws {
-    try await store.write { tx in
-      _ = try tx.beginMinute(at: noon, isTheFirst: true, refused: [])
-      try tx.db.execute("UPDATE looks SET runs_through = runs_next")
-      let pay = try tx.runName("pay", kind: .flow, of: api.id)
-      for number in 0..<count {
-        let end = try tx.runEnd(of: pay, part: "", outcome: .failed, word: "error \(number)")
-        try tx.db.execute(
-          """
-          INSERT INTO runs (service_id, release_id, end_id, instance, at, duration_us, database_us, outside_us, calls, trace_id, span_id,
-          before, counts) VALUES (\(api.id.rawValue), \(release.rawValue), \(end.rawValue), 'kept 1', \(noon.rawValue), 5, 1, 1, '[]',
-          \(sql: nextTrace("1")), zeroblob(8), '[]', 1)
-          """)
-      }
-      _ = try tx.lookAtRuns(at: noon)
+  /// `count` runs that failed, each with a word of its own.
+  func failures(_ count: Int, in tx: WriteTx) throws {
+    let pay = try tx.runName("pay", kind: .flow, of: api.id)
+    for number in 0..<count {
+      let end = try tx.runEnd(of: pay, part: "", outcome: .failed, word: "error \(number)")
+      try tx.db.execute(
+        """
+        INSERT INTO runs (service_id, release_id, end_id, instance, at, duration_us, database_us, outside_us, calls, trace_id, span_id,
+        before, counts) VALUES (\(api.id.rawValue), \(release.rawValue), \(end.rawValue), 'kept 1', \(noon.rawValue), 5, 1, 1, '[]',
+        \(sql: nextTrace("1")), zeroblob(8), '[]', 1)
+        """)
     }
   }
 }
