@@ -789,10 +789,11 @@ disk of /var/lib/vigil needs the room of the database, and that of /root also th
 - A full disk: ingest answers 500 (the SDK keeps its batch and sends it again), reads go on, and with
   space back it goes on without a restart. What a project can take of the disk is bounded by the day (server/SPEC.md 6.7):
   `rowsPerSenderDay` rows and `bytesPerSenderDay` bytes of texts and bodies for its apps, and as many for its servers, whose comments
-  (server/Sources/Domain/SenderDay.swift) say what is counted. Each day is kept `keptDays`, so a project
-  whose every day is full holds some 45 GB. Beside them stand its symbol files, which are never swept, and what is only
-  counted, on a full day too: 126 bytes for each batch's id, which has no bound but the calls that are answered, 2.2 GB a
-  day at 200 a second, and the counts by the hour, of which each sender's day makes `maxNewCountsPerDay` new rows and few past them.
+  (server/Sources/Domain/SenderDay.swift) say what is counted. Each day is kept `keptDays`: the comment of
+  `bytesPerSenderDay` reckons what a project whose every day is full then holds. Beside that stand its symbol files, which
+  are never swept, and what is only counted, on a full day too: each batch's id, which has no bound but the calls that are
+  answered (the comment of `callsPerProjectPerSecond`, server/Sources/Domain/Ingest.swift, reckons what a day of them
+  takes), and the counts by the hour, of which each sender's day makes `maxNewCountsPerDay` new rows and few past them.
   `vigil status` names a project whose day was full (`dayFull`), with whose day it was and what is done. Whoever has an
   app's key, which is in every copy of the app, can fill a day within a minute, the quarter for problems too, and with it end
   the groups of the apps' crashes that need a symbol file until midnight UTC: the project's servers' day and the other projects' days
@@ -862,9 +863,9 @@ the like) have no such bound and wait for none. Should more than `LogRateLimitBu
 - `worker: reading not taken back` (`error`): the database failed as vigil stopped; where a report was being read, the next
   start counts that reading as one that ended vigil.
 - `journal: line not encoded` (`event`, `error`): a line whose `msg` is `event` held what vigil does not
-  write as JSON, and was lost: a number that is none, whose field `error` names, which is a fault of vigil's code; or a key
-  of a library's metadata with more than 30 combining marks in a row, or more than 64 levels, for which `error` names no
-  field. What the line was to say was done.
+  write as JSON, and was lost: a number that is none, whose field `error` names, which is a fault of vigil's code; or a
+  library's metadata with a key of more combining marks in a row, or nested deeper, than `OneRPCWire.read` takes, for
+  which `error` names no field. What the line was to say was done.
 - `symbols: replaced file not deleted` (`project`, `file`, `error`, `files`?): an upload is stored, and the file it took the place of, under
   `BLOB_DIR`, could not be deleted: a line for each such file, or, with `files`, one for as many, of which it names the newest. The database names it no more, and nothing waits for it. `error` says what to
   mend, and the next start deletes it; where that cannot either, it says so (`serve: symbol file not deleted`) and goes on.

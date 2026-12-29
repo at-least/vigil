@@ -13,7 +13,10 @@ README.md (Running it) says what runs the gate, when and where. What failed on G
 address, is a note on the commit: `git fetch origin '+refs/notes/*:refs/notes/*' && git notes --ref=gate-failed show <commit>`;
 `gh run view <id> --log-failed` has the rest. macOS's `one-gate test --all` runs on main's tip in the night of whole gates on
 the maintainer's machines, whose message tells the maintainer what failed. A change that needs the Mac's word before it is on main has it from
-`on-mini one-gate test`, run from the checkout on boss.
+`on-mini one-gate test`, run from the checkout on boss. While the mini does not answer, one run of `one-gate test --all`
+on GitHub's hosted Mac stands for it, where it ended with 0 on exactly the tree that lands: a workflow that no branch but
+its own holds, with a token that only reads. Parts that passed in several runs are not put together to one. It notes no
+pass, so the mini's next night runs the whole gate on main all the same.
 
 ## Where a command runs
 

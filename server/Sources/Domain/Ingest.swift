@@ -1,4 +1,6 @@
-/// Calls (a batch each) a project may make in one second with its keys of one kind.
+/// Calls (a batch each) a project may make in one second with its keys of one kind. Each new batch that is answered has its
+/// id stored, past the bounds of a day too (`rowsPerSenderDay`): a row of `batches` takes 126 bytes with its indexes, so a
+/// day of calls at this rate stores 2.2 GB of them for one kind of key.
 public let callsPerProjectPerSecond = 200
 
 /// The part of `callsPerProjectPerSecond` that calls with an app's key from one address take at the most, a tenth: so a machine

@@ -653,9 +653,10 @@ private func valuesBesideNames(_ text: String) -> [(
   // `name`, 30 days
   let afterAComma =
     #/`(\w+)`(?:\s+\([\w.\/\-]+\.[a-z]+\))?,\s+(\d(?:[\d,._]*\d)?)\s+(?:ms|s|seconds|minutes|hours|days|bytes|KiB|MiB|GiB)\b/#
-  // 50 findings (`name`), over 10 minutes, `name`; a status, or a system's or a format's version, is no value
+  // 50 findings (`name`), over 10 minutes, `name`, 200 a second, which is what `name`; a status, or a system's or a
+  // format's version, is no value
   let before =
-    #/(?:(\w+)\s+)?\b(\d(?:[\d,._]*\d)?)(?:\s+[A-Za-z][\w\-]*){0,6}(?:\s*\(|,\s+)`(\w+)`/#
+    #/(?:(\w+)\s+)?\b(\d(?:[\d,._]*\d)?)(?:\s+[A-Za-z][\w\-]*){0,6}(?:\s*\(|,\s+(?:which\s+is\s+what\s+)?)`(\w+)`/#
   let versioned: Set<Substring> = [
     "answer", "answered", "answers", "status", "HTTP", "Android", "iOS", "Swift", "Java", "DWARF",
   ]

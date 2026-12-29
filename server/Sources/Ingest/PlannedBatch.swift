@@ -140,7 +140,7 @@ public struct LeftOut: Equatable, Sendable {
   public var deviceTextsCut = 0
   /// The diagnostics whose own release could not be read, stored under the launch's and read as no crash of it.
   public var releasesUnread = 0
-  /// What the sender threw away before it sent, as it said.
+  /// What the sender dropped before it sent, as it said.
   public var droppedBatches = 0
   public var droppedRecords = 0
   public var droppedLines = 0
@@ -222,20 +222,20 @@ func linesBefore<Sent>(
   }
 }
 
-/// What a sender's SDK threw away, as its record says it.
-private enum ThrownAway: String, CaseIterable {
+/// What a sender's SDK dropped, as its record says it.
+private enum DroppedKind: String, CaseIterable {
   case batches, records, lines
 }
 
 extension LeftOut {
-  /// Counts what the sender said at `date` that it threw away: a record like any other, left out where it cannot be read or is
+  /// Counts what the sender said at `date` that it dropped: a record like any other, left out where it cannot be read or is
   /// too old. A number that is more than a row holds is the most that one does.
   mutating func count(
     _ what: String, _ count: Int, at date: Date, by clock: CorrectedClock, parameter: String
   ) {
-    let said = reading { _ throws(IngestRefusal) -> (what: ThrownAway, count: Int)? in
-      let what: ThrownAway = try word(
-        what, of: ThrownAway.allCases.map(\.rawValue), parameter: "\(parameter).what")
+    let said = reading { _ throws(IngestRefusal) -> (what: DroppedKind, count: Int)? in
+      let what: DroppedKind = try word(
+        what, of: DroppedKind.allCases.map(\.rawValue), parameter: "\(parameter).what")
       let count = min(maxStoredCount, try atLeast(0, count, parameter: "\(parameter).count"))
       return try clock.correctedIfTaken(date, parameter: "\(parameter).at") == nil
         ? nil : (what, count)

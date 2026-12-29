@@ -137,7 +137,8 @@ class JavaStackTest {
     /**
      * `sdk/testdata/cut-stack.txt` is what this SDK makes of a chain of 70, with long messages and
      * a suppressed exception in it. vigil's own test reads the file by its reader of a Java stack.
-     * A stack within its bound is as it was.
+     * A stack is as it was where it has no more causes than are kept of one and its messages and
+     * its frames are each within their part of the bound ([boundedStack]).
      */
     @Test
     fun aStackIsCutAsVigilsTestReadsOne() {

@@ -183,18 +183,36 @@ func theStepOfTheRefusalTakesAwayWhatIsAtTheMarksPath(_ isAFolder: Bool) async t
   }
 }
 
-/// A circle of links has an end, and so have links that each name two more: as many are followed as the system follows.
-@Test(.timeLimit(.minutes(1))) func linksWithoutAnEndAreNotFollowedWithoutAnEnd() async throws {
+/// A circle of links has an end, and so have links that each name two more: as many are followed as Linux follows, and the
+/// next stays as it is written. The answers alone say so, however long the walk takes.
+@Test func linksWithoutAnEndAreNotFollowedWithoutAnEnd() async throws {
+  let linksFollowed = 40
   try await withFolder { folder in
+    // no link is on the way to it, so those below are all that the walk follows
     let real = try realPath(of: folder)
-    try shell(
-      """
-      ln -s two one; ln -s one two
-      ln -s . l0; for i in $(seq 60); do ln -s l$((i - 1))/l$((i - 1)) l$i; done
-      """, in: folder)
-    for path in ["one", "one/vigil.db", "l60/vigil.db"] {
-      let mark = LostDatabaseMark(ofTheDatabaseAt: folder.path + "/" + path).path
-      #expect(mark.hasPrefix(real + "/"), "\(path): \(mark)")
+    func link(_ name: String, to target: String) throws {
+      try FileManager.default.createSymbolicLink(
+        atPath: real + "/" + name, withDestinationPath: target)
+    }
+    func mark(of path: String) -> String {
+      LostDatabaseMark(ofTheDatabaseAt: real + "/" + path).path
+    }
+    let last = linksFollowed + 1
+    for number in 1..<last { try link("\(number)", to: "\(number + 1)") }
+    try link("\(last)", to: "kept.db")
+    #expect(mark(of: "2") == real + "/kept.db-lost")
+    #expect(mark(of: "1") == real + "/\(last)-lost")
+
+    // 8,191 links to follow to the folder itself, few enough that a walk with no bound ends by itself
+    try link("l0", to: ".")
+    for level in 1...12 { try link("l\(level)", to: "l\(level - 1)/l\(level - 1)") }
+    #expect(mark(of: "l12/vigil.db") == real + "/l3/l3/l5/l6/l7/l8/l9/l10/l11/vigil.db-lost")
+
+    // last, as a walk with no bound ends the process here
+    try link("one", to: "two")
+    try link("two", to: "one")
+    for path in ["one", "one/vigil.db"] {
+      #expect(mark(of: path).hasPrefix(real + "/"), "\(path): \(mark(of: path))")
     }
   }
 }
