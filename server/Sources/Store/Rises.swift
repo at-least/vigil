@@ -77,7 +77,8 @@ public struct Asked: Equatable, Sendable {
 }
 
 /// The most rows of a rise that say how often one caller had it, the newest of each of its ends, and of a slowness of each bucket past its bound,
-/// in the releases since it and in those before it, each side the half of it, and of how many of them it is asked what ran inside.
+/// in the releases since it and in those before it, each side the half of it, and of how many of those since it, each caller of a day once, it is
+/// asked what tells of them and what ran inside them.
 /// Guesses, measured on no app.
 let maxRowsOfASuspect = 5_000
 let runsLookedInto = 40
@@ -169,7 +170,7 @@ extension ReadTx {
     var suspect = Suspect(
       cause: cause, title: SentText(title), service: service, facts: facts, release: release,
       chance: chance)
-    let looked = rows.lazy.filter { $0.release.rawValue >= release.rawValue }.prefix(runsLookedInto)
+    let looked = spreadOverARise(rows.filter { $0.release.rawValue >= release.rawValue })
     guard !looked.isEmpty else { return suspect }
     let isSlow = facts.rule == .slower
     let toldBy = service.kind.toldBy
@@ -454,28 +455,50 @@ private struct CallerOfADay: Hashable {
   var day: Int64
 }
 
-/// The share with each caller counted once a day, by the rows that are there of its runs: who tries again and again would else say
-/// of one person what is said of many. A run that says no caller is one of its own. Each row counts for the runs that it stands for, and a caller of a
-/// day for those of one of their rows, so that a bucket of which few were read weighs what its runs do.
-private func onceACaller(_ share: Share, _ rows: [RowOfAnEnd]) -> Share {
-  guard !rows.isEmpty else { return share }
+/// Each caller of a day once, by the first of their rows that are there, and for how many runs that one stands, which is what each of these rows
+/// does in the middle: by the first, as a caller who met a fault tries again in an outage after it. A run that says no caller is one of its own.
+private func callersOfADay(_ rows: [RowOfAnEnd]) -> [(first: RowOfAnEnd, runs: Double)] {
   // in the order of the rows, as a sum of fractions says the same again in one order alone
-  var days: [(rows: Double, runs: Double)] = []
+  var days: [(first: RowOfAnEnd, rows: Double, runs: Double)] = []
   // lookup: the place in `days` of a caller's day
   var places: [CallerOfADay: Int] = [:]
   for row in rows {
-    let place = row.caller.flatMap { places[CallerOfADay(caller: $0, day: row.at.day)] }
-    guard let place else {
-      if let caller = row.caller {
-        places[CallerOfADay(caller: caller, day: row.at.day)] = days.count
-      }
-      days.append((1, row.standsFor))
+    let day = row.caller.map { CallerOfADay(caller: $0, day: row.at.day) }
+    guard let day, let place = places[day] else {
+      if let day { places[day] = days.count }
+      days.append((row, 1, row.standsFor))
       continue
     }
+    if row.at < days[place].first.at { days[place].first = row }
     days[place].rows += 1
     days[place].runs += row.standsFor
   }
-  let once = days.reduce(0) { $0 + $1.runs / $1.rows }
+  return days.map { ($0.first, $0.runs / $0.rows) }
+}
+
+/// The rows of a rise since its release, of those that were read (`rowsOfAnEnd`), that are asked what tells of them and what ran inside them: each
+/// caller of a day once, as the share counts them. Where these are more than `runsLookedInto`, that many of them, spread from the first to the last evenly
+/// over the runs that they stand for, as the newest alone would say of the whole rise what its last hour was of.
+private func spreadOverARise(_ rows: [RowOfAnEnd]) -> [RowOfAnEnd] {
+  let callers = callersOfADay(rows).sorted { $0.first.at < $1.first.at }
+  guard callers.count > runsLookedInto else { return callers.map(\.first) }
+  let runs = callers.reduce(0) { $0 + $1.runs }
+  var (place, passed) = (0, callers[0].runs)
+  return (0..<runsLookedInto).map { number in
+    let wanted = runs * Double(number) / Double(runsLookedInto - 1)
+    while passed <= wanted, place < callers.count - 1 {
+      place += 1
+      passed += callers[place].runs
+    }
+    return callers[place].first
+  }
+}
+
+/// The share with each caller counted once a day, by the rows that are there of its runs: who tries again and again would else say
+/// of one person what is said of many. Each row counts for the runs that it stands for (`callersOfADay`), so that a bucket of which few were read weighs what its runs do.
+private func onceACaller(_ share: Share, _ rows: [RowOfAnEnd]) -> Share {
+  guard !rows.isEmpty else { return share }
+  let once = callersOfADay(rows).reduce(0) { $0 + $1.runs }
   let part = once / rows.reduce(0) { $0 + $1.standsFor }
   return Share(
     max(min(share.count, 1), Int(holding: (Double(share.count) * part).rounded())), of: share.of)

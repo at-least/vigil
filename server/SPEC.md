@@ -1479,9 +1479,13 @@ Service (Problems.swift) and the journal do.
     of its processes sent, on whichever host: from the last sign of one that was killed or fell silent until the next one started or one that lived already sent
     again. Where another process served on, or the next one had started before that last sign, as in a deploy, it was not silent, though the process is told of. Each
     silence is a row of `silences`, whatever became of the host's problem, so a host that falls silent again tells of that time too.
+    What tells of a rise, and what ran inside it, is asked of runs from all of what was read of it since its release (`rowsOfAnEnd`, so of one with more rows
+    than that not of its oldest): of each caller of a day once, as the share counts them, by their first run of the day. Where these are more than `runsLookedInto`, that many
+    of them are asked, spread evenly from the first to the last. What more than half of them say is said of the rise. So an outage tells of a rise
+    until as many failures of another cause have come, whichever came last.
     A silence tells of the runs from its first moment until its end, and for one day after its first moment at the most (`silenceTellsFor`), whenever the look
     is made: the silence is the one thing told of that day, and not each app's failure beside it. Where the apps go on failing after it, that is told too, once for
-    each end. It does not tell for as long as the host's problem is open: a silence is a service's and a problem a host's, and whoever leaves the problem of a
+    each end, as soon as half of the rise lies after that day. It does not tell for as long as the host's problem is open: a silence is a service's and a problem a host's, and whoever leaves the problem of a
     retired server open would hear of no fault of the apps.
   - `slower` asks two things: that more runs are longer than the p95 of before, which says that it is no chance, and that the p95 is
     longer too, which says that it is worth a look.

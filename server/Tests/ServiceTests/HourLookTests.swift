@@ -84,17 +84,17 @@ private enum Served: CaseIterable {
   case itself
 }
 
-/// So many sends of the app's, some of which failed, by each of the words as often as by the others.
+/// So many sends of the app's, by a caller each unless one is named, some of which failed, by each of the words as often as by the others.
 private func sends(
-  _ version: String, _ count: Int, failed: Int, by words: [String] = ["offline"], from trace: Int,
-  at time: Timestamp
+  _ version: String, _ count: Int, failed: Int, by words: [String] = ["offline"],
+  of caller: String? = nil, from trace: Int, at time: Timestamp
 ) -> PlannedBatch {
   phone(
     (0..<count).map {
       ran(
         "send", $0 < failed ? .failed : .ok, $0 < failed ? words[$0 % words.count] : "",
         kind: .work,
-        at: time, trace: trace + $0, caller: "device:\(trace + $0)")
+        at: time, trace: trace + $0, caller: caller ?? "device:\(trace + $0)")
     }, version: version)
 }
 
@@ -259,6 +259,68 @@ func aSilenceOfTwoDaysTellsOfTheFirst(words: [String]) async throws {
     try await service.lookHourly(at: try await service.lookFor(after: end))
     let ofTheApp = words.map { _ in Told(.more, of: "send") }
     #expect(try await service.told() == [Told(.silent, of: "web-1")] + ofTheApp)
+  }
+}
+
+/// Beside a server that never comes back a rise that goes on is told once half of it lies after the silence's first day.
+@Test func aRiseThatGoesOnPastTheFirstDayOfASilenceIsTold() async throws {
+  try await withService { service, _, _ in
+    try await theServerFallsSilent(in: service)
+    let ofTheServer = Told(.silent, of: "web-1")
+    for (hours, failed, count, told) in [
+      (Int64(12), 18, 50, [ofTheServer]), (36, 17, 50, [ofTheServer]),
+      (37, 1, 1, [ofTheServer, Told(.more, of: "send")]),
+    ] {
+      let now = noon.adding(hours * anHour)
+      try await service.take(
+        sends("2", count, failed: failed, from: Int(hours) * 1_000, at: now), at: now)
+      try await service.lookHourly(at: try await service.lookFor(after: now))
+      #expect(try await service.told() == told)
+    }
+  }
+}
+
+/// What the app's sends failed by around the server's last sign, at noon.
+private enum FailedMost: CaseIterable {
+  /// While the server was silent; as ever once it was back.
+  case inTheSilence
+  /// Before it was silent, by a fault of the release's own.
+  case before
+  /// Before it was silent too, though one caller tried far more often while it was.
+  case beforeByEachButOne
+  /// Before it was silent too, though each of them tried again while it was.
+  case beforeAndByTheSameAgain
+}
+
+/// A rise is told of by what made the most of it, and not by what its newest runs are of: a silence that most of its callers failed in tells of
+/// it, and one that few did hides no fault.
+@Test(arguments: FailedMost.allCases)
+private func aRiseIsToldOfByWhatMadeTheMostOfIt(failed: FailedMost) async throws {
+  try await withService { service, _, _ in
+    try await theServerFallsSilent(in: service)
+    let (before, silent) = (noon.adding(-10 * aMinute), noon.adding(10 * aMinute))
+    var now = noon.adding(30 * aMinute)
+    switch failed {
+    case .inTheSilence:
+      try await service.take(sends("2", 400, failed: 300, from: 1_000, at: silent), at: now)
+      try await service.take(ShopProcess().sent(), at: now)
+      now = noon.adding(2 * anHour)
+      try await service.take(sends("2", 900, failed: 45, from: 2_000, at: now), at: now)
+    case .before:
+      try await service.take(sends("2", 400, failed: 300, from: 1_000, at: before), at: now)
+      try await service.take(sends("2", 50, failed: 50, from: 2_000, at: silent), at: now)
+    case .beforeByEachButOne:
+      try await service.take(sends("2", 200, failed: 60, from: 1_000, at: before), at: now)
+      try await service.take(
+        sends("2", 100, failed: 100, of: "device:a", from: 2_000, at: silent), at: now)
+    case .beforeAndByTheSameAgain:
+      try await service.take(sends("2", 200, failed: 60, from: 1_000, at: before), at: now)
+      try await service.take(sends("2", 60, failed: 60, from: 1_000, at: silent), at: now)
+    }
+    try await service.lookHourly(at: try await service.lookFor(after: now))
+    #expect(
+      try await service.told() == [Told(.silent, of: "web-1")]
+        + (failed == .inTheSilence ? [] : [Told(.more, of: "send")]))
   }
 }
 

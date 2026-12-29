@@ -418,6 +418,55 @@ private func steps(ofARiseIn releases: Int, brokenBy hoursNotWhole: Int, inParts
   }
 }
 
+/// What ran inside the most runs of a slowness did so by the runs that there were, though a bucket with the most of them has no more rows read than
+/// another.
+@Test func whatRanInsideASlownessIsAskedByTheRunsOfItsBuckets() async throws {
+  try await withStore { store, _ in
+    let (asked, inner) = try await store.write { tx in
+      let project = try #require(try tx.insertProject(slug: "shop"))
+      let api = try tx.ensureService(project: project, name: "api")
+      let order = try tx.runName("order", kind: .flow, of: api.id)
+      let inner = try tx.runName("stock", kind: .flow, of: api.id)
+      let end = try tx.runEnd(of: order, part: "", outcome: .ok, word: "")
+      let endOfTheInner = try tx.runEnd(of: inner, part: "", outcome: .ok, word: "")
+      let live = try ["c1", "c2"].map {
+        LiveRelease(
+          id: try tx.ensureRelease(service: api.id, version: $0, build: "", at: noon), liveAt: noon)
+      }
+      var before = RunDurations()
+      for _ in 0..<700 {
+        before.add(microseconds: 20_000, databaseMicroseconds: 1, outsideMicroseconds: 1)
+      }
+      try tx.addRuns(before, of: end, release: live[0].id, hour: noon.hour)
+      var since = RunDurations()
+      // 5,000 of one bucket that held `stock`, and 700 of each of three others that did not
+      let took: [Int64] = [80_000, 160_000, 320_000]
+      for number in 0..<7_100 {
+        let holdsTheInner = number >= 2_100
+        var one = run(of: end, .ok, at: noon.adding(Int64(number * 7_919 % 7_100)))
+        one.durationMicroseconds = holdsTheInner ? 640_000 : took[number % 3]
+        one.caller = "device:\(number)"
+        one.traceID = Data(
+          (0..<16).map { $0 < 8 ? 0 : UInt8(truncatingIfNeeded: number >> ((15 - $0) * 8)) })
+        since.add(
+          microseconds: one.durationMicroseconds, databaseMicroseconds: 1, outsideMicroseconds: 1)
+        _ = try tx.insertRun(one, of: api.id, release: live[1].id, instance: "i")
+        guard holdsTheInner else { continue }
+        one.end = endOfTheInner
+        one.parentSpanID = one.spanID
+        one.spanID = Data(repeating: 9, count: 8)
+        _ = try tx.insertRun(one, of: api.id, release: live[1].id, instance: "i")
+      }
+      try tx.addRuns(since, of: end, release: live[1].id, hour: noon.hour)
+      let asked = try tx.read.askOf(
+        AskedName(id: order, name: "order"), of: api, releases: live,
+        in: CountedIn(releases: live.map(\.id), from: noon.hour, leftOut: []))
+      return (asked, inner)
+    }
+    #expect(asked.suspects.map(\.inside) == [[.slow(inner)]])
+  }
+}
+
 /// The steps that asking of a service's groups takes, as many a day as an app's new ones at the most, beside those of so many days before the
 /// ones that a rise is asked of.
 private func steps(ofGroupsBesideThoseOf olderDays: Int) async throws -> Int {
