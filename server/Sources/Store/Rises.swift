@@ -214,13 +214,13 @@ extension ReadTx {
   }
 
   /// The share since each of the rises with each caller counted once a day, and how often chance would have it so over `before` and over
-  /// what came earlier, counted so too: nil where it is no rise any more. The rows are read once for all of them, and the events of a group say no
+  /// what came earlier, counted so too. The rows are read once for all of them, and the events of a group say no
   /// caller. `durations` are those of a slow name by release, whose runs longer than `place` are the share.
   // lookup: as of `durations`
   func chancesByCaller(
     _ rises: [Risen], of cause: Cause, over before: Share, longerThan place: Int?,
     _ durations: [ReleaseID: RunDurations], in counted: CountedIn
-  ) throws -> [(since: Share, chance: Double)?] {
+  ) throws -> [RiseByCaller] {
     guard !rises.isEmpty, let first = counted.releases.first else { return [] }
     let rows: [RowOfAnEnd]
     switch cause {
@@ -230,13 +230,20 @@ extension ReadTx {
     case .slow(let name):
       guard let place else { fatalError("a slow name's rise was asked for with no p95 of before") }
       rows = try rowsOfAnEnd(of: name, .slower(than: place), roseIn: first, in: counted)
-    case .group, .restarted, .silent, .silentFlow, .notFollowed: rows = []
+    case .group, .restarted, .silent, .silentFlow, .notFollowed:
+      return rises.map { rise in
+        RiseByCaller(
+          since: rise.since,
+          chance: rise.since.chanceOfRise(over: before, and: rise.before, holding: rise.since))
+      }
     }
     return rises.map { rise in
       let rowsSince = rows.filter { $0.release.rawValue >= rise.release.rawValue }
       let rowsBefore = rows.filter { $0.release.rawValue < rise.release.rawValue }
-      let since = onceACaller(rise.since, rowsSince)
-      var (later, earlier) = (since, onceACaller(rise.before, rowsBefore))
+      guard let since = onceACaller(rise.since, rowsSince),
+        var earlier = onceACaller(rise.before, rowsBefore)
+      else { return .notKnown }
+      var later = since
       if let place, earlier.isUsual(beside: before) {
         let durationsSince = durations.sum { $0.rawValue >= rise.release.rawValue }
         let durationsBefore = durations.sum { $0.rawValue < rise.release.rawValue }
@@ -244,12 +251,20 @@ extension ReadTx {
         var own = place
         while !earlier.isPastTheP95 {
           own += 1
-          earlier = onceACaller(durationsBefore, longerThan: own, rowsBefore)
+          guard let longer = onceACaller(durationsBefore, longerThan: own, rowsBefore) else {
+            return .notKnown
+          }
+          earlier = longer
         }
-        if own > place { later = onceACaller(durationsSince, longerThan: own, rowsSince) }
+        if own > place {
+          guard let longer = onceACaller(durationsSince, longerThan: own, rowsSince) else {
+            return .notKnown
+          }
+          later = longer
+        }
       }
-      return since.chanceOfRise(over: before, and: earlier, holding: later)
-        .map { (since: since, chance: $0) }
+      return RiseByCaller(
+        since: since, chance: since.chanceOfRise(over: before, and: earlier, holding: later))
     }
   }
 
@@ -455,6 +470,18 @@ private struct CallerOfADay: Hashable {
   var day: Int64
 }
 
+/// What the rows say of a rise over a share that stands, with each caller counted once a day.
+enum RiseByCaller: Equatable {
+  case rose(since: Share, chance: Double)
+  case didNotRise
+  /// A side has runs and no row of any, so that nothing says how many callers they are of.
+  case notKnown
+
+  init(since: Share, chance: Double?) {
+    self = chance.map { .rose(since: since, chance: $0) } ?? .didNotRise
+  }
+}
+
 /// Each caller of a day once, by the first of their rows that are there, and for how many runs that one stands, which is what each of these rows
 /// does in the middle: by the first, as a caller who met a fault tries again in an outage after it. A run that says no caller is one of its own.
 private func callersOfADay(_ rows: [RowOfAnEnd]) -> [(first: RowOfAnEnd, runs: Double)] {
@@ -495,19 +522,21 @@ private func spreadOverARise(_ rows: [RowOfAnEnd]) -> [RowOfAnEnd] {
 }
 
 /// The share with each caller counted once a day, by the rows that are there of its runs: who tries again and again would else say
-/// of one person what is said of many. Each row counts for the runs that it stands for (`callersOfADay`), so that a bucket of which few were read weighs what its runs do.
-private func onceACaller(_ share: Share, _ rows: [RowOfAnEnd]) -> Share {
-  guard !rows.isEmpty else { return share }
+/// of one person what is said of many. Each row counts for the runs that it stands for (`callersOfADay`), so that a bucket of which few were read
+/// weighs what its runs do. Nil where there are runs and no row of any, as of `ok` ones of a day that stored problems alone, or of any of one that stored counts alone: nothing says whose
+/// they were.
+private func onceACaller(_ share: Share, _ rows: [RowOfAnEnd]) -> Share? {
+  guard !rows.isEmpty else { return share.count == 0 ? share : nil }
   let once = callersOfADay(rows).reduce(0) { $0 + $1.runs }
   let part = once / rows.reduce(0) { $0 + $1.standsFor }
   return Share(
     max(min(share.count, 1), Int(holding: (Double(share.count) * part).rounded())), of: share.of)
 }
 
-/// The runs longer than those of the bucket, with each caller counted once a day.
+/// The runs longer than those of the bucket, with each caller counted once a day. Nil where some were longer and no row of them is there.
 private func onceACaller(
   _ durations: RunDurations, longerThan place: Int, _ rows: [RowOfAnEnd]
-) -> Share {
+) -> Share? {
   onceACaller(durations.longer(than: place), rows.filter { $0.bucket.map { $0 > place } ?? false })
 }
 
@@ -519,12 +548,17 @@ extension [ReleaseID: RunDurations] {
   }
 }
 
-/// The rise with each caller counted once a day. Nil where it is none any more.
+/// The rise with each caller counted once a day, or by the runs of both sides where no row says whose those of one were, so that like is held
+/// against like. Nil where it is none any more.
 private func ofCallers(_ found: Risen, _ rows: [RowOfAnEnd]) -> Risen? {
-  let since = onceACaller(
-    found.since, rows.filter { $0.release.rawValue >= found.release.rawValue })
-  let before = onceACaller(
-    found.before, rows.filter { $0.release.rawValue < found.release.rawValue })
+  var (since, before) = (found.since, found.before)
+  if let callersSince = onceACaller(
+    since, rows.filter { $0.release.rawValue >= found.release.rawValue }),
+    let callersBefore = onceACaller(
+      before, rows.filter { $0.release.rawValue < found.release.rawValue })
+  {
+    (since, before) = (callersSince, callersBefore)
+  }
   guard let chance = since.chanceOfRise(over: before), chance < riseChance else { return nil }
   return Risen(since: since, before: before, release: found.release, chance: chance)
 }

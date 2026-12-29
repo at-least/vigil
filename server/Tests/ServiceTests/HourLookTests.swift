@@ -456,6 +456,69 @@ func theSlowRunsSinceAReleaseAreOfTheirCallersInEitherOrder(isTheSlowLast: Bool)
   #expect(told == [])
 }
 
+/// A side of a rise whose runs were counted and have no row, as the `ok` ones of a day that stores problems alone, says no caller of them. The other side is
+/// then held against it by its runs too, and not by its callers.
+@Test(arguments: [
+  // 100 of 200 that no row is of, over one person's 34 of 700
+  (isOfTheSideSince: true, slowSince: 100),
+  // 40 of 200 by 20 callers, over 34 of 700 that no row is of
+  (isOfTheSideSince: false, slowSince: 40),
+])
+func bothSidesOfARiseAreCountedAlike(isOfTheSideSince: Bool, slowSince: Int) async throws {
+  try await withService { service, _, _ in
+    let now = noon.adding(aDay)
+    func withoutRows(at time: Timestamp) async throws {
+      try await service.store.write { tx in try tx.storeProblemsAlone(of: theShop, at: time) }
+    }
+    if !isOfTheSideSince { try await withoutRows(at: noon) }
+    let before = try await service.take(
+      ShopProcess().sent(
+        timed(
+          slow: 34, by: { _ in "browser:a" }, fast: 666, isTheSlowLast: false,
+          from: 0, at: noon), stoppedAt: noon), at: noon)
+    try await service.lookFor(minutes: 1, after: noon)
+    if isOfTheSideSince { try await withoutRows(at: now) }
+    let since = try await service.take(
+      second.sent(
+        timed(
+          slow: slowSince, by: { "browser:\($0 % 20)" }, fast: 200 - slowSince,
+          isTheSlowLast: false, from: 10_000, at: now), stoppedAt: now), at: now)
+    #expect((isOfTheSideSince ? since : before).runs == 0)
+    #expect((isOfTheSideSince ? before : since).runs > 0)
+    try await service.lookHourly(at: now)
+    let shares = try await service.allProblems().map { problem -> [Share] in
+      guard case .slower(let facts) = problem.facts else { return [] }
+      return [facts.longer, facts.longerBefore]
+    }
+    #expect(shares == [[Share(slowSince, of: 200), Share(34, of: 700)]])
+  }
+}
+
+/// So it is of refusals on a day that stores counts alone: 60 of 200 that no row is of, over one person's 35 of 700.
+@Test func bothSidesOfARiseOfRefusalsAreCountedAlike() async throws {
+  func orders(_ count: Int, refused: Int, from trace: Int, at time: Timestamp) -> [PlannedRun] {
+    (0..<count).map {
+      ran(
+        "order", $0 < refused ? .refused : .ok, $0 < refused ? "soldOut" : "", at: time,
+        trace: trace + $0, caller: "browser:a")
+    }
+  }
+  try await withService { service, _, _ in
+    let now = noon.adding(aDay)
+    try await service.take(
+      ShopProcess().sent(orders(700, refused: 35, from: 0, at: noon), stoppedAt: noon), at: noon)
+    try await service.lookFor(minutes: 1, after: noon)
+    try await service.store.write { tx in try tx.storeCountsAlone(of: theShop, at: now) }
+    let since = try await service.take(
+      second.sent(orders(200, refused: 60, from: 10_000, at: now), stoppedAt: now), at: now)
+    #expect(since.runs == 0)
+    try await service.lookHourly(at: now)
+    #expect(
+      try await service.allProblems().map(\.facts)
+        == [.more(.init(since: Share(60, of: 200), before: Share(35, of: 700)))])
+  }
+}
+
 /// A problem of what ran inside tells of what held it while it is open, marked fixed or dismissed; one that is over tells of nothing,
 /// as what became slower now is another thing.
 @Test(arguments: ProblemState.allCases)

@@ -222,4 +222,12 @@ extension WriteTx {
       sender: .server, day, at: now)
     try #require(reached == [.problemsAlone])
   }
+
+  /// Has the servers' day of `now` use up all that it has for rows.
+  func storeCountsAlone(of project: ProjectID, at now: Timestamp) throws {
+    let day = try read.senderDay(now.day, of: project, sender: .server)
+    let reached = try addToDay(
+      rows: rowsPerSenderDay, bytes: 0, of: project, sender: .server, day, at: now)
+    try #require(reached.contains(.countsAlone))
+  }
 }

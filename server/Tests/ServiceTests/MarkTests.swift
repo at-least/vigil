@@ -822,29 +822,58 @@ func whatWasRepeatedAndMarkedBeforeItsRiseWasSeenIsAskedOfTheFixsReleases(
 func aMendedSlownessIsBackByWhatWouldOpenIt(
   slow: Int, ms: Int64, of count: Int, caller: String?, news: [ProblemNews.What]
 ) async throws {
-  func sent(
-    _ count: Int, slow: Int, ms: Int64, in release: String, from trace: Int, at time: Timestamp,
-    caller: String? = nil
-  ) -> PlannedBatch {
-    ShopProcess(release: release, instance: release).sent(
-      (0..<count).map {
-        ran(
-          "order", at: time.adding(Int64($0)), trace: trace + $0, ms: $0 < slow ? ms : 20,
-          caller: caller)
-      }, stoppedAt: time)
-  }
   try await withService { service, _, _ in
-    try await service.take(sent(700, slow: 0, ms: 20, in: "c1", from: 0, at: noon), at: noon)
+    try await service.take(orders(700, slow: 0, ms: 20, in: "c1", from: 0, at: noon), at: noon)
     try await service.lookFor(minutes: 1, after: noon)
     let now = noon.adding(anHour)
-    try await service.take(sent(200, slow: 200, ms: 80, in: "c2", from: 1_000, at: now), at: now)
+    try await service.take(orders(200, slow: 200, ms: 80, in: "c2", from: 1_000, at: now), at: now)
     try await service.lookHourly(at: now)
     let problem = try #require(try await service.allProblems().first)
     try await service.release("c3", commits: [sha("3")], at: now)
     try await service.markFixed(problem.id, by: sha("3"), who: "claude", now: now)
     try await service.take(
-      sent(count, slow: slow, ms: ms, in: "c3", from: 2_000, at: now, caller: caller), at: now)
+      orders(count, slow: slow, ms: ms, in: "c3", from: 2_000, at: now, caller: caller), at: now)
     #expect(try await service.lookHourly(at: now).problems.map(\.what) == news)
+  }
+}
+
+/// What the shop's process of the release sent of `count` runs of "order", of which the first `slow` took `ms` and the others 20.
+private func orders(
+  _ count: Int, slow: Int, ms: Int64, in release: String, from trace: Int, at time: Timestamp,
+  caller: String? = nil
+) -> PlannedBatch {
+  ShopProcess(release: release, instance: release).sent(
+    (0..<count).map {
+      ran(
+        "order", at: time.adding(Int64($0)), trace: trace + $0, ms: $0 < slow ? ms : 20,
+        caller: caller)
+    }, stoppedAt: time)
+}
+
+/// A share that rose by runs that have no row, as the `ok` ones of a day that stores problems alone, says nothing of a mended problem: not that it is back,
+/// as the runs may be one person's, and not that it is gone, though 1,000 good ones came before them. Runs with rows after them tell.
+@Test(arguments: [0, 1_000])
+func runsThatNoRowIsOfSayNothingOfAMendedSlowness(good: Int) async throws {
+  try await withService { service, _, _ in
+    try await service.take(orders(700, slow: 0, ms: 800, in: "c1", from: 0, at: noon), at: noon)
+    try await service.lookFor(minutes: 1, after: noon)
+    var now = noon.adding(anHour)
+    try await service.take(orders(200, slow: 200, ms: 800, in: "c2", from: 1_000, at: now), at: now)
+    try await service.lookHourly(at: now)
+    let problem = try #require(try await service.allProblems().first)
+    try await service.release("c3", commits: [sha("3")], at: now)
+    try await service.markFixed(problem.id, by: sha("3"), who: "claude", now: now)
+    now = noon.adding(aDay)
+    try await service.take(orders(good, slow: 0, ms: 800, in: "c3", from: 2_000, at: now), at: now)
+    try await service.store.write { [now] tx in try tx.storeProblemsAlone(of: theShop, at: now) }
+    try await service.release("c4", commits: [sha("4"), sha("3")], at: now)
+    let stored = try await service.take(
+      orders(200, slow: 50, ms: 800, in: "c4", from: 4_000, at: now, caller: "user:1"), at: now)
+    #expect(stored.runs == 0)
+    #expect(try await service.lookHourly(at: now).problems == [])
+    now = noon.adding(2 * aDay)
+    try await service.take(orders(200, slow: 100, ms: 800, in: "c4", from: 5_000, at: now), at: now)
+    #expect(try await service.lookHourly(at: now).problems.map(\.what) == [.back])
   }
 }
 

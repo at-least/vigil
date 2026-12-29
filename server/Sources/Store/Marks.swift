@@ -416,8 +416,13 @@ extension ReadTx {
       }
       return Judgement(problem: problem, cameTo: .moreOften(since))
     }
-    if rule.isOfARise, let back = try roseAgain(problem, asking: asking, at: now) {
-      return Judgement(problem: problem, cameTo: .back(back.facts, in: back.release))
+    if rule.isOfARise {
+      switch try roseAgain(problem, asking: asking, at: now) {
+      case .rose(let facts, let release, _):
+        return Judgement(problem: problem, cameTo: .back(facts, in: release))
+      case .didNotRise: break
+      case .notKnown: return nil
+      }
     }
     guard problem.state == .fixed, let (measure, liveAt) = try fixMeasure(of: problem, at: now)
     else { return nil }
@@ -428,20 +433,17 @@ extension ReadTx {
   }
 
   /// Whether the share of a fixed problem is again over the one before it, since any of the releases that hold the fix.
-  private func roseAgain(_ problem: StoredProblem, asking: Int, at now: Timestamp) throws -> (
-    facts: ProblemFacts, release: ReleaseID
-  )? {
+  private func roseAgain(_ problem: StoredProblem, asking: Int, at now: Timestamp) throws
+    -> RiseOverWhatStands
+  {
     var counted = try countedLately(of: service(problem.service), at: now).in
     counted.releases = try releasesAsked(of: problem, among: counted.releases)
-    guard let rise = try rise(of: problem.cause, over: problem.facts, in: counted),
-      isARise(rise.chance, asking: asking)
-    else { return nil }
-    return (rise.facts, rise.release)
+    return try rise(of: problem.cause, over: problem.facts, asking: asking, in: counted)
   }
 
   /// The suspect as it joins the problem of its cause, which takes a rise of the releases that it is asked of alone (`releasesAsked`). So of a
   /// rise since a release that is none of them, or that one after it is none of, it is asked whether these rose over the same share, and the
-  /// suspect is of these. Nil where they did not.
+  /// suspect is of these. Nil where they did not, and where that is not known, as the next look finds the suspect again.
   public func asItJoins(_ suspect: Suspect, asking: Int, at now: Timestamp) throws -> Rise? {
     let held = try Rise.basis(of: (suspect.cause, suspect.service.project), readBy: self)
     let asIs = Rise(suspect: suspect, problem: held)
@@ -451,11 +453,12 @@ extension ReadTx {
     let since = counted.releases.filter { $0.rawValue >= suspect.release.rawValue }
     guard try releasesAsked(of: held, among: since) != since else { return asIs }
     counted.releases = try releasesAsked(of: held, among: counted.releases)
-    guard let rise = try rise(of: suspect.cause, over: suspect.facts, in: counted),
-      isARise(rise.chance, asking: asking)
+    guard
+      case .rose(let facts, let release, let chance) = try rise(
+        of: suspect.cause, over: suspect.facts, asking: asking, in: counted)
     else { return nil }
     var suspect = suspect
-    (suspect.facts, suspect.release, suspect.chance) = rise
+    (suspect.facts, suspect.release, suspect.chance) = (facts, release, chance)
     return Rise(suspect: suspect, problem: held)
   }
 
@@ -463,15 +466,16 @@ extension ReadTx {
   /// that are asked: of each of these it is asked whether it and all after it that are asked rose, as `risen` and `slowed` ask of
   /// what is new, and over that share with those of them before it. So it is with each caller counted once a day, and of a slow name by the p95
   /// too, that of the ones before it where theirs is the longer one. The facts are those of the releases from the one that it answers on.
+  /// `asking` is of how many a look asks.
   func rise(
-    of cause: Cause, over facts: ProblemFacts, in counted: CountedIn
-  ) throws -> (facts: ProblemFacts, release: ReleaseID, chance: Double)? {
+    of cause: Cause, over facts: ProblemFacts, asking: Int, in counted: CountedIn
+  ) throws -> RiseOverWhatStands {
     var slowdown: ProblemFacts.Slowdown?
     if case .slower(let facts) = facts { slowdown = facts }
     let shares = try shares(of: cause, longerThan: slowdown?.p95Before, in: counted)
     var found = rises(shares, over: facts.before).map { (rise: $0, p95: 0) }
     // the callers are read of what rose alone: with each of them once it is no more
-    guard !found.isEmpty else { return nil }
+    guard !found.isEmpty else { return .didNotRise }
     // lookup: the durations of a slow name's release, found by the release
     var durations: [ReleaseID: RunDurations] = [:]
     if let slowdown, let name = cause.name {
@@ -485,20 +489,32 @@ extension ReadTx {
     let ofCallers = try chancesByCaller(
       found.map(\.rise), of: cause, over: facts.before, longerThan: slowdown?.p95Before, durations,
       in: counted)
-    let rises = zip(found, ofCallers).compactMap { found, asked in
-      asked.map {
-        (since: $0.since, release: found.rise.release, p95: found.p95, chance: $0.chance)
+    let rises = zip(found, ofCallers).compactMap {
+      found, asked -> (since: Share, release: ReleaseID, p95: Int, chance: Double)? in
+      guard case .rose(let since, let chance) = asked, isARise(chance, asking: asking) else {
+        return nil
       }
+      return (since, found.rise.release, found.p95, chance)
     }
-    guard let least = rises.min(by: { $0.chance < $1.chance }) else { return nil }
+    guard let least = rises.min(by: { $0.chance < $1.chance }) else {
+      return ofCallers.contains(.notKnown) ? .notKnown : .didNotRise
+    }
     guard var slowdown else {
-      return (
-        .more(.init(since: least.since, before: facts.before)), least.release, least.chance
-      )
+      return .rose(
+        .more(.init(since: least.since, before: facts.before)), in: least.release,
+        chance: least.chance)
     }
     (slowdown.longer, slowdown.p95) = (least.since, least.p95)
-    return (.slower(slowdown), least.release, least.chance)
+    return .rose(.slower(slowdown), in: least.release, chance: least.chance)
   }
+}
+
+/// Whether a share rose over the one before a problem, which stands.
+enum RiseOverWhatStands {
+  case rose(ProblemFacts, in: ReleaseID, chance: Double)
+  case didNotRise
+  /// It rose by its runs, and no row says how many callers these are of, so a later look tells.
+  case notKnown
 }
 
 /// How many times the rate at which it was dismissed a problem comes at when it is opened again.

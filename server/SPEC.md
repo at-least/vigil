@@ -1469,6 +1469,8 @@ Service (Problems.swift) and the journal do.
     Of a slowness they are of the runs that took longer than the p95 of before, and each bucket past it has a part of its own: the fast runs, which are the most, are not
     read, so that they neither cost anything nor leave a slow one's caller out, in whichever order they came. A row stands for as many runs as its bucket has by
     the counts for each that was read of it, so that one caller's many in one bucket are one caller's still.
+    A day that stores problems alone counts its `ok` runs and keeps no row of them, and one that stores counts alone keeps none of any run. Where a side of a rise has runs and no
+    row of any, both sides are counted by their runs, so that like is held against like.
     In a small shop a word that comes twice as often is told later by it, often by most of a day, and now and then not within days: of its few callers more are then
     refused again on the same day, so the share that is counted rises by less than the word does.
   - The hours of a day whose counts were not whole are left out, and `(other)` and `cancelled` are asked of nothing: what stands under them is of any number of causes.
@@ -1530,6 +1532,8 @@ Service (Problems.swift) and the journal do.
   releases before that hold the fix either (`chanceOfRise(over:and:holding:)`), which are taken with that share while they have fewer runs, and alone from then on. They hide no worse one after them: each of their
   callers counts once a day too, so before the callers are read a release is left out by the share before the problem alone, and a slow name is held against them by their own p95 so counted, where it is
   longer than the one before the problem: how many of the runs since are longer than that, and how many of theirs.
+  Where the share rose so by its runs, and one of the sides has runs and no row of any to say their callers, nothing is said of the problem, that it is `gone` neither, and the next look asks again. A share before
+  the problem that was itself counted by its runs is no lower than one by its callers, so it brings none back that did not rise, and a return has to be the plainer.
   Of a marked one the hour's look at the marks (`judge`) alone says that: what it finds of every name holds the newest releases against those just before them,
   which the fix may have brought under what the share was before the problem. A problem that had no share, as `repeated` found it, has none to be back over, and a
   rise in a release that holds its fix opens it as it would a new one.
@@ -1540,7 +1544,7 @@ Service (Problems.swift) and the journal do.
   has a share finds such a problem while it is open, as `more` does the refusals that one caller was the first to have again and again, the problem has the facts
   and the release of that rule from then on, and its fix and its dismissal are
   judged by the share. A rise joins it by the releases that the problem is asked of (`asItJoins`): where it is since another one, as one from before the fix is while the
-  look's days hold it, or one that brought the rise itself where the problem was marked before the look saw it, those are asked against the share before the rise, and where they did not rise it is not told. One more finding in a release that holds the fix brings it back all the same.
+  look's days hold it, or one that brought the rise itself where the problem was marked before the look saw it, those are asked against the share before the rise, and where they did not rise, or no row says by how many callers, it is not told. One more finding in a release that holds the fix brings it back all the same.
 - **`quiet`**: nothing was met in the month since the fix went live, and it is said that too few runs tell, and not that it is mended. One that
   was met since stays `fixed` until the runs tell.
 - **A dismissed one** opens again as it comes `returnsAt` times as often as when it was dismissed, and by the test of chance, so that a second event of a rare thing does not.
