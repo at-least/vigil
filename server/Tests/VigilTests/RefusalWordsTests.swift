@@ -14,11 +14,6 @@ import Testing
     + "file as it is. RUNBOOK.md's \"A log without its database\" says what is done before anything starts vigil or opens the "
     + "database again"
   let ofACall = words(AdminRefusal.databaseLost(lost))
-  let mayHave = Settings(environment: [:]).fileLostInTheOpen(of: "/x", isSeen: false, found: "x")
-  #expect(mayHave.lost == nil)
-  // what the mark says
-  #expect(words(notClosed: lost, after: mayHave).lost == "\(lost)")
-  #expect(words(notClosed: lost, after: Mistake(words: "x")).lost == "\(lost)")
   #expect(ofACall.lost == "\(lost)")
   let full = Mistake(words: "the disk is full")
   let notClosed = StoreError.notClosed(path: "/x/vigil.db", why: "disk I/O error (10)")
@@ -36,6 +31,36 @@ import Testing
   ] {
     #expect(refusal.words == words)
     #expect(refusal.exitStatus == status)
+  }
+}
+
+/// A close that failed after a command that had failed is said beside it, by its words and by the status and the mark of a loss that either
+/// met. It is left out only where both met the same: the first a loss that was seen, for which the close is refused too.
+@Test func aCloseThatFailedIsSaidAfterAllButTheLossThatItIsRefusedFor() {
+  let settings = Settings(environment: [:])
+  let loss = DatabaseLost(files: [.init(name: "vigil.db", loss: .missing)], error: nil)
+  let ofTheDisk = StoreError.notClosed(path: "/x/vigil.db", why: "disk I/O error (10)")
+  let seen = settings.fileLostInTheOpen(of: "/x/vigil.db", isSeen: true, found: "what SQLite said")
+  let mayHave = settings.fileLostInTheOpen(
+    of: "/x/vigil.db", isSeen: false, found: "what SQLite said")
+  let full = Mistake(words: "the disk is full")
+  func both(_ first: Mistake, _ close: String) -> String {
+    "\(first.words). Nor was the database closed after it: \(close)"
+  }
+  let cases: [(first: Mistake, close: any Error, words: String, status: Int32, lost: String?)] = [
+    (seen, loss, seen.words, noDatabaseExitStatus, seen.lost),
+    (seen, ofTheDisk, both(seen, "\(ofTheDisk)"), noDatabaseExitStatus, seen.lost),
+    (mayHave, loss, both(mayHave, words(loss).words), noDatabaseExitStatus, "\(loss)"),
+    (mayHave, ofTheDisk, both(mayHave, "\(ofTheDisk)"), noDatabaseExitStatus, nil),
+    (full, loss, both(full, words(loss).words), noDatabaseExitStatus, "\(loss)"),
+    (full, ofTheDisk, both(full, "\(ofTheDisk)"), 2, nil),
+  ]
+  for (first, close, wanted, status, lost) in cases {
+    let said = words(notClosed: close, after: first)
+    let which = "`\(close)` after `\(first.words)`"
+    #expect(said.words == wanted, "\(which)")
+    #expect(said.exitStatus == status, "\(which)")
+    #expect(said.lost == lost, "\(which)")
   }
 }
 

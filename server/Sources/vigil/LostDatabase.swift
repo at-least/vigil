@@ -68,14 +68,15 @@ func words(_ lost: DatabaseLost) -> Mistake {
 func words(notClosed close: any Error, after first: (any Error)? = nil) -> Mistake {
   let ofTheClose = (close as? DatabaseLost).map(words) ?? Mistake(words: "\(close)")
   guard let first else { return ofTheClose }
-  var ofTheFirst =
+  let ofTheFirst =
     first as? Mistake ?? (first as? DatabaseLost).map(words) ?? Mistake(words: "\(first)")
-  // the loss that ended the command, which the close is refused for too
-  if ofTheFirst.exitStatus == noDatabaseExitStatus {
-    ofTheFirst.lost = ofTheFirst.lost ?? ofTheClose.lost
-    return ofTheFirst
+  // the loss that was seen and ended the command, which the close is refused for too
+  if ofTheFirst.lost != nil, ofTheClose.lost != nil { return ofTheFirst }
+  let isWithoutADatabase = [ofTheFirst, ofTheClose].contains {
+    $0.exitStatus == noDatabaseExitStatus
   }
   return Mistake(
     words: "\(ofTheFirst.words). Nor was the database closed after it: \(ofTheClose.words)",
-    exitStatus: ofTheClose.exitStatus, lost: ofTheClose.lost)
+    exitStatus: isWithoutADatabase ? noDatabaseExitStatus : ofTheClose.exitStatus,
+    lost: ofTheFirst.lost ?? ofTheClose.lost)
 }

@@ -169,7 +169,7 @@ ends, whatever comes back to the path. From then on:
   the same status.
 
 Every close tells whether it closed: a command that ends with a database it could not close ends with an error, which names what had
-ended it before where something had.
+ended it before where something had. A loss that was seen and had ended it is said once, as the close is refused for it too.
 
 SQLite is enough because what is written is bounded, whatever comes, as an app's key is in every copy of the app: a
 project's apps store `rowsPerSenderDay` rows and `bytesPerSenderDay` bytes a day at the most, its servers as many, and
