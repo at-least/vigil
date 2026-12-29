@@ -216,14 +216,31 @@ extension ReadTx {
   }
 
   /// From when on a process of the service lived after `time`: `time` itself where one that lived already gave a sign after it.
-  private func firstLife(of service: ServiceID, after time: Timestamp) throws -> Timestamp? {
-    try db.row(
+  ///
+  /// It is the first start of all that lived after it, which is read of those of each length apart: one that lived for less than so long and
+  /// after `time` started no earlier than so long before it, so what comes before that is not read, nor what comes after the first. Those alone are
+  /// passed over that started in that time and were gone by `time`.
+  func firstLife(of service: ServiceID, after time: Timestamp) throws -> Timestamp? {
+    var longest: Int64 = 1
+    let startedAfter = (1...mostDigitsOfALife).map { _ in
+      let (tenTimes, isPastAll) = longest.multipliedReportingOverflow(by: 10)
+      longest = isPastAll ? .max : tenTimes
+      let (start, isBeforeAll) = time.rawValue.subtractingReportingOverflow(longest)
+      return isBeforeAll ? .min : start
+    }
+    return try db.row(
       """
-      SELECT MIN(MAX(started_at, \(time.rawValue))) AS from_at FROM instances INDEXED BY instances_by_life
-      WHERE service_id = \(service.rawValue) AND \(sql: livedUntil) > \(time.rawValue) AND counts
-      """)?.rawIfAny("from_at")
+      SELECT MIN(first_start) AS started_at FROM (SELECT (SELECT started_at FROM instances INDEXED BY instances_by_length
+      WHERE service_id = \(service.rawValue) AND \(sql: digitsOfALife) = lengths.key + 1 AND started_at > lengths.value
+      AND \(sql: livedUntil) > \(time.rawValue) AND counts ORDER BY started_at LIMIT 1) AS first_start
+      FROM json_each(\(try storedJSON(startedAfter))) AS lengths)
+      """)?.rawIfAny("started_at").map { max($0, time) }
   }
 }
+
+/// The digits of the greatest number that the database holds, and one for the sign: a clock that was set back has a process stop before it
+/// started.
+private let mostDigitsOfALife = 20
 
 /// A flow that was read to be silent for longer than its rule says.
 public struct SilentFlow: Equatable, Sendable {

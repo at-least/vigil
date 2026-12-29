@@ -130,6 +130,10 @@ let schema: [SQL] = [
   """
   CREATE INDEX "instances_by_life" ON "instances"("service_id", \(sql: livedUntil)) WHERE "counts"
   """,
+  // when a process first lived after a time, read from the starts of those that lived about as long
+  """
+  CREATE INDEX "instances_by_length" ON "instances"("service_id", \(sql: digitsOfALife), "started_at") WHERE "counts"
+  """,
   """
   CREATE INDEX "instances_by_release" ON "instances"("release_id")
   """,
@@ -590,6 +594,10 @@ let isLiving: SQL = "stopped_at IS NULL AND counts AND NOT is_judged"
 /// Until when a process lived as far as is known: its last sign, or its stop where a batch of it came later. The index
 /// `instances_by_life` says it in the same words.
 let livedUntil: SQL = "MIN(last_at, COALESCE(stopped_at, last_at))"
+
+/// How many digits the microseconds have that a process lived: one of `n` digits lived for less than ten to the power of `n`. The index
+/// `instances_by_length` says it in the same words.
+let digitsOfALife: SQL = "LENGTH(\(sql: livedUntil) - started_at)"
 
 let countsForACaller: SQL = "caller IS NOT NULL AND counts"
 let hasASubject: SQL = "subject IS NOT NULL"

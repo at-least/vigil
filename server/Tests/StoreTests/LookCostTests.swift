@@ -567,3 +567,97 @@ private func peakMemory() -> Int {
     try await store.close()
   }
 }
+
+/// The steps that the hour's look takes to judge a page of processes that fell silent a second after each other, beside so many that lived
+/// before them and so many that did after, each for half a minute, a second after each other too.
+private func steps(ofAPageOfLost lost: Int, beside others: Int) async throws -> Int {
+  try await withFolder { folder in
+    let path = folder.appending(path: "vigil.db").path
+    try await Store.make(at: path)
+    let store = try await Store(path: path)
+    let second: Int64 = 1_000_000
+    let api = try await store.write { tx in
+      let project = try #require(try tx.insertProject(slug: "shop"))
+      let api = try tx.ensureService(project: project, name: "api")
+      let release = try tx.ensureRelease(service: api.id, version: "c1", build: "", at: noon)
+      for number in 0..<lost {
+        try tx.sawInstance(
+          "lost \(number)", host: "lost \(number)", of: api.id, release: release,
+          startedAt: noon.adding(-60 * aMinute), stoppedAt: nil, counts: true,
+          at: noon.adding(Int64(number) * second))
+      }
+      let numbers = try storedJSON(Array(1...others))
+      for (name, from) in [
+        ("before", noon.adding(-Int64(others + 60) * second)),
+        ("after", noon.adding(Int64(lost) * second)),
+      ] {
+        try tx.db.execute(
+          """
+          INSERT INTO instances (service_id, instance, host, release_id, started_at, last_at, stopped_at, counts)
+          SELECT \(api.id.rawValue), \(name) || value, 'web-1', \(release.rawValue), \(from.rawValue) + value * \(second),
+          \(from.rawValue) + value * \(second) + \(30 * second), \(from.rawValue) + value * \(second) + \(30 * second), 1
+          FROM json_each(\(numbers))
+          """)
+      }
+      return api
+    }
+    let looked = try await statementsThatRan(on: store.database) {
+      let page = try await store.read { tx in
+        try tx.silentProcesses(
+          of: api, after: nil, limit: 100, at: noon.adding(24 * 60 * aMinute))
+      }
+      try #require(page.lost.count == lost)
+    }
+    try await store.close()
+    return looked.reduce(0) { $0 + $1.steps }
+  }
+}
+
+/// When the service was next alive is read of each lost process, and comes to none of those that lived long before or long after.
+@Test(arguments: [10, 100])
+func aPageOfLostProcessesCostsNoMoreBesideMoreOthers(lost: Int) async throws {
+  let few = try await steps(ofAPageOfLost: lost, beside: 1_000)
+  let many = try await steps(ofAPageOfLost: lost, beside: 10_000)
+  #expect(many <= few)
+}
+
+/// When the service was next alive, as it is read, is what all of its processes say, however long each lived: about a power of ten of
+/// microseconds too, by which they are read, and less than nothing where a clock was set back.
+@Test func theFirstLifeAfterATimeIsWhatEachProcessSays() async throws {
+  try await withStore { store, _ in
+    let (api, lives) = try await store.write { tx in
+      let project = try #require(try tx.insertProject(slug: "shop"))
+      let api = try tx.ensureService(project: project, name: "api").id
+      let other = try tx.ensureService(project: project, name: "other").id
+      var lives: [(from: Timestamp, to: Timestamp)] = []
+      for number in 0..<360 {
+        let longest = (0..<number % 12).reduce(Int64(1)) { length, _ in length * 10 }
+        // spread over 200 s, in no order of theirs
+        let start = noon.adding(Int64(number) * 7_919_317 % 200_000_000)
+        let end = start.adding(longest + Int64(number / 12 % 5 - 2))
+        // one that stopped gave a sign after it, which is none of its life
+        let hasStopped = number / 60 % 2 == 1
+        let (isOfAnother, isOfADebugBuild) = (number % 7 == 5, number % 7 == 6)
+        let service = isOfAnother ? other : api
+        try tx.sawInstance(
+          "\(number)", host: "web", of: service,
+          release: tx.ensureRelease(service: service, version: "c1", build: "", at: noon),
+          startedAt: start, stoppedAt: hasStopped ? end : nil, counts: !isOfADebugBuild,
+          at: hasStopped ? end.adding(50) : end)
+        if !isOfAnother, !isOfADebugBuild { lives.append((start, end)) }
+      }
+      return (api, lives)
+    }
+    let ends = lives.flatMap { [$0.from, $0.to] }
+    let times = ends.flatMap { [$0.adding(-1), $0, $0.adding(1)] }
+    let read = try await store.read { tx in
+      try times.map { try tx.firstLife(of: api, after: $0) }
+    }
+    let said = times.map { time in
+      lives.filter { $0.to > time }.map { max($0.from, time) }.min()
+    }
+    // after the last one that lived there is none
+    try #require(said.contains(nil))
+    #expect(read == said)
+  }
+}
