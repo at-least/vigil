@@ -292,7 +292,7 @@ func theNameOfTheOthersKeepsItsKind(first: API.OperationKind) async throws {
       _ = try await service.ingest(ungrouped, project: shop, now: now)
     }
     guard case .unexpected(let failed)? = failure else {
-      Issue.record("\(String(describing: failure))")
+      Issue.record("wanted IngestFailure.unexpected, got \(String(describing: failure))")
       return
     }
     #expect(

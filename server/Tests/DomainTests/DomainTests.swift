@@ -22,7 +22,7 @@ func aStoredCountPastWhatARowHoldsIsRefusedAsItIsRead(_ field: String) throws {
   for count in [0, maxStoredCount] {
     let read = try JSONDecoder().decode(Thrown.self, from: stored(count))
     guard case .javaChoice(let choice) = read.frames.first else {
-      Issue.record("\(read)")
+      Issue.record("wanted a first frame of .javaChoice, got \(read)")
       return
     }
     let counts = [
@@ -37,7 +37,7 @@ func aStoredCountPastWhatARowHoldsIsRefusedAsItIsRead(_ field: String) throws {
       try JSONDecoder().decode(Thrown.self, from: stored(count))
     }
     guard case .dataCorrupted(let context) = error else {
-      Issue.record("\(error.map { "\($0)" } ?? "none")")
+      Issue.record("wanted .dataCorrupted, got \(error.map { "\($0)" } ?? "none")")
       continue
     }
     #expect(context.codingPath.last?.stringValue == field)

@@ -32,7 +32,7 @@ private func deepStack(root: String) -> String {
       _ = try await service.store(batch, of: shop, at: now)
       let step = try await service.symbolicateNext(now: now)
       guard case .symbolicated(_, let read, let kept, _)? = step else {
-        Issue.record("\(String(describing: step))")
+        Issue.record("wanted .symbolicated, got \(String(describing: step))")
         return
       }
       #expect(read.resolved.exceptions.map(\.frames.count) == [600, 600, 600, 600])
