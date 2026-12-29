@@ -429,12 +429,14 @@ extension ReadTx {
     )?.raw("id")
   }
 
+  /// Whether the follower came to an `ok` of the run's subject since: of each such end of its name the first run at that time or later is asked for alone.
   fileprivate func isFollowed(_ run: AwaitedRun, by follower: RunNameID?) throws -> Bool {
     guard let follower else { return false }
     return try db.row(
       """
-      SELECT 1 FROM runs WHERE subject = \(run.subject) AND at >= \(run.at.rawValue) AND counts AND end_id IN
-      (SELECT id FROM run_ends WHERE name_id = \(follower.rawValue) AND outcome = \(RunOutcome.ok.rawValue)) LIMIT 1
+      SELECT 1 FROM runs INDEXED BY runs_by_subject WHERE subject = \(run.subject) AND end_id IN
+      (SELECT id FROM run_ends WHERE name_id = \(follower.rawValue) AND outcome = \(RunOutcome.ok.rawValue))
+      AND at >= \(run.at.rawValue) AND counts LIMIT 1
       """) != nil
   }
 }

@@ -139,6 +139,41 @@ extension KeptShop {
     }
   }
 
+  /// A run of noon that nothing followed, judged a day later: a process lived for all of the time that the other flow had, which has ended `ok`
+  /// before.
+  func judgedOfNoFollower() async throws -> JudgedRun {
+    try await lose("lost", next: "next")
+    let run = try await store.write { tx in
+      let order = try tx.runName("order", kind: .flow, of: api.id)
+      _ = try tx.runEnd(
+        of: tx.runName("receipt", kind: .flow, of: api.id), part: "", outcome: .ok, word: "")
+      try tx.db.execute(
+        """
+        INSERT INTO awaited (name_id, release_id, flow, subject, at, within_seconds, due_at)
+        VALUES (\(order.rawValue), \(release.rawValue), 'receipt', 'order:1', \(noon.rawValue), 60, \(noon.rawValue))
+        """)
+      return try #require(try tx.read.awaitedRuns(dueAt: noon, after: nil, limit: 1).first)
+    }
+    let judged = try await store.read { tx in try tx.judge(run, at: aDayLater) }
+    try #require(judged.cameTo == .notFollowed)
+    return judged
+  }
+
+  /// Has all the kept runs be of the subject of `judgedOfNoFollower` and come after it, though none followed it: in turn an `ok` of another flow, one of
+  /// the follower that was refused, and an `ok` of the follower in a debug build.
+  func giveRunsTheSubject() async throws {
+    try await store.write { tx in
+      let receipt = try tx.runName("receipt", kind: .flow, of: api.id)
+      let refused = try tx.runEnd(of: receipt, part: "", outcome: .refused, word: "full")
+      let ok = try tx.runEnd(of: receipt, part: "", outcome: .ok, word: "")
+      try tx.db.execute(
+        """
+        UPDATE runs SET subject = 'order:1', at = 2 * \(noon.rawValue) - at, counts = id % 3 <> 2,
+        end_id = CASE id % 3 WHEN 0 THEN end_id WHEN 1 THEN \(refused.rawValue) ELSE \(ok.rawValue) END
+        """)
+    }
+  }
+
   /// `count` groups of errors that no problem is of, as a batch has counted them.
   func groups(_ count: Int) async throws -> [GroupID] {
     try await store.write { tx in
@@ -301,21 +336,12 @@ private let writes: [CountedWrite] = [
     }
   },
   CountedWrite("the hour's look's of a run that nothing followed") { shop in
-    // a process lived for all of the time that the other flow had
-    try await shop.lose("lost", next: "next")
-    let run = try await shop.store.write { tx in
-      let order = try tx.runName("order", kind: .flow, of: shop.api.id)
-      _ = try tx.runEnd(
-        of: tx.runName("receipt", kind: .flow, of: shop.api.id), part: "", outcome: .ok, word: "")
-      try tx.db.execute(
-        """
-        INSERT INTO awaited (name_id, release_id, flow, subject, at, within_seconds, due_at)
-        VALUES (\(order.rawValue), \(shop.release.rawValue), 'receipt', 'order:1', \(noon.rawValue), 60, \(noon.rawValue))
-        """)
-      return try #require(try tx.read.awaitedRuns(dueAt: noon, after: nil, limit: 1).first)
-    }
-    let judged = try await shop.store.read { tx in try tx.judge(run, at: aDayLater) }
-    try #require(judged.cameTo == .notFollowed)
+    let judged = try await shop.judgedOfNoFollower()
+    return { tx in try #require(try tx.carryOut([judged], at: aDayLater).news.count == 1) }
+  },
+  CountedWrite("the hour's look's of a run that no other of its subject followed") { shop in
+    try await shop.giveRunsTheSubject()
+    let judged = try await shop.judgedOfNoFollower()
     return { tx in try #require(try tx.carryOut([judged], at: aDayLater).news.count == 1) }
   },
   CountedWrite("the hour's look's of a rise") { shop in

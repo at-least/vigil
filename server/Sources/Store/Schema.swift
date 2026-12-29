@@ -373,9 +373,9 @@ let schema: [SQL] = [
   """
   CREATE INDEX "runs_refused_by_caller" ON "runs"("caller", "end_id", "at") WHERE \(sql: countsForACaller)
   """,
-  // a flow that is to be followed asks for a run of its subject
+  // a flow that is to be followed asks for a run of its subject that came to an `ok` of the other flow, beside any number that did not
   """
-  CREATE INDEX "runs_by_subject" ON "runs"("subject", "at") WHERE \(sql: hasASubject)
+  CREATE INDEX "runs_by_subject" ON "runs"("subject", "end_id", "at") WHERE \(sql: countsForASubject)
   """,
   // counts by the hour in which a thing happened. Once a day is older than `keptDays` its first hour's row holds the whole of it
   """
@@ -600,4 +600,4 @@ let livedUntil: SQL = "MIN(last_at, COALESCE(stopped_at, last_at))"
 let digitsOfALife: SQL = "LENGTH(\(sql: livedUntil) - started_at)"
 
 let countsForACaller: SQL = "caller IS NOT NULL AND counts"
-let hasASubject: SQL = "subject IS NOT NULL"
+let countsForASubject: SQL = "subject IS NOT NULL AND counts"
