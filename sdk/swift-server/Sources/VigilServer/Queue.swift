@@ -55,8 +55,8 @@ struct Queue: Sendable {
   private var waitingBytes = 0
   /// Of the batch taken and not yet answered.
   private var takenBytes = 0
-  /// What was thrown away since the last batch was made.
-  private(set) var dropped = ThrownAway()
+  /// What was dropped since the last batch was made.
+  private(set) var dropped = DroppedCounts()
 
   init(limit: Int) {
     self.limit = limit
@@ -94,9 +94,9 @@ struct Queue: Sendable {
     return records
   }
 
-  /// What was thrown away since the last call, as records.
+  /// What was dropped since the last call, as records.
   mutating func takeDropped(at now: Date) -> [API.ServerSent] {
-    defer { dropped = ThrownAway() }
+    defer { dropped = DroppedCounts() }
     return dropped.records(at: now)
   }
 
@@ -131,9 +131,9 @@ struct Queue: Sendable {
   }
 }
 
-/// What the SDK threw away, which the next batch says: whole batches, as vigil refused them, and records, as too many
+/// How much the SDK dropped, which the next batch says: whole batches, as vigil refused them, and records, as too many
 /// waited.
-struct ThrownAway: Equatable, Sendable {
+struct DroppedCounts: Equatable, Sendable {
   var batches = 0
   var records = 0
 

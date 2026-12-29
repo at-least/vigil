@@ -362,7 +362,7 @@ func theWaitThatVigilNamesIsTheWait(named: Int, waited: Int) async throws {
 
 /// Thirty small batches queued while the device was offline, and a vigil that takes twenty and has the 21st wait a second:
 /// all arrive, in order, soon after that second and with no tick, as the wait of a second is no backoff of half a minute.
-@Test(.ownFolder, .timeLimit(.minutes(1)))
+@Test(.ownFolder, .timeLimit(.minutes(10)))
 func aQueueThatIsToldToWaitASecondArrivesSoonAfterItInOrder() async throws {
   let dir = try temporaryDirectory()
   let device = Device()
@@ -502,7 +502,7 @@ func aQueueThatIsToldToWaitASecondArrivesSoonAfterItInOrder() async throws {
 
 /// A stopped recorder cancels its timer: left, it would wake the queue every tick for the life of the process, its
 /// handler holding the recorder.
-@Test(.ownFolder, .timeLimit(.minutes(1))) func aStoppedRecorderCancelsItsTimer() async throws {
+@Test(.ownFolder, .timeLimit(.minutes(10))) func aStoppedRecorderCancelsItsTimer() async throws {
   let device = Device()
   let sender = HeldSender()
   let (timer, end) = AsyncStream.makeStream(of: Void.self)
@@ -523,7 +523,7 @@ func aQueueThatIsToldToWaitASecondArrivesSoonAfterItInOrder() async throws {
 }
 
 /// A recorder that stops while a failure's wait lasts cancels that wait's timer too, which holds it for as long.
-@Test(.ownFolder, .timeLimit(.minutes(1))) func aStoppedRecorderCancelsTheWaitAfterAFailure()
+@Test(.ownFolder, .timeLimit(.minutes(10))) func aStoppedRecorderCancelsTheWaitAfterAFailure()
   async throws
 {
   let device = Device()

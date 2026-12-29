@@ -248,6 +248,30 @@ func aWarnTellsOfNoFailure(state: ProblemState) async throws {
   }
 }
 
+/// Two projects have a failed flow each of one trace, as where the one calls the other and passes its `traceparent` on, and a look
+/// meets both in one page. Each is judged by its own project's errors and runs, whichever came first: the one whose error has a problem
+/// is told by that, and the other's failure is told by itself.
+@Test(arguments: [true, false])
+func aTraceOfTwoProjectsIsLookedAtForEach(isTheOneWithAnErrorFirst: Bool) async throws {
+  try await withService { service, _, _ in
+    let made = try await service.store.write { try $0.insertProject(slug: "bank") }
+    let bank = try #require(made)
+    let failed = ran("order", .failed, "db", at: noon, trace: 1)
+    func take(in project: ProjectID) async throws {
+      let errors = project == theShop ? [logged("order()", at: noon, trace: 1)] : []
+      _ = try await service.store(
+        ShopProcess().sent([failed], errors: errors), of: project, at: noon)
+    }
+    for project in isTheOneWithAnErrorFirst ? [theShop, bank] : [bank, theShop] {
+      try await take(in: project)
+    }
+    try await service.lookFor(after: noon)
+    #expect(try await service.told() == [Told(.error, of: title("order()"))], "of the shop")
+    let ofTheBank = try await service.problems(of: bank, limit: 1_000).map(Told.init)
+    #expect(ofTheBank == [Told(.failed, of: "order")], "of the bank")
+  }
+}
+
 /// How many rows of others stand before the project's own in a trace.
 private let ofOthers = maxLookedAtOfATrace + 10
 

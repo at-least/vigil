@@ -1,3 +1,4 @@
+import Blobs
 import Domain
 import Foundation
 import Service
@@ -67,24 +68,28 @@ private func made(in folder: URL) async throws -> (Settings, path: String) {
         signal(SIGXFSZ, SIG_IGN)
         func mayBe(_ bytes: rlim_t) throws {
           var limit = rlimit(rlim_cur: bytes, rlim_max: rlim_t.max)
-          try #require(unsafe setrlimit(__rlimit_resource_t(RLIMIT_FSIZE.rawValue), &limit) == 0)
+          let isSet = unsafe setrlimit(__rlimit_resource_t(RLIMIT_FSIZE.rawValue), &limit) == 0
+          let why = errorWords(errno)
+          try #require(
+            isSet, "wanted setrlimit to hold each file of this process to \(bytes) bytes: \(why)")
         }
-        let refused = await #expect(throws: Mistake.self) {
-          try await admin(settings) { service throws(AdminRefusal) in
-            do {
-              try mayBe(4096)
+        // without the limit nothing of what follows is asked: the test ends there
+        let refused = try await #require(throws: Mistake.self) {
+          try await withService(settings) { service in
+            try mayBe(4096)
+            do throws(AdminRefusal) {
+              _ = try await service.createProject(slug: "full", now: Timestamp(rawValue: 1))
             } catch {
-              Issue.record(error)
+              throw words(error)
             }
-            _ = try await service.createProject(slug: "full", now: Timestamp(rawValue: 1))
           }
         }
         try mayBe(rlim_t.max)
         #expect(
-          refused?.words.contains("SQLite failed (778): disk I/O error, at the commit") == true,
-          "\(refused?.words ?? "")")
-        #expect(refused?.lost == nil)
-        #expect(refused?.exitStatus == 2)
+          refused.words.contains("SQLite failed (778): disk I/O error, at the commit"),
+          "\(refused.words)")
+        #expect(refused.lost == nil)
+        #expect(refused.exitStatus == 2)
         #expect(!FileManager.default.fileExists(atPath: path + "-lost"))
         try await admin(settings) { service throws(AdminRefusal) in
           _ = try await service.createProject(slug: "after", now: Timestamp(rawValue: 1))

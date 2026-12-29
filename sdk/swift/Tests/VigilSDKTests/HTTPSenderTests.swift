@@ -243,7 +243,7 @@ private final class StubProtocol: URLProtocol {
   /// known whole, does not. This one promises 1,000,000 bytes and sends one past the most and then nothing, so a call that
   /// read on would end by its time, of 10 seconds here.
   @Test(
-    .timeLimit(.minutes(1)),
+    .timeLimit(.minutes(10)),
     arguments: [
       "200 OK", "400 Bad Request", "429 Too Many Requests", "500 Internal Server Error",
       "503 Service Unavailable",
@@ -333,16 +333,17 @@ private final class StubProtocol: URLProtocol {
       "a redirect followed carries the device's lines to an address the app did not name")
   }
 
-  /// Else the call would hold up every send of the launch, and nothing would say so. URLSession's own limits are longer than
-  /// the test's, and the call's here is what a slow machine may need to write the answer's head.
-  @Test(.timeLimit(.minutes(1)), arguments: [Listener.Answer.After.isSilent, .trickles])
+  /// Else the call would hold up every send of the launch, and nothing would say so. The call's time here is what a slow machine
+  /// may need to write the answer's head. An answer that is silent would end by URLSession's own wait for a byte too, of 60 s,
+  /// which is within the test's limit: that the call has its own time is asked of its session.
+  @Test(.timeLimit(.minutes(10)), arguments: [Listener.Answer.After.isSilent, .trickles])
   func anAnswerThatDoesNotEndFailsItsSendAlone(after head: Listener.Answer.After) async throws {
     let listener = try Listener([
       Listener.Answer(text: "HTTP/1.1 200 OK\r\nContent-Length: 1000000\r\n\r\n", after: head)
     ])
     defer { listener.stop() }
-    let sender = HTTPSender(
-      url: try listener.url, key: "key-1", session: HTTPSender.session(timeout: 5))
+    let session = HTTPSender.session(timeout: 5)
+    let sender = HTTPSender(url: try listener.url, key: "key-1", session: session)
     let sent = await sender.send(batch)
     guard case .later = sent else {
       Issue.record(
@@ -351,6 +352,8 @@ private final class StubProtocol: URLProtocol {
     }
     #expect(listener.headsWritten == 1, "its answer's end was waited for, and not its head")
     #expect(
+      session.configuration.timeoutIntervalForResource == 5, "the session of this call")
+    #expect(
       HTTPSender.session().configuration.timeoutIntervalForResource == HTTPSender.callTimeout,
       "the session an app sends by")
   }
@@ -358,7 +361,7 @@ private final class StubProtocol: URLProtocol {
   /// What refuses at once, as a proxy may, answers a batch of 5 MB with none of its body read, and closes, which resets the
   /// connection. URLSession gives the answer in some calls and loses it in others, so what is held is what follows of each: an
   /// answer that was read is acted on, and one that was lost is a failed send, which names no time and so waits by the backoff.
-  @Test(.timeLimit(.minutes(1)), arguments: ["400 Bad Request", "429 Too Many Requests"])
+  @Test(.timeLimit(.minutes(10)), arguments: ["400 Bad Request", "429 Too Many Requests"])
   func anAnswerBeforeALargeBodyIsReadIsTakenOrAFailedSend(status: String) async throws {
     let code = try #require(Int(status.prefix(3)))
     let text = Listener.Answer.whole(

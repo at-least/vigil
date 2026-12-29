@@ -473,9 +473,10 @@ extension Settings {
   }
 
   /// Keeps the files of the open database from others' reading: one made before the umask was set, or copied in, may be readable by all.
-  fileprivate func keepTheDatabaseFromOthers() throws {
+  /// They are at `database`, the real path, past any link that `DATABASE_PATH` is (`LostDatabaseMark.database`).
+  func keepTheDatabaseFromOthers(at database: String) throws {
     let path = try requireDatabasePath()
-    for file in [path, path + "-wal", path + "-shm"]
+    for file in [database, database + "-wal", database + "-shm"]
     where FileManager.default.fileExists(atPath: file) {
       guard unsafe chmod(file, 0o640) == 0 else {
         throw Mistake(
@@ -746,7 +747,7 @@ func withService<T>(
       })
     let ended: Result<T, any Error>
     do {
-      try settings.keepTheDatabaseFromOthers()
+      try settings.keepTheDatabaseFromOthers(at: mark.database)
       ended = .success(try await body(service))
     } catch {
       ended = .failure(error)

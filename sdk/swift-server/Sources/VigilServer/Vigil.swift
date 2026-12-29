@@ -71,7 +71,7 @@ public struct Vigil: Sendable {
   /// whether logging was bootstrapped, `run` may make a Logger then, by the factory the server gave
   /// `LoggingSystem.bootstrap`, which is so called with the label `vigil`: nothing is logged to that Logger. What the
   /// SDK cannot do while it runs fails nothing of the server's: it is a line on standard error, or a count in vigil of what
-  /// was thrown away.
+  /// was dropped.
   ///
   /// It changes how the process takes one signal, SIGPIPE, which a write to a pipe or a socket whose reader has gone
   /// raises, and whose default is to end the process. On Linux the whole process ignores it from the call on, after `run`

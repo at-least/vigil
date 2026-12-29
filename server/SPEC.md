@@ -169,7 +169,7 @@ ends, whatever comes back to the path. From then on:
   the same status.
 
 Every close tells whether it closed: a command that ends with a database it could not close ends with an error, which names what had
-ended it before where something had.
+ended it before where something had. A loss that was seen and had ended it is said once, as the close is refused for it too.
 
 SQLite is enough because what is written is bounded, whatever comes, as an app's key is in every copy of the app: a
 project's apps store `rowsPerSenderDay` rows and `bytesPerSenderDay` bytes a day at the most, its servers as many, and
@@ -286,7 +286,7 @@ as its database does not name the file (`serve: symbol file not deleted`), and s
 folder not read`). It holds a lock of `BLOB_DIR` until it ends, and a second `serve` there is refused,
 as it would delete the first's uploads in flight. What vigil creates is its user's and group's to read and no one else's: every command sets its umask to 027
 at the entry (the admin commands run outside the unit and its `UMask=`) and sets the database, its `-wal` and `-shm`
-to 0640 when it opens them, so a file made readable by all is private from the next command on. The database holds
+to 0640 when it opens them, at the real path where `DATABASE_PATH` is a link, so a file made readable by all is private from the next command on. The database holds
 the ingest keys, the tokens' hashes and users' lines. A dated body's key is `<dir>/<project>/YYYY/MM/DD/HH/…`, so the
 sweep deletes a day as one directory, which also takes a body nothing names.
 
@@ -1386,7 +1386,7 @@ with when it happened beside when it arrived, and with what its row holds as its
   is counted in no group, as a wrong one would be worse, and its launch has crashed all the same.
 - **A sender's day makes so many new rows of counts** (`maxNewCountsPerDay`), of `run_hours`, `group_hours` and `launch_hours` together, on a
   full day as on any other. The key of such a row is an end or a group, a release and an hour, and the sender chooses each: by the
-  bounds of the names and the releases alone, any copy of an app could make some 70 GB of them a day. No count is lost
+  bounds of the names and the releases alone, any copy of an app could make far more of them a day than a disk has room for. No count is lost
   to it, and what is counted in a row that is there is counted there whatever the day made. Of what would want a new one:
   - a run, once the runs' part of them is made (`maxNewRunCountsPerDay`), is counted under `otherRuns` by its outcome, in its release and hour.
     That row is made whatever the day made;

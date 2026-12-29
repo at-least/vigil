@@ -140,9 +140,9 @@ actor Sender<Transport: BatchTransport> {
       case .operation, .flow, .stopped, .dropped: count
       }
     }
-    if operations + errors > 0 || dropped != ThrownAway() {
+    if operations + errors > 0 || dropped != DroppedCounts() {
       let untold =
-        dropped == ThrownAway()
+        dropped == DroppedCounts()
         ? ""
         : ", and \(dropped.records) records and \(dropped.batches) batches thrown away before of which vigil was not told"
       say(

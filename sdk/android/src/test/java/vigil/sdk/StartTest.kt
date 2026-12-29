@@ -62,7 +62,11 @@ class StartTest {
                     processStartedElapsedMs = 4_000,
                     pid = 1,
                 )
-            val recorder = (started as Started.MainProcess).recorder
+            val recorder =
+                checkNotNull(started as? Started.MainProcess) {
+                        "wanted startIn to give a Started.MainProcess, and it gave $started"
+                    }
+                    .recorder
             val body = checkNotNull(bodies.poll(60, TimeUnit.SECONDS)) { "no batch in 60 s" }
             val launch =
                 OneRPCJson.decodeFromString(serializer<SendBatch.Input>(), body.decodeToString())
