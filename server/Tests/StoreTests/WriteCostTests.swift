@@ -30,7 +30,8 @@ enum ReleasesNamed: String, CaseIterable {
   fileprivate var liveAt: Timestamp? { self == .allOnOneDayAndNoneIsLive ? nil : noon }
 }
 
-/// A server with so many of each thing that is kept: releases, marked problems, absences, processes, runs, and hours of counts.
+/// A server with so many of each thing that is kept (the processes all stop at one time, so that their lives stand under the same few nodes however
+/// many they are): releases, marked problems, absences, processes, runs, and hours of counts.
 struct KeptShop {
   let store: Store
   let project: ProjectID
@@ -64,10 +65,11 @@ struct KeptShop {
         """)
       try tx.db.execute(
         """
-        INSERT INTO instances (service_id, instance, host, release_id, started_at, last_at, stopped_at, counts)
+        INSERT INTO instances (service_id, instance, host, release_id, started_at, last_at, stopped_at, counts, life_node)
         SELECT \(api.id.rawValue), 'kept ' || value, 'web-1', \(release.rawValue), \(noon.rawValue) + (value + 20) * 60000000,
-        \(noon.rawValue) + (value + 20) * 60000000 + 1000, \(noon.rawValue) + (value + 20) * 60000000 + 1000, 1 FROM json_each(\(numbers))
+        \(noon.adding(168 * anHour).rawValue), \(noon.adding(168 * anHour).rawValue), 1, 0 FROM json_each(\(numbers))
         """)
+      try tx.putMadeLivesUnderTheirNodes()
       let flow = try tx.runName("order", kind: .flow, of: api.id)
       let ok = try tx.runEnd(of: flow, part: "", outcome: .ok, word: "")
       try tx.db.execute(

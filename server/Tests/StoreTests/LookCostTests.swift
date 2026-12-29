@@ -398,10 +398,11 @@ private func peakMemory() -> Int {
         try tx.db.execute(
           """
           WITH RECURSIVE made(number) AS (SELECT 1 UNION ALL SELECT number + 1 FROM made WHERE number < \(processes))
-          INSERT INTO instances (service_id, instance, host, release_id, started_at, last_at, stopped_at, counts)
+          INSERT INTO instances (service_id, instance, host, release_id, started_at, last_at, stopped_at, counts, life_node)
           SELECT \(api.id.rawValue), 'made ' || number, 'web-1', \(release.rawValue), \(noon.rawValue) + number * \(spacing),
-          \(noon.rawValue) + number * \(spacing) + \(spacing / 2), \(noon.rawValue) + number * \(spacing) + \(spacing / 2), 1 FROM made
+          \(noon.rawValue) + number * \(spacing) + \(spacing / 2), \(noon.rawValue) + number * \(spacing) + \(spacing / 2), 1, 0 FROM made
           """)
+        try tx.putMadeLivesUnderTheirNodes()
         let opened = try tx.found(
           .restarted(api.id, host: SentText("web-1")), by: .restarted, title: SentText("web-1"),
           of: api, in: release, at: noon
@@ -504,9 +505,10 @@ private func peakMemory() -> Int {
         }
         try tx.db.execute(
           """
-          INSERT INTO instances (service_id, instance, host, release_id, started_at, last_at, stopped_at, counts)
-          VALUES (\(api.id.rawValue), 'i', 'web-1', \(release.rawValue), \(noon.rawValue), \(last.rawValue), \(last.rawValue), 1)
+          INSERT INTO instances (service_id, instance, host, release_id, started_at, last_at, stopped_at, counts, life_node)
+          VALUES (\(api.id.rawValue), 'i', 'web-1', \(release.rawValue), \(noon.rawValue), \(last.rawValue), \(last.rawValue), 1, 0)
           """)
+        try tx.putMadeLivesUnderTheirNodes()
         return api
       }
       let before = peakMemory()
@@ -600,13 +602,14 @@ private func steps(ofAPageOfLost lost: Int, beside others: Int, of lives: Lives)
       ] {
         try tx.db.execute(
           """
-          INSERT INTO instances (service_id, instance, host, release_id, started_at, last_at, stopped_at, counts)
+          INSERT INTO instances (service_id, instance, host, release_id, started_at, last_at, stopped_at, counts, life_node)
           SELECT \(api.id.rawValue), \(name) || value, 'web-1', \(release.rawValue), \(from.rawValue) + value * \(lives.startedEvery * second),
           \(from.rawValue) + value * \(lives.startedEvery * second) + \(lives.last * second),
-          \(from.rawValue) + value * \(lives.startedEvery * second) + \(lives.last * second), 1
+          \(from.rawValue) + value * \(lives.startedEvery * second) + \(lives.last * second), 1, 0
           FROM json_each(\(numbers))
           """)
       }
+      try tx.putMadeLivesUnderTheirNodes()
       return api
     }
     let looked = try await statementsThatRan(on: store.database) {
@@ -634,35 +637,55 @@ private func aPageOfLostProcessesCostsNoMoreBesideMoreOthers(lost: Int, lives: L
   #expect(many <= few)
 }
 
-/// When the service was next alive, as it is read, is what all of its processes say, however long each lived: about a power of ten of
-/// microseconds too, by which they are read, and less than nothing where a clock was set back.
+/// When the service was next alive, as it is read, is what all of its processes say, however long each lived and wherever its two ends stand
+/// towards the time: about a power of two of microseconds and of ten, from long ago, from before 1970 to after it, for no time at all, and for one
+/// that says it stopped before it started, which lived at its start alone. A second sign of each says it as the first did.
 @Test func theFirstLifeAfterATimeIsWhatEachProcessSays() async throws {
+  let longAgo: Int64 = 1000 * 8766 * 60 * aMinute
+  // the starts are spread over 200 s from noon on, and over as long round the start of 1970
+  let from1970 = Timestamp(rawValue: -100_000_000)
   try await withStore { store, _ in
-    let (api, lives) = try await store.write { tx in
+    let (api, lives, others) = try await store.write { tx in
       let project = try #require(try tx.insertProject(slug: "shop"))
       let api = try tx.ensureService(project: project, name: "api").id
       let other = try tx.ensureService(project: project, name: "other").id
       var lives: [(from: Timestamp, to: Timestamp)] = []
-      for number in 0..<360 {
-        let longest = (0..<number % 12).reduce(Int64(1)) { length, _ in length * 10 }
-        // spread over 200 s, in no order of theirs
-        let start = noon.adding(Int64(number) * 7_919_317 % 200_000_000)
-        let end = start.adding(longest + Int64(number / 12 % 5 - 2))
+      var notAsked: [Timestamp] = []
+      for number in 0..<720 {
+        let longest: Int64 =
+          switch number % 24 {
+          case 0..<12: (0..<number % 24).reduce(1) { length, _ in length * 10 }
+          case let kind: 1 << (kind * 2 - 20)
+          }
+        // in no order of theirs
+        let around = number % 5 == 4 ? from1970 : noon
+        let start = around.adding(
+          Int64(number) * 7_919_317 % 200_000_000 - (number % 60 == 30 ? longAgo : 0))
+        let end = start.adding(number % 60 == 30 ? longAgo : longest + Int64(number / 24 % 5 - 2))
         // one that stopped gave a sign after it, which is none of its life
         let hasStopped = number / 60 % 2 == 1
         let (isOfAnother, isOfADebugBuild) = (number % 7 == 5, number % 7 == 6)
         let service = isOfAnother ? other : api
-        try tx.sawInstance(
-          "\(number)", host: "web", of: service,
-          release: tx.ensureRelease(service: service, version: "c1", build: "", at: noon),
-          startedAt: start, stoppedAt: hasStopped ? end : nil, counts: !isOfADebugBuild,
-          at: hasStopped ? end.adding(50) : end)
-        if !isOfAnother, !isOfADebugBuild { lives.append((start, end)) }
+        let release = try tx.ensureRelease(service: service, version: "c1", build: "", at: noon)
+        let last = hasStopped ? end.adding(50) : end
+        for sign in [min(last, start.adding(3)), last] {
+          try tx.sawInstance(
+            "\(number)", host: "web", of: service, release: release, startedAt: start,
+            stoppedAt: hasStopped && sign == last ? end : nil, counts: !isOfADebugBuild, at: sign)
+        }
+        if isOfAnother || isOfADebugBuild {
+          notAsked += [start, end]
+        } else {
+          lives.append((start, max(start, end)))
+        }
       }
-      return (api, lives)
+      return (api, lives, notAsked)
     }
-    let ends = lives.flatMap { [$0.from, $0.to] }
-    let times = ends.flatMap { [$0.adding(-1), $0, $0.adding(1)] }
+    // some lived for no time
+    try #require(lives.contains { $0.from == $0.to })
+    let ends = lives.flatMap { [$0.from, $0.to] } + others
+    let times =
+      ends.flatMap { [$0.adding(-1), $0, $0.adding(1)] } + [Timestamp(rawValue: 0)]
     let read = try await store.read { tx in
       try times.map { try tx.firstLife(of: api, after: $0) }
     }

@@ -257,6 +257,7 @@ tables of runs, of counts by the hour and of a sender's day.
 - **`instances`**: a server's processes alone, written once an instance and never
   swept (a process may outlive `keptDays`, and its row is one a start). `is_judged` is set once a look has told what became of one that
   fell silent, and taken back as it sends again. `started_at` is as its first batch said it, and no later one moves it.
+  `life_node` is written again where a sign made its life so much longer that it stands under another node (6.8).
 - **`problems`**, **`problem_log`**, **`problem_fix_releases`**, **`looks`**, **`absences`**, **`silences`**, **`awaited`** and **`first_installs`**: 6.8 and 6.1.
 - **`symbol_files`**: the ids one file answers for name that one file.
 - **`tool_days`**: how often each agent tool is called, and the bytes of what it answered.
@@ -1543,8 +1544,10 @@ is asked of are read in the order of an index of these alone (`releases_live`), 
 crashes as it starts has tens of thousands a day, and so are the absences up to the end of what is asked, of which those that touch are held as one (`leaveOut`): a door that refuses a server each
 minute leaves one, and a year of others at most one every other minute, which is 4 MB. When the service was next alive after one of them fell silent is asked of each such process, and
 so is no stream: the first of the others that was gone after it says it where that one lived already, and where there is none (`instances_by_life`). Where
-that one started later, an index (`instances_by_length`) has the processes by how many digits their life has in microseconds and then by their start, and of each length those are read that started less than so long before the last
-sign, up to the first that lived after it (`firstLife`). It passes over the ones alone that were gone by then, of each length at most those that started in ten times its shortest life, so neither those that came later nor those from long before cost a step. Whether an awaited run was followed
+that one started later, another may have lived already: each life is kept under one node of a fixed binary tree over all times, the highest that it holds (`life_node`, `lifeNode`), so that one which
+holds a time stands under one of the 64 nodes on the way down to it (`lifeNodes`). Of each of these one seek is enough, for the first start under a node after the time (`instances_by_node_and_start`) and for the last end under any other
+(`instances_by_node_and_life`). Where none lived already, it is the first start after that sign (`instances_by_start_on_any_host`), as no life is of less than nothing (`livedUntil`): a process that says it stopped before it started lived at its start alone.
+No process is passed over (`firstLife`), so none costs a step that was gone by then, however long it lived and however long ago it says that it started, nor one that came later. Whether an awaited run was followed
 is asked by its subject and each `ok` end of the flow that was to follow (`runs_by_subject`), so that a server which gives any number of runs one subject has none of the others read. A dismissal reads the rate of its problem so before it takes the writer. The hour's look goes through the groups by the day on which each was met
 last, those of the last `daysOfARise` days alone, and holds `maxSuspectsOfAService` suspects of a service, those that chance explains least; its line in the
 journal says how many it left out, which the next one asks of again. What it asks of a trace or a caller for one run is bounded too, as whoever has a key

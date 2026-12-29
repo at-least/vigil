@@ -202,17 +202,25 @@ extension WriteTx {
   ) throws -> Timestamp {
     let held = try db.row(
       """
-      INSERT INTO instances (service_id, instance, host, release_id, started_at, last_at, stopped_at, counts)
+      INSERT INTO instances (service_id, instance, host, release_id, started_at, last_at, stopped_at, counts, life_node)
       VALUES (\(service.rawValue), \(instance), \(host), \(release.rawValue),
-      \(startedAt.rawValue), \(now.rawValue), \(stoppedAt?.rawValue), \(counts))
+      \(startedAt.rawValue), \(now.rawValue), \(stoppedAt?.rawValue), \(counts), \(startedAt.rawValue))
       ON CONFLICT DO UPDATE SET release_id = excluded.release_id,
       last_at = MAX(last_at, excluded.last_at), stopped_at = COALESCE(excluded.stopped_at, stopped_at), is_judged = 0,
-      counts = excluded.counts RETURNING started_at
+      counts = excluded.counts RETURNING started_at, \(sql: livedUntil) AS ended_at, life_node
       """)
     guard let held else {
       fatalError("an upsert that takes every row returned none of `instances`")
     }
     let start: Timestamp = try held.raw("started_at")
+    // a longer life seldom stands under another node
+    let node = lifeNode(from: start, to: try held.raw("ended_at"))
+    if try node != held["life_node"] {
+      try db.execute(
+        """
+        UPDATE instances SET life_node = \(node) WHERE service_id = \(service.rawValue) AND instance = \(instance)
+        """)
+    }
     guard counts else { return start }
     try db.execute(
       """

@@ -208,9 +208,8 @@ extension ReadTx {
   /// From when on a process of the service lived after `time`: `time` itself where one that lived already gave a sign after it.
   ///
   /// The one of them that was gone first says it alone where it lived already, as one mostly did beside others that lived on, and where there is none.
-  /// Else it is the first start of all that lived after it, which is read of those of each length apart: one that lived for less than so long and
-  /// after `time` started no earlier than so long before it, so what comes before that is not read, nor what comes after the first. Those alone are
-  /// passed over that started in that time and were gone by `time`.
+  /// Else another that lived already says it, which is asked of each node that its life may stand under by one seek (`lifeNodes`), and where there is
+  /// none either, the first that started after `time`, as a life ends no earlier than it starts (`livedUntil`). No process is passed over in any of these.
   func firstLife(of service: ServiceID, after time: Timestamp) throws -> Timestamp? {
     let goneFirst: Timestamp? = try db.row(
       """
@@ -219,26 +218,22 @@ extension ReadTx {
       """)?.raw("started_at")
     guard let goneFirst else { return nil }
     if goneFirst <= time { return time }
-    var longest: Int64 = 1
-    let startedAfter = (1...mostDigitsOfALife).map { _ in
-      let (tenTimes, isPastAll) = longest.multipliedReportingOverflow(by: 10)
-      longest = isPastAll ? .max : tenTimes
-      let (start, isBeforeAll) = time.rawValue.subtractingReportingOverflow(longest)
-      return isBeforeAll ? .min : start
-    }
+    let livedAlready = try db.row(
+      """
+      SELECT 1 FROM json_each(\(try storedJSON(lifeNodes(thatMayHold: time)))) AS nodes WHERE CASE WHEN nodes.value > \(time.rawValue)
+      THEN EXISTS (SELECT 1 FROM instances INDEXED BY instances_by_node_and_start WHERE service_id = \(service.rawValue)
+      AND life_node = nodes.value AND started_at <= \(time.rawValue) AND counts)
+      ELSE EXISTS (SELECT 1 FROM instances INDEXED BY instances_by_node_and_life WHERE service_id = \(service.rawValue)
+      AND life_node = nodes.value AND \(sql: livedUntil) > \(time.rawValue) AND counts) END LIMIT 1
+      """)
+    if livedAlready != nil { return time }
     return try db.row(
       """
-      SELECT MIN(first_start) AS started_at FROM (SELECT (SELECT started_at FROM instances INDEXED BY instances_by_length
-      WHERE service_id = \(service.rawValue) AND \(sql: digitsOfALife) = lengths.key + 1 AND started_at > lengths.value
-      AND \(sql: livedUntil) > \(time.rawValue) AND counts ORDER BY started_at LIMIT 1) AS first_start
-      FROM json_each(\(try storedJSON(startedAfter))) AS lengths)
-      """)?.rawIfAny("started_at").map { max($0, time) }
+      SELECT started_at FROM instances INDEXED BY instances_by_start_on_any_host WHERE service_id = \(service.rawValue)
+      AND started_at > \(time.rawValue) AND counts ORDER BY started_at LIMIT 1
+      """)?.raw("started_at")
   }
 }
-
-/// The digits of the greatest number that the database holds, and one for the sign: a clock that was set back has a process stop before it
-/// started.
-private let mostDigitsOfALife = 20
 
 /// A flow that was read to be silent for longer than its rule says.
 public struct SilentFlow: Equatable, Sendable {
