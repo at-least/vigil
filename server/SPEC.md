@@ -542,7 +542,7 @@ than `MAX_CAUSES` causes its first ones and the root, and a line says how many f
 (`boundedStack`; a report's reader counts them, `sdk/testdata/cut-stack.txt`); which frames are kept turns on the frames alone and on no message, as a
 group does; a record's description and process name at `MAX_VALUE_BYTES`, the launch's device
 model and OS version at `MAX_DEVICE_TEXT_BYTES`; a summary past Android's 128 bytes is not planted,
-and its records name no release; vigil's error answer is read up to `MAX_ANSWER_BYTES`; a record's trace is read only for
+and its records name no release; a record's trace is read only for
 a record not already queued, as Android returns its whole history at every launch, and only once the record before it is
 on the disk, as the traces of a history would fill a heap together; a record is known by its pid and
 time, not by the newest time queued, which a clock once wrong ahead would leave hiding every later record. A send HttpURLConnection refuses by throwing (a header with a line
