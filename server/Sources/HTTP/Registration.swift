@@ -5,8 +5,8 @@ import Journal
 import MarkRuns
 import Service
 
-/// A registration's body: one SHA a line, as `git log --format=%H` prints a release's commits.
-let registrationLimitBytes = 4 << 20
+/// A registration's body: `commitsOfARelease` lines, each of the 64 digits of the longest SHA and a CRLF.
+let registrationLimitBytes = commitsOfARelease * 66
 
 extension Routes {
   func register(_ request: Request, on connection: CallersConnection) async throws -> Response {
@@ -97,6 +97,12 @@ extension Routes {
       APIError(
         status: .badRequest, code: .invalid,
         detail: "the body holds no commit: send \(gitLogOfARelease)")
+    case .tooManyCommits:
+      APIError(
+        status: .badRequest, code: .invalid,
+        detail:
+          "the body lists more than the \(commitsOfARelease) commits of a registration: send \(gitLogOfARelease), the newest first"
+      )
     case .databaseLost(let lost):
       APIError(lost)
     case .storage(let error):

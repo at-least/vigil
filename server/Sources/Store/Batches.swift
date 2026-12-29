@@ -64,7 +64,7 @@ extension WriteTx {
           """))
       // a server that nobody registered is named by its commit
       if isAServers, let commit = CommitSHA(sha: version) {
-        try holdFixes(release, of: service, commits: [commit])
+        try holdFixes(release, of: service, namedBy: commit)
       }
       return release
     }

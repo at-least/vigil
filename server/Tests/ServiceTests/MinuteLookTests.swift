@@ -125,7 +125,9 @@ func anAppsErrorLeavesTheProblemOfAServersFlow(before: String) async throws {
     if before == "a dismissed one" {
       let ofTheApp = try #require(try await service.allProblems().first)
       try await service.store.write { tx in
-        try tx.dismiss(ofTheApp, reason: "made up", who: "claude", at: noon)
+        try tx.dismiss(
+          ofTheApp.id, rate: tx.read.rate(of: ofTheApp, at: noon), reason: "made up",
+          who: "claude", at: noon)
       }
     }
     try await service.take(
@@ -234,7 +236,8 @@ func aWarnTellsOfNoFailure(state: ProblemState) async throws {
         errors: [logged("stock()", .warn, at: noon, trace: 1)]), at: noon)
     try await service.store.write { tx in
       // the one group there is
-      let group = try tx.read.askOfGroups(after: GroupID(rawValue: 0), limit: 1, at: noon).last
+      let group = try tx.read.askOfGroups(after: nil, limit: 1, at: noon).last?
+        .group
       try tx.rose(.group(try #require(group)), titled: "stock()", in: state)
     }
     try await service.lookFor(after: noon)
@@ -430,14 +433,16 @@ func whatStoppedWhileVigilWasAwayWasNotKilled(isRefused: Bool) async throws {
   try await withService { service, _, _ in
     try await service.lookFor(minutes: 2, after: noon.adding(-2 * aMinute))
     try await service.take(ShopProcess().sent(), at: noon)
-    if isRefused { await service.refusedAServer(at: noon.adding(20 * aSecond)) }
+    if isRefused { await service.refusedAServer(of: "shop", at: noon.adding(20 * aSecond)) }
     let back = noon.adding(aMinute)
     let look = try await service.lookEachMinute(now: back, isTheFirst: !isRefused, wentOn: {})
     #expect(
       look.absences == [
         isRefused
-          ? Absence(from: noon.adding(20 * aSecond), to: noon.adding(20 * aSecond))
-          : Absence(from: noon, to: back)
+          ? ServersNotHeard(
+            project: "shop",
+            time: Absence(from: noon.adding(20 * aSecond), to: noon.adding(20 * aSecond)))
+          : ServersNotHeard(project: nil, time: Absence(from: noon, to: back))
       ])
     for minute in 1...30 {
       let now = back.adding(Int64(minute) * aMinute)
@@ -448,6 +453,54 @@ func whatStoppedWhileVigilWasAwayWasNotKilled(isRefused: Bool) async throws {
     }
     try await service.lookHourly(at: back.adding(31 * aMinute))
     #expect(try await service.told() == [])
+  }
+}
+
+/// A process says that it stopped by when a live one would have sent again, so a refusal in that time may have been of that word, whether the
+/// one in its place started before its last sign, as in a deploy, or after it. One before or after that time takes nothing from what is told.
+@Test(
+  arguments: [-30 * aSecond, 10 * aSecond],
+  [nil, -10 * aMinute, 20 * aSecond, 4 * aMinute, 8 * aMinute])
+func aRefusalByTheLastSignOfAReplacedProcessMayHaveBeenItsStop(start: Int64, refusal: Int64?)
+  async throws
+{
+  try await withService { service, _, _ in
+    let next = ShopProcess(release: "c2", instance: "i2", startedAt: noon.adding(start))
+    for minute in -12...12 {
+      let now = noon.adding(Int64(minute) * aMinute)
+      if minute <= 0 { try await service.take(ShopProcess().sent(), at: now) }
+      if minute > 0 { try await service.take(next.sent(), at: now) }
+      if let refusal, now <= noon.adding(refusal), noon.adding(refusal) < now.adding(aMinute) {
+        await service.refusedAServer(of: "shop", at: noon.adding(refusal))
+      }
+      _ = try await service.lookEachMinute(
+        now: now.adding(30 * aSecond), isTheFirst: false, wentOn: {})
+    }
+    let mayHaveSaidIt = refusal.map { (0...6 * aMinute).contains($0) } ?? false
+    #expect(try await service.told() == (mayHaveSaidIt ? [] : [Told(.restarted, of: "web-1")]))
+  }
+}
+
+/// A server that was refused may have said in that call that it stops, and no server of another project may have: a refusal of which the door
+/// knew the project takes nothing from what is told of the others, and one of which it did not may have been anybody's.
+@Test(arguments: ["shop", "bakery", "a project that was deleted", nil])
+func aRefusalIsAnAbsenceForItsOwnProjectAlone(refused: String?) async throws {
+  try await withService { service, _, _ in
+    let bakery = try await service.store.write { tx in try tx.insertProject(slug: "bakery") }
+    try #require(bakery != nil)
+    try await service.lookFor(minutes: 2, after: noon.adding(-2 * aMinute))
+    try await service.take(ShopProcess().sent(), at: noon)
+    await service.refusedAServer(of: refused, at: noon.adding(20 * aSecond))
+    let next = ShopProcess(
+      release: "c2", instance: "i2", startedAt: noon.adding(30 * aSecond))
+    for minute in 1...12 {
+      let now = noon.adding(Int64(minute) * aMinute)
+      try await service.take(next.sent(), at: now)
+      _ = try await service.lookEachMinute(now: now, isTheFirst: false, wentOn: {})
+    }
+    let mayHaveBeenTheShops = refused == nil || refused == "shop"
+    #expect(
+      try await service.told() == (mayHaveBeenTheShops ? [] : [Told(.restarted, of: "web-1")]))
   }
 }
 

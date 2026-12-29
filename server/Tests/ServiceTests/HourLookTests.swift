@@ -70,43 +70,101 @@ private let second = ShopProcess(release: "c2", instance: "i2")
   #expect(try await after(40, by: "browser:a").map(Told.init) == [])
 }
 
-/// What an app's work failed by while the server was silent is told of by that silence, which ends as the service starts again, on
-/// whichever host: past it, the app's own failures open a problem.
-@Test func whatAnAppFailedByWhileTheServerWasSilentOpensNone() async throws {
-  func after(anotherStarts: Bool) async throws -> [Told] {
-    try await withService { service, _, _ in
-      func sent(_ version: String, _ count: Int, failed: Int, from trace: Int, at time: Timestamp)
-        -> PlannedBatch
-      {
-        phone(
-          (0..<count).map {
-            ran(
-              "send", $0 < failed ? .failed : .ok, $0 < failed ? "offline" : "", kind: .work,
-              at: time, trace: trace + $0, caller: "device:\(trace + $0)")
-          }, version: version)
+/// What became of the shop's servers around the last sign of the process on web-1, at noon.
+private enum Served: CaseIterable {
+  /// None sent any more, on whichever host.
+  case none
+  /// Another host's process started half an hour later.
+  case anotherLater
+  /// Another host's process started before noon, and went on.
+  case anotherAllAlong
+  /// The process that came in its place started ten seconds before its last sign, as in a deploy.
+  case itsReplacement
+  /// It sent again half an hour later itself.
+  case itself
+}
+
+/// So many sends of the app's, some of which failed.
+private func sends(
+  _ version: String, _ count: Int, failed: Int, from trace: Int, at time: Timestamp
+) -> PlannedBatch {
+  phone(
+    (0..<count).map {
+      ran(
+        "send", $0 < failed ? .failed : .ok, $0 < failed ? "offline" : "", kind: .work,
+        at: time, trace: trace + $0, caller: "device:\(trace + $0)")
+    }, version: version)
+}
+
+/// What an app's work failed by while no process of the server sent is told of by that silence. Past its end, or where another process
+/// served on, the app's own failures open a problem.
+@Test(arguments: Served.allCases)
+private func whatAnAppFailedByWhileTheServerWasSilentOpensNone(served: Served) async throws {
+  try await withService { service, _, _ in
+    try await service.goLive("1", at: noon)
+    try await service.goLive("2", at: noon.adding(aMinute))
+    try await service.lookFor(minutes: 1, after: noon.adding(-aMinute))
+    try await service.take(sends("1", 700, failed: 35, from: 0, at: noon), at: noon)
+    let other = ShopProcess(instance: "i2", host: "web-2")
+    if served == .anotherAllAlong { try await service.take(other.sent(), at: noon) }
+    try await service.take(ShopProcess().sent(), at: noon)
+    let next = ShopProcess(
+      release: "c2", instance: "i2", startedAt: noon.adding(-10 * aSecond))
+    var now = noon
+    for minute in 1...30 {
+      now = noon.adding(Int64(minute) * aMinute)
+      if minute % 5 == 1 {
+        if served == .anotherAllAlong { try await service.take(other.sent(), at: now) }
+        if served == .itsReplacement { try await service.take(next.sent(), at: now) }
       }
-      try await service.goLive("1", at: noon)
-      try await service.goLive("2", at: noon.adding(aMinute))
-      try await service.lookFor(minutes: 1, after: noon.adding(-aMinute))
-      try await service.take(sent("1", 700, failed: 35, from: 0, at: noon), at: noon)
-      try await service.take(ShopProcess().sent(), at: noon)
-      var now = try await service.lookFor(minutes: 30, after: noon)
-      if anotherStarts {
-        try await service.take(
-          ShopProcess(instance: "i2", host: "web-2", startedAt: now).sent(stoppedAt: now), at: now)
-      }
-      now = now.adding(aMinute)
-      try await service.take(sent("2", 200, failed: 60, from: 1_000, at: now), at: now)
+      try await service.lookFor(minutes: 1, after: now.adding(-aMinute))
+    }
+    // the hour's look finds the silence while it lasts
+    try await service.lookHourly(at: now)
+    if served == .anotherLater {
+      let late = ShopProcess(instance: "i2", host: "web-2", startedAt: now)
+      try await service.take(late.sent(), at: now)
+    }
+    if served == .itself { try await service.take(ShopProcess().sent(), at: now) }
+    now = now.adding(aMinute)
+    try await service.take(sends("2", 200, failed: 60, from: 1_000, at: now), at: now)
+    now = try await service.lookFor(after: now)
+    try await service.lookHourly(at: now)
+    let ofTheServer = Told(served == .itsReplacement ? .restarted : .silent, of: "web-1")
+    #expect(
+      try await service.told() == [ofTheServer] + (served == .none ? [] : [Told(.more, of: "send")])
+    )
+  }
+}
+
+/// A host that falls silent again while its problem is open, or is dismissed, tells of what the app failed by meanwhile too, and of
+/// the first time still.
+@Test(arguments: [false, true])
+func aSecondSilenceOfAHostTellsOfWhatAnAppFailedBy(isDismissed: Bool) async throws {
+  try await withService { service, _, _ in
+    try await service.goLive("1", at: noon)
+    try await service.goLive("2", at: noon.adding(aMinute))
+    try await service.lookFor(minutes: 1, after: noon.adding(-aMinute))
+    try await service.take(sends("1", 700, failed: 35, from: 0, at: noon), at: noon)
+    var now = noon
+    for silence in 1...2 {
+      try await service.take(
+        ShopProcess(instance: "i\(silence)", startedAt: now).sent(), at: now)
+      now = try await service.lookFor(minutes: 20, after: now)
+      try await service.take(
+        sends("2", 100, failed: 30, from: silence * 1_000, at: now), at: now)
       now = try await service.lookFor(after: now)
       try await service.lookHourly(at: now)
-      return try await service.told()
+      let problems = try await service.allProblems()
+      #expect(problems.map(\.title.rawValue) == ["web-1"])
+      #expect(problems.first?.found == (isDismissed ? 1 : silence))
+      if isDismissed, silence == 1 {
+        try await service.dismiss(
+          problems[0].id, reason: "it is moved by hand", who: "claude", now: now)
+      }
+      now = now.adding(aMinute)
     }
   }
-  #expect(try await after(anotherStarts: false) == [Told(.silent, of: "web-1")])
-  let both = try await after(anotherStarts: true)
-  #expect(both.count == 2, "\(both)")
-  #expect(both.contains(Told(.silent, of: "web-1")), "\(both)")
-  #expect(both.contains(Told(.more, of: "send")), "\(both)")
 }
 
 /// A `warn`, which opens none by itself, does once more of the requests have it.
@@ -151,6 +209,36 @@ private let second = ShopProcess(release: "c2", instance: "i2")
   #expect(durationBuckets[facts.p95] == 89_130)
   #expect(try await after(200, slow: 4).map(Told.init) == [])
   #expect(try await after(10, slow: 10, before: 70).map(Told.init) == [Told(.slower, of: "order")])
+}
+
+/// The runs that took longer are said with each caller counted once a day, as the test of chance asked them: 100 of 200 by 50 callers, and 20
+/// of 700 before by one.
+@Test func aSlowerNameSaysItsLongerRunsWithEachCallerOnceADay() async throws {
+  func runs(
+    _ count: Int, slow: Int, by caller: (Int) -> String, from trace: Int, at time: Timestamp
+  ) -> [PlannedRun] {
+    (0..<count).map {
+      ran("order", at: time, trace: trace + $0, ms: $0 < slow ? 80 : 20, caller: caller($0))
+    }
+  }
+  let slower = try await problems {
+    try await $0.take(
+      ShopProcess().sent(
+        runs(700, slow: 20, by: { $0 < 20 ? "browser:a" : "browser:\($0)" }, from: 0, at: noon),
+        stoppedAt: noon), at: noon)
+  } since: {
+    let now = noon.adding(anHour)
+    try await $0.take(
+      second.sent(
+        runs(200, slow: 100, by: { "browser:\($0 / 2)" }, from: 1_000, at: now), stoppedAt: now),
+      at: now)
+  }
+  guard case .slower(let facts)? = slower.first?.facts else {
+    Issue.record("wanted the first problem to be of a name that became slower: \(slower)")
+    return
+  }
+  #expect(facts.longer == Share(50, of: 200))
+  #expect(facts.longerBefore == Share(1, of: 700))
 }
 
 /// A problem of what ran inside tells of what held it while it is open, marked fixed or dismissed; one that is over tells of nothing,
@@ -365,7 +453,7 @@ func theProcessesOfAServiceAreLookedAtByPages(replaced: Int, silent: Int) async 
     for minute in 1...20 {
       try await service.store.write { tx in
         _ = try tx.beginMinute(
-          at: noon.adding(Int64(minute) * aMinute), isTheFirst: false, refused: nil)
+          at: noon.adding(Int64(minute) * aMinute), isTheFirst: false, refused: [])
       }
     }
     let look = try await service.lookHourly(at: now)
@@ -497,4 +585,48 @@ func theProcessesOfAServiceAreLookedAtByPages(replaced: Int, silent: Int) async 
   #expect(try await after(minutesBack: 20, sendsAgain: false) == [Told(.silent, of: "web-1")])
   #expect(try await after(minutesBack: 25, sendsAgain: true) == [])
   #expect(try await after(minutesBack: 40, sendsAgain: true) == [Told(.silent, of: "pay")])
+}
+
+/// More of a service's shares rose than a look holds: those are told that chance explains least, and the look says how many it left out.
+@Test func ofTheManySharesThatRoseThoseAreToldThatChanceExplainsLeast() async throws {
+  let leftOut = 5
+  let rose = try await problems {
+    try await $0.take(
+      ShopProcess().sent(orders(700, from: 0, at: noon), stoppedAt: noon), at: noon)
+  } since: { service in
+    let now = noon.adding(anHour)
+    try await service.take(
+      second.sent(orders(600, from: 1_000, at: now), stoppedAt: now), at: now)
+    try await service.store.write { tx in
+      let server = try tx.ensureService(project: theShop, name: "shop-api").id
+      let release = try tx.ensureRelease(service: server, version: "c2", build: "", at: now)
+      let day = ArrivalDay(service: server, sender: .server, at: now)
+      for number in 0..<maxSuspectsOfAService + leftOut {
+        let group = try #require(
+          try tx.group(
+            fingerprint: "\(number)", title: "\(number)", outcome: .loggedError, isAWarning: true,
+            release: release, on: day))
+        _ = try tx.countEvents(30 + number, in: group, release: release, at: now, on: day)
+      }
+    }
+    #expect(try await service.lookHourly(at: now).suspectsLeftOut == leftOut)
+  }
+  // lookup: whether a title is one of them
+  let told = Set(rose.map(\.title.rawValue))
+  #expect(told == Set((leftOut..<maxSuspectsOfAService + leftOut).map { "\($0)" }))
+}
+
+/// The look asks of silent flows beside the writer, however many have a rule: where it finds nothing, of them as of a service's
+/// processes, it holds the writer for its own end alone.
+@Test func flowsThatAreNotSilentHoldNoWriter() async throws {
+  try await withService { service, _, _ in
+    try await service.take(
+      ShopProcess().sent(
+        (0..<9).map { ran("sweep \($0)", at: noon, trace: $0) },
+        rules: (0..<9).map { rule("sweep \($0)", longestSilence: 9_000) }), at: noon)
+    try await service.lookFor(minutes: 1, after: noon)
+    let look = try await service.lookHourly(at: noon.adding(aMinute))
+    #expect(look.problems == [])
+    #expect(look.transactions == 1)
+  }
 }

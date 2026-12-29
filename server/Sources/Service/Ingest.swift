@@ -268,6 +268,8 @@ private struct BatchWrite {
   /// Whose places the new rows of what is counted take.
   private let day: ArrivalDay
   private var stored = StoredBatch()
+  /// Asked only of the reports, which come after the runs are added.
+  private var wholes: WholesReadOnce
   private(set) var rows = 0
   private(set) var bytes = 0
   /// The files that a row names.
@@ -300,6 +302,7 @@ private struct BatchWrite {
     self.release = release
     self.room = room
     self.now = now
+    wholes = WholesReadOnce(at: now)
     day = ArrivalDay(service: service, sender: batch.sender.kind, at: now)
     ends = RunEnds(of: service, sender: batch.sender.kind, counts: batch.counts)
   }
@@ -503,7 +506,7 @@ private struct BatchWrite {
     let counted = try tx.countReport(
       resolved, release: release, appBinaries: launch.appBinaries,
       symbolless: symbolless, trace: report.traceID, at: report.at, on: day,
-      telling: &stored.problems)
+      telling: &stored.problems, reading: &wholes)
     if case .inNoGroup = counted { stored.inNoGroup += 1 }
   }
 
@@ -524,7 +527,7 @@ private struct BatchWrite {
       stored.inNoGroup += errors
       return nil
     }
-    stored.problems += try tx.met(group, in: release, trace: trace, at: now)
+    stored.problems += try tx.met(group, in: release, trace: trace, reading: &wholes)
     return group
   }
 }
@@ -543,7 +546,7 @@ extension WriteTx {
   func countReport(
     _ read: Resolved, release: ReleaseID, appBinaries: [String],
     symbolless: [String], trace: String?, at time: Timestamp, on day: ArrivalDay,
-    telling problems: inout [ProblemNews]
+    telling problems: inout [ProblemNews], reading wholes: inout WholesReadOnce
   ) throws -> CountedReport {
     if read.outcome.crashesItsLaunch {
       try countLaunch(of: release, at: time, isCrashed: true, on: day)
@@ -558,7 +561,7 @@ extension WriteTx {
       guard let group, try countEvents(1, in: group, release: release, at: time, on: day) else {
         return .inNoGroup
       }
-      problems += try met(group, in: release, trace: trace, at: day.at)
+      problems += try met(group, in: release, trace: trace, reading: &wholes)
       return .group(group)
     }
   }

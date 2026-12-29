@@ -115,6 +115,7 @@ let tablesOfAProject: [TableOfAProject] = [
     name: "run_names", among: .services,
     referring: [.init(name: "awaited", column: "name_id")]),
   .init(name: "instances", among: .services),
+  .init(name: "silences", among: .services),
   .init(
     name: "releases", among: .services,
     referring: [
@@ -124,6 +125,7 @@ let tablesOfAProject: [TableOfAProject] = [
       .init(name: "launch_hours", column: "release_id", key: "release_id, hour"),
     ]),
   .init(name: "sender_days", among: .project),
+  .init(name: "absences", among: .project),
   .init(name: "services", among: .project),
   .init(name: "symbol_files", among: .project),
   .init(name: "symbolless_binaries", among: .project),

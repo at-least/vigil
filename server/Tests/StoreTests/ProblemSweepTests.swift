@@ -39,7 +39,8 @@ private struct Shop {
         fingerprint: title, title: title, outcome: .crash, isAWarning: false, release: release,
         on: day))
     _ = try tx.countEvents(1, in: group, release: release, at: time, on: day)
-    _ = try tx.met(group, in: release, trace: nil, at: time)
+    var wholes = WholesReadOnce(at: time)
+    _ = try tx.met(group, in: release, trace: nil, reading: &wholes)
     return group
   }
 
@@ -183,9 +184,11 @@ extension Store {
         let events = shares.reduce(0) { $0 + $1.share.count }
         #expect(events == 0)
         try tx.markFixed(problem, by: commit, who: "claude", at: noon)
-        #expect(try tx.judge(problem.id, asking: 1, at: noon) == nil)
-        try tx.dismiss(problem, reason: "of nothing", who: "claude", at: noon)
-        #expect(try tx.judge(problem.id, asking: 1, at: noon.adding(hour)) == nil)
+        #expect(try tx.read.judge(problem.id, asking: 1, at: noon) == nil)
+        try tx.dismiss(
+          problem.id, rate: tx.read.rate(of: problem, at: noon), reason: "of nothing",
+          who: "claude", at: noon)
+        #expect(try tx.read.judge(problem.id, asking: 1, at: noon.adding(hour)) == nil)
       }
     }
     #expect(try await store.sweep(at: noon.adding(400 * day), rows: 2).problems == 0)
@@ -203,7 +206,7 @@ extension Store {
       let ok = try tx.runEnd(of: pay, part: "", outcome: .ok, word: "")
       let refused = try tx.runEnd(of: pay, part: "", outcome: .refused, word: "full")
       let failed = try tx.runEnd(of: pay, part: "", outcome: .failed, word: "timeout")
-      _ = try tx.beginMinute(at: noon, isTheFirst: true, refused: nil)
+      _ = try tx.beginMinute(at: noon, isTheFirst: true, refused: [])
       try tx.setRule(
         FlowRule(
           faults: [], repeatedAfter: 3, longestSilenceSeconds: 60,
@@ -256,18 +259,28 @@ extension Store {
         for minutes in stride(from: -20, through: 0, by: 4) {
           let then = now.adding(Int64(minutes) * minute)
           _ = try tx.beginMinute(
-            at: then, isTheFirst: false, refused: minutes == 0 ? Absence(from: then, to: then) : nil
-          )
+            at: then, isTheFirst: false,
+            refused: minutes == 0
+              ? ["shop", nil].map {
+                ServersNotHeard(project: $0, time: Absence(from: then, to: then))
+              } : [])
           news += try tx.lookAtRuns(at: then).problems
         }
         for service in try tx.read.servers() {
-          _ = try tx.read.hasUnheard(of: service.id, at: now)
-          news += try tx.lookForRestarts(of: service, after: nil, limit: 9, at: now).problems
-          news += try tx.lookForSilentProcesses(of: service, after: nil, limit: 9, at: now).problems
-          news += try tx.lookForSilentFlows(of: service, at: now)
+          let killed = try tx.read.killedProcesses(of: service, after: nil, limit: 9, at: now).lost
+          news += try tx.carryOut(killed, at: now).news
+          let silent = try tx.read.silentProcesses(of: service, after: nil, limit: 9, at: now).lost
+          news += try tx.carryOut(silent, at: now).news
+          for flow in try tx.read.flowsWithALongestSilence(of: service.id) {
+            guard let silent = try tx.read.silence(of: flow, of: service, at: now) else { continue }
+            news += try tx.carryOut([silent], at: now).news
+          }
         }
-        news += try tx.lookForWhatDidNotFollow(at: now.adding(hour), limit: 100).problems
-        let groups = try tx.read.askOfGroups(after: GroupID(rawValue: 0), limit: 100, at: now)
+        for run in try tx.read.awaitedRuns(dueAt: now.adding(hour), after: nil, limit: 100) {
+          let judged = try tx.read.judge(run, at: now.adding(hour))
+          news += try tx.carryOut([judged], at: now.adding(hour)).news
+        }
+        let groups = try tx.read.askOfGroups(after: nil, limit: 100, at: now)
         var suspects = groups.suspects
         for service in [shop.app, shop.api] {
           let (releases, counted) = try tx.read.countedLately(of: service, at: now)
@@ -276,12 +289,8 @@ extension Store {
               .suspects
           }
         }
-        for suspect in suspects {
-          _ = try tx.found(
-            suspect.cause, by: suspect.facts.rule, title: suspect.title, of: suspect.service,
-            in: suspect.release, at: now
-          ) { suspect.facts }
-        }
+        _ = try tx.carryOut(
+          suspects.compactMap { try tx.read.asItJoins($0, asking: 1, at: now) }, at: now)
         _ = try tx.read.whatIsNotTold(of: shop.project, at: now)
         for problem in try tx.read.problems(of: shop.project, after: nil, limit: 100) {
           try tx.markFixed(problem, by: commit, who: "claude", at: now)
@@ -296,10 +305,11 @@ extension Store {
           }
           _ = try tx.read.commits(beginningWith: "bbbbbbb", of: service.id)
           for id in try tx.read.markedProblems(of: service.id, after: nil, limit: 100) {
-            _ = try tx.judge(id, asking: 1, at: now)
+            _ = try tx.read.judge(id, asking: 1, at: now).map { try tx.carryOut([$0], at: now) }
             let problem = try #require(try tx.read.problem(id))
-            try tx.dismiss(problem, reason: "x", who: "claude", at: now)
-            _ = try tx.judge(id, asking: 1, at: now)
+            try tx.dismiss(
+              id, rate: tx.read.rate(of: problem, at: now), reason: "x", who: "claude", at: now)
+            _ = try tx.read.judge(id, asking: 1, at: now).map { try tx.carryOut([$0], at: now) }
             try tx.reopen(problem, who: "claude", at: now)
           }
         }

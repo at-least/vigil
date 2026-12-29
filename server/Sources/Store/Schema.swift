@@ -82,6 +82,14 @@ let schema: [SQL] = [
   """
   CREATE INDEX "releases_registered" ON "releases"("service_id", "seen_day") WHERE \(sql: isRegisteredOrAServers)
   """,
+  // a share is asked of those that are live, beside any number that a release step registered and nobody runs yet
+  """
+  CREATE INDEX "releases_live" ON "releases"("service_id", "seen_day") WHERE \(sql: isRegisteredOrAServers) AND live_at IS NOT NULL
+  """,
+  // a release asks for those whose newest commit it lists, as it holds the fixes that they hold
+  """
+  CREATE INDEX "releases_by_newest_commit" ON "releases"("service_id", \(sql: newestCommit)) WHERE \(sql: isRegisteredOrAServers)
+  """,
   // the debug ids of the app's own a release named: a row each, as every report of a release may name one more, and
   // `releases.debug_ids` says how many there are, so that adding one reads no other
   """
@@ -110,17 +118,17 @@ let schema: [SQL] = [
     PRIMARY KEY ("service_id", "instance")
   )
   """,
-  // the looks ask for the processes that live, or that fell silent since: every other one was stopped or was told of
+  // the looks ask, a page after the other, for the processes that live, or that fell silent since: every other one was stopped or was told of
   """
-  CREATE INDEX "instances_living" ON "instances"("service_id", "host") WHERE \(sql: isLiving)
+  CREATE INDEX "instances_living" ON "instances"("service_id", "instance") WHERE \(sql: isLiving)
   """,
   // what started on a host after a process that fell silent
   """
-  CREATE INDEX "instances_by_start" ON "instances"("service_id", "host", "started_at")
+  CREATE INDEX "instances_by_start" ON "instances"("service_id", "host", "started_at") WHERE "counts"
   """,
-  // how long of a time a process of the service lived
+  // how long of a time a process of the service lived, read from the one that lived last
   """
-  CREATE INDEX "instances_by_life" ON "instances"("service_id", "last_at")
+  CREATE INDEX "instances_by_life" ON "instances"("service_id", \(sql: livedUntil)) WHERE "counts"
   """,
   """
   CREATE INDEX "instances_by_release" ON "instances"("release_id")
@@ -477,9 +485,13 @@ let schema: [SQL] = [
   """
   CREATE INDEX "problems_by_name" ON "problems"("name_id")
   """,
-  // the hourly look and each registration ask for those that somebody marked, beside every one there ever was
+  // the hourly look asks for those that somebody marked, and each registration whether there is one, beside every one there ever was
   """
   CREATE INDEX "problems_marked" ON "problems"("service_id", "id") WHERE "mark" IS NOT NULL
+  """,
+  // a new release asks for those that a commit of its own fixes
+  """
+  CREATE INDEX "problems_by_fix" ON "problems"("service_id", \(sql: commitOfTheFix)) WHERE "mark" IS NOT NULL
   """,
   // each change of a problem, written with it. `who` is NULL of vigil's own
   """
@@ -518,16 +530,34 @@ let schema: [SQL] = [
     "hour_at" INTEGER
   )
   """,
-  // when vigil could not hear a server
+  // when vigil could not hear the servers of a project, NULL for those of every one
   """
   CREATE TABLE "absences" (
     "id" INTEGER PRIMARY KEY AUTOINCREMENT,
+    "project_id" INTEGER REFERENCES "projects"("id") ON DELETE CASCADE,
     "from_at" INTEGER NOT NULL,
     "to_at" INTEGER NOT NULL
   )
   """,
   """
-  CREATE INDEX "absences_by_end" ON "absences"("to_at")
+  CREATE INDEX "absences_by_end" ON "absences"("project_id", "to_at")
+  """,
+  // when no process of a server's service sent, as a look tells of one that was killed or fell silent: from the last sign of any on, until
+  // the next one started or sent again, NULL while none did
+  """
+  CREATE TABLE "silences" (
+    "id" INTEGER PRIMARY KEY AUTOINCREMENT,
+    "service_id" INTEGER NOT NULL REFERENCES "services"("id") ON DELETE CASCADE,
+    "from_at" INTEGER NOT NULL,
+    "to_at" INTEGER
+  )
+  """,
+  """
+  CREATE INDEX "silences_by_start" ON "silences"("service_id", "from_at")
+  """,
+  // each batch of a server's ends those that go on
+  """
+  CREATE INDEX "silences_going_on" ON "silences"("service_id") WHERE "to_at" IS NULL
   """,
   // an `ok` run whose flow's rule wants an `ok` of another flow after it, until it is known whether that came
   """
@@ -556,6 +586,10 @@ let schema: [SQL] = [
 /// A process that lives as far as is known, or that fell silent and no look has told of yet. The partial index
 /// `instances_living` says it in the same words, and so do the two after it theirs.
 let isLiving: SQL = "stopped_at IS NULL AND counts AND NOT is_judged"
+
+/// Until when a process lived as far as is known: its last sign, or its stop where a batch of it came later. The index
+/// `instances_by_life` says it in the same words.
+let livedUntil: SQL = "MIN(last_at, COALESCE(stopped_at, last_at))"
 
 let countsForACaller: SQL = "caller IS NOT NULL AND counts"
 let hasASubject: SQL = "subject IS NOT NULL"

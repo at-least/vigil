@@ -26,7 +26,7 @@ private func text(_ made: MadeWhile, from start: Timestamp) -> String {
   return """
     \(made.runs) runs, storing \(made.storing) reading \(made.reading), the minute's looks \(made.minutely), the hour's \
     \(hourly.reduce(.zero, +)), their median \(hourly[hourly.count / 2]) and the longest \(hourly[hourly.count - 1]) of \(made.asked) asked, \
-    the longest transaction \(made.longestTransaction); opened \
+    the longest transaction \(made.longestTransaction), that of the minute's looks \(made.longestOfTheMinutes); opened \
     \(made.opened.map { "\(when($0.at)) \($0.told)" }.joined(separator: "; ")) | changed \
     \(made.changed.map { "\(when($0.at)) \($0.what)" }.joined(separator: "; "))
     """
@@ -45,6 +45,55 @@ func aMonthWithNothingWrongOpensOneProblemAtTheMost(seed: Int) async throws {
     let made = try await service.go(on: &shop, until: end, each: { asUsual(&$0) })
     print("made month of seed \(seed): \(text(made, from: morning))")
     #expect(made.opened.count <= 1)
+  }
+}
+
+/// Two rises of the whole shop for each of so many seeds, by hand, each mended by a fix that leaves nothing of it, and the usual days with their
+/// deploys after that: a fixed rise is asked of each release that holds the fix, hour by hour, and none is back by chance.
+@Test(
+  .enabled(if: setting("VIGIL_MADE_FIXES") != nil),
+  arguments: 0..<(setting("VIGIL_MADE_FIXES") ?? 0))
+func aRiseThatIsMendedIsNotBackByChance(seed: Int) async throws {
+  try await withService { service, _, _ in
+    var shop = MadeShop(seed: UInt64(seed), perDay: perDay, from: morning)
+    _ = try await service.go(on: &shop, until: morning.adding(5 * aDay), each: { asUsual(&$0) })
+    var fixed: [ProblemID] = []
+    for (fault, told) in [
+      (ShopFault.aRefusalDoubles, Told(.more, of: "logIn")),
+      (.ordersAreSlower, Told(.slower, of: "GET /orders")),
+    ] {
+      shop.deploy()
+      shop.fault = fault
+      let latest = shop.now.adding(5 * aDay)
+      var found: StoredProblem?
+      while found == nil, shop.now < latest {
+        _ = try await service.go(on: &shop, until: shop.now.adding(anHour))
+        found = try await service.allProblems().first { Told($0) == told }
+      }
+      let problem = try #require(found, "\(told) of seed \(seed)")
+      try await service.markFixed(
+        problem.id, by: shop.nextCommit, who: "claude", now: shop.now)
+      fixed.append(problem.id)
+      shop.deploy()
+      shop.fault = nil
+    }
+    let mended = shop.now
+    let end = mended.adding(Int64(setting("VIGIL_MADE_DAYS") ?? 14) * aDay)
+    let made = try await service.go(on: &shop, until: end, each: { asUsual(&$0) })
+    var logs: [String] = []
+    for problem in fixed {
+      let (_, changes, _) = try #require(try await service.problem(problem, changes: 9, now: end))
+      logs += changes.reversed().map { "\($0.change)" }
+    }
+    let came = Comment(
+      rawValue:
+        "fixes of seed \(seed): \(text(made, from: mended)) | \(logs.joined(separator: "; "))")
+    print("made \(came)")
+    let isBack = made.changed.contains { $0.what == .back }
+    #expect(!isBack, came)
+    for problem in try await service.allProblems() where fixed.contains(problem.id) {
+      #expect(problem.state == .gone, came)
+    }
   }
 }
 

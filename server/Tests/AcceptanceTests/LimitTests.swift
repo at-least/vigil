@@ -8,7 +8,10 @@ import VigilHarness
 // test at the limit or a byte past it.
 
 /// The most bytes of a registration's body (`registrationLimitBytes` in HTTP).
-private let registrationLimitBytes = 4 << 20
+private let registrationLimitBytes = 66_000
+
+/// The most commits of a registration (`commitsOfARelease` in Domain).
+private let commitsOfARelease = 1_000
 
 /// The most bytes of a request of MCP's (`agentCallLimitBytes` in HTTP).
 private let agentCallLimitBytes = 1 << 20
@@ -28,22 +31,30 @@ private func padded(_ text: String, to bytes: Int) -> Data {
         headers: [(name: "Authorization", value: "Bearer \(ci)")], body: body)
     }
     // as many commits as it holds, each a line, and what is left of it in lines that name none
-    let count = registrationLimitBytes / 41
-    var commits = Data()
-    for number in 0..<count {
-      let digits = String(number, radix: 16)
-      commits += Data((String(repeating: "a", count: 40 - digits.count) + digits + "\n").utf8)
+    func lines(_ count: Int) -> Data {
+      Data(
+        (0..<count).map { number in
+          let digits = String(number, radix: 16)
+          return String(repeating: "0", count: 40 - digits.count) + digits + "\n"
+        }.joined().utf8)
     }
+    var commits = lines(commitsOfARelease)
     commits += Data(repeating: UInt8(ascii: "\n"), count: registrationLimitBytes - commits.count)
     let whole = try await register(commits)
     #expect(whole.status == 200)
-    #expect(String(decoding: whole.body, as: UTF8.self) == #"{"commits":\#(count)}"#)
+    #expect(String(decoding: whole.body, as: UTF8.self) == #"{"commits":\#(commitsOfARelease)}"#)
     let past = try await register(commits + Data("\n".utf8))
     #expect(past.status == 400)
     #expect(
       try errors(past.body).map(\.detail) == [
         "the body is past the \(registrationLimitBytes) bytes a registration holds: send git log --format=%H -n 1000, the "
           + "newest first"
+      ])
+    let oneMore = try await register(lines(commitsOfARelease + 1))
+    #expect(oneMore.status == 400)
+    #expect(
+      try errors(oneMore.body).map(\.detail) == [
+        "the body lists more than the 1000 commits of a registration: send git log --format=%H -n 1000, the newest first"
       ])
   }
 }

@@ -31,6 +31,23 @@ public func risen(_ shares: [(release: ReleaseID, share: Share)]) -> Risen? {
   return least
 }
 
+/// Each release of `shares` since which on the share rose over `before`, a share that stands whatever these are: it with all after it, so that no
+/// good one before it hides it. `before` of each is what came earlier among `shares`, over which it is not asked yet: the runs are counted here
+/// whoever had them, and counted once a caller what came earlier may be less, while no rise over `before` comes of it that is none now.
+public func rises(_ shares: [(release: ReleaseID, share: Share)], over before: Share) -> [Risen] {
+  var earlier = Share(0, of: 0)
+  var since = shares.reduce(Share(0, of: 0)) { $0 + $1.share }
+  var rises: [Risen] = []
+  for (release, share) in shares {
+    if let chance = since.chanceOfRise(over: before), chance < riseChance {
+      rises.append(Risen(since: since, before: earlier, release: release, chance: chance))
+    }
+    earlier = earlier + share
+    since = Share(since.count - share.count, of: since.of - share.of)
+  }
+  return rises
+}
+
 /// A name that became slower since a release.
 public struct Slowed: Equatable, Sendable {
   public var facts: ProblemFacts.Slowdown
@@ -61,9 +78,19 @@ extension RunDurations {
   }
 }
 
+extension Share {
+  /// Whether so few of the runs are longer than a bucket that this one holds their p95, or one before it does.
+  public var isPastTheP95: Bool { (of - count) * 100 >= of * 95 }
+}
+
 /// The least a duration of the bucket may be past which a p95 is slower: that of the one past them all is the last bound.
 private func bound(of place: Int) -> Double {
   Double(durationBuckets[min(place, durationBuckets.count - 1)])
+}
+
+/// Whether a p95 in the bucket is worth a look beside one that was in the bucket `before`: `leastRise` times that at the least.
+public func isSlower(_ p95: Int, than before: Int) -> Bool {
+  bound(of: p95) >= leastRise * bound(of: before)
 }
 
 /// The least likely slowdown of a name, asked as `risen` asks: of more runs than before longer than the p95 of before, and a p95
@@ -78,9 +105,7 @@ public func slowed(_ durations: [(release: ReleaseID, durations: RunDurations)])
     suffixes.append(sum)
   }
   for ((release, durations), since) in zip(durations, suffixes.reversed()) {
-    if let p95Before = before.p95, let p95 = since.p95,
-      bound(of: p95) >= leastRise * bound(of: p95Before)
-    {
+    if let p95Before = before.p95, let p95 = since.p95, isSlower(p95, than: p95Before) {
       let (longer, longerBefore) = (since.longer(than: p95Before), before.longer(than: p95Before))
       if let chance = longer.chanceOfRise(over: longerBefore),
         chance < min(riseChance, least?.chance ?? 1)

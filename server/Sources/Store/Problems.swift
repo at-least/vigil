@@ -71,6 +71,26 @@ extension ReadTx {
       """) != nil
   }
 
+  /// The one answer to which of the releases a problem is asked of, in their order: those that hold its fix, where it is marked with one,
+  /// whatever it came to; those from its own on, where it is open and has no share; and all where neither is so, or there is no problem.
+  func releasesAsked(of problem: StoredProblem?, among releases: [ReleaseID]) throws -> [ReleaseID]
+  {
+    guard let problem else { return releases }
+    if case .fixed = problem.mark {
+      let holding: [Int64] = try db.values(
+        """
+        SELECT release_id FROM problem_fix_releases WHERE problem_id = \(problem.id.rawValue)
+        AND release_id IN (\(sql: idsListed(try storedJSON(releases.map(\.rawValue)))))
+        """)
+      // lookup: whether a release holds the fix
+      let isHolding = Set(holding)
+      return releases.filter { isHolding.contains($0.rawValue) }
+    }
+    guard problem.state == .open, problem.facts.rule.countsWhatItFinds, let own = problem.release
+    else { return releases }
+    return releases.filter { $0.rawValue >= own.rawValue }
+  }
+
   /// What a cause's share is asked of: the live releases of the service in the last `daysOfARise`, without the hours that are not
   /// whole.
   public func countedLately(of service: StoredService, at now: Timestamp) throws -> (
@@ -85,6 +105,51 @@ extension ReadTx {
         releases: releases.map(\.id), from: from,
         leftOut: try hoursNotWhole(of: service.project, sender: service.kind, from: from))
     )
+  }
+}
+
+/// The requests, runs or launches of the last days that the facts of a transaction's new problems are shares of. A service's are read once, of
+/// all its names, as a transaction may open many problems, and those of a release that is not among what was read (more than
+/// `maxReleasesRead` were named after it, or no call named it in these days) are read alone, and added. Whoever holds it counts
+/// none of them between two questions.
+public struct WholesReadOnce {
+  let now: Timestamp
+  // lookup: a release's whole, found by the release
+  fileprivate typealias OfAService = (in: CountedIn, as: CountedAs, wholes: [ReleaseID: Int])
+  // lookup: what was read, found by the service that it is of
+  private var held: [ServiceID: OfAService] = [:]
+
+  public init(at now: Timestamp) {
+    self.now = now
+  }
+
+  fileprivate mutating func of(_ service: StoredService, with release: ReleaseID, by read: ReadTx)
+    throws -> OfAService
+  {
+    var answer: OfAService
+    if let known = held[service.id] {
+      answer = known
+    } else {
+      let counted = try read.countedLately(of: service, at: now).in
+      let (kind, wholes) = try read.firstCounted(
+        of: service.kind.countedAs, of: service, in: counted)
+      answer = (counted, kind, wholes)
+    }
+    if !answer.in.releases.contains(release) {
+      var alone = answer.in
+      alone.releases = [release]
+      // where the others answered requests, this one's are asked for alone, as they are what all are held against
+      let kinds = service.kind.countedAs
+      let upToTheirs = Array(kinds.prefix { $0 != answer.as }) + [answer.as]
+      let own = try read.firstCounted(of: upToTheirs, of: service, in: alone)
+      // it answers requests, and the others none
+      if own.as != answer.as { answer.wholes = [:] }
+      answer.as = own.as
+      answer.wholes.merge(own.wholes) { _, own in own }
+      answer.in.releases.append(release)
+    }
+    held[service.id] = answer
+    return answer
   }
 }
 
@@ -127,8 +192,9 @@ func share(
 extension WriteTx {
   /// The one place that opens a problem, joins a rule to it and opens it again. A rule says what it found in a release, and `facts`
   /// are asked only where a change is written. Answers what changed: nil where the release is not live, or the problem stands and
-  /// this rule found it before, or is dismissed, or is fixed and the release does not hold the fix.
-  public func found(
+  /// this rule found it before, or is dismissed, or is fixed and the release does not hold the fix, or is a fixed rise that rose:
+  /// `judge` holds that one against the share before the problem.
+  func found(
     _ cause: Cause, by rule: Rule, title: SentText, of service: StoredService,
     in release: ReleaseID,
     at now: Timestamp, facts: () throws -> ProblemFacts
@@ -167,7 +233,16 @@ extension WriteTx {
         found = MIN(found + \(times), \(maxStoredCount)), found_at = \(now.rawValue) WHERE id = \(held.id.rawValue)
         """)
       guard isNew else { return nil }
-      try log(.joined(try facts()), of: held.id, who: nil, at: now)
+      let facts = try facts()
+      // from then on it has a share, which its fix is judged by, in the releases from this one on
+      if held.facts.rule.countsWhatItFinds, !rule.countsWhatItFinds {
+        try db.execute(
+          """
+          UPDATE problems SET facts = \(try storedJSON(facts)), release_id = \(release.rawValue)
+          WHERE id = \(held.id.rawValue)
+          """)
+      }
+      try log(.joined(facts), of: held.id, who: nil, at: now)
       return news(.joined, held.id)
     case .dismissed:
       guard times > 0 else { return nil }
@@ -179,7 +254,12 @@ extension WriteTx {
       return nil
     case .fixed, .gone, .quiet:
       // one that nobody marked is gone as another told of it
-      guard try held.mark == nil || read.holdsTheFix(release, of: held.id) else { return nil }
+      if held.mark != nil {
+        // a rise is met in every release: whether it is back over the share before the problem is `judge`'s to say
+        guard !(rule.isOfARise && held.facts.rule.isOfARise),
+          try read.holdsTheFix(release, of: held.id)
+        else { return nil }
+      }
       let facts = try facts().over(held.facts)
       try reopen(held, .back(facts), facts: facts, in: release, found: times, who: nil, at: now)
       return news(.back, held.id)
@@ -238,10 +318,12 @@ extension WriteTx {
   }
 
   /// Takes that an error of the group was counted in the release, in `trace` where it was in one: opens the group's problem, but of
-  /// a `warn`, and has it take over the problem of an end that this trace opened.
-  public func met(_ group: GroupID, in release: ReleaseID, trace: String?, at now: Timestamp) throws
-    -> [ProblemNews]
-  {
+  /// a `warn`, and has it take over the problem of an end that this trace opened. `wholes` is what the facts of the transaction's problems
+  /// are shares of.
+  public func met(
+    _ group: GroupID, in release: ReleaseID, trace: String?, reading wholes: inout WholesReadOnce
+  ) throws -> [ProblemNews] {
+    let now = wholes.now
     guard
       let row = try db.row(
         "SELECT service_id, title, outcome, is_warning FROM groups WHERE id = \(group.rawValue)"),
@@ -253,14 +335,12 @@ extension WriteTx {
     let cause = Cause.group(group)
     let rule: Rule = outcome.crashesItsLaunch ? .crash : .error
     func facts() throws -> ProblemFacts {
-      let (releases, counted) = try read.countedLately(of: service, at: now)
-      let (events, wholes) = (
-        try read.events(of: group, in: counted), try read.wholes(of: service, in: counted)
-      )
+      let (counted, _, wholes) = try wholes.of(service, with: release, by: read)
+      let events = try read.events(of: group, in: counted)
       let met = ProblemFacts.FirstMet(
         share: share(events, of: wholes, among: [release]),
         before: share(
-          events, of: wholes, among: releases.map(\.id).filter { $0.rawValue < release.rawValue }),
+          events, of: wholes, among: counted.releases.filter { $0.rawValue < release.rawValue }),
         trace: trace)
       return rule == .crash ? .crash(met) : .error(met)
     }

@@ -11,17 +11,21 @@ extension ReadTx {
     guard case .fixed(let fix) = problem.mark,
       let first = try firstRelease(holdingTheFixOf: problem.id)
     else { return nil }
-    guard !(problem.rules.first ?? problem.facts.rule).countsWhatItFinds else {
+    guard !problem.facts.rule.countsWhatItFinds else {
       let measure = FixMeasure(
-        since: Share(0, of: hours(from: first.liveAt, to: now)),
+        since: Share(
+          0,
+          of: try hoursHeard(
+            of: problem.service, from: first.liveAt, to: now, holdingTheFixOf: problem.id)),
         during: Share(
-          problem.found, of: hours(from: problem.foundFrom, to: max(fix.at, problem.foundFrom))),
+          problem.found,
+          of: max(1, try hoursHeard(of: problem.service, from: problem.foundFrom, to: fix.at))),
         before: Share(0, of: 0))
       return (measure, first.liveAt)
     }
     let shares = try sharesOfAProblem(problem, days: keptDays, at: now)
     // lookup: whether a release is one of them
-    let holding = Set(try releasesHoldingTheFix(of: problem.id))
+    let holding = Set(try releasesAsked(of: problem, among: shares.map(\.release)))
     func sum(_ isAmong: (ReleaseID) -> Bool) -> Share {
       shares.filter { isAmong($0.release) }.reduce(Share(0, of: 0)) { $0 + $1.share }
     }
@@ -34,12 +38,15 @@ extension ReadTx {
     )
   }
 
-  private func hours(from: Timestamp, to: Timestamp) -> Int { Int(max(0, to.hour - from.hour)) }
-
-  private func releasesHoldingTheFix(of problem: ProblemID) throws -> [ReleaseID] {
-    let ids: [Int64] = try db.values(
-      "SELECT release_id FROM problem_fix_releases WHERE problem_id = \(problem.rawValue)")
-    return ids.map { ReleaseID(rawValue: $0) }
+  /// The whole hours of the time in which a process of the service lived and vigil heard it: in no other could anything be found that is
+  /// told by a caller, a process or a silence. Of a fix those say something in which a process lived of a release that holds it.
+  private func hoursHeard(
+    of service: ServiceID, from: Timestamp, to: Timestamp,
+    holdingTheFixOf problem: ProblemID? = nil
+  ) throws -> Int {
+    let heard = try timeHeard(
+      of: self.service(service), from: from, to: to, holdingTheFixOf: problem)
+    return Int(heard / 3_600_000_000)
   }
 
   /// The share of the problem's cause in each live release of so many days up to `now`.
@@ -49,24 +56,47 @@ extension ReadTx {
     -> [(release: ReleaseID, share: Share)]
   {
     let service = try service(problem.service)
-    let from = max(now.hour - Int64(days) * 24, hour ?? 0)
-    let releases = try liveReleases(of: service.id, namedSince: from / 24).map(\.id)
-    var place: Int?
-    if case .slower(let slowdown) = problem.facts { place = slowdown.p95Before }
-    return try shares(
-      of: problem.cause, longerThan: place,
-      in: CountedIn(
-        releases: releases, from: from,
-        leftOut: try hoursNotWhole(of: service.project, sender: service.kind, from: from)))
+    return try sharesOfAProblem(
+      problem,
+      in: counted(of: service, from: max(now.hour - Int64(days) * 24, hour ?? 0)))
   }
 
-  /// How often the problem comes now: its share of the days that a rise is asked of, or how often it was found in how many hours.
-  func rate(of problem: StoredProblem, at now: Timestamp) throws -> Share {
-    if (problem.rules.first ?? problem.facts.rule).countsWhatItFinds {
-      return Share(problem.found, of: hours(from: problem.foundFrom, to: now))
+  /// The live releases of the hours from `from` on, and those whose counts are whole.
+  private func counted(of service: StoredService, from: Int64) throws -> CountedIn {
+    CountedIn(
+      releases: try liveReleases(of: service.id, namedSince: from / 24).map(\.id), from: from,
+      leftOut: try hoursNotWhole(of: service.project, sender: service.kind, from: from))
+  }
+
+  private func sharesOfAProblem(_ problem: StoredProblem, in counted: CountedIn) throws
+    -> [(release: ReleaseID, share: Share)]
+  {
+    var place: Int?
+    if case .slower(let slowdown) = problem.facts { place = slowdown.p95Before }
+    return try shares(of: problem.cause, longerThan: place, in: counted)
+  }
+
+  /// How often the problem comes now, as a share that a later one can be held against: that of the newest `daysOfARise` days of the kept
+  /// ones in which anything of its cause's whole ran, and where nothing did the one that it was opened with; or how often it was found
+  /// in how many hours, one at the least, as processes that are killed as they start live for none.
+  public func rate(of problem: StoredProblem, at now: Timestamp) throws -> Share {
+    if problem.facts.rule.countsWhatItFinds {
+      let hours = try hoursHeard(of: problem.service, from: problem.foundFrom, to: now)
+      return Share(problem.found, of: max(1, hours))
     }
-    return try sharesOfAProblem(problem, days: daysOfARise, at: now)
-      .reduce(Share(0, of: 0)) { $0 + $1.share }
+    var rate = Share(0, of: 0)
+    var daysWithRuns = 0
+    // each day is read once, the newest first, whose hours go on until now
+    var day = try counted(of: service(problem.service), from: now.hour - Int64(keptDays) * 24)
+    for back in 1...Int64(keptDays) where daysWithRuns < daysOfARise {
+      day.from = now.hour - back * 24
+      let ofTheDay = try sharesOfAProblem(problem, in: day)
+        .reduce(Share(0, of: 0)) { $0 + $1.share }
+      if ofTheDay.of > 0 { daysWithRuns += 1 }
+      rate = rate + ofTheDay
+      day.to = day.from
+    }
+    return rate.of > 0 ? rate : problem.facts.share ?? rate
   }
 
   /// The next problems of the service that somebody marked.
@@ -95,6 +125,58 @@ extension ReadTx {
   }
 }
 
+/// The newest commit that a row of `releases` lists, or a server's that nobody registered is named by.
+let newestCommit: SQL =
+  "COALESCE(json_extract(commits, '$[0]'), CASE WHEN build = '' THEN version END)"
+
+/// The commit that a row of `problems` is marked fixed by.
+let commitOfTheFix: SQL = "json_extract(mark, '$.fixed._0.commit')"
+
+extension ReadTx {
+  /// Those of the newest `maxReleasesRead` releases of the service, registered or a server's, that hold the commit: that list it or are named by
+  /// it, and then each that lists the newest commit of one of these, and so on.
+  fileprivate func releases(of service: ServiceID, reaching commit: CommitSHA) throws -> [ReleaseID]
+  {
+    let newest: SQL = """
+      (SELECT id, version, build, commits FROM releases INDEXED BY releases_registered
+      WHERE service_id = \(service.rawValue) AND \(sql: isRegisteredOrAServers) ORDER BY seen_day DESC LIMIT \(maxReleasesRead)) AS made
+      """
+    // lookup: the newest commit of a release
+    var newestOf: [ReleaseID: String] = [:]
+    // lookup: the releases that hold a commit by themselves, for `commit` and each of the newest ones
+    var holding: [String: [ReleaseID]] = [:]
+    for row in try db.rows(
+      """
+      SELECT id, CASE WHEN build = '' THEN version END AS name, \(sql: newestCommit) AS newest FROM \(sql: newest)
+      """)
+    {
+      let release: ReleaseID = try row.raw("id")
+      newestOf[release] = try row["newest"]
+      if let name: String = try row["name"] { holding[name, default: []].append(release) }
+    }
+    let asked = try storedJSON((Array(newestOf.values) + [commit.rawValue]).sorted())
+    for row in try db.rows(
+      """
+      SELECT made.id, held.value FROM \(sql: newest), json_each(made.commits) AS held
+      WHERE held.value IN (\(sql: idsListed(asked)))
+      """)
+    {
+      holding[try row["value"], default: []].append(try row.raw("id"))
+    }
+    // lookup: whether a release was reached
+    var isReached: Set<ReleaseID> = []
+    var reached: [ReleaseID] = []
+    var toAsk = [commit.rawValue]
+    while let next = toAsk.popLast() {
+      for release in holding[next] ?? [] where isReached.insert(release).inserted {
+        reached.append(release)
+        if let newest = newestOf[release] { toAsk.append(newest) }
+      }
+    }
+    return reached
+  }
+}
+
 extension WriteTx {
   private func set(
     _ mark: ProblemMark, _ state: ProblemState, on problem: ProblemID, at now: Timestamp
@@ -113,26 +195,25 @@ extension WriteTx {
   ) throws {
     try set(.fixed(.init(commit: commit, at: now)), .fixed, on: problem.id, at: now)
     try log(.fixed(commit: commit), of: problem.id, who: who, at: now)
+    let holding = try storedJSON(
+      read.releases(of: problem.service, reaching: commit).map(\.rawValue))
     try db.execute(
       """
-      INSERT INTO problem_fix_releases (problem_id, release_id) SELECT \(problem.id.rawValue), made.id
-      FROM (SELECT id, version, build, commits FROM releases INDEXED BY releases_registered
-      WHERE service_id = \(problem.service.rawValue) AND \(sql: isRegisteredOrAServers)
-      ORDER BY seen_day DESC LIMIT \(maxReleasesRead)) AS made WHERE (made.build = '' AND made.version = \(commit.rawValue))
-      OR EXISTS (SELECT 1 FROM json_each(made.commits) WHERE value = \(commit.rawValue))
+      INSERT INTO problem_fix_releases (problem_id, release_id)
+      SELECT \(problem.id.rawValue), holding.value FROM json_each(\(holding)) AS holding
       """)
   }
 
-  public func dismiss(_ problem: StoredProblem, reason: String, who: String, at now: Timestamp)
-    throws
-  {
-    let rate = try read.rate(of: problem, at: now)
+  /// Says that a problem is none to mend. `rate` is how often it came.
+  func dismiss(
+    _ problem: ProblemID, rate: Share, reason: String, who: String, at now: Timestamp
+  ) throws {
     try set(
-      .dismissed(.init(reason: reason, at: now, rate: rate)), .dismissed, on: problem.id, at: now)
+      .dismissed(.init(reason: reason, at: now, rate: rate)), .dismissed, on: problem, at: now)
     try db.execute(
-      "UPDATE problems SET found = 0, found_from = \(now.rawValue) WHERE id = \(problem.id.rawValue)"
+      "UPDATE problems SET found = 0, found_from = \(now.rawValue) WHERE id = \(problem.rawValue)"
     )
-    try log(.dismissed(reason: reason), of: problem.id, who: who, at: now)
+    try log(.dismissed(reason: reason), of: problem, who: who, at: now)
   }
 
   public func reopen(_ problem: StoredProblem, who: String, at now: Timestamp) throws {
@@ -146,98 +227,265 @@ extension WriteTx {
   }
 
   /// Says of each problem of the service that is marked with a commit whether the release holds it, which `commits` lists, the newest first:
-  /// itself, or the newest commit of a release that does, as a list ends and a fix may be older than that.
-  func holdFixes(_ release: ReleaseID, of service: ServiceID, commits: [CommitSHA]) throws {
+  /// itself, or the newest commit of any that holds it, as a list ends and a fix may be older than that. With it hold the fix the releases
+  /// `reaching` it, which list its newest commit.
+  private func holdFixes(
+    _ release: ReleaseID, of service: ServiceID, commits: [CommitSHA], reaching: [ReleaseID]
+  ) throws {
     let held = try storedJSON(commits.map(\.rawValue))
+    let holding = try storedJSON(([release] + reaching).map(\.rawValue))
     try db.execute(
       """
-      INSERT INTO problem_fix_releases (problem_id, release_id) SELECT problems.id, \(release.rawValue)
-      FROM problems INDEXED BY problems_marked WHERE problems.service_id = \(service.rawValue) AND problems.mark IS NOT NULL
-      AND (json_extract(problems.mark, '$.fixed._0.commit') IN (\(sql: idsListed(held)))
-      OR (SELECT json_extract(releases.commits, '$[0]') FROM problem_fix_releases AS holds CROSS JOIN releases
-      ON releases.id = holds.release_id WHERE holds.problem_id = problems.id ORDER BY holds.release_id DESC LIMIT 1)
-      IN (\(sql: idsListed(held)))) ON CONFLICT DO NOTHING
+      INSERT INTO problem_fix_releases (problem_id, release_id) SELECT fixed.problem_id, holding.value
+      FROM (SELECT problems.id AS problem_id FROM json_each(\(held)) AS held
+      CROSS JOIN problems INDEXED BY problems_by_fix ON problems.service_id = \(service.rawValue)
+      AND problems.mark IS NOT NULL AND \(sql: commitOfTheFix) = held.value
+      UNION SELECT problem_fix_releases.problem_id FROM json_each(\(held)) AS held
+      CROSS JOIN releases INDEXED BY releases_by_newest_commit ON releases.service_id = \(service.rawValue)
+      AND \(sql: isRegisteredOrAServers) AND \(sql: newestCommit) = held.value
+      CROSS JOIN problem_fix_releases ON problem_fix_releases.release_id = releases.id) AS fixed
+      CROSS JOIN json_each(\(holding)) AS holding WHERE true ON CONFLICT DO NOTHING
       """)
   }
 
-  /// Judges a problem that somebody marked: whether its fix holds, whether its share rose again, and whether one that was
-  /// dismissed comes more often. `asking` is of how many a look asks.
-  public func judge(_ id: ProblemID, asking: Int, at now: Timestamp) throws -> ProblemNews? {
-    guard let problem = try read.problem(id), let mark = problem.mark else { return nil }
-    let rule = problem.rules.first ?? problem.facts.rule
-    func news(_ what: ProblemNews.What) -> ProblemNews {
-      ProblemNews(what, problem: id, project: problem.project, service: problem.service, rule: rule)
+  /// Says which fixes a release holds that was registered with the commits, and those of the newest `maxReleasesRead` that reach it.
+  func holdFixes(_ release: ReleaseID, of service: ServiceID, registeredWith commits: [CommitSHA])
+    throws
+  {
+    guard let newest = commits.first,
+      try !read.markedProblems(of: service, after: nil, limit: 1).isEmpty
+    else { return }
+    try holdFixes(
+      release, of: service, commits: commits,
+      reaching: read.releases(of: service, reaching: newest))
+  }
+
+  /// Says which fixes a server's new release holds that nobody registered, by the commit that it is named by. It brings no other
+  /// to a fix: one that lists the commit held the fix already, as it is the fix, or the newest commit of a release that holds it.
+  func holdFixes(_ release: ReleaseID, of service: ServiceID, namedBy commit: CommitSHA) throws {
+    try holdFixes(release, of: service, commits: [commit], reaching: [])
+  }
+}
+
+/// What a look judged a marked problem to have come to, and the problem as it was then.
+public struct Judgement: Equatable, Sendable {
+  public enum CameTo: Equatable, Sendable {
+    case moreOften(Share)
+    case back(ProblemFacts, in: ReleaseID)
+    case gone(FixMeasure)
+    case quiet(FixMeasure)
+  }
+
+  /// As it was read.
+  public var problem: StoredProblem
+  public var cameTo: CameTo
+}
+
+extension Judgement: Judged {
+  public var subject: ProblemID { problem.id }
+  public var basis: StoredProblem? { problem }
+
+  public static func basis(of problem: ProblemID, readBy tx: ReadTx) throws -> StoredProblem? {
+    try tx.problem(problem)
+  }
+
+  public func write(by writer: inout WriterOfWhatStands) throws -> [ProblemNews] {
+    let (tx, now) = (writer.tx, writer.now)
+    func news(_ what: ProblemNews.What) -> [ProblemNews] {
+      [
+        ProblemNews(
+          what, problem: problem.id, project: problem.project, service: problem.service,
+          rule: problem.facts.rule)
+      ]
     }
     func set(_ state: ProblemState, _ change: ProblemChange, _ what: ProblemNews.What) throws
-      -> ProblemNews
+      -> [ProblemNews]
     {
-      try self.set(state, of: id, at: now)
-      try log(change, of: id, who: nil, at: now)
+      try tx.set(state, of: problem.id, at: now)
+      try tx.log(change, of: problem.id, who: nil, at: now)
       return news(what)
     }
+    switch cameTo {
+    case .moreOften(let since):
+      try tx.reopen(
+        problem, .moreOften(since), facts: problem.facts, in: problem.release, found: problem.found,
+        who: nil, at: now)
+      return news(.moreOften)
+    case .back(let facts, let release):
+      try tx.reopen(problem, .back(facts), facts: facts, in: release, found: 0, who: nil, at: now)
+      return news(.back)
+    case .gone(let measure): return try set(.gone, .gone(measure), .gone)
+    case .quiet(let measure): return try set(.quiet, .quiet(measure), .quiet)
+    }
+  }
+}
+
+/// That somebody dismisses a problem, with how often it came until then, which is read beside the writer, as it goes through all the time
+/// since the problem was found.
+public struct Dismissal: Equatable, Sendable {
+  /// As it was read.
+  var problem: StoredProblem
+  var rate: Share
+  var reason: String
+  var who: String
+}
+
+extension Dismissal: Judged {
+  public var subject: ProblemID { problem.id }
+  public var basis: StoredProblem? { problem }
+
+  public static func basis(of problem: ProblemID, readBy tx: ReadTx) throws -> StoredProblem? {
+    try tx.problem(problem)
+  }
+
+  public func write(by writer: inout WriterOfWhatStands) throws -> [ProblemNews] {
+    try writer.tx.dismiss(problem.id, rate: rate, reason: reason, who: who, at: writer.now)
+    return []
+  }
+}
+
+/// A rise as it joins the problem of its cause.
+public struct Rise: Equatable, Sendable {
+  public var suspect: Suspect
+  /// The problem that its cause had, as it was read.
+  var problem: StoredProblem?
+}
+
+extension Rise: Judged {
+  public var subject: (cause: Cause, project: ProjectID) {
+    (suspect.cause, suspect.service.project)
+  }
+  public var basis: StoredProblem? { problem }
+
+  public static func basis(of asked: (cause: Cause, project: ProjectID), readBy tx: ReadTx) throws
+    -> StoredProblem?
+  {
+    try tx.problem(of: asked.cause, in: asked.project)
+  }
+
+  public func write(by writer: inout WriterOfWhatStands) throws -> [ProblemNews] {
+    try [
+      writer.tx.found(
+        suspect.cause, by: suspect.facts.rule, title: suspect.title, of: suspect.service,
+        in: suspect.release, at: writer.now
+      ) { suspect.facts }
+    ].compactMap(\.self)
+  }
+}
+
+extension ReadTx {
+  /// What a dismissal of the problem at `now` is to write, nil where there is no such problem.
+  public func dismissal(of id: ProblemID, reason: String, who: String, at now: Timestamp) throws
+    -> Dismissal?
+  {
+    guard let problem = try Dismissal.basis(of: id, readBy: self) else { return nil }
+    return Dismissal(
+      problem: problem, rate: try rate(of: problem, at: now), reason: reason, who: who)
+  }
+
+  /// Judges a problem that somebody marked: whether its fix holds, whether its share rose again, and whether one that was
+  /// dismissed comes more often. `asking` is of how many a look asks. Nil where it stays as it is.
+  public func judge(_ id: ProblemID, asking: Int, at now: Timestamp) throws -> Judgement? {
+    guard let problem = try Judgement.basis(of: id, readBy: self), let mark = problem.mark
+    else { return nil }
+    let rule = problem.facts.rule
     if case .dismissed(let dismissal) = mark {
       let since: Share
       if rule.countsWhatItFinds {
-        since = try read.rate(of: problem, at: now)
+        since = try rate(of: problem, at: now)
       } else {
         // the hour in which it was dismissed is of both
-        since = try read.sharesOfAProblem(
+        since = try sharesOfAProblem(
           problem, days: daysOfARise, from: dismissal.at.hour + 1, at: now
         ).reduce(Share(0, of: 0)) { $0 + $1.share }
       }
       guard since.hasRisen(over: dismissal.rate, least: returnsAt, asking: asking) else {
         return nil
       }
-      try reopen(
-        problem, .moreOften(since), facts: problem.facts, in: problem.release, found: problem.found,
-        who: nil, at: now)
-      return news(.moreOften)
+      return Judgement(problem: problem, cameTo: .moreOften(since))
     }
     if rule.isOfARise, let back = try roseAgain(problem, asking: asking, at: now) {
-      try reopen(
-        problem, .back(back.facts), facts: back.facts, in: back.release, found: 0, who: nil, at: now
-      )
-      return news(.back)
+      return Judgement(problem: problem, cameTo: .back(back.facts, in: back.release))
     }
-    guard problem.state == .fixed, let (measure, liveAt) = try read.fixMeasure(of: problem, at: now)
+    guard problem.state == .fixed, let (measure, liveAt) = try fixMeasure(of: problem, at: now)
     else { return nil }
-    if measure.told == .holds { return try set(.gone, .gone(measure), .gone) }
+    if measure.told == .holds { return Judgement(problem: problem, cameTo: .gone(measure)) }
     // of one that is met still the runs will tell, and it stays marked until they do
     guard measure.since.count == 0, liveAt.adding(quietAfter) <= now else { return nil }
-    return try set(.quiet, .quiet(measure), .quiet)
+    return Judgement(problem: problem, cameTo: .quiet(measure))
   }
 
-  /// Whether the share of a fixed problem is again over the one before it, in the releases that hold the fix.
+  /// Whether the share of a fixed problem is again over the one before it, since any of the releases that hold the fix.
   private func roseAgain(_ problem: StoredProblem, asking: Int, at now: Timestamp) throws -> (
     facts: ProblemFacts, release: ReleaseID
   )? {
-    let holding = try read.sharesOfAProblem(problem, days: daysOfARise, at: now).filter {
-      try read.holdsTheFix($0.release, of: problem.id)
-    }
-    let since = holding.reduce(Share(0, of: 0)) { $0 + $1.share }
-    guard let release = holding.last(where: { $0.share.count > 0 })?.release,
-      since.hasRisen(over: problem.facts.before, asking: asking)
+    var counted = try countedLately(of: service(problem.service), at: now).in
+    counted.releases = try releasesAsked(of: problem, among: counted.releases)
+    guard let rise = try rise(of: problem.cause, over: problem.facts, in: counted),
+      isARise(rise.chance, asking: asking)
     else { return nil }
-    switch problem.facts {
-    case .slower(var slowdown):
-      slowdown.longer = since
-      if let p95 = try p95(of: problem, in: holding.map(\.release), at: now) { slowdown.p95 = p95 }
-      return (.slower(slowdown), release)
-    default:
-      return (.more(.init(since: since, before: problem.facts.before)), release)
-    }
+    return (rise.facts, rise.release)
   }
-}
 
-extension WriteTx {
-  /// The place of the p95 of the slow name's runs in the releases together, of the days that a rise is asked of.
-  private func p95(of problem: StoredProblem, in releases: [ReleaseID], at now: Timestamp) throws
-    -> Int?
-  {
-    guard let name = problem.cause.name else { return nil }
-    let counted = try read.countedLately(of: read.service(problem.service), at: now).in
-    let durations = try read.durations(of: name, in: counted)
-    return releases.compactMap { durations[$0] }.reduce(into: RunDurations()) { $0 += $1 }.p95
+  /// The suspect as it joins the problem of its cause, which takes a rise of the releases that it is asked of alone (`releasesAsked`). So of a
+  /// rise since a release that is none of them, or that one after it is none of, it is asked whether these rose over the same share, and the
+  /// suspect is of these. Nil where they did not.
+  public func asItJoins(_ suspect: Suspect, asking: Int, at now: Timestamp) throws -> Rise? {
+    let held = try Rise.basis(of: (suspect.cause, suspect.service.project), readBy: self)
+    let asIs = Rise(suspect: suspect, problem: held)
+    // of a rise that is marked fixed `judge` alone says that it is back, and `found` tells nothing
+    if let held, case .fixed = held.mark, held.facts.rule.isOfARise { return asIs }
+    var counted = try countedLately(of: suspect.service, at: now).in
+    let since = counted.releases.filter { $0.rawValue >= suspect.release.rawValue }
+    guard try releasesAsked(of: held, among: since) != since else { return asIs }
+    counted.releases = try releasesAsked(of: held, among: counted.releases)
+    guard let rise = try rise(of: suspect.cause, over: suspect.facts, in: counted),
+      isARise(rise.chance, asking: asking)
+    else { return nil }
+    var suspect = suspect
+    (suspect.facts, suspect.release, suspect.chance) = rise
+    return Rise(suspect: suspect, problem: held)
+  }
+
+  /// The least likely rise of the cause's share over the one before the rise that `facts` are of, among the live releases
+  /// that are asked: of each of these it is asked whether it and all after it that are asked rose, as `risen` and `slowed` ask of
+  /// what is new, and over that share with those of them before it. So it is with each caller counted once a day, and of a slow name by the p95
+  /// too, that of the ones before it where theirs is the longer one. The facts are those of the releases from the one that it answers on.
+  func rise(
+    of cause: Cause, over facts: ProblemFacts, in counted: CountedIn
+  ) throws -> (facts: ProblemFacts, release: ReleaseID, chance: Double)? {
+    var slowdown: ProblemFacts.Slowdown?
+    if case .slower(let facts) = facts { slowdown = facts }
+    let shares = try shares(of: cause, longerThan: slowdown?.p95Before, in: counted)
+    var found = rises(shares, over: facts.before).map { (rise: $0, p95: 0) }
+    // the callers are read of what rose alone: with each of them once it is no more
+    guard !found.isEmpty else { return nil }
+    // lookup: the durations of a slow name's release, found by the release
+    var durations: [ReleaseID: RunDurations] = [:]
+    if let slowdown, let name = cause.name {
+      durations = try self.durations(of: name, in: counted)
+      found = found.compactMap { rise, _ in
+        let since = durations.sum { $0.rawValue >= rise.release.rawValue }
+        guard let p95 = since.p95, isSlower(p95, than: slowdown.p95Before) else { return nil }
+        return (rise, p95)
+      }
+    }
+    let ofCallers = try chancesByCaller(
+      found.map(\.rise), of: cause, over: facts.before, longerThan: slowdown?.p95Before, durations,
+      in: counted)
+    let rises = zip(found, ofCallers).compactMap { found, asked in
+      asked.map {
+        (since: $0.since, release: found.rise.release, p95: found.p95, chance: $0.chance)
+      }
+    }
+    guard let least = rises.min(by: { $0.chance < $1.chance }) else { return nil }
+    guard var slowdown else {
+      return (
+        .more(.init(since: least.since, before: facts.before)), least.release, least.chance
+      )
+    }
+    (slowdown.longer, slowdown.p95) = (least.since, least.p95)
+    return (.slower(slowdown), least.release, least.chance)
   }
 }
 

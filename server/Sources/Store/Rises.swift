@@ -18,6 +18,56 @@ public struct Suspect: Equatable, Sendable {
   public var isToldOf = false
 }
 
+/// The suspects of a service that a look holds, `maxSuspectsOfAService` at the most, in the order in which they were found: past that the one
+/// goes that chance explains best.
+public struct HeldSuspects: Equatable, Sendable {
+  public private(set) var suspects: [Suspect] = []
+  public private(set) var leftOut = 0
+
+  public init() {}
+
+  public mutating func add(_ found: [Suspect]) {
+    for suspect in found {
+      suspects.append(suspect)
+      guard suspects.count > maxSuspectsOfAService,
+        let likeliest = suspects.indices.max(by: { suspects[$0].chance < suspects[$1].chance })
+      else { continue }
+      suspects.remove(at: likeliest)
+      leftOut += 1
+    }
+  }
+}
+
+/// How far a look came through the groups, by the day on which each was met last and its id.
+public struct GroupPlace: Equatable, Sendable {
+  public var seenDay: Int64
+  public var group: GroupID
+}
+
+/// A group of which the hour's look found that its problem is to open in the release.
+public struct GroupToOpen: Equatable, Sendable {
+  public var group: GroupID
+  public var release: ReleaseID
+  var project: ProjectID
+  /// The problem that it had, as it was read.
+  var problem: StoredProblem?
+}
+
+extension GroupToOpen: Judged {
+  public var subject: (group: GroupID, project: ProjectID) { (group, project) }
+  public var basis: StoredProblem? { problem }
+
+  public static func basis(of asked: (group: GroupID, project: ProjectID), readBy tx: ReadTx)
+    throws -> StoredProblem?
+  {
+    try tx.problem(of: .group(asked.group), in: asked.project)
+  }
+
+  public func write(by writer: inout WriterOfWhatStands) throws -> [ProblemNews] {
+    try writer.tx.met(group, in: release, trace: nil, reading: &writer.wholes)
+  }
+}
+
 /// What an hour's look asked of a part of a service: how many shares, and which of them are suspects.
 public struct Asked: Equatable, Sendable {
   public var shares = 0
@@ -26,14 +76,15 @@ public struct Asked: Equatable, Sendable {
   public init() {}
 }
 
-/// The most rows of an end that say how often one caller had it, the newest of the releases since a rise and of those before it, each the
-/// half of it, and of how many of them it is asked what ran inside.
+/// The most rows of a rise that say how often one caller had it, the newest of each of its ends in the releases since it and in those before
+/// it, each side the half of it, and of how many of them it is asked what ran inside.
 /// Guesses, measured on no app.
 let maxRowsOfASuspect = 5_000
 let runsLookedInto = 40
 
-/// The most hosts whose silence may tell of a failure of an app, those that fell silent last. A guess, measured on no app.
-private let maxSilencesLookedAt = 100
+/// The most suspects of a service that an hour's look holds until it knows which are a thing of their own: those that chance explains
+/// least. A guess, measured on no app.
+public let maxSuspectsOfAService = 200
 
 /// A name of an operation, as the hour's look goes through them.
 public struct AskedName: Equatable, Sendable {
@@ -81,8 +132,8 @@ extension ReadTx {
       }
       guard let found = risen(shares) else { continue }
       let rows = try rowsOfAnEnd(
-        of: name.id, outcome: outcome, word: word, slowerThan: nil, roseIn: found.release,
-        in: counted)
+        of: name.id, outcome: outcome, word: word, slowerThan: nil,
+        roseIn: found.release, in: counted)
       guard let risen = ofCallers(found, rows) else { continue }
       asked.suspects.append(
         try suspect(
@@ -97,15 +148,16 @@ extension ReadTx {
     {
       let rows = try rowsOfAnEnd(
         of: name.id, outcome: .ok, word: nil,
-        slowerThan: durationBuckets[min(slowed.facts.p95Before, durationBuckets.count - 1)],
-        roseIn: slowed.release, in: counted)
+        slowerThan: slowed.facts.p95Before, roseIn: slowed.release, in: counted)
       let found = Risen(
         since: slowed.facts.longer, before: slowed.facts.longerBefore, release: slowed.release,
         chance: slowed.chance)
       if let risen = ofCallers(found, rows) {
+        var facts = slowed.facts
+        (facts.longer, facts.longerBefore) = (risen.since, risen.before)
         asked.suspects.append(
           try suspect(
-            .slow(name.id), name.name, of: service, facts: .slower(slowed.facts),
+            .slow(name.id), name.name, of: service, facts: .slower(facts),
             release: slowed.release, chance: risen.chance, rows: rows))
       }
     }
@@ -122,7 +174,6 @@ extension ReadTx {
     let looked = rows.lazy.filter { $0.release.rawValue >= release.rawValue }.prefix(runsLookedInto)
     guard !looked.isEmpty else { return suspect }
     let isSlow = facts.rule == .slower
-    let silences = service.kind == .app && !isSlow ? try silences(in: service.project) : []
     let toldBy = service.kind.toldBy
     var told = 0
     // lookup: how many of the runs had something of the cause inside them, found by the cause
@@ -132,8 +183,8 @@ extension ReadTx {
       let ran = ranInside(
         row.span, among: try runs(ofTrace: trace, in: service.project, of: toldBy))
       let isOfASilence =
-        !ran.contains { $0.service != service.id }
-        && silences.contains { $0.from <= row.at && row.at <= $0.to }
+        try service.kind == .app && !isSlow && !ran.contains { $0.service != service.id }
+        && wasSilent(aServerOf: service.project, at: row.at)
       if try !isSlow
         && (isOfASilence || hasAnErrorWithAProblem(trace: trace, in: service.project, of: toldBy))
       {
@@ -150,105 +201,165 @@ extension ReadTx {
     return suspect
   }
 
-  /// When a server of the project was silent, as far as the newest problems of its hosts tell of it: from the last sign of a process until
-  /// the next start of one of its service, on whichever host, as one that is taken away for good leaves the others to serve.
-  private func silences(in project: ProjectID) throws -> [Absence] {
-    try db.rows(
+  /// Whether a server of the project was silent at `time`, as far as a look has told of it (`silences`). The newest silence of a service that
+  /// began by then says it: an older one ended by the sign that the newer begins with.
+  private func wasSilent(aServerOf project: ProjectID, at time: Timestamp) throws -> Bool {
+    try db.row(
       """
-      SELECT cause, facts FROM problems WHERE project_id = \(project.rawValue) AND (cause BETWEEN '{"restarted"' AND '{"restarted#'
-      OR cause BETWEEN '{"silent"' AND '{"silent#') ORDER BY found_at DESC LIMIT \(maxSilencesLookedAt)
-      """
-    ).compactMap { row in
-      let service: ServiceID
-      switch try row.json("cause") as Cause {
-      case .silent(let of, _), .restarted(let of, _): service = of
-      case .group, .end, .slow, .silentFlow, .notFollowed: return nil
+      SELECT 1 FROM services CROSS JOIN silences ON silences.id = (SELECT id FROM silences WHERE service_id = services.id
+      AND from_at <= \(time.rawValue) ORDER BY from_at DESC LIMIT 1)
+      WHERE services.project_id = \(project.rawValue) AND (to_at IS NULL OR to_at >= \(time.rawValue)) LIMIT 1
+      """) != nil
+  }
+
+  /// The share since each of the rises with each caller counted once a day, and how often chance would have it so over `before` and over
+  /// what came earlier, counted so too: nil where it is no rise any more. The rows are read once for all of them, and the events of a group say no
+  /// caller. `durations` are those of a slow name by release, whose runs longer than `place` are the share.
+  // lookup: as of `durations`
+  func chancesByCaller(
+    _ rises: [Risen], of cause: Cause, over before: Share, longerThan place: Int?,
+    _ durations: [ReleaseID: RunDurations], in counted: CountedIn
+  ) throws -> [(since: Share, chance: Double)?] {
+    guard !rises.isEmpty, let first = counted.releases.first else { return [] }
+    let rows: [RowOfAnEnd]
+    switch cause {
+    case .end(let name, let outcome, let word):
+      rows = try rowsOfAnEnd(
+        of: name, outcome: outcome, word: word.rawValue, slowerThan: nil, roseIn: first, in: counted
+      )
+    case .slow(let name):
+      rows = try rowsOfAnEnd(
+        of: name, outcome: .ok, word: nil, slowerThan: place, roseIn: first, in: counted)
+    case .group, .restarted, .silent, .silentFlow, .notFollowed: rows = []
+    }
+    return rises.map { rise in
+      let rowsSince = rows.filter { $0.release.rawValue >= rise.release.rawValue }
+      let rowsBefore = rows.filter { $0.release.rawValue < rise.release.rawValue }
+      let since = onceACaller(rise.since, rowsSince)
+      var (later, earlier) = (since, onceACaller(rise.before, rowsBefore))
+      if let place, earlier.isUsual(beside: before) {
+        let durationsSince = durations.sum { $0.rawValue >= rise.release.rawValue }
+        let durationsBefore = durations.sum { $0.rawValue < rise.release.rawValue }
+        // their own p95 with each caller counted once a day, where it is longer than the one before the problem
+        var own = place
+        while !earlier.isPastTheP95 {
+          own += 1
+          earlier = onceACaller(durationsBefore, longerThan: own, rowsBefore)
+        }
+        if own > place { later = onceACaller(durationsSince, longerThan: own, rowsSince) }
       }
-      let lastSign: Timestamp
-      switch try row.json("facts") as ProblemFacts {
-      case .silentProcess(let silent): lastSign = silent.lastSign
-      case .restarted(let restart): lastSign = restart.lastSign
-      default: return nil
-      }
-      let next: Timestamp? = try db.row(
-        """
-        SELECT MIN(started_at) AS started_at FROM instances INDEXED BY instances_by_life
-        WHERE service_id = \(service.rawValue) AND last_at > \(lastSign.rawValue) AND started_at > \(lastSign.rawValue) AND counts
-        """)?.rawIfAny("started_at")
-      return Absence(from: lastSign, to: next ?? Timestamp(rawValue: .max))
+      return since.chanceOfRise(over: before, and: earlier, holding: later)
+        .map { (since: since, chance: $0) }
     }
   }
 
-  /// The newest rows of the runs of a name that ended so, or that took longer than so many microseconds, of what its share was counted in
-  /// alone: of each of its ends a page of the releases since the one that rose, and one of those before it. Neither takes the other's
-  /// place, nor does a version that is not live, or an hour whose counts are not whole. Each release says its newest of an end by the index.
+  /// The newest rows of the runs of a name that ended so, or that took longer than those of the bucket of `durationBuckets`, of what its share was counted in
+  /// alone: the half of `maxRowsOfASuspect` in the releases since the one that rose, and as many in those before it, however many ends the
+  /// name has, and however many releases and breaks of the hours they lie in. No end of a release takes another's place: each has an even
+  /// part of what is left when it is asked, the one with the fewest runs by the counts first, so that what one does not fill is the next
+  /// ones'. Where there are more of them than rows to read, those with the most runs have one each.
   private func rowsOfAnEnd(
-    of name: RunNameID, outcome: RunOutcome, word: String?, slowerThan bound: Int64?,
+    of name: RunNameID, outcome: RunOutcome, word: String?, slowerThan place: Int?,
     roseIn rose: ReleaseID, in counted: CountedIn
   ) throws -> [RowOfAnEnd] {
+    let bound = place.map(longest(in:)) ?? -1
     let ofWord: SQL = word.map { " AND word = \($0)" } ?? ""
-    let ends: [Int64] = try db.values(
+    let ends = try db.rows(
       """
-      SELECT id FROM run_ends WHERE name_id = \(name.rawValue) AND outcome = \(outcome.rawValue)\(sql: ofWord) ORDER BY id
-      """)
-    let since = counted.releases.filter { $0.rawValue >= rose.rawValue }
-    let before = counted.releases.filter { $0.rawValue < rose.rawValue }
-    let whole = try storedJSON(counted.wholeTimes)
-    let most = maxRowsOfASuspect / 2
-    return try ends.flatMap { end in
-      try [since, before].flatMap { releases in
-        try db.rows(
-          """
-          SELECT release_id, at, caller, trace_id, span_id FROM (SELECT taken.id FROM json_each(\(try storedJSON(releases.map(\.rawValue))))
-          AS made CROSS JOIN json_each(\(whole)) AS whole CROSS JOIN runs AS taken ON taken.id IN (SELECT id FROM runs
-          WHERE end_id = \(end) AND release_id = made.value AND at >= whole.value ->> 0 AND at < whole.value ->> 1 AND counts
-          ORDER BY at DESC LIMIT \(most)) ORDER BY taken.at DESC LIMIT \(most)) AS newest
-          CROSS JOIN runs ON runs.id = newest.id WHERE duration_us > \(bound ?? -1)
-          """)
-      }.map {
-        RowOfAnEnd(
-          release: try $0.raw("release_id"), at: try $0.raw("at"), caller: try $0["caller"],
-          trace: try $0["trace_id"], span: try $0["span_id"])
+      SELECT end_id, release_id FROM run_ends CROSS JOIN run_hours ON end_id = run_ends.id AND \(sql: try counted.holds())
+      WHERE name_id = \(name.rawValue) AND outcome = \(outcome.rawValue)\(sql: ofWord)
+      GROUP BY end_id, release_id ORDER BY SUM(runs), end_id, release_id
+      """
+    ).map { (end: try $0["end_id"] as Int64, release: try $0.raw("release_id") as ReleaseID) }
+    let whole = counted.wholeTimes.reversed()
+    var rows: [RowOfAnEnd] = []
+    for side in [
+      ends.filter { $0.release.rawValue >= rose.rawValue },
+      ends.filter { $0.release.rawValue < rose.rawValue },
+    ] {
+      var left = maxRowsOfASuspect / 2
+      for (asked, (end, release)) in side.enumerated() {
+        var ofIt = left / (side.count - asked)
+        for time in whole where ofIt > 0 {
+          var read = 0
+          try db.forEachRow(
+            """
+            SELECT at, caller, trace_id, span_id, duration_us FROM runs INDEXED BY runs_by_end_and_release WHERE end_id = \(end)
+            AND release_id = \(release.rawValue) AND at >= \(time[0]) AND at < \(time[1]) AND counts ORDER BY at DESC LIMIT \(ofIt)
+            """
+          ) { row in
+            read += 1
+            let duration: Int64 = try row["duration_us"]
+            guard duration > bound else { return }
+            rows.append(
+              RowOfAnEnd(
+                duration: duration,
+                release: release, at: try row.raw("at"), caller: try row["caller"],
+                trace: try row["trace_id"], span: try row["span_id"]))
+          }
+          ofIt -= read
+          left -= read
+        }
       }
-    }.sorted { $0.at > $1.at }
+    }
+    return rows.sorted { $0.at > $1.at }
   }
 
-  /// Asks of the next groups past `passed` that were met lately. A group that no problem is of, as its release was not live or the
-  /// apps' day was full, is one to open; and one of a `warn` opens by a share that rose alone.
+  /// Asks of the next groups after `passed` that were met in the last `daysOfARise` days, the newest first: one that is met again meanwhile
+  /// is asked of once, by this look or by the next. A group that no problem is of, as its release was not live or the
+  /// apps' day was full, is one to open; so is one whose problem is marked with a fix that a live release holds and met it in after the
+  /// mark, as that one was not live when it did; and one of a `warn` opens by a share that rose alone.
   // lookup: how many shares were asked of a service, found by the service
-  public func askOfGroups(after passed: GroupID, limit: Int, at now: Timestamp) throws -> (
-    last: GroupID?,
-    shares: [ServiceID: Int], suspects: [Suspect], unopened: [(group: GroupID, release: ReleaseID)]
+  public func askOfGroups(after passed: GroupPlace?, limit: Int, at now: Timestamp) throws -> (
+    last: GroupPlace?,
+    shares: [ServiceID: Int], suspects: [Suspect], toOpen: [GroupToOpen]
   ) {
     let day = now.day - Int64(daysOfARise)
+    let afterIt: SQL =
+      passed.map { " AND (groups.seen_day, groups.id) < (\($0.seenDay), \($0.group.rawValue))" }
+      ?? ""
     let rows = try db.rows(
       """
-      SELECT groups.id, groups.service_id, groups.title, groups.is_warning, groups.seen_day, groups.has_hours,
-      problems.id AS problem FROM groups LEFT JOIN problems ON problems.group_id = groups.id
-      WHERE groups.id > \(passed.rawValue) ORDER BY groups.id LIMIT \(limit)
+      SELECT groups.id, groups.service_id, groups.title, groups.is_warning, groups.seen_day
+      FROM groups INDEXED BY groups_by_day
+      WHERE groups.has_hours = 1 AND groups.seen_day >= \(day)\(sql: afterIt)
+      ORDER BY groups.seen_day DESC, groups.id DESC LIMIT \(limit)
       """)
     // lookup: as of the answer
     var shares: [ServiceID: Int] = [:]
     var suspects: [Suspect] = []
-    var unopened: [(group: GroupID, release: ReleaseID)] = []
+    var toOpen: [GroupToOpen] = []
     // lookup: a service's counts, read once a page, found by the service
-    var services: [ServiceID: (of: StoredService, in: CountedIn, wholes: [ReleaseID: Int])] = [:]
+    var services:
+      [ServiceID: (
+        of: StoredService, live: [LiveRelease], in: CountedIn, wholes: [ReleaseID: Int]
+      )] = [:]
     for row in rows {
-      let seen: Int64 = try row["seen_day"]
-      guard seen >= day, try row["has_hours"] else { continue }
       let group: GroupID = try row.raw("id")
       let id: ServiceID = try row.raw("service_id")
       if services[id] == nil {
         let service = try service(id)
-        let counted = try countedLately(of: service, at: now).in
-        services[id] = (service, counted, try wholes(of: service, in: counted))
+        let (live, counted) = try countedLately(of: service, at: now)
+        services[id] = (service, live, counted, try wholes(of: service, in: counted))
       }
-      guard let (service, counted, wholes) = services[id] else { continue }
+      guard let (service, live, counted, wholes) = services[id] else { continue }
       let events = try events(of: group, in: counted)
       if try !row["is_warning"] {
-        let isUnopened: Bool = try (row["problem"] as Int64?) == nil
-        if isUnopened, let first = counted.releases.first(where: { events[$0] ?? 0 > 0 }) {
-          unopened.append((group, first))
+        let problem = try GroupToOpen.basis(of: (group, service.project), readBy: self)
+        // what stands is no thing to open, and is asked nothing
+        if let problem, problem.state == .open || problem.state == .dismissed { continue }
+        let metIt = live.filter { events[$0.id] ?? 0 > 0 }
+        // lookup: whether a release is one of them
+        let asked = Set(try releasesAsked(of: problem, among: metIt.map(\.id)))
+        let first = try metIt.first { release in
+          guard asked.contains(release.id) else { return false }
+          guard let problem else { return true }
+          return try met(group, in: release, afterTheMarkOf: problem, counted)
+        }
+        if let first {
+          toOpen.append(
+            GroupToOpen(
+              group: group, release: first.id, project: service.project, problem: problem))
         }
         continue
       }
@@ -263,12 +374,30 @@ extension ReadTx {
           facts: .more(.init(since: risen.since, before: risen.before)), release: risen.release,
           chance: risen.chance))
     }
-    return (try rows.last?.raw("id"), shares, suspects, unopened)
+    let last = try rows.last.map {
+      GroupPlace(seenDay: try $0["seen_day"], group: try $0.raw("id"))
+    }
+    return (last, shares, suspects, toOpen)
+  }
+
+  /// Whether the release met the group after the problem was marked, by the counts of the hours: whoever marked it had seen what a live
+  /// release met before. What one that was live met in the rest of the mark's hour opened the problem as it was counted; of one that was not live
+  /// that hour is asked too, as nobody was told of it.
+  private func met(
+    _ group: GroupID, in release: LiveRelease, afterTheMarkOf problem: StoredProblem,
+    _ counted: CountedIn
+  ) throws -> Bool {
+    guard case .fixed(let fix) = problem.mark else { return false }
+    var since = counted
+    since.releases = [release.id]
+    since.from = max(counted.from, release.liveAt <= fix.at ? fix.at.hour + 1 : fix.at.hour)
+    return try !events(of: group, in: since).isEmpty
   }
 }
 
 /// A run's row, as it is asked whose it is and what ran inside it.
 private struct RowOfAnEnd {
+  var duration: Int64
   var release: ReleaseID
   var at: Timestamp
   var caller: String?
@@ -281,21 +410,45 @@ private struct CallerOfADay: Hashable {
   var day: Int64
 }
 
-/// The rise with each caller counted once a day, by the rows that are there: who tries again and again would else say of one
-/// person what is said of many. Nil where it is none any more. A run that says no caller is one of its own.
-private func ofCallers(_ found: Risen, _ rows: [RowOfAnEnd]) -> Risen? {
-  func once(_ share: Share, _ rows: [RowOfAnEnd]) -> Share {
-    guard !rows.isEmpty else { return share }
-    // lookup: each caller of a day once
-    let callers = Set(
-      rows.compactMap { row in row.caller.map { CallerOfADay(caller: $0, day: row.at.day) } })
-    let own = rows.count { $0.caller == nil }
-    let part = Double(callers.count + own) / Double(rows.count)
-    return Share(
-      max(min(share.count, 1), Int(holding: (Double(share.count) * part).rounded())), of: share.of)
+/// The share with each caller counted once a day, by the rows that are there of its runs: who tries again and again would else say
+/// of one person what is said of many. A run that says no caller is one of its own.
+private func onceACaller(_ share: Share, _ rows: [RowOfAnEnd]) -> Share {
+  guard !rows.isEmpty else { return share }
+  // lookup: each caller of a day once
+  let callers = Set(
+    rows.compactMap { row in row.caller.map { CallerOfADay(caller: $0, day: row.at.day) } })
+  let own = rows.count { $0.caller == nil }
+  let part = Double(callers.count + own) / Double(rows.count)
+  return Share(
+    max(min(share.count, 1), Int(holding: (Double(share.count) * part).rounded())), of: share.of)
+}
+
+/// The runs longer than those of the bucket, with each caller counted once a day.
+private func onceACaller(
+  _ durations: RunDurations, longerThan place: Int, _ rows: [RowOfAnEnd]
+) -> Share {
+  onceACaller(durations.longer(than: place), rows.filter { $0.duration > longest(in: place) })
+}
+
+/// The longest duration of the bucket that is asked of rows: the bucket past them all has none longer, and is asked by the last bound.
+private func longest(in place: Int) -> Int64 {
+  durationBuckets[min(place, durationBuckets.count - 1)]
+}
+
+// lookup: as of its use
+extension [ReleaseID: RunDurations] {
+  /// Of the releases that `isAmong`, together.
+  func sum(_ isAmong: (ReleaseID) -> Bool) -> RunDurations {
+    reduce(into: RunDurations()) { if isAmong($1.key) { $0 += $1.value } }
   }
-  let since = once(found.since, rows.filter { $0.release.rawValue >= found.release.rawValue })
-  let before = once(found.before, rows.filter { $0.release.rawValue < found.release.rawValue })
+}
+
+/// The rise with each caller counted once a day. Nil where it is none any more.
+private func ofCallers(_ found: Risen, _ rows: [RowOfAnEnd]) -> Risen? {
+  let since = onceACaller(
+    found.since, rows.filter { $0.release.rawValue >= found.release.rawValue })
+  let before = onceACaller(
+    found.before, rows.filter { $0.release.rawValue < found.release.rawValue })
   guard let chance = since.chanceOfRise(over: before), chance < riseChance else { return nil }
   return Risen(since: since, before: before, release: found.release, chance: chance)
 }

@@ -83,3 +83,22 @@ private func after(_ came: [Came]) async throws -> (liveAt: Int64?, installs: In
     #expect(live == now)
   }
 }
+
+/// A registration takes `commitsOfARelease` commits, each counted once however often it is written, and refuses one more.
+@Test func aRegistrationTakesAsManyCommitsAsAReleaseHasEachOnce() async throws {
+  try await withService { service, _, _ in
+    func register(_ numbers: some Sequence<Int>) async throws -> Int {
+      let lines = numbers.map { String(repeating: "a", count: 36) + String(1_000 + $0) }
+      return try await service.register(
+        slug: "shop", service: "shop-api", version: "c1", build: "",
+        commits: lines.joined(separator: "\n"), now: now)
+    }
+    let twice = try await register([1, 2, 1, 1, 2])
+    #expect(twice == 2)
+    let most = try await register(Array(1...commitsOfARelease) + [1, 1])
+    #expect(most == commitsOfARelease)
+    await #expect(throws: RegistrationRefusal.tooManyCommits) {
+      try await register(1...(commitsOfARelease + 1))
+    }
+  }
+}

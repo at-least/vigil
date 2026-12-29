@@ -2,24 +2,30 @@ public import Domain
 import Store
 
 /// When the door refused a server's call for a reason of vigil's own (its rate limit, no room, a failure), since the last look took it:
-/// an actor, as the routes tell it and the minute's look asks.
+/// an actor, as the routes tell it and the minute's look asks. It holds one time for each project at the most, and one for the calls of
+/// which the door did not know whose they were.
 actor DoorRefusals {
-  private var refused: Absence?
+  // lookup: the time of a project's refusals, found by its slug, and by nil that of the calls of which nobody knows the project
+  private var refused: [String?: Absence] = [:]
 
-  func refusedAServer(at now: Timestamp) {
-    refused = Absence(from: min(refused?.from ?? now, now), to: max(refused?.to ?? now, now))
+  func refusedAServer(of project: String?, at now: Timestamp) {
+    add(Absence(from: now, to: now), of: project)
   }
 
-  func take() -> Absence? {
-    defer { refused = nil }
-    return refused
+  func take() -> [ServersNotHeard] {
+    defer { refused = [:] }
+    return refused.map { ServersNotHeard(project: $0.key, time: $0.value) }
+      .sorted { ($0.project ?? "") < ($1.project ?? "") }
   }
 
   /// Gives back what a look took that could not be stored.
-  func giveBack(_ absence: Absence) {
-    refused = Absence(
-      from: min(refused?.from ?? absence.from, absence.from),
-      to: max(refused?.to ?? absence.to, absence.to))
+  func giveBack(_ taken: [ServersNotHeard]) {
+    for one in taken { add(one.time, of: one.project) }
+  }
+
+  private func add(_ time: Absence, of project: String?) {
+    let held = refused[project] ?? time
+    refused[project] = Absence(from: min(held.from, time.from), to: max(held.to, time.to))
   }
 }
 
@@ -30,7 +36,9 @@ public struct Look: Equatable, Sendable {
   public var transactions = 0
   public var problems: [ProblemNews] = []
   /// The times in which vigil could not hear a server that this look was the first to know of.
-  public var absences: [Absence] = []
+  public var absences: [ServersNotHeard] = []
+  /// The suspects that the hour's found and did not judge, as it held `maxSuspectsOfAService` that chance explains less.
+  public var suspectsLeftOut = 0
   public var duration = Duration.zero
   /// The longest that one of its writes held the writer, its wait for it among it.
   public var longestTransaction = Duration.zero
@@ -81,18 +89,23 @@ private struct LookUnderWay {
     return came
   }
 
-  /// Makes the pages of a look at a service's processes, each of which answers after which the next one goes on.
+  /// Makes the pages of a look at the processes of `service`: each is judged beside the writer, and answers after which the next one goes on.
   mutating func processes(
+    of service: StoredService, at now: Timestamp,
     _ page:
-      @Sendable (WriteTx, _ passed: String?) throws -> (
-        last: String?, problems: [ProblemNews]
-      )
+      @Sendable (ReadTx, _ passed: String?) throws -> (last: String?, lost: [LostProcess])
   ) async throws {
     var passed: String?
     repeat {
       try Task.checkCancellation()
-      let (last, problems) = try await write { [passed] tx in try page(tx, passed) }
-      came.problems += problems
+      let (last, lost) = try await store.read { [passed] tx in try page(tx, passed) }
+      if lost.isEmpty {
+        wentOn()
+      } else {
+        came.problems += try await write { tx in
+          try tx.carryOut(lost, at: now).news
+        }
+      }
       passed = last
     } while passed != nil
   }
@@ -103,9 +116,10 @@ private let groupsAPage = 200
 private let judgedAPage = 100
 
 extension Service {
-  /// Takes that the door refused a server's call: until its SDK has sent again, vigil could not hear that it lives or stopped.
-  public func refusedAServer(at now: Timestamp) async {
-    await refusals.refusedAServer(at: now)
+  /// Takes that the door refused a call of a server of the project with the slug `project`, nil where it failed before it knew whose the
+  /// call was: until the server's SDK has sent again, vigil could not hear that it lives or stopped.
+  public func refusedAServer(of project: String?, at now: Timestamp) async {
+    await refusals.refusedAServer(of: project, at: now)
   }
 
   /// Once a minute, and as vigil starts (`isTheFirst`): looks at the runs that came since the last look and at the processes
@@ -128,7 +142,7 @@ extension Service {
         try tx.beginMinute(at: now, isTheFirst: isTheFirst, refused: refused)
       }
     } catch {
-      if let refused { await refusals.giveBack(refused) }
+      await refusals.giveBack(refused)
       throw error
     }
     var isLast = false
@@ -139,10 +153,9 @@ extension Service {
       look.came.problems += page.problems
       isLast = page.isLast
     }
-    for service in try await store.read({ tx in try tx.servers() })
-    where try await store.read({ tx in try tx.hasUnheard(of: service.id, at: now) }) {
-      try await look.processes { tx, passed in
-        try tx.lookForRestarts(of: service, after: passed, limit: judgedAPage, at: now)
+    for service in try await store.read({ tx in try tx.servers() }) {
+      try await look.processes(of: service, at: now) { tx, passed in
+        try tx.killedProcesses(of: service, after: passed, limit: judgedAPage, at: now)
       }
     }
   }
@@ -166,32 +179,30 @@ extension Service {
     // a silence comes first, as it tells of what an app failed by
     for service in try await store.read({ tx in try tx.servers() }) {
       try Task.checkCancellation()
-      try await look.processes { tx, passed in
-        try tx.lookForSilentProcesses(of: service, after: passed, limit: judgedAPage, at: now)
+      try await look.processes(of: service, at: now) { tx, passed in
+        try tx.silentProcesses(of: service, after: passed, limit: judgedAPage, at: now)
       }
-      look.came.problems += try await look.write { tx in
-        try tx.lookForSilentFlows(of: service, at: now)
+      for flow in try await store.read({ tx in try tx.flowsWithALongestSilence(of: service.id) }) {
+        try Task.checkCancellation()
+        let silent = try await store.read { tx in try tx.silence(of: flow, of: service, at: now) }
+        look.wentOn()
+        guard let silent else { continue }
+        look.came.problems += try await look.write { tx in
+          try tx.carryOut([silent], at: now).news
+        }
       }
     }
-    var judged = 0
-    repeat {
-      try Task.checkCancellation()
-      let page = try await look.write { tx in
-        try tx.lookForWhatDidNotFollow(at: now, limit: judgedAPage)
-      }
-      judged = page.judged
-      look.came.asked += judged
-      look.came.problems += page.problems
-    } while judged == judgedAPage
+    try await lookForWhatDidNotFollow(&look, now: now)
 
     let (ofGroups, sharesOfGroups) = try await lookAtGroups(now: now, in: &look)
     for project in try await store.read({ tx in try tx.projects() }) {
-      var suspects = ofGroups.filter { $0.service.project == project.id }
+      var suspects: [Suspect] = []
       // lookup: how many shares were asked of a service, found by the service
       var asking: [ServiceID: Int] = [:]
       let services = try await store.read { tx in try tx.services(project: project.id) }
       for service in services {
         var shares = sharesOfGroups[service.id] ?? 0
+        var held = ofGroups[service.id] ?? HeldSuspects()
         let names = try await store.read { tx in try tx.namesAsked(of: service.id) }
         for name in names {
           try Task.checkCancellation()
@@ -202,31 +213,38 @@ extension Service {
             return try tx.askOf(name, of: service, releases: releases, in: counted)
           }
           shares += asked.shares
-          suspects += asked.suspects
+          held.add(asked.suspects)
           look.wentOn()
         }
+        suspects += held.suspects
+        look.came.suspectsLeftOut += held.leftOut
         asking[service.id] = shares
         look.came.asked += shares
       }
       let rose = suspects.filter { isARise($0.chance, asking: asking[$0.service.id] ?? 1) }
-      var own =
+      let ofThemselves =
         rose.isEmpty
         ? []
         : try await store.read { tx in
           try ofTheirOwn(rose) { cause in
             try tx.problem(of: cause, in: project.id).map { !$0.state.isOver } ?? false
           }
-        }[...]
+        }
+      var own: ArraySlice<Rise> = []
+      for suspect in ofThemselves {
+        let asking = asking[suspect.service.id] ?? 1
+        if let joins = try await store.read({ tx in
+          try tx.asItJoins(suspect, asking: asking, at: now)
+        }) {
+          own.append(joins)
+        }
+        look.wentOn()
+      }
       while !own.isEmpty {
         let page = own.prefix(judgedAPage)
         own = own.dropFirst(judgedAPage)
         look.came.problems += try await look.write { tx in
-          try page.compactMap { suspect in
-            try tx.found(
-              suspect.cause, by: suspect.facts.rule, title: suspect.title, of: suspect.service,
-              in: suspect.release, at: now
-            ) { suspect.facts }
-          }
+          try tx.carryOut(page, at: now).news
         }
       }
       for service in services {
@@ -239,8 +257,13 @@ extension Service {
           for problem in page {
             try Task.checkCancellation()
             let asking = asking[service.id] ?? 1
+            let judgement = try await store.read { tx in
+              try tx.judge(problem, asking: asking, at: now)
+            }
+            look.wentOn()
+            guard let judgement else { continue }
             look.came.problems += try await look.write { tx in
-              try [tx.judge(problem, asking: asking, at: now)].compactMap(\.self)
+              try tx.carryOut([judgement], at: now).news
             }
           }
           look.came.asked += page.count
@@ -251,18 +274,41 @@ extension Service {
     try await look.write { tx in try tx.endHour(at: now) }
   }
 
-  /// Opens the problems of the groups that have none yet, and answers the groups of a `warn` whose share rose.
-  // lookup: how many shares of groups were asked of a service, found by the service
+  /// Judges the runs that another flow was to follow by now, beside the writer, and holds it a page at a time for what that came to: each
+  /// is away then, or due later, but one whose basis moved, which stays as it is and is passed.
+  private func lookForWhatDidNotFollow(_ look: inout LookUnderWay, now: Timestamp) async throws {
+    var passed: AwaitedRun?
+    while true {
+      let due = try await store.read { [passed] tx in
+        try tx.awaitedRuns(dueAt: now, after: passed, limit: judgedAPage)
+      }
+      guard let last = due.last else { return }
+      passed = last
+      var judged: [JudgedRun] = []
+      for run in due {
+        try Task.checkCancellation()
+        judged.append(try await store.read { tx in try tx.judge(run, at: now) })
+        look.wentOn()
+      }
+      look.came.asked += judged.count
+      look.came.problems += try await look.write { [judged] tx in
+        try tx.carryOut(judged, at: now).news
+      }
+    }
+  }
+
+  /// Opens the problems of the groups that have none yet or whose fix did not hold before its release was live, and answers the groups of a `warn` whose share rose.
+  // lookup: those suspects, and how many shares of groups were asked, of a service, found by the service
   private func lookAtGroups(
     now: Timestamp, in look: inout LookUnderWay
   ) async throws -> (
-    suspects: [Suspect],
-    shares: [ServiceID: Int]
+    suspects: [ServiceID: HeldSuspects], shares: [ServiceID: Int]
   ) {
-    var suspects: [Suspect] = []
+    // lookup: as of the answer
+    var suspects: [ServiceID: HeldSuspects] = [:]
     // lookup: as of the answer
     var shares: [ServiceID: Int] = [:]
-    var passed = GroupID(rawValue: 0)
+    var passed: GroupPlace?
     while true {
       try Task.checkCancellation()
       let page = try await store.read { [passed] tx in
@@ -271,12 +317,12 @@ extension Service {
       look.wentOn()
       guard let last = page.last else { return (suspects, shares) }
       passed = last
-      suspects += page.suspects
+      for suspect in page.suspects { suspects[suspect.service.id, default: .init()].add([suspect]) }
       shares.merge(page.shares, uniquingKeysWith: +)
-      if !page.unopened.isEmpty {
-        let unopened = page.unopened
+      if !page.toOpen.isEmpty {
+        let toOpen = page.toOpen
         look.came.problems += try await look.write { tx in
-          try unopened.flatMap { try tx.met($0.group, in: $0.release, trace: nil, at: now) }
+          try tx.carryOut(toOpen, at: now).news
         }
       }
     }

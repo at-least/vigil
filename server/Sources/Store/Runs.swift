@@ -192,7 +192,7 @@ extension WriteTx {
   }
 
   /// A sign of life of a server's process at `now`, with what its batch said of it. That it stopped stands, whatever comes
-  /// after it.
+  /// after it. One of production's ends the silence of its service: as it started, or now where it had lived before.
   public func sawInstance(
     _ instance: String, host: String, of service: ServiceID, release: ReleaseID,
     startedAt: Timestamp, stoppedAt: Timestamp?, counts: Bool, at now: Timestamp
@@ -205,6 +205,13 @@ extension WriteTx {
       ON CONFLICT DO UPDATE SET release_id = excluded.release_id, started_at = excluded.started_at,
       last_at = MAX(last_at, excluded.last_at), stopped_at = COALESCE(excluded.stopped_at, stopped_at), is_judged = 0,
       counts = excluded.counts
+      """)
+    guard counts else { return }
+    try db.execute(
+      """
+      UPDATE silences INDEXED BY silences_going_on
+      SET to_at = CASE WHEN \(startedAt.rawValue) > from_at THEN MIN(\(startedAt.rawValue), \(now.rawValue)) ELSE \(now.rawValue) END
+      WHERE service_id = \(service.rawValue) AND to_at IS NULL
       """)
   }
 }

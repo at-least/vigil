@@ -257,7 +257,7 @@ tables of runs, of counts by the hour and of a sender's day.
 - **`instances`**: a server's processes alone, written once an instance and never
   swept (a process may outlive `keptDays`, and its row is one a start). `is_judged` is set once a look has told what became of one that
   fell silent, and taken back as it sends again.
-- **`problems`**, **`problem_log`**, **`problem_fix_releases`**, **`looks`**, **`absences`**, **`awaited`** and **`first_installs`**: 6.8 and 6.1.
+- **`problems`**, **`problem_log`**, **`problem_fix_releases`**, **`looks`**, **`absences`**, **`silences`**, **`awaited`** and **`first_installs`**: 6.8 and 6.1.
 - **`symbol_files`**: the ids one file answers for name that one file.
 - **`tool_days`**: how often each agent tool is called, and the bytes of what it answered.
 - **`symbolless_binaries`**: the declared symbol-less binaries, with why a person declared each.
@@ -597,7 +597,9 @@ with none of its text.
   proxy.
 - `POST /api/v1/releases?project=&service=&version=&build=` (a server's without `build`) with the commits, newest first,
   as the body, one whole SHA (40 or 64 hex digits) a line as `gitLogOfARelease` (server/Sources/Domain/Ingest.swift) prints them (LF or
-  CRLF), a line of anything else refused: a registration, answered with `commits`, how many it has. A release
+  CRLF), a line of anything else refused: a registration, answered with `commits`, how many it has, one that stands twice counted once. It
+  takes `commitsOfARelease` of them and refuses a longer list with that command, as what is before the end of a list a release holds by
+  the one that it lists the newest commit of (6.8). A release
   registered again has the later commits. An app's release step sends it last,
   so a release whose symbol files were refused is not registered; a server's deploy step sends it before the new release
   starts.
@@ -1453,46 +1455,93 @@ Service (Problems.swift) and the journal do.
   - A rise is held against all the shares that the look asks of its service, not against its own alone, as many names asked each hour would else open problems by chance.
     It is `leastRise` times the share before at the least, as of many runs the test tells a difference that is no fault.
   - Of the rows that are there each caller counts once a day: who tries again and again says of one person what is said of many.
-    The rows are of what the share was counted in alone, the live releases and the hours that are whole, and of each end a page since the release that rose and one of
-    before it (`rowsOfAnEnd`), so that a version that somebody made up, or the many rows of one side, leave none of the other's callers out.
+    The rows are of what the share was counted in alone, the live releases and the hours that are whole, and of one question so many since the release that rose and as many of
+    before it (`rowsOfAnEnd`), so that a version that somebody made up, or the many rows of one side, leave none of the other's callers out. Of a side each
+    end of the name in each release has an even part of these, and what one does not fill is the others', so that neither the number of the ends, nor that of the
+    releases, nor that of the breaks in the hours makes a rise dearer or is held in memory, and one with many rows leaves none of another's out.
     In a small shop a word that comes twice as often is told later by it, often by most of a day, and now and then not within days: of its few callers more are then
     refused again on the same day, so the share that is counted rises by less than the word does.
   - The hours of a day whose counts were not whole are left out, and `(other)` and `cancelled` are asked of nothing: what stands under them is of any number of causes.
     `whatIsNotTold` says which days and how many groups that leaves.
   - Of an end or a slow name that holds another one in most of its runs, the inner one is told (`ofTheirOwn`), as there the fault is: where it rose too, or has a
     problem that is not over (`ProblemState.isOver`), as one that is gone or quiet says nothing of what is met now. And an app's end that failed
-    while a server was silent, or whose error has a problem, is told by that. A server was silent from the last sign of the process until the next start of
-    one of its service on whichever host, as one that is taken away for good leaves the others to serve.
+    while a server was silent, or whose error has a problem, is told by that. A server was silent only while none
+    of its processes sent, on whichever host: from the last sign of one that was killed or fell silent until the next one started or one that lived already sent
+    again. Where another process served on, or the next one had started before that last sign, as in a deploy, it was not silent, though the process is told of. Each
+    silence is a row of `silences`, whatever became of the host's problem, so a host that falls silent again tells of that time too.
   - `slower` asks two things: that more runs are longer than the p95 of before, which says that it is no chance, and that the p95 is
     longer too, which says that it is worth a look.
 - **`silent` is found once a silence**, of a process, of a flow and of a run that was not followed. A process that another one came after is `restarted`'s.
+  That is of a problem that is open or dismissed: a flow whose problem is marked fixed is back once it had no `ok` for its time since the fix was live, though the look
+  that opened the problem came after that.
   A flow's silence and a follower's time count only while a process of the service lived, as else a server that went down would open a
   problem for each of its flows. `awaited` holds each `ok` run that another is to follow until that is known: one whose follower may have come and was not stored,
   as its day was full or its name one too many, opens nothing.
 - **vigil's own absence is nobody's silence.** The minute's look writes when it was made last, so a start knows since when vigil heard nothing, and the
-  door says when it refused a server for a reason of vigil's own. These are `absences`, and every silence is measured by the time that is left (`Heard`), with
-  what an SDK may still wait before it tries again. A process whose end fell into one may have said it to nobody, and is not told as killed.
+  door says when it refused a server for a reason of vigil's own: that is an absence for the servers of its project alone, and everybody's where the
+  call failed before its key was read, as vigil's own is. These are `absences`, and every silence is measured by the time that is left (`Heard`), with
+  what an SDK may still wait before it tries again. A process may have said to nobody that it stopped, and is not told
+  as killed, where any of the time was not heard in which it could have: from its last sign, or the start of the one in its place where that came first, until a live one would have
+  sent again (`killedAfter`).
 
 **What becomes of one.**
 
 - **A fix is a commit**, whole, or short where one commit of the service's releases begins so. The releases that hold it are rows
   (`problem_fix_releases`), written with the mark and with each registration, so a commit that no release holds yet waits for one. A release whose list no longer
-  reaches back to the fix holds it where it lists the newest commit of one that does. A server that nobody registers is named by its commit, which it holds.
+  reaches back to the fix holds it where it lists the newest commit of any that does, and so on from one to the next, in whichever order they were registered and
+  the problem was marked. A mark and a registration look for those that reach it among the newest `maxReleasesRead` releases, and the release that is registered
+  is written down itself however many are newer. A server that nobody registers is named by its commit, which it holds, and no other holds a fix by it that did not before.
   Counted for the fix are the runs of those releases alone, as old versions of an app go on for months.
+- **Which releases a problem is asked of** has one answer (`releasesAsked`): those that hold its fix, where it is marked with one, whatever it came to; those from its own on, where it is open and has
+  no share; and all, where neither is so or the cause has none. By it `gone` and `back` are judged, a flow is read to be silent, a rise joins, and a group is opened by the hour's look.
+  So a flow whose problem is marked fixed is silent only once a live release holds the fix, by the time in which a process of such a release lived, and is back in the newest of these, though a newer one without the
+  fix is live: neither the hours of an old release after a rollback, nor those before the fix came, are counted for it.
 - **`gone`**: the share since fell by the test of chance, and little is left of what it had risen by (`leftOfAFixedRise`) over the share before the problem. Until then
   `isFixed` says how many runs would tell.
 - **`back`**, in a release that holds the fix. For `crash`, `error` and `failed` a single one is enough: the cause is an event that the fix was to end, and one
-  that is met says that it did not. For `repeated`, `restarted` and `silent` it is one more finding, by the same reason. For `more` and
+  that is met says that it did not. What such a release met before it was live opens nothing then, and the hour's look opens the problem again once it is, by
+  the counts of the last `daysOfARise` days; one that was dismissed stays so. What was met before the mark does not, as who marked it had seen that: of a release that was live
+  then, whose events open it as they are counted, the look asks for the hours after the mark's alone, and of one that was not, for the mark's too. For `repeated`, `restarted` and `silent` it is one more finding, by the same reason. For `more` and
   `slower` it is that the share rose again over the one before the problem, as such an end is met in every release and one of it says nothing.
+  It is asked as what opened it was (`rise`): of each release that holds the fix, whether it and all after it that hold it rose, and the least likely is taken, so that no good
+  release hides a bad one after it, and the problem is of the one since which it rose, with the share of those. So each caller counts once a day, and of a `slower` the p95 is
+  `leastRise` times the one before too. What it is held against stays the share before the problem. That one is of the runs and the days
+  that there were then, may be low by chance and is asked for weeks. So the rise has to be none that chance explains over the
+  releases before that hold the fix either (`chanceOfRise(over:and:holding:)`), which are taken with that share while they have fewer runs, and alone from then on. They hide no worse one after them: each of their
+  callers counts once a day too, so before the callers are read a release is left out by the share before the problem alone, and a slow name is held against them by their own p95 so counted, where it is
+  longer than the one before the problem: how many of the runs since are longer than that, and how many of theirs.
+  Of a marked one the hour's look at the marks (`judge`) alone says that: what it finds of every name holds the newest releases against those just before them,
+  which the fix may have brought under what the share was before the problem. A problem that had no share, as `repeated` found it, has none to be back over, and a
+  rise in a release that holds its fix opens it as it would a new one.
 - **What `repeated`, `restarted` and `silent` find has no share**, as it is a caller, a process or a silence. The problem's own row counts how often, and its rate is by
-  the hour, from `daysOfARise` before it was opened, as one finding in the hour of its opening would say that it comes every hour.
+  the hour, from `daysOfARise` before it was opened, as one finding in the hour of its opening would say that it comes every hour. The hours are those in which a
+  process of the service lived and vigil heard it (`Heard`), as of every silence: one in which nothing could be found says of no fix that it holds. The hours of the problem are of any
+  process; those since its fix went live are of the processes of the releases that hold it alone, so that after a rollback the release before the fix makes nothing `gone`. Where a rule that
+  has a share finds such a problem while it is open, as `more` does the refusals that one caller was the first to have again and again, the problem has the facts
+  and the release of that rule from then on, and its fix and its dismissal are
+  judged by the share. A rise joins it by the releases that the problem is asked of (`asItJoins`): where it is since another one, as one from before the fix is while the
+  look's days hold it, or one that brought the rise itself where the problem was marked before the look saw it, those are asked against the share before the rise, and where they did not rise it is not told. One more finding in a release that holds the fix brings it back all the same.
 - **`quiet`**: nothing was met in the month since the fix went live, and it is said that too few runs tell, and not that it is mended. One that
   was met since stays `fixed` until the runs tell.
 - **A dismissed one** opens again as it comes `returnsAt` times as often as when it was dismissed, and by the test of chance, so that a second event of a rare thing does not.
+  The share when it was dismissed is that of the newest `daysOfARise` days of the kept ones in which anything ran, so that one that is dismissed after a quiet week, a
+  feature out of season, has a share to be held against; where nothing ran in any of them, it is the share that the problem was opened with, of an error that of its first event,
+  so that it comes back early rather than never.
 - A mark that is taken back, and one that a new opening ends, is forgotten by the row. The log has both.
 
 **What is bounded.** Each statement takes a page or what one release, trace or name has, and each change is a transaction of its own, so a batch waits no longer for a look than for
-another batch. A look reads beside the writer and holds it for what it found; what it asks of a trace or a caller for one run is bounded too, as whoever has a key
+another batch. A write of a look or of a mark touches the rows of the one thing that it writes, by their keys, and what it costs does not grow with what is kept: whatever has to be judged is judged beside the
+writer, and written through one door. What was judged is a value of a type that conforms to `Judged`: it holds its basis, which is all that the judging rested on and that another may change, the one function that reads
+this basis, and what is written. `WriteTx.carryOut` reads the basis anew and writes only where the whole of it is equal, and no type has a question of its own beside that. The basis of a marked problem's judgement, of a dismissal, of a rise and of a
+group to open is the problem's whole row, or that there is none; of a silent flow its rule, its last `ok` and that row; of an awaited run its row, whether it was followed and, where it was not, whether the day and the names say what did not follow; of a process its last sign,
+the first start in its place and whether another of the service sent since. Where it moved nothing is written: a look says nothing and the next one judges anew, and who dismisses is told to look at the problem and dismiss it again (`MarkRefusal.changedMeanwhile`). A batch,
+a mark with a fix and the minute's look at the runs judge and write in one transaction. `whatWasJudgedIsWrittenOnlyWhereNothingItRestsOnMoved` has a case for each kind and each thing that may come between, and a new kind is a new case. `aWriteCostsNoMoreBesideMoreThatIsKept` has a case for each such write, and a new write is a new case.
+The facts of a problem that opens as it is met are read as it is written, of the counts of the last `daysOfARise` days, and what they are shares of once a transaction, however many it opens and in however many releases (`WholesReadOnce`): the counts of a release that is not among those read are read alone, and added. The live releases that a share
+is asked of are read in the order of an index of these alone (`releases_live`), those that were named last first, up to `maxReleasesRead`, and are put in the order in which they were first named once they are read: a day may have any number of releases, live or not. How long a server's processes lived is read as a stream, from the one that lived last back, with none of them held (`timeHeard`), as a server that
+crashes as it starts has tens of thousands a day, and so are the absences up to the end of what is asked, of which those that touch are held as one (`leaveOut`): a door that refuses a server each
+minute leaves one, and a year of others at most one every other minute, which is 4 MB. A dismissal reads the rate of its problem so before it takes the writer. The hour's look goes through the groups by the day on which each was met
+last, those of the last `daysOfARise` days alone, and holds `maxSuspectsOfAService` suspects of a service, those that chance explains least; its line in the
+journal says how many it left out, which the next one asks of again. What it asks of a trace or a caller for one run is bounded too, as whoever has a key
 can write any number into either. Of a trace it asks for `maxLookedAtOfATrace` of production's runs of the project's servers, and as many of its apps, each by the index, and for
 each group of an error once, so that no other project, no debug build, no app beside a server's run and no error that is met again and again takes the place of what it looks for. One that is stopped tells the journal what it had written, as no later look tells of it again. An app's key is in every copy of the app, so a project's
 apps open `maxNewAppProblemsPerDay` in a day, which leaves its servers' alone; what is past it stays in the counts, `sender_days` and the journal say since when, and a later day's look
@@ -1806,15 +1855,17 @@ Each was met in the Go server this one replaces or in the Swift ports, but 17, w
   folder that cannot be deleted fails the test. The repository's checks refuse a test that takes the temporary folder
   itself.
 - **The rules of what is a problem** (6.8), each by tests of its own in ServiceTests and StoreTests, and all together by the made
-  days (MadeDaysTests), of which the gate runs a shop of a part of the traffic. Three runs are by hand, in the release build,
+  days (MadeDaysTests), of which the gate runs a shop of a part of the traffic. Four runs are by hand, in the release build,
   after a change to a rule, to the test of chance or to what a look reads. The `…` in each stands for
   `swift test -c release -Xswiftc -enable-testing --package-path server --build-system native --filter`:
   - `VIGIL_MADE_PER_DAY=18000 … madeDaysOpenNoProblemButThoseThatArePlanted`, the whole shop with each fault;
   - `VIGIL_MADE_PER_DAY=18000 VIGIL_MADE_MONTHS=20 … aMonthWithNothingWrongOpensOneProblemAtTheMost`, a month of the whole shop
     for each of so many seeds, as what one look opens by chance is not what a month of them does;
-  - `VIGIL_MADE_PER_DAY=180000 VIGIL_MADE_MONTHS=1 …` of the same test, for what the looks cost over a store of ten times the traffic.
+  - `VIGIL_MADE_PER_DAY=18000 VIGIL_MADE_FIXES=10 … aRiseThatIsMendedIsNotBackByChance`, two rises of it for each of so many seeds,
+    each mended, and the usual days with their deploys after that (`VIGIL_MADE_DAYS`, 14), as each release that holds a fix is asked of hour by hour;
+  - `VIGIL_MADE_PER_DAY=180000 VIGIL_MADE_MONTHS=1 …` of the month's test, for what the looks cost over a store of ten times the traffic.
 
-  Each prints what opened and when, how long the looks took, and their longest transaction, on the lines that begin `made`.
+  Each prints what opened and when, how long the looks took, and the longest transaction of the hour's looks and that of the minute's, on the lines that begin `made`.
 - **The API**: GenerateAPITests holds the generated files to the schemas of sdk/swift/Schema, and OneRPC's own tests
   hold its wire format on Linux's and Apple's Foundation and in Kotlin; `Ingest.plan`'s unit tests hold what ingest
   refuses, skips and counts; MacAcceptanceTests (the SDK is Apple's alone) runs the Swift SDK's real queue and

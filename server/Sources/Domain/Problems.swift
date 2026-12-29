@@ -203,6 +203,16 @@ public enum ProblemFacts: Equatable, Sendable, Codable {
     }
   }
 
+  /// The share that a rule opened the problem with, nil of one that counts what it finds.
+  public var share: Share? {
+    switch self {
+    case .crash(let met), .error(let met), .failed(let met): met.share
+    case .more(let rise): rise.since
+    case .slower(let slowdown): slowdown.longer
+    case .repeated, .restarted, .silentProcess, .silentFlow, .notFollowed: nil
+    }
+  }
+
   /// The trace in which a rule that finds one event met it.
   public var trace: String? {
     switch self {
@@ -248,7 +258,8 @@ public enum ProblemMark: Equatable, Sendable, Codable {
   public struct Dismissal: Equatable, Sendable, Codable {
     public var reason: String
     public var at: Timestamp
-    /// The share, or how often it was found in how many hours, as it was dismissed.
+    /// The share of the newest days in which anything ran, or the one that it was opened with where nothing did, or how often it was
+    /// found in how many hours, as it was dismissed.
     public var rate: Share
     public init(reason: String, at: Timestamp, rate: Share) {
       self.reason = reason
@@ -280,7 +291,7 @@ public enum ProblemChange: Equatable, Sendable, Codable {
 }
 
 /// What a fix is judged by: the shares in the releases that hold it, in those that had the problem, and before it; of a rule that
-/// counts what it finds, how often in how many hours.
+/// counts what it finds, how often in how many hours that vigil heard.
 public struct FixMeasure: Equatable, Sendable, Codable {
   public var since: Share
   public var during: Share
@@ -309,11 +320,12 @@ public struct StoredProblem: Equatable, Sendable {
   public var project: ProjectID
   public var cause: Cause
   public var service: ServiceID
-  /// In which it was opened last; nil once that is gone.
+  /// That of `facts`, in which it was opened last or, found then without a share, had one first; nil once that is gone.
   public var release: ReleaseID?
   public var title: SentText
   /// The rules that found it since then, the first of them the one that opened it.
   public var rules: [Rule]
+  /// What opened it, or the first that had a share where that had none: what its mark is judged by.
   public var facts: ProblemFacts
   public var openedAt: Timestamp
   public var state: ProblemState

@@ -37,13 +37,23 @@ extension ReadTx {
     }
   }
 
-  /// The absences that ended after `time`.
-  public func absences(since time: Timestamp) throws -> [Absence] {
-    try db.rows(
+  /// What vigil heard of the servers of the project from `from` to `to`: all but its absences then, its own and those of every one. They
+  /// are read one by one in the order in which they ended, and those that touch are held as one.
+  func heard(of project: ProjectID, from: Timestamp, to: Timestamp) throws -> Heard {
+    var heard = Heard()
+    // a process may still have waited after one that ended before
+    let ended = from.adding(-longestBackoff).rawValue
+    try db.forEachRow(
       """
-      SELECT from_at, to_at FROM absences WHERE to_at > \(time.rawValue) ORDER BY to_at
+      SELECT from_at, to_at FROM absences WHERE project_id IS NULL AND to_at > \(ended) AND from_at < \(to.rawValue)
+      UNION ALL
+      SELECT from_at, to_at FROM absences WHERE project_id = \(project.rawValue) AND to_at > \(ended) AND from_at < \(to.rawValue)
+      ORDER BY to_at
       """
-    ).map { Absence(from: try $0.raw("from_at"), to: try $0.raw("to_at")) }
+    ) { row in
+      heard.leaveOut(Absence(from: try row.raw("from_at"), to: try row.raw("to_at")))
+    }
+    return heard
   }
 
   fileprivate func newestRun() throws -> Int64 {
@@ -53,9 +63,9 @@ extension ReadTx {
 
 extension WriteTx {
   /// Begins a minute's look at `now`: writes down when vigil could not hear a server since the last one, which is all the time since then
-  /// at a start or where that is too long ago, and `refused`, when its door refused one. Answers the absences that are new.
-  public func beginMinute(at now: Timestamp, isTheFirst: Bool, refused: Absence?) throws
-    -> [Absence]
+  /// at a start or where that is too long ago, and `refused`, when its door refused one. Answers those that are new.
+  public func beginMinute(at now: Timestamp, isTheFirst: Bool, refused: [ServersNotHeard]) throws
+    -> [ServersNotHeard]
   {
     guard let looks = try read.looks() else {
       try db.execute(
@@ -65,18 +75,34 @@ extension WriteTx {
         """)
       return []
     }
-    var absences = [refused].compactMap(\.self)
-    if looks.minuteAt < now, isTheFirst || looks.minuteAt.adding(awayAfter) < now {
-      absences.append(Absence(from: looks.minuteAt, to: now))
+    var absences: [ServersNotHeard] = []
+    for one in refused {
+      guard let slug = one.project else {
+        try insert(one.time, of: nil)
+        absences.append(one)
+        continue
+      }
+      // of a project that was deleted since, no server is asked of
+      guard let project = try read.project(slug: slug) else { continue }
+      try insert(one.time, of: project.id)
+      absences.append(one)
     }
-    for absence in absences {
-      try db.execute(
-        """
-        INSERT INTO absences (from_at, to_at) VALUES (\(absence.from.rawValue), \(absence.to.rawValue))
-        """)
+    if looks.minuteAt < now, isTheFirst || looks.minuteAt.adding(awayAfter) < now {
+      let away = Absence(from: looks.minuteAt, to: now)
+      try insert(away, of: nil)
+      absences.append(ServersNotHeard(project: nil, time: away))
     }
     try db.execute("UPDATE looks SET minute_at = \(now.rawValue) WHERE id = 1")
     return absences
+  }
+
+  /// `project` is nil for every one.
+  private func insert(_ absence: Absence, of project: ProjectID?) throws {
+    try db.execute(
+      """
+      INSERT INTO absences (project_id, from_at, to_at)
+      VALUES (\(project?.rawValue), \(absence.from.rawValue), \(absence.to.rawValue))
+      """)
   }
 
   /// Says that the hour's look of `now` was made to its end.
@@ -103,14 +129,12 @@ extension WriteTx {
     var answer = RunsLookedAt()
     // lookup: the services of the page, a few, found by their ids
     var services: [ServiceID: StoredService] = [:]
-    // lookup: what is read of a trace once a page, as one may be of all its runs, found by the trace and by who
-    // asks
-    var traces: [SendersTrace: LookedAtTrace] = [:]
+    var page = ReadOnceAPage()
     for run in try read.flowRuns(after: looks.runsThrough, through: through) {
       answer.flows += 1
       let service = try services[run.service] ?? read.service(run.service)
       services[run.service] = service
-      answer.problems += try look(at: run, of: service, traces: &traces, now: now)
+      answer.problems += try look(at: run, of: service, page: &page, now: now)
     }
     answer.isLast = through >= looks.runsNext
     let next = answer.isLast ? try read.newestRun() : looks.runsNext
@@ -122,10 +146,8 @@ extension WriteTx {
     return answer
   }
 
-  // lookup: as of the page
   private func look(
-    at run: FlowRun, of service: StoredService, traces: inout [SendersTrace: LookedAtTrace],
-    now: Timestamp
+    at run: FlowRun, of service: StoredService, page: inout ReadOnceAPage, now: Timestamp
   ) throws -> [ProblemNews] {
     switch run.outcome {
     case .ok:
@@ -133,37 +155,39 @@ extension WriteTx {
       return []
     case .refused, .failed:
       let news = try [
-        failed(run, of: service, traces: &traces, now: now), repeated(run, of: service, now: now),
+        failed(run, of: service, page: &page, now: now), repeated(run, of: service, now: now),
       ]
       return news.compactMap(\.self)
     }
   }
 
   /// A flow that failed, but where what failed it has a problem: an error of its trace, or a flow that ran inside it.
-  // lookup: as of the page
   private func failed(
-    _ run: FlowRun, of service: StoredService, traces: inout [SendersTrace: LookedAtTrace],
-    now: Timestamp
+    _ run: FlowRun, of service: StoredService, page: inout ReadOnceAPage, now: Timestamp
   ) throws -> ProblemNews? {
     let isAFault = run.rule?.faults.contains(run.word) ?? false
     guard run.outcome == .failed ? run.word != cancelledWord : isAFault else { return nil }
     let trace = lowercaseHex(run.trace)
     let asked = SendersTrace(trace: run.trace, sender: service.kind)
     let looked =
-      try traces[asked]
+      try page.traces[asked]
       ?? LookedAtTrace(
         hasAnErrorWithAProblem: read.hasAnErrorWithAProblem(
           trace: trace, in: service.project, of: service.kind.toldBy),
         runs: read.runs(ofTrace: trace, in: service.project, of: service.kind.toldBy))
-    traces[asked] = looked
+    page.traces[asked] = looked
     guard !looked.hasAnErrorWithAProblem,
       !ranInside(run.span, among: looked.runs).contains(where: \.hasFailed)
     else { return nil }
     return try found(
       run.cause, by: .failed, title: SentText(run.name), of: service, in: run.release, at: now
     ) {
-      let (releases, counted) = try read.countedLately(of: service, at: now)
-      let shares = try read.shares(of: run.cause, in: counted)
+      let (releases, counted) =
+        try page.countedLately[service.id] ?? read.countedLately(of: service, at: now)
+      page.countedLately[service.id] = (releases, counted)
+      let runs = try page.runs[run.nameID] ?? read.runs(of: run.nameID, in: counted)
+      page.runs[run.nameID] = runs
+      let shares = sharesOfAnEnd(run.outcome, word: run.word, among: runs, in: counted)
       func among(_ isAmong: (ReleaseID) -> Bool) -> Share {
         shares.filter { isAmong($0.release) }.reduce(Share(0, of: 0)) { $0 + $1.share }
       }
@@ -227,6 +251,16 @@ extension WriteTx {
 private struct SendersTrace: Hashable {
   var trace: Data
   var sender: ServiceKind
+}
+
+/// What is read once for all the runs of a page, each of which may open a problem.
+private struct ReadOnceAPage {
+  // lookup: as one trace may be of all its runs, found by the trace and by who asks
+  var traces: [SendersTrace: LookedAtTrace] = [:]
+  // lookup: a service's releases and hours, found by the service
+  var countedLately: [ServiceID: (releases: [LiveRelease], in: CountedIn)] = [:]
+  // lookup: how a name's runs ended in these, found by the name: no more rows than the days of a rise make of counts
+  var runs: [RunNameID: [RunsOfAnEnd]] = [:]
 }
 
 /// What the rule of a failed flow asks of its trace.
@@ -309,15 +343,8 @@ extension ReadTx {
       )
       return counted.releases.map { ($0, Share(events[$0] ?? 0, of: wholes[$0] ?? 0)) }
     case .end(let name, let outcome, let word):
-      let runs = try runs(of: name, in: counted)
-      return counted.releases.map { release in
-        let ofIt = runs.filter { $0.release == release }
-        let ended = ofIt.filter { $0.outcome == outcome && $0.word == word.rawValue }
-        return (
-          release,
-          Share(ended.reduce(0) { $0 + $1.runs }, of: ofIt.reduce(0) { $0 + $1.runs })
-        )
-      }
+      return sharesOfAnEnd(
+        outcome, word: word.rawValue, among: try runs(of: name, in: counted), in: counted)
     case .slow(let name):
       guard let place else { return [] }
       let durations = try durations(of: name, in: counted)
@@ -327,5 +354,18 @@ extension ReadTx {
     case .restarted, .silent, .silentFlow, .notFollowed:
       return []
     }
+  }
+}
+
+/// How many of a name's runs ended so, by release.
+private func sharesOfAnEnd(
+  _ outcome: RunOutcome, word: String, among runs: [RunsOfAnEnd], in counted: CountedIn
+) -> [(release: ReleaseID, share: Share)] {
+  counted.releases.map { release in
+    let ofIt = runs.filter { $0.release == release }
+    let ended = ofIt.filter { $0.outcome == outcome && $0.word == word }
+    return (
+      release, Share(ended.reduce(0) { $0 + $1.runs }, of: ofIt.reduce(0) { $0 + $1.runs })
+    )
   }
 }
