@@ -1195,7 +1195,7 @@ private enum Comes {
   case aSign, oneInItsPlace
   /// Of one that lived all along, so that the service was never silent.
   case aSignOfAnother
-  /// Of the one that started after the silence, which ended it already.
+  /// Of the one that started after the silence, which ended it already. Its start is a little later by this batch, which was longer on its way.
   case aSignOfTheNext
   /// The write of another that judged the same.
   case theSame
@@ -1368,7 +1368,10 @@ extension Service {
       try await take(
         ShopProcess(instance: "i2", startedAt: noon.adding(aMinute)).sent(), at: judgedAt)
     case .aSignOfAnother: try await take(livedAllAlong.sent(), at: judgedAt)
-    case .aSignOfTheNext: try await take(theNext.sent(), at: judgedAt)
+    case .aSignOfTheNext:
+      var later = theNext
+      later.startedAt = theNext.startedAt.adding(18_000)
+      try await take(later.sent(), at: judgedAt)
     case .theSame: _ = try await store.write(write)
     }
   }

@@ -256,7 +256,7 @@ tables of runs, of counts by the hour and of a sender's day.
   site) and its message's first line; `outcome` its errors' (crash, hang, loggedError).
 - **`instances`**: a server's processes alone, written once an instance and never
   swept (a process may outlive `keptDays`, and its row is one a start). `is_judged` is set once a look has told what became of one that
-  fell silent, and taken back as it sends again.
+  fell silent, and taken back as it sends again. `started_at` is as its first batch said it, and no later one moves it.
 - **`problems`**, **`problem_log`**, **`problem_fix_releases`**, **`looks`**, **`absences`**, **`silences`**, **`awaited`** and **`first_installs`**: 6.8 and 6.1.
 - **`symbol_files`**: the ids one file answers for name that one file.
 - **`tool_days`**: how often each agent tool is called, and the bytes of what it answered.

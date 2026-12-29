@@ -192,7 +192,8 @@ extension WriteTx {
   }
 
   /// A sign of life of a server's process at `now`, with what its batch said of it. That it stopped stands, whatever comes
-  /// after it. One of production's ends the silence of its service: as it started, or now where it had lived before.
+  /// after it, and so does when it started, as its first batch said: each batch gives that time by how long it was on its way, so that it would
+  /// differ a little with each one, and with it what a look judged by it. One of production's ends the silence of its service: as it started, or now where it had lived before.
   public func sawInstance(
     _ instance: String, host: String, of service: ServiceID, release: ReleaseID,
     startedAt: Timestamp, stoppedAt: Timestamp?, counts: Bool, at now: Timestamp
@@ -202,7 +203,7 @@ extension WriteTx {
       INSERT INTO instances (service_id, instance, host, release_id, started_at, last_at, stopped_at, counts)
       VALUES (\(service.rawValue), \(instance), \(host), \(release.rawValue),
       \(startedAt.rawValue), \(now.rawValue), \(stoppedAt?.rawValue), \(counts))
-      ON CONFLICT DO UPDATE SET release_id = excluded.release_id, started_at = excluded.started_at,
+      ON CONFLICT DO UPDATE SET release_id = excluded.release_id,
       last_at = MAX(last_at, excluded.last_at), stopped_at = COALESCE(excluded.stopped_at, stopped_at), is_judged = 0,
       counts = excluded.counts
       """)
