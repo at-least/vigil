@@ -80,8 +80,8 @@ internal class Recorder(
      */
     private val running = LinkedHashMap<String, Begun>()
 
-    /** How much the SDK threw away and has not written yet, by what it was. */
-    private val thrownAway = LinkedHashMap<DroppedKind, Long>()
+    /** How much the SDK dropped and has not written yet, by what it was. */
+    private val dropped = LinkedHashMap<DroppedKind, Long>()
 
     /** The reasons vigil refused a batch for, said once a launch each. */
     private val refusalsSaid = HashSet<String>()
@@ -133,9 +133,9 @@ internal class Recorder(
         executor.execute {
             run {
                 makeFolder(dir)
-                if (ring.open()) threwAway(DroppedKind.lines, 1)
+                if (ring.open()) countDropped(DroppedKind.lines, 1)
                 val unread = queue.open(launch, now(), pid, ring.lastOfTheLastLaunch())
-                threwAway(DroppedKind.records, unread.toLong())
+                countDropped(DroppedKind.records, unread.toLong())
                 opened = true
                 ring.beginLaunch()
                 // a launch that dies before its first tick (an app crashing at start) still sends
@@ -357,8 +357,8 @@ internal class Recorder(
     }
 
     private fun sealTheLast() {
-        waiting.takeDropped().forEach(::threwAway)
-        recordThrownAway()
+        waiting.takeDropped().forEach(::countDropped)
+        recordDropped()
         sealUnlessCountsWait()
     }
 
@@ -390,7 +390,7 @@ internal class Recorder(
                             "running=${running.size}",
                         startMs,
                     )
-                    threwAway(DroppedKind.records, 1)
+                    countDropped(DroppedKind.records, 1)
                 } else {
                     running[begun.spanID] = begun
                     queue.begin(begun)
@@ -450,22 +450,24 @@ internal class Recorder(
         settle()
     }
 
-    /** Counts [count] more of [what] as thrown away, which the next [send] records. */
-    private fun threwAway(what: DroppedKind, count: Long) {
-        if (count > 0) thrownAway[what] = together(thrownAway[what] ?: 0, count)
+    /** Counts [count] more of [what] as dropped, which the next [send] records. */
+    private fun countDropped(what: DroppedKind, count: Long) {
+        if (count > 0) dropped[what] = together(dropped[what] ?: 0, count)
     }
 
-    private fun threwAway(counts: List<Dropped>) = counts.forEach { threwAway(it.what, it.count) }
+    private fun countDropped(counts: List<Dropped>) = counts.forEach {
+        countDropped(it.what, it.count)
+    }
 
-    /** Records what was thrown away since the last, which [tick] seals. */
-    private fun recordThrownAway() {
+    /** Records what was dropped since the last, which [tick] seals. */
+    private fun recordDropped() {
         val at = now()
-        for ((what, count) in thrownAway) {
-            val dropped = Dropped(Instant.fromEpochMilliseconds(at), what, count)
-            queue.append(AppRecord.dropped(dropped), atMs = at, nowMs = at)
+        for ((what, count) in dropped) {
+            val record = Dropped(Instant.fromEpochMilliseconds(at), what, count)
+            queue.append(AppRecord.dropped(record), atMs = at, nowMs = at)
             queue.sealIfFull()
         }
-        thrownAway.clear()
+        dropped.clear()
     }
 
     /** Seals the launch's records and sends what is queued. */
@@ -476,9 +478,9 @@ internal class Recorder(
 
     /**
      * Seals the launch's records, counts alone as of now ([BatchQueue.sealAsOf]). Counts of what
-     * was thrown away are no reason alone to seal a batch while the last call failed or the queue
-     * has no room for it: each would push out a batch, which is counted in turn, and an app that
-     * does nothing offline would lose them all.
+     * was dropped are no reason alone to seal a batch while the last call failed or the queue has
+     * no room for it: each would push out a batch, which is counted in turn, and an app that does
+     * nothing offline would lose them all.
      */
     private fun sealUnlessCountsWait() {
         val waits = queue.holdsCountsAlone() && (failures > 0 || !queue.hasRoomForPending())
@@ -492,11 +494,11 @@ internal class Recorder(
      * next, of what was sealed meanwhile too.
      */
     private fun send() {
-        threwAway(queue.trim(beingSent = underWay))
-        waiting.takeDropped().forEach(::threwAway)
+        countDropped(queue.trim(beingSent = underWay))
+        waiting.takeDropped().forEach(::countDropped)
         // before the answer that may be awaited: a kill until then would lose the count of what is
         // deleted already
-        recordThrownAway()
+        recordDropped()
         sendNext()
     }
 
@@ -511,7 +513,7 @@ internal class Recorder(
     private fun sendNext() {
         if (underWay != null) return
         val next = nextBatch()
-        recordThrownAway()
+        recordDropped()
         val (file, batch) = next ?: return
         underWay = file
         sending.execute {
@@ -546,7 +548,7 @@ internal class Recorder(
             queue.read(file, now())?.let {
                 return file to it
             }
-            threwAway(queue.throwAway(file))
+            countDropped(queue.throwAway(file))
         }
     }
 
