@@ -326,6 +326,7 @@
             "build-system": "native"
           },
           "only-on": "linux",
+          "stops-when-silent": 1040,
           "reads": [
             "server",
             "sdk/android",
@@ -344,6 +345,7 @@
           "why": "an emulator of four cores and the build of an app, which starve every test beside them on a machine of four: it runs alone, once the others have ended.",
           "swift-test": { "package": "server", "targets": ["AndroidEndToEndTests"], "build-system": "native" },
           "only-on": "linux",
+          "stops-when-silent": 530,
           "reads": [
             "server/Package.resolved",
             "server/Package.swift",
