@@ -59,7 +59,10 @@ class HttpSenderTest {
         server.start()
     }
 
-    @After fun stop() = server.stop(0)
+    @After
+    fun stop() {
+        server.stop(0)
+    }
 
     private val sender = HttpSender("http://127.0.0.1:${server.address.port}/", "key-1")
     private val batch = batchOf(launchOf("219"))
