@@ -14,9 +14,13 @@ address, is a note on the commit: `git fetch origin '+refs/notes/*:refs/notes/*'
 `gh run view <id> --log-failed` has the rest. macOS's `one-gate test --all` runs on main's tip in the night of whole gates on
 the maintainer's machines, whose message tells the maintainer what failed. A change that needs the Mac's word before it is on main has it from
 `on-mini one-gate test`, run from the checkout on boss. While the mini does not answer, one run of `one-gate test --all`
-on GitHub's hosted Mac stands for it, where it ended with 0 on exactly the tree that lands: a workflow that no branch but
-its own holds, with a token that only reads. Parts that passed in several runs are not put together to one. It notes no
-pass, so the mini's next night runs the whole gate on main all the same.
+on GitHub's hosted Mac stands for it, where it ended with 0 on exactly the tree that lands. The run is of the workflow
+`.github/workflows/trial-macos.yml`, which the branch `fleet/20261228-203351-6163` alone holds and which is never merged: the
+workflow runs at a push to a `fleet/**` branch, checks out the commit its `TESTED` names, and is given GitHub's token of
+the run for `contents: read` alone, so it notes no pass and pushes nothing. To have the Mac's word for a commit, set
+`TESTED` to it on that branch and push the branch; `gh run list --workflow trial-macos.yml` names the runs, and the step of a
+run named `the commit and the tree that are tested` says whose tree it is. Parts that passed in several runs are not put
+together to one. As it notes no pass, the mini's next night runs the whole gate on main all the same.
 
 ## Where a command runs
 
