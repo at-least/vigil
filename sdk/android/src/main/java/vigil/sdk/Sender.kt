@@ -97,7 +97,9 @@ internal class HttpSender(
         } catch (e: OneRPCCallException) {
             when (e) {
                 // a batch JSON cannot hold is one it never will
-                is OneRPCUnwritableInput -> Sent.Refused(e.toString())
+                is OneRPCUnwritableInput -> {
+                    Sent.Refused(e.toString())
+                }
                 is OneRPCRefused -> {
                     val first = e.error.errors.firstOrNull()
                     val said =
