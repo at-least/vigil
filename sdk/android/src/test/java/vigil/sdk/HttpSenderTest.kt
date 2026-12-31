@@ -401,13 +401,16 @@ class HttpSenderTest {
         }
     }
 
-    /** A URL the app gave that is none fails no `start`: every send is later. */
+    /**
+     * A URL the app gave that is none fails no `start`: every send is later. One with no scheme,
+     * which `URI.toURL` says by an IllegalArgumentException on a JDK and by a MalformedURLException
+     * on Android; and one that is no URI, by a space in it, which `URL(String)` took.
+     */
     @Test
     fun noUrlIsLater() {
-        assertEquals(
-            Sent.Later("vigil.example is not a URL"),
-            HttpSender("vigil.example", "k").send(batch),
-        )
+        for (url in listOf("vigil.example", "http://vigil.example/a b")) {
+            assertEquals(url, Sent.Later("$url is not a URL"), HttpSender(url, "k").send(batch))
+        }
     }
 
     /** A URL of another scheme than http's is no endpoint: every send waits, none throws. */
