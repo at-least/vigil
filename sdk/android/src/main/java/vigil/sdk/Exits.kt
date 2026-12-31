@@ -65,7 +65,7 @@ private const val MAX_MAP_ID_CHARS = 64
  * frame carries as its file name. Null for a build R8 did not process (a debug build), or whose R8
  * rules have -renamesourcefileattribute. [stack] is this call's own unless a test gives one.
  */
-internal fun r8MapId(stack: Array<StackTraceElement> = Throwable().stackTrace): String? =
+internal fun r8MapId(stack: Array<StackTraceElement> = Thread.currentThread().stackTrace): String? =
     stack.firstNotNullOfOrNull { frame ->
         frame.fileName
             ?.takeIf { it.startsWith(MAP_ID_FILE_PREFIX) }

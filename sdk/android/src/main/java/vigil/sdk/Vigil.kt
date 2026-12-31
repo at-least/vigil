@@ -417,21 +417,26 @@ public object Vigil {
 
     /** Where a line at `ERROR` or above was logged, read from here; none under it. */
     internal fun siteOf(severity: Severity): JVMSite? =
-        if (severity >= Severity.ERROR) callerSite(Throwable().stackTrace) else null
+        if (severity >= Severity.ERROR) callerSite(Thread.currentThread().stackTrace) else null
 
     /**
      * Where the app logged an error: [stack], taken in [log], past this SDK's frames, innermost
      * first, at most [MAX_SITE_FRAMES] as the API takes. The SDK's frames are known by this class's
      * name at run time, which R8 may have renamed; the frames are sent as they ran, and vigil
      * retraces them with the release's mapping. A wrapper of the app's own is a frame of the site,
-     * so the frames go past it to its caller.
+     * so the frames go past it to its caller. The stack is read with no throwable made, whose first
+     * frame is `Thread.getStackTrace`'s own: that is passed over too.
      */
     internal fun callerSite(stack: Array<StackTraceElement>): JVMSite {
         val sdk = Vigil::class.java.name
+        val stackRead = Thread::class.java.name
         return JVMSite(
             frames =
                 stack
-                    .dropWhile { it.className == sdk }
+                    .dropWhile {
+                        it.className == sdk ||
+                            it.className == stackRead && it.methodName == "getStackTrace"
+                    }
                     .take(MAX_SITE_FRAMES)
                     .map {
                         JVMFrame(
