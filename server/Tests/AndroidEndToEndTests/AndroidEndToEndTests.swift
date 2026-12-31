@@ -282,10 +282,11 @@ private func processesHeld(in dump: String) -> [Substring]? {
           let native = try await read("crash", "e2e launched crash=native")
           #expect(native.frames.contains("write_through_null"), "\(native.frames)")
           #expect(native.frames.contains("crasher.c:"), "\(native.frames)")
-          // the logged error's site, which R8 renamed, retraced by the same mapping: past the SDK's own frames
+          // the logged error's site, which R8 renamed, retraced by the same mapping: past the SDK's own frames and past those the
+          // reading of the stack made, so the app's frame is the first
           let logged = try await read("loggedError", "e2e launched crash=null")
           #expect(
-            logged.frames.contains("app.vigil.e2e.CartSaver.save (CartSaver.java:10)"),
+            logged.frames.hasPrefix("app.vigil.e2e.CartSaver.save (CartSaver.java:10)"),
             "\(logged.frames)")
         }
       }
