@@ -268,7 +268,7 @@ internal val SendBatch.Input.exits: List<AppExit>
 internal val SendBatch.Input.lines: List<KeptLines>
     get() = records.filterIsInstance<AppRecord.lines>().map { it.value }
 
-/** The counts of what the SDK threw away that a batch holds. */
+/** The counts of what the SDK dropped that a batch holds. */
 internal val SendBatch.Input.dropped: List<Dropped>
     get() = records.filterIsInstance<AppRecord.dropped>().map { it.value }
 
