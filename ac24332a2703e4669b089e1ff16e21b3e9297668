@@ -1,0 +1,49 @@
+https://github.com/at-least/vigil/actions/runs/52951935393
+-- Linux
+server: android-end-to-end failed after 162s: all it printed: /home/runner/.cache/one-gate/failures/gate-3722_12940b445b0500-46ef4121/vigil-2026-12-31-111721-C4F2.txt
+one-gate test --all --note ended with exit status 1
+the whole output of each program that failed, whose path a line of this note names under /home/runner/.cache/one-gate/failures, is in this run's artifact failures-Linux
+-- its last lines
+11721-C4F2.txt
+(7 of the 22 lines printed are left out, 0 of them marked as a failure's)
+✘ Test anAndroidAppsRunsAndCrashesAreStoredWithTheirFramesAndLines() recorded an issue at AndroidEndToEndTests.swift:268:27: Expectation failed: rows.first
+↳ ["loggedError|[{\"at\":1798715814994000,\"attributes\":[],\"message\":\"e2e launched crash=null\",\"severity\":\"info\"}]", "androidExit|", "androidExit|", "androidExit|[{\"at\":1798715818228000,\"attributes\":[],\"message\":\"e2e launched crash=native\",\"severity\":\"info\"}]", "lines|", "loggedError|[{\"at\":1798715780868000,\"attributes\":[],\"message\":\"e2e launched crash=null\",\"severi
+↳ rows.first → nil
+↳   rows → []
+↳   first → nil
+✘ Test anAndroidAppsRunsAndCrashesAreStoredWithTheirFramesAndLines() failed after 162.197 seconds with 1 issue.
+↳ /// A release build of the e2e app, as an app ships one (the SDK, R8, an NDK library), run on the emulator: its
+↳ /// release step uploads the mapping and the library and registers the release; it is launched, crashes in Java and in
+↳ /// native code, and is launched again. Every operation that ended is counted once, and each launch and each crash; the
+↳ /// two crashes and the logged error are a group each, with the frames that the mapping retraced and the library's DWARF
+↳ /// named, and with the last lines of the launch that they were of; and the lines on the device come as the app sends
+↳ /// them.
+✘ Test run with 2 tests in 0 suites failed after 162.197 seconds with 1 issue.
+Note: Some test targets reported failures:
+  - vigil-serverPackageTests (Swift Testing)
+swift test ended with exit status 1: mend what failed, as each test target's tests were to run and pass, AndroidEndToEndTests 2
+one-gate.json says why android-end-to-end is there: an emulator of four cores and the build of an app, which starve every test beside them on a machine of four: it runs alone, once the others have ended.
+server: tests-on-macos not run here, as it is left to macOS
+server: fuzz-tests has no "stops-when-silent" written, so a test that hangs is ended by "stops-after" alone, after 3600 s, the library's bound where none is written: write "stops-when-silent": 120, which ends the step once no test began or ended for that long in its event stream, above the longest time in which one test of it runs alone (one-gate times names the slowest); the next version of OneGa
+server: fuzz-tests: its output holds no warning of its tests
+server: fuzz-tests: 2 tests ran, as swift test list lists them
+server: fuzz-tests passed (0s)
+server: fuzz: ReaderFuzz: seed 1798715845, its address space held to 2048 MiB; the input being read is /tmp/og-O5dAbM/vigil-fuzz-1798715845-D3C3F3B9-6287-4346-8F6C-F350F4C5C51B/input
+server: fuzz: ReaderFuzz: 552 inputs, seed 1798715845: none aborted, hung or grew past its bounds
+server: fuzz passed (33s)
+kotlin-sdk: detekt passed (19s)
+kotlin-sdk: compile passed (28s)
+kotlin-sdk: unit: 190 tests ran, as sdk/android/src/test declare
+kotlin-sdk: unit passed (14s)
+kotlin-sdk: passed detekt compile unit
+server-sdk: build passed (94s)
+server-sdk: root-build passed (91s)
+server-sdk: test-list-sdk-swift-server passed (1s)
+server-sdk: unit has no "stops-when-silent" written, so a test that hangs is ended by "stops-after" alone, after 3600 s, the library's bound where none is written: write "stops-when-silent": 120, which ends the step once no test began or ended for that long in its event stream, above the longest time in which one test of it runs alone (one-gate times names the slowest); the next version of OneGate
+server-sdk: unit: its output holds no warning of its tests
+server-sdk: unit: 166 tests ran, as swift test list lists them
+server-sdk: unit passed (13s)
+server-sdk: passed build root-build test-list-sdk-swift-server unit
+swift-sdk: not run here, as it is left to macOS
+gate: failed at server/android-end-to-end
+gate: its times are noted on ac24332a2703, refs/notes/gate-times/linux: one-gate times compares them
