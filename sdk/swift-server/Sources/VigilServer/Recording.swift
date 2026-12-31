@@ -194,8 +194,8 @@ struct Recording: Sendable {
     queue.finishBatch()
   }
 
-  mutating func throwAwayBatch(_ records: [API.ServerSent]) {
-    queue.throwAwayBatch(records)
+  mutating func dropBatch(_ records: [API.ServerSent]) {
+    queue.dropBatch(records)
     forgetRules(in: records)
   }
 

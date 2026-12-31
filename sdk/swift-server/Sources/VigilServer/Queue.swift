@@ -105,8 +105,8 @@ struct Queue: Sendable {
     takenBytes = 0
   }
 
-  /// The batch taken, which held `records`, was refused for good: it is thrown away, with what it said of others.
-  mutating func throwAwayBatch(_ records: [API.ServerSent]) {
+  /// The batch taken, which held `records`, was refused for good: it is dropped, with what it said of others.
+  mutating func dropBatch(_ records: [API.ServerSent]) {
     takenBytes = 0
     dropped.batches += 1
     for case .dropped(let said) in records {
