@@ -467,6 +467,7 @@
         {
           "step": "unit",
           "gradle-test": { "project": "sdk/android", "task": "testDebugUnitTest", "sources": ["sdk/android/src/test"] },
+          "stops-when-silent": 60,
           "reads": ["sdk/android", "sdk/testdata"]
         }
       ]
