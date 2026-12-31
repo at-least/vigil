@@ -15,7 +15,8 @@
           "check": "checks-tests",
           "why": "the checks read the sources by rules of vigil's own, tested before they are trusted; they read the same files on any machine, those of the target that macOS alone builds too",
           "swift-test": { "package": "checks", "build-system": "native" },
-          "only-on": "linux"
+          "only-on": "linux",
+          "stops-when-silent": 60
         },
         {
           "check": "checks",
@@ -380,6 +381,7 @@
           "why": "what the step fuzz runs is tested before it is trusted, in a step of its own so that another failing test keeps no fuzz run back",
           "swift-test": { "package": "server", "targets": ["ReaderFuzzTests"], "build-system": "native" },
           "only-on": "linux",
+          "stops-when-silent": 60,
           "reads": ["server", "sdk/swift", "sdk/swift-server"]
         },
         {
@@ -494,6 +496,7 @@
         {
           "step": "unit",
           "swift-test": { "package": "sdk/swift-server" },
+          "stops-when-silent": 60,
           "reads": ["sdk/swift-server", "sdk/swift", "sdk/testdata"]
         }
       ]
