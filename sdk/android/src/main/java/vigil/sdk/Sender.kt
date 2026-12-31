@@ -104,17 +104,17 @@ internal class HttpSender(
                     val first = e.error.errors.firstOrNull()
                     val said =
                         cutBytes(first?.detail.orEmpty().ifEmpty { "no detail" }, MAX_REASON_BYTES)
-                    when (e.status) {
-                        400 -> Sent.Refused(said)
-                        else ->
-                            Sent.Later(
-                                "http ${e.status}: $said",
-                                waitNamed(
-                                    e.status,
-                                    headsSeconds = transport.retryAfterSeconds,
-                                    bodysSeconds = first?.meta?.retryAfterSeconds,
-                                ),
-                            )
+                    if (e.status == 400) {
+                        Sent.Refused(said)
+                    } else {
+                        Sent.Later(
+                            "http ${e.status}: $said",
+                            waitNamed(
+                                e.status,
+                                headsSeconds = transport.retryAfterSeconds,
+                                bodysSeconds = first?.meta?.retryAfterSeconds,
+                            ),
+                        )
                     }
                 }
                 // a proxy's or a captive portal's, whose 200 stored no batch and whose 400 refused
