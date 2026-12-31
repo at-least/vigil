@@ -226,7 +226,7 @@ internal class HttpSender(
         c.setRequestProperty("Authorization", "Bearer $key")
         c.outputStream.use { it.write(zipped) }
         val status = c.responseCode
-        val body = (if (status < 400) c.inputStream else c.errorStream)
+        val body = if (status < 400) c.inputStream else c.errorStream
         val read = body?.use { readAtMost(it, MAX_ANSWER_BYTES + 1) } ?: ByteArray(0)
         return Answer(status, read, c.getHeaderField("Retry-After"))
     }
