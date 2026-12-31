@@ -206,7 +206,7 @@ actor Sender<Transport: BatchTransport> {
       attempt = .answered(tookAll: tookAll)
     case .refused(let why):
       refusals += 1
-      recorder.with { recording, _ in recording.throwAwayBatch(batch.records) }
+      recorder.with { recording, _ in recording.dropBatch(batch.records) }
       let isStopping = if case .stop = occasion { true } else { false }
       if isStopping || refusals.nonzeroBitCount == 1 {
         say("vigil refused a batch, which is dropped: \(why) (\(refusals) refused since the start)")

@@ -80,8 +80,8 @@ internal class SealedBatch(val head: BatchHead, val records: List<AppRecord>) {
 }
 
 /**
- * Two counts of what was thrown away, neither under 0, as one, at the most what a Long holds: they
- * are read from the disk, where one may be as large as that, and a sum that wrapped around would be
+ * Two counts of what was dropped, neither under 0, as one, at the most what a Long holds: they are
+ * read from the disk, where one may be as large as that, and a sum that wrapped around would be
  * under 0.
  */
 internal fun together(one: Long, other: Long): Long =
@@ -90,7 +90,7 @@ internal fun together(one: Long, other: Long): Long =
 /**
  * The records on the disk until vigil has them, so a crash or an OS kill loses none.
  *
- * What has ended (an operation, a logged error, a count of what was thrown away) is appended to
+ * What has ended (an operation, a logged error, a count of what was dropped) is appended to
  * `current.records`, whose first line is its batch's head ([BatchHead]): [seal] renames the file
  * into the queue, so that a kill leaves a record in one of the two and never in both, and every try
  * to send it is of one `batchID`. An operation begun is kept in `operations.running` until it ends:
@@ -131,7 +131,7 @@ internal class BatchQueue(
     /** When what is pending began, or null where it does not read. */
     private var pendingBeganAtMs: Long? = null
 
-    /** How many of them count what was thrown away ([holdsCountsAlone]). */
+    /** How many of them count what was dropped ([holdsCountsAlone]). */
     private var pendingCounts = 0
 
     /**
@@ -325,7 +325,7 @@ internal class BatchQueue(
         siteOf(record)?.let { times[it] = 1 }
     }
 
-    /** Whether nothing is pending but counts of what was thrown away. */
+    /** Whether nothing is pending but counts of what was dropped. */
     fun holdsCountsAlone(): Boolean = pendingCounts > 0 && pendingCounts == pendingRecords
 
     /** Whether what is pending has room beside the batches: sealed without, it pushes one out. */

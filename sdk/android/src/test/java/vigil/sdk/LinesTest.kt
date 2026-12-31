@@ -151,7 +151,7 @@ class LinesTest {
 
     /**
      * Offline the lines wait as any batch does. Asked for twice, the later batch, which holds the
-     * lines of the earlier too, takes its place, and nothing is counted as thrown away.
+     * lines of the earlier too, takes its place, and nothing is counted as dropped.
      */
     @Test
     fun linesThatWaitGiveTheirPlaceToNewerOnes() {

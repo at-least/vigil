@@ -137,7 +137,7 @@ struct Recording: Sendable {
     }
   }
 
-  /// What was thrown away was not stored: the flow's next run says its rule again.
+  /// What was dropped was not stored: the flow's next run says its rule again.
   private mutating func forgetRules(in records: [API.ServerSent]) {
     for case .flow(let rule) in records {
       saidRules.remove(rule.name)
@@ -168,9 +168,9 @@ struct Recording: Sendable {
     case stop(isAskedFor: Bool)
   }
 
-  /// The next batch's records, nil where there is nothing to say, and whether they are all that waited. What was thrown
-  /// away since the last batch stands first, and is no reason for a batch: a vigil that refuses every one would else be
-  /// sent the next at once, to be told of it.
+  /// The next batch's records, nil where there is nothing to say, and whether they are all that waited. What was dropped
+  /// since the last batch stands first, and is no reason for a batch: a vigil that refuses every one would else be sent
+  /// the next at once, to be told of it.
   mutating func takeBatch(_ occasion: Occasion, at now: Date) -> (
     records: [API.ServerSent], tookAll: Bool
   )? {
@@ -194,8 +194,8 @@ struct Recording: Sendable {
     queue.finishBatch()
   }
 
-  mutating func throwAwayBatch(_ records: [API.ServerSent]) {
-    queue.throwAwayBatch(records)
+  mutating func dropBatch(_ records: [API.ServerSent]) {
+    queue.dropBatch(records)
     forgetRules(in: records)
   }
 

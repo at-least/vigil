@@ -85,10 +85,10 @@ private func operation(_ name: String) -> API.ServerSent {
   #expect(queue.takeBatch(bytesAtMost: one * 3).operations.map(\.name) == ["3"])
 }
 
-/// A refused batch is thrown away with what it said of others, which vigil never stored.
+/// A refused batch is dropped with what it said of others, which vigil never stored.
 @Test func whatARefusedBatchSaidOfOthersIsSaidAgain() {
   var queue = Queue(limit: 1 << 20)
-  queue.throwAwayBatch([
+  queue.dropBatch([
     .dropped(API.Dropped(at: now, what: .records, count: 7)),
     .dropped(API.Dropped(at: now, what: .batches, count: 2)), operation("0"),
   ])

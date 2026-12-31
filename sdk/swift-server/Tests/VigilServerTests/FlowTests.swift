@@ -403,7 +403,7 @@ private func withRequest(on server: Server, _ body: () async throws -> Void) asy
   #expect(await rulesAfterARun() == ["link_phone"])
   // vigil refused it
   server.recorder.with { recording, _ in
-    recording.throwAwayBatch([.flow(sentRule(of: LinkPhone.self))])
+    recording.dropBatch([.flow(sentRule(of: LinkPhone.self))])
   }
   #expect(await rulesAfterARun() == ["link_phone"])
   // vigil stored it
@@ -528,9 +528,9 @@ private enum SweepOfOrders: Flow {
       "two flows have the name \"sweep\", VigilServerTests.Sweep and VigilServerTests.SweepOfOrders, so vigil counts their "
         + "runs as one flow's, by the rule of VigilServerTests.Sweep, which ran first: give one of them a name of its own"
     ])
-  // the first's rule again where it was thrown away, and never the second's
+  // the first's rule again where it was dropped, and never the second's
   server.recorder.with { recording, _ in
-    recording.throwAwayBatch([.flow(sentRule(of: Sweep.self))])
+    recording.dropBatch([.flow(sentRule(of: Sweep.self))])
   }
   await server.vigil.flow(SweepOfOrders.self, by: nil, logger: server.logger) { .ok(()) }
   #expect(server.recorder.sent().rules.isEmpty)

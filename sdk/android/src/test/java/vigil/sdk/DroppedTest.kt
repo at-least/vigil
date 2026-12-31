@@ -164,9 +164,7 @@ class DroppedTest {
         return busy
     }
 
-    /**
-     * The counts of what was thrown away are records of their batch, which holds no more for it.
-     */
+    /** The counts of what was dropped are records of their batch, which holds no more for it. */
     @Test
     fun countsAreAmongTheMostRecordsOfABatch() {
         val r = started()
@@ -327,7 +325,7 @@ class DroppedTest {
             dir.listFiles().orEmpty().forEach(::deleteOrThrow)
             val r = started()
             r.fillWhatMayWait().countDown()
-            // a send records what was thrown away, which waits for the tick
+            // a send records what was dropped, which waits for the tick
             r.reportExits { emptyList() }
             r.settle()
             device.sent.clear()

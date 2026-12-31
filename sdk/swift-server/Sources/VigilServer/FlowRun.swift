@@ -65,7 +65,7 @@ extension Vigil {
     return Vigil(recorder: recorder)
   }()
 
-  /// Before the flow's first run, and again where the batch that held it was thrown away.
+  /// Before the flow's first run, and again where the batch that held it was dropped.
   private func say<F: Flow>(ruleOf flow: F.Type) {
     let name = flowName(flow)
     let met = recorder.with { recording, _ in recording.meet(flow, named: name) }
