@@ -5,6 +5,8 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.MalformedURLException
 import java.net.SocketTimeoutException
+import java.net.URI
+import java.net.URISyntaxException
 import java.net.URL
 import java.util.Timer
 import java.util.TimerTask
@@ -71,7 +73,7 @@ internal class HttpSender(
     private val base: String? =
         try {
             val base = url.trimEnd('/') + "/"
-            URL(base).takeIf { it.protocol in HTTP_SCHEMES }?.let { base }
+            urlOf(base).takeIf { it.protocol in HTTP_SCHEMES }?.let { base }
                 ?: throw MalformedURLException("$url is not an http or https URL")
         } catch (e: MalformedURLException) {
             System.err.println("vigil was given no URL it can send to: $e")
@@ -95,22 +97,24 @@ internal class HttpSender(
         } catch (e: OneRPCCallException) {
             when (e) {
                 // a batch JSON cannot hold is one it never will
-                is OneRPCUnwritableInput -> Sent.Refused(e.toString())
+                is OneRPCUnwritableInput -> {
+                    Sent.Refused(e.toString())
+                }
                 is OneRPCRefused -> {
                     val first = e.error.errors.firstOrNull()
                     val said =
                         cutBytes(first?.detail.orEmpty().ifEmpty { "no detail" }, MAX_REASON_BYTES)
-                    when (e.status) {
-                        400 -> Sent.Refused(said)
-                        else ->
-                            Sent.Later(
-                                "http ${e.status}: $said",
-                                waitNamed(
-                                    e.status,
-                                    headsSeconds = transport.retryAfterSeconds,
-                                    bodysSeconds = first?.meta?.retryAfterSeconds,
-                                ),
-                            )
+                    if (e.status == 400) {
+                        Sent.Refused(said)
+                    } else {
+                        Sent.Later(
+                            "http ${e.status}: $said",
+                            waitNamed(
+                                e.status,
+                                headsSeconds = transport.retryAfterSeconds,
+                                bodysSeconds = first?.meta?.retryAfterSeconds,
+                            ),
+                        )
                     }
                 }
                 // a proxy's or a captive portal's, whose 200 stored no batch and whose 400 refused
@@ -163,7 +167,7 @@ internal class HttpSender(
         override suspend fun send(request: OneRPCRequest): OneRPCResponse {
             val answer =
                 post(
-                    URL(base + request.path),
+                    urlOf(base + request.path),
                     request.verb.name,
                     zipped(request.body.orEmpty()),
                 )
@@ -224,7 +228,7 @@ internal class HttpSender(
         c.setRequestProperty("Authorization", "Bearer $key")
         c.outputStream.use { it.write(zipped) }
         val status = c.responseCode
-        val body = (if (status < 400) c.inputStream else c.errorStream)
+        val body = if (status < 400) c.inputStream else c.errorStream
         val read = body?.use { readAtMost(it, MAX_ANSWER_BYTES + 1) } ?: ByteArray(0)
         return Answer(status, read, c.getHeaderField("Retry-After"))
     }
@@ -266,6 +270,21 @@ private class Disconnect(private val connection: HttpURLConnection) : TimerTask(
             }
     }
 }
+
+/**
+ * [text] as a URL, by `URI` where the JDK's `URL(String)` is deprecated: a text that is no URL was
+ * no URI or a URI with no scheme, which is said as `URL(String)` said it, by a
+ * MalformedURLException, which is what [HttpSender] catches.
+ */
+private fun urlOf(text: String): URL =
+    try {
+        URI(text).toURL()
+    } catch (e: URISyntaxException) {
+        throw MalformedURLException(e.message).apply { initCause(e) }
+    } catch (e: IllegalArgumentException) {
+        // a URI with no scheme, which a JDK from 20 says so; Android by a MalformedURLException
+        throw MalformedURLException(e.message).apply { initCause(e) }
+    }
 
 /**
  * [block] run to its end on this thread: the API's client functions suspend only in

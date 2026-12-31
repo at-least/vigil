@@ -2,7 +2,7 @@ package vigil.sdk
 
 import java.io.File
 import java.net.HttpURLConnection
-import java.net.URL
+import java.net.URI
 import java.util.Properties
 import java.util.concurrent.CopyOnWriteArrayList
 import org.junit.Assert.assertEquals
@@ -74,7 +74,7 @@ class TraceTest {
      * A request [operation] makes, with its headers, as an app puts them on: the answer's status.
      */
     private fun request(method: String, url: String, operation: Vigil.Operation): Int {
-        val connection = URL(url).openConnection() as HttpURLConnection
+        val connection = URI(url).toURL().openConnection() as HttpURLConnection
         connection.requestMethod = method
         connection.setRequestProperty("traceparent", operation.traceparent)
         return connection.responseCode.also { connection.disconnect() }

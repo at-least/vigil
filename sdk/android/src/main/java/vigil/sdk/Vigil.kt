@@ -413,25 +413,41 @@ public object Vigil {
      */
     internal fun crashSiteOf(e: Throwable, exitRecords: Boolean): JVMSite? =
         // vigil refuses a site with no frame: a throwable made without its stack has none
-        if (exitRecords || e.stackTrace.isEmpty()) null else callerSite(e.stackTrace)
+        if (exitRecords || e.stackTrace.isEmpty()) null else callerSite(e.stackTrace.asList())
 
     /** Where a line at `ERROR` or above was logged, read from here; none under it. */
     internal fun siteOf(severity: Severity): JVMSite? =
-        if (severity >= Severity.ERROR) callerSite(Throwable().stackTrace) else null
+        if (severity >= Severity.ERROR) {
+            siteOfStackReadHere(Thread.currentThread().stackTrace)
+        } else {
+            null
+        }
 
     /**
-     * Where the app logged an error: [stack], taken in [log], past this SDK's frames, innermost
-     * first, at most [MAX_SITE_FRAMES] as the API takes. The SDK's frames are known by this class's
-     * name at run time, which R8 may have renamed; the frames are sent as they ran, and vigil
-     * retraces them with the release's mapping. A wrapper of the app's own is a frame of the site,
-     * so the frames go past it to its caller.
+     * Where the app was when a line was logged, in a [stack] this SDK read of its own thread, with
+     * no throwable made: the frames past this SDK's and past the read's own, which are above them
+     * however many the VM makes and whatever it names them (the JDK's one is
+     * `Thread.getStackTrace`'s; Android's are `VMStack.getThreadStackTrace`'s, a native method's,
+     * and `Thread.getStackTrace`'s). A crash's stack is a throwable's, whose frames are the app's
+     * from the first: [crashSiteOf] gives it to [callerSite] alone.
      */
-    internal fun callerSite(stack: Array<StackTraceElement>): JVMSite {
+    internal fun siteOfStackReadHere(stack: Array<StackTraceElement>): JVMSite {
         val sdk = Vigil::class.java.name
-        return JVMSite(
+        return callerSite(stack.dropWhile { it.className != sdk })
+    }
+
+    /**
+     * Where the app was in a [stack]: its frames past this SDK's, innermost first, at most
+     * [MAX_SITE_FRAMES] as the API takes. The SDK's frames are known by this class's name at run
+     * time, which R8 may have renamed; the frames are sent as they ran, and vigil retraces them
+     * with the release's mapping. A wrapper of the app's own is a frame of the site, so the frames
+     * go past it to its caller.
+     */
+    internal fun callerSite(stack: List<StackTraceElement>): JVMSite =
+        JVMSite(
             frames =
                 stack
-                    .dropWhile { it.className == sdk }
+                    .dropWhile { it.className == Vigil::class.java.name }
                     .take(MAX_SITE_FRAMES)
                     .map {
                         JVMFrame(
@@ -442,7 +458,6 @@ public object Vigil {
                         )
                     },
         )
-    }
 
     private const val MAX_SITE_FRAMES = 8
 
@@ -606,7 +621,7 @@ public object Vigil {
         return versionName
     }
 
-    /** PackageInfoCompat.getLongVersionCode without androidx: versionCodeMajor is from API 28 */
+    /** PackageInfoCompat.getLongVersionCode without androidx: versionCodeMajor is from API 28. */
     @Suppress("DEPRECATION")
     private fun versionCode(pkg: PackageInfo): Long =
         if (Build.VERSION.SDK_INT >= 28) pkg.longVersionCode else pkg.versionCode.toLong()

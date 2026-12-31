@@ -327,17 +327,46 @@ class VigilTest {
         val logger = StackTraceElement("shop.Log", "e", "Log.kt", 9)
         val caller = StackTraceElement("shop.Checkout", "pay", null, -1)
         val below = (1..10).map { StackTraceElement("shop.Main", "run$it", "Main.kt", it) }
-        val site = Vigil.callerSite(arrayOf(sdk, logger, caller) + below)
+        val site = Vigil.callerSite(listOf(sdk, logger, caller) + below)
         assertEquals(8, site.frames.size)
         assertEquals(JVMFrame("shop.Log", "e", "Log.kt", 9), site.frames[0])
         assertEquals(JVMFrame("shop.Checkout", "pay", null, null), site.frames[1])
     }
 
-    /** A line at `ERROR` or above is an error and takes its site; any other costs no stack. */
+    /**
+     * A stack read with no throwable made has the read's own frames above the SDK's, one on a JDK
+     * and two on Android: passed over whatever a VM names them and however many it makes, so the
+     * site begins at the app's logger.
+     */
+    @Test
+    fun aStackReadsOwnFramesArePassedOver() {
+        val androidsRead =
+            StackTraceElement("dalvik.system.VMStack", "getThreadStackTrace", "VMStack.java", -2)
+        val jvmsRead = StackTraceElement("java.lang.Thread", "getStackTrace", "Thread.java", 1602)
+        val sdk = StackTraceElement(Vigil::class.java.name, "siteOf", "Vigil.kt", 421)
+        val logger = StackTraceElement("shop.Log", "e", "Log.kt", 9)
+        val caller = StackTraceElement("shop.Checkout", "pay", "Pay.kt", 21)
+        val site = Vigil.siteOfStackReadHere(arrayOf(androidsRead, jvmsRead, sdk, logger, caller))
+        assertEquals(
+            listOf(
+                JVMFrame("shop.Log", "e", "Log.kt", 9),
+                JVMFrame("shop.Checkout", "pay", "Pay.kt", 21),
+            ),
+            site.frames,
+        )
+    }
+
+    /**
+     * A line at `ERROR` or above is an error and takes its site; any other costs no stack. The site
+     * begins at the app's own frame, past the frames the JVM made to read the stack.
+     */
     @Test
     fun aLineAtErrorOrAboveTakesItsSite() {
         val sited = Vigil.Severity.entries.filter { Vigil.siteOf(it) != null }
         assertEquals(listOf(Vigil.Severity.ERROR, Vigil.Severity.FATAL), sited)
+        val first = Vigil.siteOf(Vigil.Severity.ERROR)?.frames?.first()
+        assertEquals(VigilTest::class.java.name, first?.className)
+        assertEquals("aLineAtErrorOrAboveTakesItsSite", first?.method)
     }
 
     /**
