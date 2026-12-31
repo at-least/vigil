@@ -167,7 +167,7 @@ class LaunchTest {
                 )
             }
         }
-        assertEquals(1, sent.flatMap { it.errors }.size)
+        assertEquals(1, sent.sumOf { it.errors.size })
     }
 
     /**
