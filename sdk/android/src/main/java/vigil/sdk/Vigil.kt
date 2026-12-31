@@ -611,7 +611,7 @@ public object Vigil {
         return versionName
     }
 
-    /** PackageInfoCompat.getLongVersionCode without androidx: versionCodeMajor is from API 28 */
+    /** PackageInfoCompat.getLongVersionCode without androidx: versionCodeMajor is from API 28. */
     @Suppress("DEPRECATION")
     private fun versionCode(pkg: PackageInfo): Long =
         if (Build.VERSION.SDK_INT >= 28) pkg.longVersionCode else pkg.versionCode.toLong()
